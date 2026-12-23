@@ -6,6 +6,7 @@ rather than from a static YAML configuration file. It integrates the AI Gateway
 functionality directly into the MLflow tracking server.
 """
 
+import asyncio
 import functools
 import io
 import json
@@ -14,6 +15,7 @@ import re
 import sys
 import time
 from collections.abc import AsyncIterable, Callable
+from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -70,7 +72,7 @@ from mlflow.gateway.providers.base import (
     PassthroughAction,
     TrafficRouteProvider,
 )
-from mlflow.gateway.providers.utils import provider_call_duration_ms
+from mlflow.gateway.providers.utils import provider_call_duration_ms, validate_proxy_path
 from mlflow.gateway.schemas import chat, embeddings, models
 from mlflow.gateway.ssrf import upstream_ssrf_protection
 from mlflow.gateway.tracing_utils import (
@@ -206,6 +208,35 @@ async def _get_request_body(request: Request) -> dict[str, Any]:
         return await request.json()
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Invalid JSON payload: {e!s}")
+
+
+@asynccontextmanager
+async def _cancel_on_disconnect(request: Request):
+    """Cancel a gateway call on disconnect. Only start listening after reading the request body."""
+
+    async def listen_for_disconnect():
+        # Middleware can replay a cached body. Keep reading until the actual disconnect.
+        while True:
+            if (await request.receive())["type"] == "http.disconnect":
+                # Raising cancels the task group and gives FastAPI a response for the middleware.
+                raise HTTPException(status_code=499, detail="Client disconnected")
+
+    # Keep the provider in the handler task so its timing ContextVar updates are visible.
+    try:
+        async with asyncio.TaskGroup() as group:
+            listener = group.create_task(listen_for_disconnect())
+            try:
+                yield
+            finally:
+                listener.cancel()
+    except ExceptionGroup as exc:
+        if len(exc.exceptions) != 1:
+            raise
+        error = exc.exceptions[0]
+    else:
+        return
+    # Raise outside the handler to keep the provider's original exception chain.
+    raise error
 
 
 def _get_user_metadata(request: Request) -> dict[str, Any]:
@@ -635,8 +666,7 @@ def _build_endpoint_config(
         provider_config = LiteLLMConfig(**litellm_config)
         model_config.provider = Provider.LITELLM
 
-    # Build and return EndpointConfig
-    return EndpointConfig(
+    config = EndpointConfig(
         name=endpoint_name,
         endpoint_type=endpoint_type,
         model={
@@ -645,6 +675,9 @@ def _build_endpoint_config(
             "config": provider_config.model_dump(),
         },
     )
+    # Gateway clients expect the final usage chunk even when the endpoint stores no traces.
+    config._include_stream_usage = True
+    return config
 
 
 def _create_provider(
@@ -693,7 +726,7 @@ def _create_provider(
                 endpoint_type=endpoint_type,
             )
             configs.append(gateway_endpoint_config)
-            weights.append(int(model_config.weight * 100))  # Convert to percentage
+            weights.append(model_config.weight)
 
         primary_provider = TrafficRouteProvider(
             configs=configs,
@@ -792,7 +825,7 @@ def _create_provider_from_endpoint_name(
         store: The SQLAlchemy store instance.
         endpoint_name: The endpoint name.
         endpoint_type: Endpoint type (chat or embeddings).
-        enable_tracing: If True, enables MLflow tracing for provider calls.
+        enable_tracing: Whether to trace provider calls when endpoint usage tracking is enabled.
         system_one_route: Whether the provider is being created for the System One route.
         endpoint_config: The endpoint's config if the caller already resolved it in this
             request, so it isn't resolved (and its tracing settings checked) a second time.
@@ -805,7 +838,9 @@ def _create_provider_from_endpoint_name(
     _validate_system_one_endpoint(endpoint_config, system_one_route=system_one_route)
     _enable_upstream_ssrf_protection(endpoint_config)
     return _create_provider(
-        endpoint_config, endpoint_type, enable_tracing=enable_tracing
+        endpoint_config,
+        endpoint_type,
+        enable_tracing=enable_tracing and endpoint_config.usage_tracking,
     ), endpoint_config
 
 
@@ -964,6 +999,7 @@ async def invocations(endpoint_name: str, request: Request):
             )
         else:
 
+            @_cancel_on_disconnect(request)
             async def _guarded_chat(
                 payload: chat.RequestPayload,
             ) -> chat.ResponsePayload:
@@ -1013,8 +1049,12 @@ async def invocations(endpoint_name: str, request: Request):
             store, endpoint_name, endpoint_type, endpoint_config=endpoint_config
         )
 
+        @_cancel_on_disconnect(request)
+        async def _embeddings(payload: embeddings.RequestPayload) -> embeddings.ResponsePayload:
+            return await provider.embeddings(payload)
+
         return await maybe_traced_gateway_call(
-            provider.embeddings,
+            _embeddings,
             endpoint_config,
             user_metadata,
             request_headers=headers,
@@ -1113,6 +1153,7 @@ async def chat_completions(request: Request):
         )
     else:
 
+        @_cancel_on_disconnect(request)
         async def _guarded_chat(
             payload: chat.RequestPayload,
         ) -> chat.ResponsePayload:
@@ -1248,6 +1289,7 @@ async def openai_passthrough_chat(request: Request):
             safe_stream(traced_stream(body), as_bytes=True), media_type="text/event-stream"
         )
 
+    @_cancel_on_disconnect(request)
     async def _guarded_passthrough(body: dict[str, Any]) -> dict[str, Any]:
         body = await run_pre_llm_guardrails(
             guardrails,
@@ -1320,6 +1362,7 @@ async def openai_passthrough_embeddings(request: Request):
 
     # Guardrails run inside the traced call, as on the other routes, so their spans nest
     # under the gateway span and follow the endpoint's tracing mode (e.g. exclude_content).
+    @_cancel_on_disconnect(request)
     async def _guarded_passthrough(body: dict[str, Any]) -> dict[str, Any]:
         body = await run_pre_llm_guardrails(
             guardrails,
@@ -1382,6 +1425,7 @@ async def typesafe_passthrough_system_one(request: Request):
     _check_budget_limit(store, endpoint_config, request, workspace)
     guardrails, auth_headers = _get_guardrails_and_auth(store, endpoint_config, request)
 
+    @_cancel_on_disconnect(request)
     async def _guarded_passthrough(body: dict[str, Any]) -> dict[str, Any]:
         body = await run_pre_llm_guardrails(
             guardrails,
@@ -1450,6 +1494,7 @@ async def _openai_responses_passthrough_unary(
     _check_budget_limit(store, endpoint_config, request, workspace)
     guardrails, auth_headers = _get_guardrails_and_auth(store, endpoint_config, request)
 
+    @_cancel_on_disconnect(request)
     async def _guarded_passthrough(body: dict[str, Any]) -> dict[str, Any]:
         body = await run_pre_llm_guardrails(
             guardrails,
@@ -1683,6 +1728,7 @@ async def anthropic_passthrough_messages(request: Request):
             media_type="text/event-stream",
         )
 
+    @_cancel_on_disconnect(request)
     async def _guarded_passthrough(body: dict[str, Any]) -> dict[str, Any]:
         body = await run_pre_llm_guardrails(
             guardrails,
@@ -1758,6 +1804,7 @@ async def gemini_passthrough_generate_content(endpoint_name: str, request: Reque
     _check_budget_limit(store, endpoint_config, request, workspace)
     guardrails, auth_headers = _get_guardrails_and_auth(store, endpoint_config, request)
 
+    @_cancel_on_disconnect(request)
     async def _guarded_passthrough(body: dict[str, Any]) -> dict[str, Any]:
         body = await run_pre_llm_guardrails(
             guardrails,
@@ -1893,6 +1940,9 @@ async def raw_proxy(endpoint_name: str, path: str, request: Request):
             "messages": [{"role": "user", "content": "Hello"}]
         }
     """
+    # Reject before guardrails run or the provider is dispatched, so a rejected path never
+    # incurs judge charges and every provider returns the same error.
+    validate_proxy_path(path)
     body = await _get_request_body(request)
     user_metadata = _get_user_metadata(request)
     store = _get_store()
@@ -1921,33 +1971,31 @@ async def raw_proxy(endpoint_name: str, path: str, request: Request):
     # non-streaming responses it yields a single dict.  The route handler peeks at
     # the first item to decide how to respond to the client.
     async def _do_proxy(body: dict[str, Any]):
-        try:
-            body = await run_pre_llm_guardrails(
-                guardrails,
-                body,
-                auth_headers=auth_headers,
-                usage_tracking=endpoint_config.usage_tracking,
-            )
-        except GuardrailViolation as e:
-            raise HTTPException(status_code=400, detail=str(e))
-
-        result = await provider.proxy(path, body, headers)
-
-        if isinstance(result, AsyncIterable):
-            # Post-LLM guardrails are not applied to streaming responses.
-            async for chunk in result:
-                yield chunk
-        else:
+        # Stop listening before we yield control to the streaming response.
+        async with _cancel_on_disconnect(request):
             try:
-                result = await run_post_llm_guardrails_passthrough(
+                body = await run_pre_llm_guardrails(
                     guardrails,
                     body,
-                    result,
                     auth_headers=auth_headers,
                     usage_tracking=endpoint_config.usage_tracking,
                 )
+                result = await provider.proxy(path, body, headers)
+                if not isinstance(result, AsyncIterable):
+                    result = await run_post_llm_guardrails_passthrough(
+                        guardrails,
+                        body,
+                        result,
+                        auth_headers=auth_headers,
+                        usage_tracking=endpoint_config.usage_tracking,
+                    )
             except GuardrailViolation as e:
                 raise HTTPException(status_code=400, detail=str(e))
+
+        if isinstance(result, AsyncIterable):
+            async for chunk in result:
+                yield chunk
+        else:
             yield result
 
     traced_proxy = maybe_traced_gateway_call(

@@ -531,6 +531,7 @@ class EndpointConfig(AliasedConfigModel):
     endpoint_type: EndpointType
     model: Model
     limit: Limit | None = None
+    _include_stream_usage: bool = False
 
     @field_validator("name")
     def validate_endpoint_name(cls, route_name):

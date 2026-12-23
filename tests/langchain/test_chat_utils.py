@@ -325,6 +325,13 @@ def test_transform_response_to_chat_format_conversion():
     assert isinstance(converted_response, dict)
     assert converted_response["id"] == getattr(response, "id", None)
     assert converted_response["choices"][0]["message"]["content"] == response.content
+    assert converted_response["choices"][0]["finish_reason"] is None
+
+    response = AIMessage(
+        content="ai_message_response", response_metadata={"finish_reason": "length"}
+    )
+    converted_response = try_transform_response_to_chat_format(response)
+    assert converted_response["choices"][0]["finish_reason"] == "length"
 
 
 def test_transform_response_iter_to_chat_format_no_conversion():

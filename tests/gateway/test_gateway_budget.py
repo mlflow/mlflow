@@ -83,6 +83,14 @@ def backend_tracking_store(db_uri, tmp_path):
         store._dispose_engine()
 
 
+@pytest.fixture
+def budget_clock():
+    # Just after midnight the entire daily window fits in the lookback (one query).
+    with patch("mlflow.gateway.budget_tracker.in_memory.datetime") as clock:
+        clock.now.return_value = datetime(2026, 1, 1, 0, 1, tzinfo=timezone.utc)
+        yield clock
+
+
 @pytest.mark.parametrize(
     ("scope", "target_value", "expected_spend"),
     [
@@ -136,6 +144,7 @@ def test_backend_only_cost_history_backfills_budget_after_restart(
 
 
 @pytest.mark.parametrize("unsupported", [False, True])
+@pytest.mark.usefixtures("budget_clock")
 def test_backend_history_errors_preserve_best_effort_budget_behavior(
     backend_tracking_store, unsupported, caplog
 ):
@@ -447,6 +456,114 @@ def test_maybe_refresh_budget_policies():
     assert tracker._get_window_info("bp-test") is not None
 
 
+def test_incremental_refresh_rechecks_recent_spend_and_reconciles_late_traces(budget_clock):
+    now = datetime(2026, 1, 15, 12, tzinfo=timezone.utc)
+    policy = dataclasses.replace(
+        _make_policy(budget_amount=50.0, budget_action=BudgetAction.REJECT),
+        duration=BudgetDuration(BudgetDurationUnit.MONTHS, 1),
+    )
+    store = _make_store([policy])
+    tracker = get_budget_tracker()
+
+    def timestamp(minutes):
+        return int((now + timedelta(minutes=minutes)).timestamp() * 1000)
+
+    def trace(minutes, cost):
+        return _GatewayCost(timestamp(minutes), "default", "ep", "alice", cost)
+
+    history = [trace(-60, 10.0), trace(-30, 5.0)]
+    store.sum_gateway_trace_cost.side_effect = _CostTraceStore(history).sum_gateway_trace_cost
+
+    def refresh(minutes):
+        budget_clock.now.return_value = now + timedelta(minutes=minutes)
+        tracker.invalidate()
+        store.sum_gateway_trace_cost.reset_mock()
+        maybe_refresh_budget_policies(store)
+        return tracker._get_window_info("bp-test").cumulative_spend
+
+    assert refresh(0) == 15.0
+    tracker.record_cost(3.0)
+    # A late export from a different worker and our own request both become visible.
+    history.extend([trace(-27, 7.0), trace(1, 3.0)])
+    assert refresh(2) == 25.0
+    older, recent = store.sum_gateway_trace_cost.call_args_list
+    assert older.kwargs["start_time_ms"] == timestamp(-30)
+    assert older.kwargs["end_time_ms"] == recent.kwargs["start_time_ms"] == timestamp(-28)
+    assert recent.kwargs["end_time_ms"] == timestamp(2) + 1
+    assert refresh(10) == 25.0
+
+    # The trace arrived too late for the lookback. Full reconciliation recovers it.
+    history.append(trace(-30, 30.0))
+    assert refresh(20) == 25.0
+    assert refresh(60) == 55.0
+    assert tracker.should_reject_request()[0]
+
+
+def test_incremental_refresh_retries_failed_range_after_zero_spend(budget_clock):
+    now = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+    budget_clock.now.return_value = now
+    tracker = get_budget_tracker()
+    store = _make_store([_make_policy()])
+    maybe_refresh_budget_policies(store)
+    _, recent = store.sum_gateway_trace_cost.call_args_list
+    cursor = recent.kwargs["start_time_ms"]
+
+    store.sum_gateway_trace_cost.side_effect = [10.0, RuntimeError("unavailable"), 12.0, 3.0]
+    for minutes, expected in [(10, 0.0), (20, 15.0)]:
+        tracker.invalidate()
+        budget_clock.now.return_value = now + timedelta(minutes=minutes)
+        store.sum_gateway_trace_cost.reset_mock()
+        maybe_refresh_budget_policies(store)
+        first, _ = store.sum_gateway_trace_cost.call_args_list
+        assert first.kwargs["start_time_ms"] == cursor
+        assert tracker._get_window_info("bp-test").cumulative_spend == expected
+
+
+def test_incremental_refresh_resets_after_rollover_and_target_change(budget_clock):
+    tracker = get_budget_tracker()
+    policy = _make_policy(target_scope=BudgetTargetScope.USER, target_value="alice")
+    store = _make_store([policy])
+    store.sum_gateway_trace_cost.side_effect = [40.0, 2.0, 6.0, 0.0, 3.0, 1.0]
+    budget_clock.now.return_value = datetime(2026, 1, 1, 23, 50, tzinfo=timezone.utc)
+    maybe_refresh_budget_policies(store)
+    assert tracker._get_window_info("bp-test").cumulative_spend == 42.0
+
+    budget_clock.now.return_value += timedelta(minutes=50)
+    tracker.record_cost(1.0, username="alice")
+    tracker.invalidate()
+    maybe_refresh_budget_policies(store)
+    midnight = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    assert store.sum_gateway_trace_cost.call_args_list[2].kwargs["start_time_ms"] == int(
+        midnight.timestamp() * 1000
+    )
+    assert tracker._get_window_info("bp-test").cumulative_spend == 6.0
+
+    store.list_budget_policies_across_workspaces.return_value = [
+        dataclasses.replace(policy, target_value="bob")
+    ]
+    tracker.invalidate()
+    maybe_refresh_budget_policies(store)
+    assert tracker._get_window_info("bp-test").cumulative_spend == 4.0
+    assert store.sum_gateway_trace_cost.call_args.kwargs["username"] == "bob"
+
+
+def test_short_window_rechecks_all_traces_before_rollover(budget_clock):
+    policy = dataclasses.replace(
+        _make_policy(), duration=BudgetDuration(BudgetDurationUnit.HOURS, 1)
+    )
+    store = _make_store([policy])
+    now = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+    for minutes in (10, 20):
+        budget_clock.now.return_value = now + timedelta(minutes=minutes)
+        get_budget_tracker().invalidate()
+        store.sum_gateway_trace_cost.reset_mock()
+        maybe_refresh_budget_policies(store)
+        store.sum_gateway_trace_cost.assert_called_once()
+        assert store.sum_gateway_trace_cost.call_args.kwargs["start_time_ms"] == int(
+            now.timestamp() * 1000
+        )
+
+
 def test_maybe_refresh_keeps_other_workspaces_windows(tmp_path, db_uri, monkeypatch):
     # A refresh is triggered by whichever workspace happens to send a request. It must not
     # drop the windows belonging to the other workspaces.
@@ -496,6 +613,7 @@ def test_maybe_refresh_skips_when_not_needed():
 # --- calculate_existing_cost_for_windows tests ---
 
 
+@pytest.mark.usefixtures("budget_clock")
 def test_calculate_existing_cost_on_new_windows():
     tracker = get_budget_tracker()
     new_windows = tracker.refresh_policies([_make_policy(budget_amount=100.0)])
@@ -544,6 +662,7 @@ def test_calculate_existing_cost_zero_spend_excluded():
     assert tracker._get_window_info("bp-test").cumulative_spend == 0.0
 
 
+@pytest.mark.usefixtures("budget_clock")
 def test_refresh_triggers_backfill():
     store = MagicMock()
     store.list_budget_policies_across_workspaces.return_value = [_make_policy(budget_amount=100.0)]
@@ -556,6 +675,7 @@ def test_refresh_triggers_backfill():
     assert tracker._get_window_info("bp-test").cumulative_spend == 25.0
 
 
+@pytest.mark.usefixtures("budget_clock")
 def test_refresh_fires_webhook_when_backfill_crosses_the_limit():
     # The crossing is only ever visible in trace history: no single record_cost call
     # makes the transition, so without alerting here the window is silently muted.
@@ -804,6 +924,7 @@ def test_check_budget_limit_creates_error_trace_when_exceeded():
     assert trace is not None
     root_span = trace.data.spans[0]
     assert root_span.name == "gateway/test-endpoint"
+    assert trace.info.trace_metadata[TraceMetadataKey.GATEWAY_SPAN_ID] == root_span.span_id
     assert root_span.status.status_code == SpanStatusCode.ERROR
     assert len(root_span.events) == 1
     assert root_span.events[0].name == "exception"
@@ -927,6 +1048,7 @@ async def test_budget_on_complete_endpoint_scoped_accumulates_matching():
     assert tracker._get_window_info("bp-ep").cumulative_spend == pytest.approx(0.075)
 
 
+@pytest.mark.usefixtures("budget_clock")
 def test_calculate_existing_cost_passes_endpoint_id_for_endpoint_policy():
     tracker = get_budget_tracker()
     policy = _make_endpoint_policy(endpoint_id="ep-1", budget_amount=100.0)
@@ -945,6 +1067,7 @@ def test_calculate_existing_cost_passes_endpoint_id_for_endpoint_policy():
     assert tracker._get_window_info("bp-ep").cumulative_spend == 12.0
 
 
+@pytest.mark.usefixtures("budget_clock")
 def test_calculate_existing_cost_no_endpoint_id_for_global_policy():
     tracker = get_budget_tracker()
     policy = _make_policy(budget_amount=100.0)
@@ -1165,6 +1288,7 @@ async def test_budget_on_complete_user_webhook_includes_username():
         assert payload["target_value"] == "alice"
 
 
+@pytest.mark.usefixtures("budget_clock")
 def test_calculate_existing_cost_user_scope_passes_username():
     tracker = get_budget_tracker()
     windows = tracker.refresh_policies([

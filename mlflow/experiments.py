@@ -1,5 +1,6 @@
 import json
 import os
+import re
 
 import click
 
@@ -19,6 +20,12 @@ from mlflow.utils.string_utils import _create_table
 from mlflow.utils.validation import _validate_trace_archival_retention_string
 
 EXPERIMENT_ID = click.option("--experiment-id", "-x", type=click.STRING, required=True)
+
+# Spreadsheet applications may evaluate a cell starting with one of these characters as a formula.
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@")
+_CSV_FORMULA_CONTROL_PREFIXES = ("\t", "\r")
+# A plain number such as "-0.01" is read as a number rather than a formula, so leave it unchanged.
+_CSV_NUMERIC_PATTERN = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 
 
 def _validate_max_results(ctx, param, value):
@@ -396,6 +403,21 @@ def rename_experiment(experiment_id, new_name):
     click.echo(f"Experiment with id {experiment_id} has been renamed to '{new_name}'.")
 
 
+def _neutralize_csv_formula(value):
+    """
+    Prefix string values that a spreadsheet application could evaluate as a formula with a
+    single quote so that they are displayed as text, following
+    https://owasp.org/www-community/attacks/CSV_Injection.
+    """
+    if not isinstance(value, str) or _CSV_NUMERIC_PATTERN.fullmatch(value):
+        return value
+    if value.startswith(_CSV_FORMULA_CONTROL_PREFIXES) or value.lstrip().startswith(
+        _CSV_FORMULA_PREFIXES
+    ):
+        return f"'{value}"
+    return value
+
+
 @commands.command("csv")
 @EXPERIMENT_ID
 @click.option("--filename", "-o", type=click.STRING)
@@ -405,6 +427,9 @@ def generate_csv_with_runs(experiment_id, filename):
     Generate CSV with all runs for an experiment
     """
     runs = fluent.search_runs(experiment_ids=experiment_id)
+    for column in runs.columns:
+        if runs[column].dtype.kind == "O":
+            runs[column] = runs[column].map(_neutralize_csv_formula)
     if filename:
         runs.to_csv(filename, index=False)
         click.echo(

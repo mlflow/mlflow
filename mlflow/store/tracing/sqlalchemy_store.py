@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Iterable, TypeVar
 
 import sqlalchemy
 from sqlalchemy import and_, case, exists, func, or_, select, sql
+from sqlalchemy.dialects import mysql
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Query, Session, aliased, joinedload, selectinload
 from sqlalchemy.sql.elements import ColumnElement
@@ -220,6 +221,10 @@ def _get_search_traces_timeout_seconds() -> float | None:
     if timeout_seconds is None or not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
         return None
     return timeout_seconds
+
+
+# Incremental budget refreshes read at most an hour at a time. Longer ranges are full reads.
+_GATEWAY_COST_EXISTS_MAX_RANGE_MS = 60 * 60 * 1000
 
 
 class SqlAlchemyTraceStore(AbstractTraceStore):
@@ -475,7 +480,10 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
     def _start_trace_once(self, trace_info: "TraceInfo") -> TraceInfo:
         trace_name = validate_trace_name(trace_info.tags.get(TraceTagKey.TRACE_NAME))
         with self._tracking_store.ManagedSessionMaker(read_only=False) as session:
-            experiment = self._tracking_store.get_experiment(trace_info.experiment_id)
+            # Reuse the write session instead of waiting for a second pooled connection.
+            experiment = self._tracking_store._get_experiment(
+                session, trace_info.experiment_id, ViewType.ALL
+            )
             self._tracking_store._check_experiment_is_active(experiment)
 
             # Use the provided trace_id
@@ -1989,6 +1997,7 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                     span_id=existing.span_id,
                     create_time_ms=existing.create_time_ms,
                     last_update_time_ms=updated_timestamp,
+                    rationale=rationale if rationale is not None else existing.rationale,
                 )
             else:
                 if feedback is not None:
@@ -2985,21 +2994,30 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
             Dictionary of update attributes
         """
         update_dict = {}
+        # `sql_trace_info` may be stale: a concurrent start_trace() can commit a custom preview
+        # after it was read (SQLite does not lock the row). Re-check for NULL in the UPDATE itself
+        # so a preview derived from the span never overwrites one written in the meantime.
         try:
             if sql_trace_info.request_preview is None and (
                 trace_inputs := span_dict.get("attributes", {}).get(SpanAttributeKey.INPUTS)
             ):
-                update_dict[SqlTraceInfo.request_preview] = _get_truncated_preview(
-                    trace_inputs,
-                    role="user",
+                update_dict[SqlTraceInfo.request_preview] = case(
+                    (
+                        SqlTraceInfo.request_preview.is_(None),
+                        _get_truncated_preview(trace_inputs, role="user"),
+                    ),
+                    else_=SqlTraceInfo.request_preview,
                 )
 
             if sql_trace_info.response_preview is None and (
                 trace_outputs := span_dict.get("attributes", {}).get(SpanAttributeKey.OUTPUTS)
             ):
-                update_dict[SqlTraceInfo.response_preview] = _get_truncated_preview(
-                    trace_outputs,
-                    role="assistant",
+                update_dict[SqlTraceInfo.response_preview] = case(
+                    (
+                        SqlTraceInfo.response_preview.is_(None),
+                        _get_truncated_preview(trace_outputs, role="assistant"),
+                    ),
+                    else_=SqlTraceInfo.response_preview,
                 )
         except Exception:
             _logger.debug(f"Failed to update trace info attributes: {span_dict}", exc_info=True)
@@ -3024,6 +3042,71 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                     # UNSET is unexpected in production but we handle it gracefully.
                     return TraceState.OK.value
         return None
+
+    def _projected_trace_spans(self, session: Session, trace_id: str):
+        eligible_trace = (
+            self
+            ._trace_query(session)
+            .with_entities(SqlTraceInfo.request_id)
+            .join(SqlTraceTag, SqlTraceTag.request_id == SqlTraceInfo.request_id)
+            .filter(
+                SqlTraceInfo.request_id == trace_id,
+                SqlTraceInfo.status.in_([TraceState.OK.value, TraceState.ERROR.value]),
+                SqlTraceTag.key == TraceTagKey.SPANS_LOCATION,
+                SqlTraceTag.value == SpansLocation.TRACKING_STORE.value,
+            )
+        )
+        return session.query(SqlSpan).filter(
+            SqlSpan.trace_id.in_(eligible_trace), SqlSpan.content != ""
+        )
+
+    def get_trace_span_outline(self, trace_id: str) -> list[dict[str, Any]]:
+        """Read span structure without selecting the stored payloads."""
+        with self._tracking_store.ManagedSessionMaker() as session:
+            spans = (
+                self
+                ._projected_trace_spans(session, trace_id)
+                .with_entities(
+                    SqlSpan.span_id,
+                    SqlSpan.parent_span_id,
+                    SqlSpan.name,
+                    SqlSpan.type,
+                    SqlSpan.status,
+                    SqlSpan.start_time_unix_nano,
+                    SqlSpan.end_time_unix_nano,
+                )
+                .order_by(SqlSpan.start_time_unix_nano, SqlSpan.span_id)
+                .all()
+            )
+        return [
+            {
+                "trace_id": trace_id,
+                "trace_state": "",
+                "span_id": span.span_id,
+                "parent_span_id": span.parent_span_id,
+                "name": span.name or "",
+                "start_time_unix_nano": str(span.start_time_unix_nano),
+                "end_time_unix_nano": str(span.end_time_unix_nano)
+                if span.end_time_unix_nano
+                else "",
+                "status": {"code": SpanStatusCode(span.status).to_otel_proto_status_code_name()},
+                "attributes": {SpanAttributeKey.SPAN_TYPE: json.dumps(span.type)}
+                if span.type
+                else {},
+            }
+            for span in spans
+        ]
+
+    def get_trace_span_content(self, trace_id: str, span_ids: list[str]) -> TraceData:
+        with self._tracking_store.ManagedSessionMaker() as session:
+            rows = (
+                self
+                ._projected_trace_spans(session, trace_id)
+                .with_entities(SqlSpan.content)
+                .filter(SqlSpan.span_id.in_(span_ids))
+                .all()
+            )
+        return TraceData(spans=[LazySpan.from_stored_content(content) for (content,) in rows])
 
     def get_trace(self, trace_id: str, *, allow_partial: bool = False) -> Trace:
         if not allow_partial:
@@ -4285,7 +4368,8 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
         """
         trace_name = validate_trace_name(tags.get(TraceTagKey.TRACE_NAME))
         with self._tracking_store.ManagedSessionMaker(read_only=False) as session:
-            experiment = self._tracking_store.get_experiment(experiment_id)
+            # Reuse the write session instead of waiting for a second pooled connection.
+            experiment = self._tracking_store._get_experiment(session, experiment_id, ViewType.ALL)
             self._tracking_store._check_experiment_is_active(experiment)
 
             request_id = generate_request_id_v2()
@@ -4391,22 +4475,27 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
         username: str | None = None,
     ) -> float:
         with self._tracking_store.ManagedSessionMaker() as session:
-            query = (
-                session
-                .query(func.coalesce(func.sum(SqlTraceInfo.total_cost), 0.0))
-                .join(
-                    SqlTraceMetadata,
-                    SqlTraceMetadata.request_id == SqlTraceInfo.request_id,
-                )
-                .filter(
-                    SqlTraceMetadata.key == TraceMetadataKey.GATEWAY_ENDPOINT_ID,
-                    SqlTraceInfo.timestamp_ms >= start_time_ms,
-                    SqlTraceInfo.timestamp_ms < end_time_ms,
-                )
+            query = session.query(func.coalesce(func.sum(SqlTraceInfo.total_cost), 0.0)).filter(
+                SqlTraceInfo.timestamp_ms >= start_time_ms,
+                SqlTraceInfo.timestamp_ms < end_time_ms,
             )
 
-            if endpoint_id is not None:
-                query = query.filter(SqlTraceMetadata.value == endpoint_id)
+            # SQLite has no table statistics to choose a plan with. A join starts from the
+            # metadata, visiting every gateway marker even for a narrow range. EXISTS starts
+            # from the time index, visiting every trace in the range even if few are gateway
+            # traces.
+            use_exists = end_time_ms - start_time_ms <= _GATEWAY_COST_EXISTS_MAX_RANGE_MS
+
+            def filter_by_metadata(query, key, value):
+                metadata = aliased(SqlTraceMetadata)
+                conditions = [metadata.request_id == SqlTraceInfo.request_id, metadata.key == key]
+                if value is not None:
+                    conditions.append(metadata.value == value)
+                if use_exists:
+                    return query.filter(select(1).where(*conditions).exists())
+                return query.join(metadata, and_(*conditions))
+
+            query = filter_by_metadata(query, TraceMetadataKey.GATEWAY_ENDPOINT_ID, endpoint_id)
 
             if workspace is not None:
                 query = query.join(
@@ -4415,17 +4504,7 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                 ).filter(SqlExperiment.workspace == workspace)
 
             if username is not None:
-                # Filter to traces whose recorded auth username matches the username.
-                # Uses a separate aliased join because SqlTraceMetadata is already
-                # joined above for the gateway-endpoint marker.
-                user_metadata = aliased(SqlTraceMetadata)
-                query = query.join(
-                    user_metadata,
-                    user_metadata.request_id == SqlTraceInfo.request_id,
-                ).filter(
-                    user_metadata.key == TraceMetadataKey.AUTH_USERNAME,
-                    user_metadata.value == username,
-                )
+                query = filter_by_metadata(query, TraceMetadataKey.AUTH_USERNAME, username)
 
             return float(query.scalar())
 
@@ -4678,9 +4757,18 @@ def _get_filter_clauses_for_search_traces(filter_string, session, dialect, scope
                 )
             else:
                 attribute = getattr(SqlTraceInfo, key_name)
-            attr_filter = SearchTraceUtils.get_sql_comparison_func(comparator, dialect)(
-                attribute, value
-            )
+            if (
+                dialect == MYSQL
+                and comparator == "RLIKE"
+                and key_name in SearchTraceUtils.TRACE_PREVIEW_ATTRIBUTES.values()
+            ):
+                # MySQL 8 ICU needs text operands with a case-sensitive collation.
+                text_preview = sqlalchemy.cast(attribute, mysql.CHAR(charset="utf8mb4"))
+                attr_filter = text_preview.collate("utf8mb4_bin").regexp_match(value)
+            else:
+                attr_filter = SearchTraceUtils.get_sql_comparison_func(comparator, dialect)(
+                    attribute, value
+                )
             attribute_filters.append(attr_filter)
         else:
             if SearchTraceUtils.is_tag(key_type, comparator) and key_name == TraceTagKey.TRACE_NAME:

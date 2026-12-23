@@ -12,6 +12,8 @@ import { generatePath, useLocation } from '@mlflow/mlflow/src/common/utils/Routi
 import { RoutePaths } from '../../routes';
 
 import { shouldEnableIssueDetection } from '../../../common/utils/FeatureUtils';
+import { buildTagValueSeries } from './components/TraceTagValuesChart';
+import type { QueryTraceMetricsRequest } from '@databricks/web-shared/model-trace-explorer';
 
 // Mock FetchUtils
 jest.mock('../../../common/utils/FetchUtils', () => ({
@@ -41,6 +43,9 @@ jest.mock('../../hooks/useExperimentQuery', () => ({
 }));
 
 const mockFetchOrFail = jest.mocked(fetchOrFail);
+const getMetricRequests = () =>
+  mockFetchOrFail.mock.calls.map(([, init]) => JSON.parse(String(init?.body ?? '{}')) as QueryTraceMetricsRequest);
+const getTimeSeriesRequest = () => getMetricRequests().find((request) => request.time_interval_seconds !== undefined);
 const mockShouldEnableIssueDetection = jest.mocked(shouldEnableIssueDetection);
 
 const mockHasV4Location = jest.fn<() => boolean | undefined>();
@@ -75,6 +80,17 @@ describe('ExperimentGenAIOverviewPage', () => {
     experimentId: testExperimentId,
     overviewTab: 'usage',
   });
+
+  const HOUR_MS = 60 * 60 * 1000;
+  const DAY_MS = 24 * HOUR_MS;
+
+  // Charts query from the start of the bucket containing the range start. `expectedStartMs` is computed
+  // after rendering, so allow 1 minute of drift before it.
+  const expectStartAlignedToBucket = (startTimeMs: number, expectedStartMs: number, bucketMs: number) => {
+    expect(startTimeMs % bucketMs).toBe(0);
+    expect(startTimeMs).toBeGreaterThanOrEqual(Math.floor((expectedStartMs - 60000) / bucketMs) * bucketMs);
+    expect(startTimeMs).toBeLessThanOrEqual(Math.floor(expectedStartMs / bucketMs) * bucketMs);
+  };
 
   const renderComponent = (initialUrl = defaultUrl) => {
     const queryClient = createQueryClient();
@@ -236,16 +252,17 @@ describe('ExperimentGenAIOverviewPage', () => {
       renderComponent();
 
       await waitFor(() => {
-        expect(mockFetchOrFail).toHaveBeenCalled();
+        expect(getTimeSeriesRequest()).toBeDefined();
       });
 
-      // Verify that start_time_ms and end_time_ms are within expected range for 7 days
-      const callBody = JSON.parse((mockFetchOrFail.mock.calls[0]?.[1] as any)?.body || '{}');
+      const callBody = getTimeSeriesRequest()!;
       const now = Date.now();
-      const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
 
-      expect(callBody.start_time_ms).toBeGreaterThanOrEqual(sevenDaysAgo - 60000); // Allow 1 minute tolerance
-      expect(callBody.start_time_ms).toBeLessThanOrEqual(sevenDaysAgo + 60000);
+      // The oldest day bucket is queried from midnight UTC so it is not cut off at the current time of day
+      expect(callBody.time_interval_seconds).toBe(86400);
+      expectStartAlignedToBucket(callBody.start_time_ms!, now - 7 * DAY_MS, DAY_MS);
+      expect(callBody.end_time_ms).toBeGreaterThanOrEqual(now - 60000); // Allow 1 minute tolerance
+      expect(callBody.end_time_ms).toBeLessThanOrEqual(now);
     });
 
     it('should handle custom time range from URL parameters', async () => {
@@ -263,9 +280,149 @@ describe('ExperimentGenAIOverviewPage', () => {
         expect(callBody.end_time_ms).toEqual(expect.any(Number));
       });
     });
+
+    it('should not align the start of a custom time range to the bucket boundary', async () => {
+      const customStartTime = '2025-01-01T09:30:00.000Z';
+      const customEndTime = '2025-01-01T17:30:00.000Z';
+      const urlWithParams = `${defaultUrl}?startTimeLabel=CUSTOM&startTime=${encodeURIComponent(
+        customStartTime,
+      )}&endTime=${encodeURIComponent(customEndTime)}`;
+
+      renderComponent(urlWithParams);
+
+      await waitFor(() => {
+        expect(getTimeSeriesRequest()).toBeDefined();
+      });
+
+      const callBody = getTimeSeriesRequest()!;
+      expect(callBody.time_interval_seconds).toBe(3600);
+      expect(callBody.start_time_ms).toBe(new Date(customStartTime).getTime());
+    });
+
+    it('should keep whole-range queries at the selected start when the bucket is longer than the range', async () => {
+      const user = userEvent.setup();
+      renderComponent(`${defaultUrl}?startTimeLabel=LAST_HOUR`);
+
+      await user.click(await screen.findByTestId('time-unit-select-dropdown'));
+      await user.click(await screen.findByRole('option', { name: 'Day' }));
+
+      const getCallBodies = () => getMetricRequests().filter((body) => !body.dimensions?.includes('tag_key'));
+      await waitFor(() => {
+        const bodies = getCallBodies();
+        expect(bodies.some((body) => body.time_interval_seconds === 86400)).toBe(true);
+        expect(bodies.some((body) => body.time_interval_seconds === undefined)).toBe(true);
+      });
+
+      const now = Date.now();
+      const bodies = getCallBodies();
+      for (const body of bodies.filter((b) => b.time_interval_seconds === 86400)) {
+        expectStartAlignedToBucket(body.start_time_ms!, now - HOUR_MS, DAY_MS);
+      }
+      for (const body of bodies.filter((b) => b.time_interval_seconds === undefined)) {
+        expect(body.start_time_ms).toBeGreaterThanOrEqual(now - HOUR_MS - 60000);
+        expect(body.start_time_ms).toBeLessThanOrEqual(now - HOUR_MS);
+      }
+    });
+
+    it('should compute header totals over the selected range when the series starts at the bucket boundary', async () => {
+      // Series queries start at midnight UTC and return more than the whole-range queries over the last hour
+      mockFetchOrFail.mockImplementation(async (_url, options) => {
+        const body = JSON.parse((options as any)?.body || '{}');
+        const isSeries = body.time_interval_seconds !== undefined;
+        const timeBucket = isSeries ? { time_bucket: new Date(Date.now() - HOUR_MS).toISOString() } : {};
+        const metricNames = body.metric_names ?? [body.metric_name];
+        let dataPoints: any[] = [];
+        if (metricNames.includes('trace_count')) {
+          dataPoints = [
+            {
+              metric_name: 'trace_count',
+              dimensions: { ...timeBucket, trace_status: 'OK' },
+              values: { COUNT: isSeries ? 7 : 3 },
+            },
+          ];
+        } else if (metricNames.includes('total_cost')) {
+          dataPoints = [
+            {
+              metric_name: 'total_cost',
+              dimensions: { ...timeBucket, span_model_name: 'test-model' },
+              values: { SUM: isSeries ? 9.5 : 4.25 },
+            },
+          ];
+        }
+        return { json: () => Promise.resolve({ data_points: dataPoints }) } as Response;
+      });
+
+      const user = userEvent.setup();
+      renderComponent(`${defaultUrl}?startTimeLabel=LAST_HOUR`);
+
+      await user.click(await screen.findByTestId('time-unit-select-dropdown'));
+      await user.click(await screen.findByRole('option', { name: 'Day' }));
+
+      // Cost Breakdown and Cost Over Time headers
+      await waitFor(() => {
+        expect(screen.getAllByText(/\$4\.25/).length).toBeGreaterThanOrEqual(2);
+      });
+      expect(screen.queryByText(/\$9\.50/)).not.toBeInTheDocument();
+      // Traces header
+      expect(screen.getByText('3')).toBeInTheDocument();
+      expect(screen.queryByText('7')).not.toBeInTheDocument();
+    });
   });
 
   describe('chart integration', () => {
+    it('groups counts and fills missing tag value buckets', () => {
+      const start = Date.parse('2025-01-01T00:00:00Z');
+      const point = (value: string, count: number) => ({
+        metric_name: 'trace_count',
+        dimensions: { tag_value: value, time_bucket: new Date(start).toISOString() },
+        values: { COUNT: count },
+      });
+      const { buckets, values } = buildTagValueSeries(
+        [point('us.west', 2), point('us.west', 3), point('__proto__', 1)],
+        [start, start + DAY_MS],
+        86400,
+      );
+      expect(values).toEqual(['__proto__', 'us.west']);
+      expect(buckets.map((bucket) => bucket.counts.get('us.west') ?? 0)).toEqual([5, 0]);
+    });
+
+    it('charts the selected trace tag key', async () => {
+      mockFetchOrFail.mockImplementation(async (_url, init) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as QueryTraceMetricsRequest;
+        const [dimension] = body.dimensions ?? [];
+        const pointsByDimension = new Map<string, Record<string, string>[]>([
+          ['tag_key', [{ tag_key: '' }, { tag_key: 'region' }, { tag_key: 'tier' }]],
+          ['tag_value:region', [{ tag_value: 'west' }]],
+          ['tag_value:tier', [{ tag_value: 'production' }]],
+        ]);
+        return {
+          json: () =>
+            Promise.resolve({
+              data_points: (pointsByDimension.get(dimension) ?? []).map((dims) => ({
+                metric_name: 'trace_count',
+                dimensions: { ...dims, time_bucket: new Date(body.start_time_ms!).toISOString() },
+                values: { COUNT: 5 },
+              })),
+            }),
+        } as Response;
+      });
+
+      const user = userEvent.setup();
+      renderComponent();
+      expect(await screen.findByTestId('bar-west')).toBeInTheDocument();
+      await user.click(screen.getByRole('combobox', { name: 'Tag key' }));
+      await user.click(await screen.findByRole('option', { name: 'tier' }));
+      expect(await screen.findByTestId('bar-production')).toBeInTheDocument();
+      expect(screen.queryByTestId('bar-west')).not.toBeInTheDocument();
+      expect(getMetricRequests()).toContainEqual(
+        expect.objectContaining({
+          dimensions: ['tag_value:tier'],
+          experiment_ids: [testExperimentId],
+          time_interval_seconds: 86400,
+        }),
+      );
+    });
+
     it('should render all chart components', async () => {
       renderComponent();
 
@@ -419,14 +576,18 @@ describe('ExperimentGenAIOverviewPage', () => {
 
       renderComponent();
 
+      // The first queries can use the default range before the demo range is applied
+      const findDemoCallBody = () =>
+        mockFetchOrFail.mock.calls
+          .map((call) => JSON.parse((call[1] as any)?.body || '{}'))
+          .find((body) => body.start_time_ms === demoStartTimeMs);
+
       await waitFor(() => {
-        expect(mockFetchOrFail).toHaveBeenCalled();
+        expect(findDemoCallBody()).toBeDefined();
       });
 
       // Verify that the API was called with the demo time range
-      const callBody = JSON.parse((mockFetchOrFail.mock.calls[0]?.[1] as any)?.body || '{}');
-      expect(callBody.start_time_ms).toBeGreaterThanOrEqual(demoStartTimeMs - 1000); // Allow 1s tolerance
-      expect(callBody.start_time_ms).toBeLessThanOrEqual(demoStartTimeMs + 1000);
+      const callBody = findDemoCallBody();
       expect(callBody.end_time_ms).toBeGreaterThanOrEqual(demoEndTimeMs - 1000);
       expect(callBody.end_time_ms).toBeLessThanOrEqual(demoEndTimeMs + 1000);
     });
@@ -467,8 +628,7 @@ describe('ExperimentGenAIOverviewPage', () => {
       const oneDayAgo = now - 24 * 60 * 60 * 1000;
 
       // Should use LAST_24_HOURS, not the demo time range
-      expect(callBody.start_time_ms).toBeGreaterThanOrEqual(oneDayAgo - 60000); // Allow 1 minute tolerance
-      expect(callBody.start_time_ms).toBeLessThanOrEqual(oneDayAgo + 60000);
+      expectStartAlignedToBucket(callBody.start_time_ms, oneDayAgo, HOUR_MS);
       // Should NOT match demo start time
       expect(Math.abs(callBody.start_time_ms - demoStartTimeMs)).toBeGreaterThan(60000);
     });
@@ -496,8 +656,7 @@ describe('ExperimentGenAIOverviewPage', () => {
       const now = Date.now();
       const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
 
-      expect(callBody.start_time_ms).toBeGreaterThanOrEqual(sevenDaysAgo - 60000); // Allow 1 minute tolerance
-      expect(callBody.start_time_ms).toBeLessThanOrEqual(sevenDaysAgo + 60000);
+      expectStartAlignedToBucket(callBody.start_time_ms, sevenDaysAgo, DAY_MS);
     });
 
     it('should not set time range if demo experiment lacks time tags', async () => {
@@ -526,8 +685,7 @@ describe('ExperimentGenAIOverviewPage', () => {
       const now = Date.now();
       const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
 
-      expect(callBody.start_time_ms).toBeGreaterThanOrEqual(sevenDaysAgo - 60000);
-      expect(callBody.start_time_ms).toBeLessThanOrEqual(sevenDaysAgo + 60000);
+      expectStartAlignedToBucket(callBody.start_time_ms, sevenDaysAgo, DAY_MS);
     });
 
     it('should handle loading state while fetching experiment data', async () => {

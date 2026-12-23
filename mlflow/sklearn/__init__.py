@@ -24,7 +24,6 @@ from typing import Any
 
 import numpy as np
 import yaml
-from packaging.version import Version
 
 import mlflow
 from mlflow import pyfunc
@@ -53,7 +52,6 @@ from mlflow.utils.autologging_utils import (
     get_instance_method_first_arg_value,
     resolve_input_example_and_signature,
     safe_patch,
-    update_wrapper_extended,
 )
 from mlflow.utils.data_utils import is_polars_dataframe
 from mlflow.utils.databricks_utils import (
@@ -116,12 +114,11 @@ def _get_default_serialization_format():
 
 
 def _gen_estimators_to_patch():
-    from mlflow.sklearn.utils import (
-        _all_estimators,
-        _get_meta_estimators_for_autologging,
-    )
+    from sklearn.utils import all_estimators
 
-    _, estimators_to_patch = zip(*_all_estimators())
+    from mlflow.sklearn.utils import _get_meta_estimators_for_autologging
+
+    _, estimators_to_patch = zip(*all_estimators())
     # Ensure that relevant meta estimators (e.g. GridSearchCV, Pipeline) are selected
     # for patching if they are not already included in the output of `all_estimators()`
     estimators_to_patch = set(estimators_to_patch).union(
@@ -1963,62 +1960,6 @@ def _autolog(
             return score_value
         else:
             return original(self, *args, **kwargs)
-
-    def _apply_sklearn_descriptor_unbound_method_call_fix():
-        import sklearn
-
-        if Version(sklearn.__version__) <= Version("0.24.2"):
-            import sklearn.utils.metaestimators
-
-            if not hasattr(sklearn.utils.metaestimators, "_IffHasAttrDescriptor"):
-                return
-
-            def patched_IffHasAttrDescriptor__get__(self, obj, type=None):
-                """
-                For sklearn version <= 0.24.2, `_IffHasAttrDescriptor.__get__` method does not
-                support unbound method call.
-                See https://github.com/scikit-learn/scikit-learn/issues/20614
-                This patched function is for hot patch.
-                """
-
-                # raise an AttributeError if the attribute is not present on the object
-                if obj is not None:
-                    # delegate only on instances, not the classes.
-                    # this is to allow access to the docstrings.
-                    for delegate_name in self.delegate_names:
-                        try:
-                            delegate = sklearn.utils.metaestimators.attrgetter(delegate_name)(obj)
-                        except AttributeError:
-                            continue
-                        else:
-                            getattr(delegate, self.attribute_name)
-                            break
-                    else:
-                        sklearn.utils.metaestimators.attrgetter(self.delegate_names[-1])(obj)
-
-                    def out(*args, **kwargs):
-                        return self.fn(obj, *args, **kwargs)
-
-                else:
-                    # This makes it possible to use the decorated method as an unbound method,
-                    # for instance when monkeypatching.
-                    def out(*args, **kwargs):
-                        return self.fn(*args, **kwargs)
-
-                # update the docstring of the returned function
-                functools.update_wrapper(out, self.fn)
-                return out
-
-            update_wrapper_extended(
-                patched_IffHasAttrDescriptor__get__,
-                sklearn.utils.metaestimators._IffHasAttrDescriptor.__get__,
-            )
-
-            sklearn.utils.metaestimators._IffHasAttrDescriptor.__get__ = (
-                patched_IffHasAttrDescriptor__get__
-            )
-
-    _apply_sklearn_descriptor_unbound_method_call_fix()
 
     if flavor_name == mlflow.xgboost.FLAVOR_NAME:
         estimators_to_patch = _gen_xgboost_sklearn_estimators_to_patch()

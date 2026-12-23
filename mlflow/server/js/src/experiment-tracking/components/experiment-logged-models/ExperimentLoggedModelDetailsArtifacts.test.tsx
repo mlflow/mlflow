@@ -9,15 +9,19 @@ import { applyMiddleware, combineReducers, compose, createStore } from 'redux';
 import promiseMiddleware from 'redux-promise-middleware';
 import thunk from 'redux-thunk';
 import { setupServer } from '../../../common/utils/setup-msw';
-import { render, waitFor } from '../../../common/utils/TestUtils.react18';
+import { render, screen, waitFor } from '../../../common/utils/TestUtils.react18';
 import { apis, artifactsByRunUuid } from '../../reducers/Reducers';
 import { ExperimentLoggedModelDetailsArtifacts } from './ExperimentLoggedModelDetailsArtifacts';
+import { useGetRunQuery } from '../run-page/hooks/useGetRunQuery';
+import { MlflowService } from '../../sdk/MlflowService';
 import { setupTestRouter, testRoute, TestRouter } from '../../../common/utils/RoutingTestUtils';
 import { setActiveWorkspace } from '../../../workspaces/utils/WorkspaceUtils';
 import {
   getLoggedModelArtifactReadCredentialsSupportedSync,
   getWorkspacesEnabledSync,
 } from '../../hooks/useServerInfo';
+
+jest.mock('../run-page/hooks/useGetRunQuery');
 
 jest.mock('../../hooks/useServerInfo', () => ({
   ...jest.requireActual<typeof import('../../hooks/useServerInfo')>('../../hooks/useServerInfo'),
@@ -92,10 +96,11 @@ describe('ExperimentLoggedModelDetailsArtifacts integration test', () => {
     }),
   );
 
-  const renderTestComponent = () => {
+  const renderTestComponent = (sourceRunId?: string) => {
     const loggedModel = {
       info: {
         model_id: 'test-model-id',
+        source_run_id: sourceRunId,
         artifact_uri: 'dbfs:/databricks/mlflow-tracking/123/logged_models/test-model-id/artifacts',
       },
     };
@@ -104,6 +109,7 @@ describe('ExperimentLoggedModelDetailsArtifacts integration test', () => {
       combineReducers({
         entities: combineReducers({
           artifactsByRunUuid,
+          artifactRootUriByRunUuid: () => ({}),
           modelVersionsByModel: () => ({}),
         }),
         apis,
@@ -112,7 +118,8 @@ describe('ExperimentLoggedModelDetailsArtifacts integration test', () => {
       compose(applyMiddleware(thunk, promiseMiddleware())),
     );
 
-    return render(<ExperimentLoggedModelDetailsArtifacts loggedModel={loggedModel} />, {
+    const artifacts = () => <ExperimentLoggedModelDetailsArtifacts loggedModel={loggedModel} />;
+    const view = render(artifacts(), {
       wrapper: ({ children }) => (
         <DesignSystemProvider>
           <IntlProvider locale="en">
@@ -123,7 +130,53 @@ describe('ExperimentLoggedModelDetailsArtifacts integration test', () => {
         </DesignSystemProvider>
       ),
     });
+    return { ...view, refresh: () => view.rerender(artifacts()) };
   };
+
+  test('keeps the model preview while loading and opening its source run artifacts', async () => {
+    const refetchRun = jest.fn<ReturnType<typeof useGetRunQuery>['refetchRun']>();
+    jest.mocked(useGetRunQuery).mockReturnValue({ loading: true, refetchRun });
+    const listRun = jest.spyOn(MlflowService, 'listArtifacts').mockResolvedValue({
+      files: [{ path: 'training.log', is_dir: false, file_size: 20 }],
+    });
+    const { refresh } = renderTestComponent('source-run');
+
+    await userEvent.click(await screen.findByText('requirements.txt'));
+    expect(await screen.findByText('this is text file content of requirements.txt')).toBeVisible();
+
+    jest.mocked(useGetRunQuery).mockReturnValue({
+      data: {
+        __typename: 'MlflowRunExtension',
+        info: {
+          __typename: 'MlflowRunInfo',
+          runUuid: 'source-run',
+          runName: 'Training run',
+          experimentId: '1',
+          artifactUri: 'mlflow-artifacts:/1/source-run/artifacts',
+          status: null,
+          endTime: null,
+          lifecycleStage: null,
+          startTime: null,
+          userId: null,
+        },
+        data: null,
+        experiment: null,
+        inputs: null,
+        outputs: null,
+        modelVersions: null,
+      },
+      loading: false,
+      refetchRun,
+    });
+    refresh();
+    expect(screen.getByText('this is text file content of requirements.txt')).toBeVisible();
+    expect(listRun).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Training run' }));
+    expect(await screen.findByText('training.log')).toBeVisible();
+    expect(screen.getByText('this is text file content of requirements.txt')).toBeVisible();
+    expect(listRun).toHaveBeenCalledWith(expect.objectContaining({ run_uuid: 'source-run' }));
+  });
 
   beforeAll(() => {
     getWorkspacesEnabledSyncMock.mockReturnValue(true);

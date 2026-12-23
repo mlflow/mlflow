@@ -19,6 +19,8 @@ export interface UseGraphTreeLinkedStateResult {
   expandedKeys: Set<string | number>;
   setExpandedKeys: Dispatch<SetStateAction<Set<string | number>>>;
   treeContainerRef: RefObject<HTMLDivElement>;
+  revealSpanInTree: (span: ModelTraceSpanNode) => void;
+  focusSpanInTree: (span: ModelTraceSpanNode) => void;
   handleSelectWorkflowNode: (node: WorkflowNode | null) => void;
   handleNavigateSpan: (index: number) => void;
   selectedNode: ModelTraceSpanNode | undefined;
@@ -63,19 +65,37 @@ export const useGraphTreeLinkedState = ({
     return [...selectedWorkflowNode.spans].sort((a, b) => a.start - b.start);
   }, [selectedWorkflowNode]);
 
-  const focusSpanInTree = useCallback(
-    (span: ModelTraceSpanNode) => {
-      setSelectedNode(span);
+  const revealFrame = useRef<number>();
 
+  const revealSpanInTree = useCallback(
+    (span: ModelTraceSpanNode) => {
       const parents = getSpanNodeParentIds(span, nodeMap);
       setExpandedKeys((prev) => new Set([...prev, ...parents]));
 
-      requestAnimationFrame(() => {
-        const el = treeContainerRef.current?.querySelector(`[data-testid="timeline-tree-node-${span.key}"]`);
-        el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      cancelAnimationFrame(revealFrame.current ?? 0);
+      revealFrame.current = requestAnimationFrame(() => {
+        const rows = treeContainerRef.current?.querySelectorAll<HTMLElement>(
+          '[data-testid^="timeline-tree-node-"], [data-testid^="timeline-tree-gantt-node-"]',
+        );
+        const row =
+          rows &&
+          Array.from(rows).find(
+            ({ dataset }) =>
+              dataset['testid'] === `timeline-tree-node-${span.key}` ||
+              dataset['testid'] === `timeline-tree-gantt-node-${span.key}`,
+          );
+        row?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
       });
     },
-    [setSelectedNode, nodeMap, setExpandedKeys],
+    [nodeMap, setExpandedKeys],
+  );
+
+  const focusSpanInTree = useCallback(
+    (span: ModelTraceSpanNode) => {
+      setSelectedNode(span);
+      revealSpanInTree(span);
+    },
+    [setSelectedNode, revealSpanInTree],
   );
 
   const handleSelectWorkflowNode = useCallback(
@@ -142,6 +162,8 @@ export const useGraphTreeLinkedState = ({
     expandedKeys,
     setExpandedKeys,
     treeContainerRef,
+    revealSpanInTree,
+    focusSpanInTree,
     handleSelectWorkflowNode,
     handleNavigateSpan,
     selectedNode,

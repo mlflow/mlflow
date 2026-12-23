@@ -828,6 +828,15 @@ CREATE TABLE review_queue_users (
 )
 
 
+CREATE TABLE scorer_tags (
+	scorer_id VARCHAR(36) COLLATE "SQL_Latin1_General_CP1_CI_AS" NOT NULL,
+	key VARCHAR(250) COLLATE "SQL_Latin1_General_CP1_CS_AS" NOT NULL,
+	value VARCHAR COLLATE "SQL_Latin1_General_CP1_CI_AS" NOT NULL,
+	CONSTRAINT scorer_tag_pk PRIMARY KEY (scorer_id, key),
+	CONSTRAINT fk_scorer_tags_scorer_id FOREIGN KEY(scorer_id) REFERENCES scorers (scorer_id) ON DELETE CASCADE
+)
+
+
 CREATE TABLE scorer_versions (
 	scorer_id VARCHAR(36) COLLATE "SQL_Latin1_General_CP1_CI_AS" NOT NULL,
 	scorer_version INTEGER NOT NULL,
@@ -934,6 +943,15 @@ CREATE TABLE issue_categories (
 	category VARCHAR COLLATE "SQL_Latin1_General_CP1_CI_AS" NOT NULL,
 	CONSTRAINT issue_categories_pk PRIMARY KEY (issue_id, category_hash),
 	CONSTRAINT fk_issue_categories_issue_id FOREIGN KEY(issue_id) REFERENCES issues (issue_id) ON DELETE CASCADE
+)
+
+
+CREATE TABLE review_queue_item_assignees (
+	queue_id VARCHAR(36) COLLATE "SQL_Latin1_General_CP1_CI_AS" NOT NULL,
+	item_id VARCHAR(50) COLLATE "SQL_Latin1_General_CP1_CI_AS" NOT NULL,
+	user_id VARCHAR(250) COLLATE "SQL_Latin1_General_CP1_CI_AS" NOT NULL,
+	CONSTRAINT review_queue_item_assignees_pk PRIMARY KEY (queue_id, item_id, user_id),
+	CONSTRAINT fk_review_queue_item_assignees_item FOREIGN KEY(queue_id, item_id) REFERENCES review_queue_items (queue_id, item_id) ON DELETE CASCADE
 )
 
 

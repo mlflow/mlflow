@@ -19,8 +19,9 @@ from opentelemetry import trace as trace_api
 from opentelemetry.proto.trace.v1.trace_pb2 import Span as OTelProtoSpan
 from opentelemetry.sdk.resources import Resource as _OTelResource
 from opentelemetry.sdk.trace import ReadableSpan as OTelReadableSpan
-from sqlalchemy.dialects import mssql, mysql, postgresql
+from sqlalchemy.dialects import mssql, mysql, postgresql, sqlite
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm.attributes import set_committed_value
 
 import mlflow
 import mlflow.store.tracing.sqlalchemy_store as sqlalchemy_store_module
@@ -764,6 +765,8 @@ def test_search_traces_order_by_nullable_attribute(store, direction):
         # Search by name
         ("name = 'aaa'", ["tr-1"]),
         ("name != 'aaa'", ["tr-4", "tr-3", "tr-2", "tr-0"]),
+        ("name IN ('aaa', 'bbb')", ["tr-2", "tr-1"]),
+        ("trace.name NOT IN ('aaa')", ["tr-4", "tr-3", "tr-2", "tr-0"]),
         # Search by status
         ("status = 'OK'", ["tr-4", "tr-3", "tr-0"]),
         ("status != 'OK'", ["tr-2", "tr-1"]),
@@ -857,7 +860,7 @@ def test_search_traces_uses_narrow_child_projections(store: SqlAlchemyStore):
         ("invalid = 'foo'", r"Invalid attribute key 'invalid'"),
         ("trace.tags.foo = 'bar'", r"Invalid attribute key 'tags\.foo'"),
         ("trace.status < 'OK'", r"Invalid comparator '<'"),
-        ("name IN ('foo', 'bar')", r"Invalid comparator 'IN'"),
+        ("tag.fruit IN ('apple')", r"Invalid comparator 'IN' for tag 'fruit'"),
     ],
 )
 def test_search_traces_with_invalid_filter(store_with_traces, filter_string, error):
@@ -3081,6 +3084,79 @@ def test_search_traces_with_span_name_like_filters(store: SqlAlchemyStore):
     assert traces[0].request_id == trace3_id
 
 
+@pytest.mark.parametrize(
+    ("field", "expected_id"),
+    [("request", "request-match"), ("trace.response", "response-match")],
+)
+def test_search_traces_with_preview_filters(store: SqlAlchemyStore, field, expected_id):
+    experiment_id = store.create_experiment("trace_preview_filters")
+    previews = [
+        ("request-match", "Order 42", "Pending"),
+        ("response-match", "Pending", "Order 42"),
+        ("quoted", '"Order 72"', '"Order 72"'),
+        ("lowercase", "order 42", "order 42"),
+        ("trailing-text", "Order 42 pending", "Order 42 pending"),
+        ("missing", None, None),
+    ]
+    for trace_id, request, response in previews:
+        store.start_trace(
+            TraceInfo(
+                trace_id=trace_id,
+                trace_location=trace_location.TraceLocation.from_experiment_id(experiment_id),
+                request_time=0,
+                state=TraceState.OK,
+                request_preview=request,
+                response_preview=response,
+            )
+        )
+
+    traces, _ = store.search_traces([experiment_id], filter_string=f"{field} = 'Order 42'")
+    assert {trace.request_id for trace in traces} == {expected_id}
+
+    regex_filter = f"""{field} RLIKE '^"?Order [0-9]+"?$'"""
+    if store._get_dialect() == MSSQL:
+        with pytest.raises(
+            MlflowException, match="RLIKE operator is not supported for MSSQL"
+        ) as exc:
+            store.search_traces([experiment_id], filter_string=regex_filter)
+        assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    else:
+        traces, _ = store.search_traces([experiment_id], filter_string=regex_filter)
+        assert {trace.request_id for trace in traces} == {expected_id, "quoted"}
+
+        traces, _ = store.search_traces([experiment_id], filter_string=f"{field} RLIKE '.*'")
+        assert {trace.request_id for trace in traces} == {case[0] for case in previews[:-1]}
+
+
+@pytest.mark.parametrize(
+    ("dialect", "expected_sql"),
+    [
+        (sqlite.dialect(), "trace_info.request_preview REGEXP"),
+        (postgresql.dialect(), "trace_info.request_preview ~"),
+        (mysql.dialect(), "AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_bin"),
+        (mssql.dialect(), None),
+    ],
+)
+def test_trace_preview_regex_uses_dialect_expression(dialect, expected_sql):
+    pattern = r"^O'Reilly\.[0-9]+$"
+    filter_string = r"request RLIKE '^O''Reilly\.[0-9]+$'"
+    if expected_sql is None:
+        with pytest.raises(MlflowException, match="RLIKE operator is not supported for MSSQL"):
+            sqlalchemy_store_module._get_filter_clauses_for_search_traces(
+                filter_string, None, dialect.name, None
+            )
+        return
+
+    clauses, *_ = sqlalchemy_store_module._get_filter_clauses_for_search_traces(
+        filter_string, None, dialect.name, None
+    )
+    compiled = clauses[0].compile(dialect=dialect)
+    assert expected_sql in str(compiled)
+    if dialect.name == MYSQL:
+        assert "REGEXP" in str(compiled)
+    assert list(compiled.params.values()) == [pattern]
+
+
 @pytest.mark.skipif(IS_MSSQL, reason="RLIKE is not supported for MSSQL database dialect.")
 def test_search_traces_with_name_rlike_filters(store: SqlAlchemyStore):
     exp_id = store.create_experiment("test_name_rlike")
@@ -4623,6 +4699,44 @@ def test_log_spans_with_single_connection_pool(
                 }
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize(
+    "start_trace",
+    [
+        lambda store, experiment_id: _create_trace(store, "tr-single", experiment_id),
+        lambda store, experiment_id: store.deprecated_start_trace_v2(experiment_id, 0, {}, {}),
+    ],
+    ids=["start_trace", "deprecated_start_trace_v2"],
+)
+def test_start_trace_holds_single_connection(store: SqlAlchemyStore, start_trace):
+    experiment_id = store.create_experiment("single_connection_start_trace")
+    artifact_location = store.get_experiment(experiment_id).artifact_location
+    active_connections = 0
+    peak_connections = 0
+
+    def checkout(*_args):
+        nonlocal active_connections, peak_connections
+        active_connections += 1
+        peak_connections = max(peak_connections, active_connections)
+
+    def checkin(*_args):
+        nonlocal active_connections
+        active_connections -= 1
+
+    sqlalchemy.event.listen(store.engine, "checkout", checkout)
+    sqlalchemy.event.listen(store.engine, "checkin", checkin)
+    try:
+        trace_info = start_trace(store, experiment_id)
+    finally:
+        sqlalchemy.event.remove(store.engine, "checkout", checkout)
+        sqlalchemy.event.remove(store.engine, "checkin", checkin)
+
+    assert active_connections == 0
+    assert peak_connections == 1
+    assert trace_info.tags[MLFLOW_ARTIFACT_LOCATION] == append_to_uri_path(
+        artifact_location, "traces", trace_info.trace_id, "artifacts"
+    )
 
 
 def test_log_spans_multiple_traces(store: SqlAlchemyStore):
@@ -7556,6 +7670,30 @@ def test_get_trace_basic(store: SqlAlchemyStore) -> None:
     assert child_span.end_time_ns == 1_800_000_000
 
 
+def test_get_trace_span_outline(store: SqlAlchemyStore) -> None:
+    experiment_id = store.create_experiment("span_outline")
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    root = create_test_span(trace_id=trace_id, span_id=111, trace_num=12345)
+    child = create_test_span(trace_id=trace_id, span_id=222, parent_id=111, trace_num=12345)
+    store.log_spans(experiment_id, [root, child])
+
+    outline = {span["span_id"]: span for span in store.get_trace_span_outline(trace_id)}
+    assert set(outline) == {root.span_id, child.span_id}
+    assert outline[root.span_id]["parent_span_id"] is None
+    assert outline[child.span_id]["parent_span_id"] == root.span_id
+    assert outline[child.span_id]["start_time_unix_nano"] == str(child.start_time_ns)
+    assert outline[child.span_id]["attributes"] == {"mlflow.spanType": '"LLM"'}
+    assert "events" not in outline[child.span_id]
+    assert not store.get_trace_span_outline("missing_trace")
+
+    content = store.get_trace_span_content(trace_id, [child.span_id, "0000000000000003"])
+    assert [span.span_id for span in content.spans] == [child.span_id]
+
+    store.set_trace_tag(trace_id, TraceTagKey.SPANS_LOCATION, SpansLocation.ARCHIVE_REPO.value)
+    assert not store.get_trace_span_outline(trace_id)
+    assert not store.get_trace_span_content(trace_id, [child.span_id]).spans
+
+
 def test_get_trace_returns_lazy_spans_that_skip_materialization_on_to_dict(
     store: SqlAlchemyStore,
 ) -> None:
@@ -7715,6 +7853,49 @@ def test_log_spans_then_start_trace_preserves_preview(store: SqlAlchemyStore):
     assert trace_info.response_preview is not None
     assert "Hello" in trace_info.request_preview
     assert "Hi" in trace_info.response_preview
+
+
+def test_log_spans_does_not_overwrite_preview_written_after_read(store: SqlAlchemyStore):
+    experiment_id = store.create_experiment("test_preview_written_after_read")
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    child = create_test_span(trace_id, name="child", span_id=222, parent_id=111)
+    store.log_spans(experiment_id, [child])
+    store.start_trace(
+        TraceInfo(
+            trace_id=trace_id,
+            trace_location=trace_location.TraceLocation.from_experiment_id(experiment_id),
+            request_time=1000,
+            execution_duration=1000,
+            state=TraceState.OK,
+            request_preview="custom request",
+            response_preview="custom response",
+        )
+    )
+
+    # Simulate the race in which start_trace() commits the custom preview after log_spans()
+    # has read the trace row: reset the row's loaded previews to their earlier NULL values.
+    original = store.trace_store._update_trace_info_attributes
+
+    def update_with_stale_read(sql_trace_info, span_dict):
+        set_committed_value(sql_trace_info, "request_preview", None)
+        set_committed_value(sql_trace_info, "response_preview", None)
+        return original(sql_trace_info, span_dict)
+
+    root = create_test_span(
+        trace_id,
+        name="root",
+        span_id=111,
+        attributes={SpanAttributeKey.INPUTS: {"q": "raw"}, SpanAttributeKey.OUTPUTS: {"a": "raw"}},
+    )
+    with mock.patch.object(
+        store.trace_store, "_update_trace_info_attributes", side_effect=update_with_stale_read
+    ) as mock_update:
+        store.log_spans(experiment_id, [root])
+    mock_update.assert_called_once()
+
+    trace_info = store.get_trace_info(trace_id)
+    assert trace_info.request_preview == "custom request"
+    assert trace_info.response_preview == "custom response"
 
 
 def test_start_trace_rejects_experiment_change(store: SqlAlchemyStore):
@@ -8370,7 +8551,6 @@ def _archive_traces(
         return store.archive_traces(**kwargs)
 
 
-@pytest.fixture
 def test_log_spans_rejects_archived_trace_in_multi_trace_batch(store: SqlAlchemyStore):
     experiment_id = store.create_experiment("test_multi_trace_archived_experiment")
     archived_trace_id = "tr-multi-archived"

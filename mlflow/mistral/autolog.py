@@ -53,7 +53,7 @@ async def async_patched_class_call(original, self, *args, **kwargs):
 
 def patched_stream_call(original, self, *args, **kwargs):
     """
-    Synchronous wrapper for ``Chat.stream``. The span stays open until the returned
+    Synchronous wrapper for ``stream`` methods. The span stays open until the returned
     stream is exhausted or closed, and records the completion assembled from its chunks.
     """
     with TracingSession(original, self, args, kwargs) as manager:
@@ -64,7 +64,7 @@ def patched_stream_call(original, self, *args, **kwargs):
 
 
 async def async_patched_stream_call(original, self, *args, **kwargs):
-    """Async wrapper for ``Chat.stream_async``. See ``patched_stream_call``."""
+    """Async wrapper for ``stream_async`` methods. See ``patched_stream_call``."""
     async with TracingSession(original, self, args, kwargs) as manager:
         _inject_tracing_headers(kwargs, manager.span)
         stream = await original(self, *args, **kwargs)
@@ -158,7 +158,9 @@ class TracingSession:
 
 def _end_span(span, inputs, outputs, usage: dict[str, int] | None) -> None:
     try:
-        set_span_model_attribute(span, inputs)
+        # Agent calls take an ``agent_id`` instead of a model, so only the response names the model.
+        model = inputs.get("model") or _get_response_model(outputs)
+        set_span_model_attribute(span, {"model": model})
         if usage:
             span.set_attribute(SpanAttributeKey.CHAT_USAGE, usage)
     except Exception:
@@ -167,6 +169,13 @@ def _end_span(span, inputs, outputs, usage: dict[str, int] | None) -> None:
         span.end(outputs=outputs)
     except Exception:
         _logger.debug(f"Failed to end span {span.name}", exc_info=True)
+
+
+def _get_response_model(outputs) -> str | None:
+    # Streamed completions are reconstructed as dicts, others are SDK response objects.
+    if isinstance(outputs, dict):
+        return outputs.get("model")
+    return getattr(outputs, "model", None)
 
 
 def _record_error(span, error: BaseException) -> None:

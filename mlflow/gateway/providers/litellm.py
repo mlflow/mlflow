@@ -262,11 +262,7 @@ class LiteLLMProvider(BaseProvider):
         )
         kwargs["stream"] = True
 
-        if self._enable_tracing:
-            if kwargs.get("stream_options") is None:
-                kwargs["stream_options"] = {"include_usage": True}
-            elif "include_usage" not in kwargs["stream_options"]:
-                kwargs["stream_options"]["include_usage"] = True
+        self._set_stream_usage_default(kwargs)
 
         response = await litellm.acompletion(**kwargs)
 
@@ -570,12 +566,7 @@ class LiteLLMProvider(BaseProvider):
 
     def _stream_openai_responses(self, kwargs: dict[str, Any]) -> AsyncIterable[Any]:
         """Stream OpenAI Response API responses."""
-        # Inject stream_options.include_usage=true to get usage in final chunk (only when tracing)
-        if self._enable_tracing:
-            if kwargs.get("stream_options") is None:
-                kwargs["stream_options"] = {"include_usage": True}
-            elif "include_usage" not in kwargs["stream_options"]:
-                kwargs["stream_options"]["include_usage"] = True
+        self._set_stream_usage_default(kwargs)
 
         async def stream_generator():
             import litellm
@@ -642,12 +633,7 @@ class LiteLLMProvider(BaseProvider):
 
     def _stream_openai_chat(self, kwargs: dict[str, Any]) -> AsyncIterable[Any]:
         """Stream OpenAI Chat Completions API responses."""
-        # Inject stream_options.include_usage=true to get usage in final chunk (only when tracing)
-        if self._enable_tracing:
-            if kwargs.get("stream_options") is None:
-                kwargs["stream_options"] = {"include_usage": True}
-            elif "include_usage" not in kwargs["stream_options"]:
-                kwargs["stream_options"]["include_usage"] = True
+        self._set_stream_usage_default(kwargs)
 
         async def stream_generator():
             import litellm

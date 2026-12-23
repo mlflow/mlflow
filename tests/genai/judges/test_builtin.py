@@ -254,12 +254,12 @@ def test_meets_guidelines_oss():
     assert feedback.value == CategoricalRating.YES
     assert feedback.rationale == "The response is correct."
     assert feedback.source.source_type == AssessmentSourceType.LLM_JUDGE
-    assert feedback.source.source_id == "openai:/gpt-4.1-mini"
+    assert feedback.source.source_id == "openai:/gpt-6-luna"
 
     mock_score.assert_called_once()
     call_kwargs = mock_score.call_args.kwargs
     assert call_kwargs["provider"] == "openai"
-    assert call_kwargs["model_name"] == "gpt-4.1-mini"
+    assert call_kwargs["model_name"] == "gpt-6-luna"
     prompt = call_kwargs["messages"][0].content
     assert prompt.startswith("Given the following set of guidelines and some inputs")
     assert "What is the capital of France?" in prompt
@@ -284,7 +284,7 @@ def test_is_context_relevant_oss():
     assert feedback.value == CategoricalRating.YES
     assert feedback.rationale == "The answer is relevant to the question."
     assert feedback.source.source_type == AssessmentSourceType.LLM_JUDGE
-    assert feedback.source.source_id == "openai:/gpt-4.1-mini"
+    assert feedback.source.source_id == "openai:/gpt-6-luna"
 
     mock_score.assert_called_once()
     prompt = mock_score.call_args.kwargs["messages"][0].content
@@ -310,7 +310,7 @@ def test_is_correct_oss():
     assert feedback.value == CategoricalRating.YES
     assert feedback.rationale == "The response is correct."
     assert feedback.source.source_type == AssessmentSourceType.LLM_JUDGE
-    assert feedback.source.source_id == "openai:/gpt-4.1-mini"
+    assert feedback.source.source_id == "openai:/gpt-6-luna"
 
     mock_score.assert_called_once()
     prompt = mock_score.call_args.kwargs["messages"][0].content
@@ -368,7 +368,7 @@ def test_is_context_sufficient_oss():
     assert feedback.value == CategoricalRating.YES
     assert feedback.rationale == "The context is sufficient."
     assert feedback.source.source_type == AssessmentSourceType.LLM_JUDGE
-    assert feedback.source.source_id == "openai:/gpt-4.1-mini"
+    assert feedback.source.source_id == "openai:/gpt-6-luna"
 
     mock_score.assert_called_once()
     prompt = mock_score.call_args.kwargs["messages"][0].content
@@ -397,7 +397,7 @@ def test_is_grounded_oss():
     assert feedback.value == CategoricalRating.YES
     assert feedback.rationale == "The response is grounded."
     assert feedback.source.source_type == AssessmentSourceType.LLM_JUDGE
-    assert feedback.source.source_id == "openai:/gpt-4.1-mini"
+    assert feedback.source.source_id == "openai:/gpt-6-luna"
 
     mock_score.assert_called_once()
     prompt = mock_score.call_args.kwargs["messages"][0].content
@@ -606,6 +606,17 @@ def test_builtin_judge_forwards_typesafe_extra_headers():
         )
 
     assert mock_invoke.call_args.kwargs["extra_headers"] is extra_headers
+
+
+def test_builtin_judge_rejects_typesafe_inference_params():
+    with pytest.raises(
+        MlflowException, match="System One judge models do not support inference_params"
+    ):
+        judges.is_safe(
+            content="safe",
+            model="typesafe:/jev-latest",
+            inference_params={"temperature": 0.0},
+        )
 
 
 def test_tool_call_efficiency_invokes_typesafe():

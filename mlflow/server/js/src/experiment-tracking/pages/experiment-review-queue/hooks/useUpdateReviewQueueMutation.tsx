@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@databricks/web-shared/query-client
 import { fetchAPI, getAjaxUrl } from '../../../../common/utils/FetchUtils';
 import type { ReviewQueue } from '../types';
 import { REVIEW_QUEUES_API_BASE } from './constants';
+import { LIST_REVIEW_QUEUE_ITEMS_QUERY_KEY } from './useListReviewQueueItemsQuery';
 import { LIST_REVIEW_QUEUES_QUERY_KEY } from './useListReviewQueuesQuery';
 
 /**
@@ -16,7 +17,7 @@ import { LIST_REVIEW_QUEUES_QUERY_KEY } from './useListReviewQueuesQuery';
  * server only re-validates them when present. Reassigning the owner
  * (`new_owner`) requires experiment MANAGE server-side. The server freezes
  * `schema_ids` once the queue has traces and rejects USER-queue updates.
- * Invalidates the queue list.
+ * Invalidates the queue list and items whose assignments might have changed.
  */
 export interface UpdateReviewQueueParams {
   queue_id: string;
@@ -51,9 +52,11 @@ export const useUpdateReviewQueueMutation = () => {
         body,
       })) as UpdateReviewQueueResponse;
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries([LIST_REVIEW_QUEUES_QUERY_KEY]);
-    },
+    onSuccess: (_, { queue_id, users }) =>
+      Promise.all([
+        queryClient.invalidateQueries([LIST_REVIEW_QUEUES_QUERY_KEY]),
+        users === undefined ? undefined : queryClient.invalidateQueries([LIST_REVIEW_QUEUE_ITEMS_QUERY_KEY, queue_id]),
+      ]),
   });
 
   return {

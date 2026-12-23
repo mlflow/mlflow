@@ -320,6 +320,42 @@ def test_create_run_with_duplicate_tag_keys_keeps_last_value(store: SqlAlchemySt
     assert run.data.tags == {"x": "2", "y": "a", mlflow_tags.MLFLOW_RUN_NAME: "name"}
 
 
+def test_create_run_rejects_invalid_tag_key(store: SqlAlchemyStore):
+    experiment_id = _create_experiments(store, "test_create_run_invalid_tag_key")
+    with pytest.raises(MlflowException, match=r"Invalid value \"bad key!\" for parameter 'key'"):
+        store.create_run(experiment_id, "user", 0, [RunTag("bad key!", "v")], "name")
+
+
+def test_create_run_stores_tag_values_as_strings(store: SqlAlchemyStore):
+    experiment_id = _create_experiments(store, "test_create_run_tag_value_types")
+    run = store.create_run(experiment_id, "user", 0, [RunTag("k", 1)], "name")
+    expected = {"k": "1", mlflow_tags.MLFLOW_RUN_NAME: "name"}
+    assert run.data.tags == expected
+    assert store.get_run(run.info.run_id).data.tags == expected
+
+
+def test_create_run_rejects_long_tag_value(store: SqlAlchemyStore, monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRUNCATE_LONG_VALUES", "false")
+    experiment_id = _create_experiments(store, "test_create_run_long_tag_value")
+    with pytest.raises(
+        MlflowException, match=f"exceeds the maximum length of {MAX_TAG_VAL_LENGTH} characters"
+    ):
+        store.create_run(
+            experiment_id, "user", 0, [RunTag("k", "a" * (MAX_TAG_VAL_LENGTH + 1))], "name"
+        )
+
+
+def test_create_run_truncates_long_tag_value(store: SqlAlchemyStore, monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRUNCATE_LONG_VALUES", "true")
+    experiment_id = _create_experiments(store, "test_create_run_truncate_tag_value")
+    run = store.create_run(
+        experiment_id, "user", 0, [RunTag("k", "a" * (MAX_TAG_VAL_LENGTH + 1))], "name"
+    )
+    expected = "a" * MAX_TAG_VAL_LENGTH
+    assert run.data.tags["k"] == expected
+    assert store.get_run(run.info.run_id).data.tags["k"] == expected
+
+
 @pytest.mark.parametrize("last_value", ["second", ""])
 def test_create_run_with_duplicate_run_name_tags(store: SqlAlchemyStore, last_value):
     experiment_id = _create_experiments(store, "test_create_run_duplicate_run_name_tags")
@@ -4389,6 +4425,35 @@ def test_search_logged_models_order_by_model_id_does_not_duplicate_tiebreaker(
             "logged_models.model_id DESC",
             "logged_models.creation_timestamp_ms DESC",
         ]
+
+
+@pytest.mark.parametrize(
+    "search_kwargs",
+    [
+        {"filter_string": ""},
+        {"order_by": []},
+        {"filter_string": "", "order_by": []},
+    ],
+)
+def test_search_logged_models_paginates_with_empty_filter_string_or_order_by(
+    store: SqlAlchemyStore, search_kwargs
+):
+    exp_id = store.create_experiment(f"exp-{uuid.uuid4()}")
+    expected_ids = {
+        store.create_logged_model(experiment_id=exp_id, name=f"model-{i}").model_id
+        for i in range(3)
+    }
+
+    first = store.search_logged_models(experiment_ids=[exp_id], max_results=2, **search_kwargs)
+    assert len(first) == 2
+    assert first.token is not None
+
+    second = store.search_logged_models(
+        experiment_ids=[exp_id], max_results=2, page_token=first.token, **search_kwargs
+    )
+    assert len(second) == 1
+    assert second.token is None
+    assert {m.model_id for m in [*first, *second]} == expected_ids
 
 
 def test_search_logged_models_metric_filter_does_not_shrink_pages(store: SqlAlchemyStore):

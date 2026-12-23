@@ -4,7 +4,7 @@
 # To avoid unnecessary cross-references, don't mention the PR used for the dry run.
 # Dispatches from a PR branch require dry_run=true (the default).
 # Opus/high is the default for review runs unless the RESOLVE_MODEL or RESOLVE_EFFORT repository
-# variables override them; previews can pick another, e.g. `-f model=system.ai.claude-sonnet-5-5`.
+# variables override them; previews can pick another, e.g. `-f model=system.ai.claude-sonnet-5-6`.
 name: Resolve feedback
 
 on:
@@ -26,9 +26,14 @@ on:
         default: true
       # Supported models: https://docs.databricks.com/aws/en/machine-learning/foundation-model-apis/supported-models
       model:
-        description: "AI Gateway Claude model for the resolve agent, e.g. system.ai.claude-sonnet-5-5"
+        description: "AI Gateway Claude model for the resolve agent"
         required: false
-        type: string
+        type: choice
+        default: system.ai.claude-opus-5-6
+        options:
+          - system.ai.claude-opus-5-6
+          - system.ai.claude-sonnet-5-6
+          - system.ai.claude-haiku-5-5
       effort:
         description: "Reasoning effort for the resolve agent"
         required: false
@@ -237,11 +242,17 @@ jobs:
       - name: Resolve agent model and effort
         id: agent
         env:
-          MODEL: ${{ inputs.model || vars.RESOLVE_MODEL || 'system.ai.claude-opus-5-5' }}
+          MODEL: ${{ inputs.model || vars.RESOLVE_MODEL || 'system.ai.claude-opus-5-6' }}
           EFFORT: ${{ inputs.effort || vars.RESOLVE_EFFORT || 'high' }}
         run: |
-          # $GITHUB_OUTPUT is line-based; a newline in the model could inject another output.
-          [[ "$MODEL" != *$'\n'* ]] || { echo "::error::Model must be a single line."; exit 1; }
+          # Keep the allowed values in sync with the workflow_dispatch choices.
+          case "$MODEL" in
+            system.ai.claude-opus-5-6 | system.ai.claude-sonnet-5-6 | system.ai.claude-haiku-5-5) ;;
+            *)
+              echo "::error::Invalid model. Check the RESOLVE_MODEL repository variable."
+              exit 1
+              ;;
+          esac
           case "$EFFORT" in
             low | medium | high | xhigh | max) ;;
             *)
@@ -296,6 +307,7 @@ jobs:
             --effort "$EFFORT" \
             --max-budget-usd 5 \
             --permission-mode auto \
+            --disallowed-tools "Monitor,ScheduleWakeup" \
             --print \
             --verbose \
             --output-format stream-json \
@@ -455,7 +467,7 @@ jobs:
           PR_CHECKOUT: ${{ github.workspace }}/pr
         run: |
           python "$SCRIPT" validate
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         if: env.DRY_RUN == 'false'
         id: app-token
         with:

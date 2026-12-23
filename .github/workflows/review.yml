@@ -19,10 +19,10 @@ on:
         description: "AI Gateway Claude model"
         required: false
         type: choice
-        default: system.ai.claude-opus-5-5
+        default: system.ai.claude-opus-5-6
         options:
-          - system.ai.claude-opus-5-5
-          - system.ai.claude-sonnet-5-5
+          - system.ai.claude-opus-5-6
+          - system.ai.claude-sonnet-5-6
           - system.ai.claude-haiku-5-5
       effort:
         description: "Reasoning effort"
@@ -75,6 +75,7 @@ jobs:
       pull-requests: write
     outputs:
       allowed: ${{ steps.pr.outputs.allowed }}
+      conflict: ${{ steps.pr.outputs.conflict }}
       head: ${{ steps.pr.outputs.head }}
       model: ${{ steps.pr.outputs.model }}
       effort: ${{ steps.pr.outputs.effort }}
@@ -178,13 +179,13 @@ jobs:
       - name: Resolve agent model and effort
         id: agent
         env:
-          MODEL: ${{ inputs.model || needs.gate.outputs.model || vars.REVIEW_MODEL || 'system.ai.claude-opus-5-5' }}
+          MODEL: ${{ inputs.model || needs.gate.outputs.model || vars.REVIEW_MODEL || 'system.ai.claude-opus-5-6' }}
           EFFORT: ${{ inputs.effort || needs.gate.outputs.effort || vars.REVIEW_EFFORT || 'high' }}
         run: |
           # Keep the allowed values in sync with the workflow_dispatch choices.
           case "$MODEL" in
-            opus | system.ai.claude-opus-5-5) MODEL=system.ai.claude-opus-5-5 ;;
-            sonnet | system.ai.claude-sonnet-5-5) MODEL=system.ai.claude-sonnet-5-5 ;;
+            opus | system.ai.claude-opus-5-6) MODEL=system.ai.claude-opus-5-6 ;;
+            sonnet | system.ai.claude-sonnet-5-6) MODEL=system.ai.claude-sonnet-5-6 ;;
             haiku | system.ai.claude-haiku-5-5) MODEL=system.ai.claude-haiku-5-5 ;;
             *)
               echo "::error::Invalid model. Check --model or the REVIEW_MODEL repository variable."
@@ -468,6 +469,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      id-token: write
       pull-requests: read
     # Keep absolute media references from the review payload valid on this runner.
     env:
@@ -496,12 +498,11 @@ jobs:
           uv run --no-project python .claude/skills/review/scripts/cli.py embed \
             --payload "$REVIEW_TMP_DIR/out/payload.json" --media-dir "$REVIEW_TMP_DIR/out/media"
       # The review app posts reviews. A preview uses the read-only GITHUB_TOKEN.
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         id: app-token
         if: github.event_name != 'workflow_dispatch' || !inputs.dry_run
         with:
           client-id: ${{ secrets.REVIEW_CLIENT_ID }}
-          private-key: ${{ secrets.REVIEW_PRIVATE_KEY }}
           owner: mlflow
           repositories: mlflow
           permission-pull-requests: write
@@ -528,7 +529,7 @@ jobs:
   report-failure:
     needs: [gate, review, publish]
     if: >-
-      always() && needs.gate.outputs.allowed == 'true' &&
+      always() && (needs.gate.outputs.allowed == 'true' || needs.gate.outputs.conflict != '') &&
       (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
     runs-on: ubuntu-slim
     timeout-minutes: 5
@@ -538,6 +539,7 @@ jobs:
       - name: Report review failure
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CONFLICT: ${{ needs.gate.outputs.conflict }}
           COMMENT_ID: ${{ github.event.comment.id }}
           PR_NUMBER: ${{ inputs.pr_number }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
@@ -547,7 +549,11 @@ jobs:
           if [[ -z "$COMMENT_ID" ]]; then
             retry='re-run the workflow with the same inputs'
           fi
-          notice=$(printf '> [!CAUTION]\n> Review failed. [Check the logs](%s). If the error was transient, %s. Otherwise, fix the cause before retrying.' "$run_url" "$retry")
+          if [[ -n "$CONFLICT" ]]; then
+            notice=$(printf '> [!CAUTION]\n> [Review failed](%s). %s Then %s.' "$run_url" "$CONFLICT" "$retry")
+          else
+            notice=$(printf '> [!CAUTION]\n> Review failed. [Check the logs](%s). If the error was transient, %s. Otherwise, fix the cause before retrying.' "$run_url" "$retry")
+          fi
           echo "$notice" >> "$GITHUB_STEP_SUMMARY"
           if [[ -n "$COMMENT_ID" ]]; then
             endpoint="repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT_ID"
@@ -672,7 +678,7 @@ jobs:
           ANTHROPIC_CUSTOM_HEADERS: |-
             ${{ steps.gateway.outputs.custom-headers }}
             x-databricks-use-coding-agent-mode: true
-          MODEL: ${{ vars.MERGE_RISK_MODEL || 'system.ai.claude-sonnet-5-5' }}
+          MODEL: ${{ vars.MERGE_RISK_MODEL || 'system.ai.claude-sonnet-5-6' }}
         run: |
           mkdir -p "$RUNNER_TEMP/merge-risk-out"
           token=$(cat /proc/sys/kernel/random/uuid)
@@ -723,7 +729,7 @@ jobs:
           MERGE_RISK_MLFLOW_EXPERIMENT_ID: ${{ vars.MERGE_RISK_MLFLOW_EXPERIMENT_ID }}
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ steps.trace-token.outputs.token }}
-          MODEL: ${{ vars.MERGE_RISK_MODEL || 'system.ai.claude-sonnet-5-5' }}
+          MODEL: ${{ vars.MERGE_RISK_MODEL || 'system.ai.claude-sonnet-5-6' }}
         run: |
           uv run --no-project --with 'mlflow[databricks]' \
             python .claude/skills/merge-risk/scripts/log_trace.py \

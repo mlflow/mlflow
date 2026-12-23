@@ -3472,7 +3472,7 @@ def test_search_traces_with_like_ilike_filters(generate_trace_infos):
         ("invalid = 'foo'", r"Invalid attribute key 'invalid'"),
         ("trace.tags.foo = 'bar'", r"Invalid attribute key 'tags\.foo'"),
         ("trace.status < 'OK'", r"Invalid comparator '<'"),
-        ("name IN ('foo', 'bar')", r"Invalid comparator 'IN'"),
+        ("tag.foo IN ('bar')", r"Invalid comparator 'IN' for tag 'foo'"),
         ("feedback.correctness = 'true'", r"Assessment filtering requires database support"),
     ],
 )
