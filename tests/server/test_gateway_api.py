@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import io
 import json
+import socket
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -854,7 +855,6 @@ def test_upstream_ssrf_protection_enabled_for_stored_base_url_alias(store: SqlAl
         ("gigachat", {"gigachat_auth_url": "https://oauth.example.com/token"}),
         ("custom_openai", {"oauth_token_url": "https://oauth.example.com/token"}),
         ("sagemaker", {"sagemaker_base_url": "http://10.0.0.1/invocations"}),
-        ("sap", {"auth_url": "https://auth.example.com"}),
     ],
 )
 def test_upstream_ssrf_protection_enabled_for_stored_provider_destination(
@@ -875,6 +875,46 @@ def test_upstream_ssrf_protection_enabled_for_stored_provider_destination(
     _enable_upstream_ssrf_protection(endpoint_config)
 
     assert upstream_ssrf_protection.get() is True
+
+
+@pytest.mark.parametrize("api_base", [None, ""])
+@pytest.mark.asyncio
+async def test_sap_fallback_without_api_base_leaves_local_primary_reachable(api_base):
+    sap_config = {"auth_url": "https://auth.example.com", "client_id": "id", "api_base": api_base}
+    endpoint_config = GatewayEndpointConfig(
+        endpoint_id="e",
+        endpoint_name="e",
+        models=[
+            GatewayModelConfig(
+                model_definition_id="primary",
+                provider="ollama",
+                model_name="m",
+                secret_value={"api_key": "k"},
+            ),
+            GatewayModelConfig(
+                model_definition_id="fallback",
+                provider="sap",
+                model_name="gpt-4o-mini",
+                secret_value={"client_secret": "secret"},
+                auth_config=sap_config,
+                linkage_type=GatewayModelLinkageType.FALLBACK,
+            ),
+        ],
+    )
+
+    _enable_upstream_ssrf_protection(endpoint_config)
+
+    assert upstream_ssrf_protection.get() is False
+    assert_public_upstream_url("http://127.0.0.1:11434/v1")
+
+    # Protection is off, so the SAP model must not send its credentials to auth_url either.
+    sap = LiteLLMProvider(
+        _build_endpoint_config("e", endpoint_config.models[1], EndpointType.LLM_V1_CHAT)
+    )
+    with mock.patch("socket.getaddrinfo", side_effect=socket.gaierror) as mock_getaddrinfo:
+        with pytest.raises(Exception, match="SAP AI Core credentials not found"):
+            await sap.chat(chat.RequestPayload(messages=[{"role": "user", "content": "Hi"}]))
+    assert "auth.example.com" not in [c.args[0] for c in mock_getaddrinfo.call_args_list]
 
 
 def test_upstream_ssrf_protection_not_enabled_for_provider_default_on_typed_routes(

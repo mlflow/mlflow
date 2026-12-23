@@ -550,7 +550,9 @@ def _build_endpoint_config(
             "clientid": auth_config.get("client_id"),
             "clientsecret": model_config.secret_value.get("client_secret"),
             "url": auth_url,
-            "serviceurls": {"AI_API_URL": auth_config.get(_AuthConfigKey.API_BASE)},
+            # LiteLLM requests a token when this is blank but not when it is null, and a blank
+            # api_base does not enable upstream protection
+            "serviceurls": {"AI_API_URL": auth_config.get(_AuthConfigKey.API_BASE) or None},
         })
         provider_config = LiteLLMConfig(
             litellm_provider="sap",
@@ -796,15 +798,16 @@ def _enable_upstream_ssrf_protection(
 ) -> None:
     """Enable connect-time SSRF protection for the rest of this request when needed.
 
-    Needed when a secret carries a user-supplied destination (``api_base``, SAP's
-    ``auth_url``, or any of the LiteLLM aliases in ``GATEWAY_DESTINATION_KEYS`` on rows stored
-    before those were rejected on write) and on the raw proxy, where the caller also controls
-    the path.
+    Needed when a secret carries a user-supplied destination (``api_base``, or any of its
+    LiteLLM aliases in ``GATEWAY_DESTINATION_KEYS`` on rows stored before those were
+    rejected on write) and on the raw proxy, where the caller also controls the path.
     Providers' built-in base URLs such as Ollama's ``localhost:11434`` are operator code,
     so typed routes leave them alone.
+    SAP's ``auth_url`` does not need it by itself: without an ``api_base``, LiteLLM rejects
+    the service key before requesting a token.
     """
     if raw_proxy or any(
-        config and any(config.get(key) for key in GATEWAY_DESTINATION_KEYS | {"auth_url"})
+        config and any(config.get(key) for key in GATEWAY_DESTINATION_KEYS)
         for model in endpoint_config.models
         for config in (model.auth_config, model.secret_value)
     ):
