@@ -5815,6 +5815,11 @@ def _remove_items_from_review_queue():
 @catch_mlflow_exception
 @_disable_if_artifacts_only
 def _list_review_queue_items():
+    include_assignees = request.args.get("include_assignees", "false").lower()
+    if include_assignees not in {"true", "false"}:
+        raise MlflowException.invalid_parameter_value(
+            "`include_assignees` must be 'true' or 'false'."
+        )
     request_message = _get_request_message(
         ListReviewQueueItems(),
         schema={
@@ -5837,7 +5842,14 @@ def _list_review_queue_items():
         items=[i.to_proto() for i in items],
         next_page_token=items.token or "",
     )
-    return _wrap_response(response)
+    result = _wrap_response(response)
+    # Keep protobuf clients on the existing response shape unless they opt in.
+    if include_assignees == "true":
+        data = result.get_json()
+        for entry, item in zip(data.get("items", []), items, strict=True):
+            entry["assignees"] = item.assignees
+        result.set_data(json.dumps(data))
+    return result
 
 
 @catch_mlflow_exception

@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
+from flask import Flask
 
 from mlflow.genai.review_queues import (
     ReviewItemType,
@@ -383,26 +384,48 @@ def test_remove_items_routes():
     assert response.status_code == 200
 
 
-def test_list_review_queue_items_filters_status():
-    request_message = ListReviewQueueItems(queue_id="rq-1", status=COMPLETE)
-    paged = PagedList([_item_entity("tr-1", ReviewStatus.COMPLETE, "bob")], token=None)
-    store, response = _run_handler(
-        _list_review_queue_items, request_message, "list_review_queue_items", paged
-    )
+@pytest.mark.parametrize("include_assignees", [None, "false", "true", "True", "TRUE"])
+def test_list_review_queue_items_filters_status(include_assignees):
+    assigned = _item_entity("tr-1", ReviewStatus.COMPLETE, "bob")
+    assigned.assignees = ["bob"]
+    unassigned = _item_entity("tr-2", ReviewStatus.COMPLETE, "alice")
+    unassigned.assignees = []
+    paged = PagedList([assigned, unassigned], token="next")
+    query = {"include_assignees": include_assignees} if include_assignees is not None else {}
+    with Flask(__name__).test_request_context(query_string=query):
+        store, response = _run_handler(
+            _list_review_queue_items,
+            ListReviewQueueItems(queue_id="rq-1", status=COMPLETE),
+            "list_review_queue_items",
+            paged,
+        )
     assert store.list_review_queue_items.call_args[1]["status"] == ReviewStatus.COMPLETE
-    body = json.loads(response.get_data())
+    body = response.get_json()
+    assert body["next_page_token"] == "next"
     assert body["items"][0]["status"] == "COMPLETE"
     assert body["items"][0]["completed_by"] == "bob"
+    if include_assignees and include_assignees.lower() == "true":
+        assert [result["assignees"] for result in body["items"]] == [["bob"], []]
+    else:
+        assert all("assignees" not in result for result in body["items"])
+
+
+def test_list_review_queue_items_rejects_invalid_include_assignees():
+    with Flask(__name__).test_request_context(query_string={"include_assignees": "1"}):
+        response = _list_review_queue_items()
+    assert response.status_code == 400
+    assert response.get_json()["error_code"] == "INVALID_PARAMETER_VALUE"
 
 
 def test_list_review_queue_items_no_status_filter():
     request_message = ListReviewQueueItems(queue_id="rq-1")
-    store, _ = _run_handler(
-        _list_review_queue_items,
-        request_message,
-        "list_review_queue_items",
-        PagedList([], token=None),
-    )
+    with Flask(__name__).test_request_context():
+        store, _ = _run_handler(
+            _list_review_queue_items,
+            request_message,
+            "list_review_queue_items",
+            PagedList([], token=None),
+        )
     assert store.list_review_queue_items.call_args[1]["status"] is None
 
 
