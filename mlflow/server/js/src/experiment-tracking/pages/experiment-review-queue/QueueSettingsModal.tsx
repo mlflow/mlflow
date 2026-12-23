@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 
 import {
+  Alert,
   ApplyDesignSystemContextOverrides,
   Button,
   ChevronDownIcon,
@@ -186,6 +187,7 @@ export const QueueSettingsModal = ({
     [queue.users, owner],
   );
   const membersChanged = members.size !== originalMembers.size || [...originalMembers].some((m) => !members.has(m));
+  const removesReviewers = [...originalMembers].some((member) => ![...members].some((user) => sameUser(member, user)));
   const originalSchemaIds = useMemo(() => new Set(queue.schema_ids ?? []), [queue.schema_ids]);
   const questionsChanged =
     selectedSchemaIds.size !== originalSchemaIds.size ||
@@ -319,6 +321,20 @@ export const QueueSettingsModal = ({
                   error={usersError}
                   maxSelected={owner ? MAX_ASSIGNED_USERS - 1 : MAX_ASSIGNED_USERS}
                 />
+                {removesReviewers && (
+                  <Alert
+                    componentId="mlflow.experiment-review-queue.queue-settings.removing-reviewers"
+                    type="warning"
+                    closable={false}
+                    message={
+                      <FormattedMessage
+                        defaultMessage="Saving will unassign removed reviewers from their items."
+                        description="Queue settings warning before saving a reviewer removal"
+                      />
+                    }
+                    css={{ marginTop: 'var(--db-space-2)' }}
+                  />
+                )}
               </div>
             )}
 
