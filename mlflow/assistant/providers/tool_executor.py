@@ -122,6 +122,36 @@ _ALLOWED_BASH_COMMANDS = {"mlflow", "python3", "python"}
 # (unlike sed, awk, find, xargs, GNU sort's ``--compress-program`` or uniq's OUTPUT argument, which
 # are left out).
 _SANDBOX_TEXT_COMMANDS = {"cat", "cut", "echo", "grep", "head", "tail", "tr", "wc"}
+# The mlflow subcommands allowed without a configured project directory: they only read or update
+# tracking data through the tracking API. The others can run code (``mlflow run``, ``models serve``,
+# ``traces evaluate`` with a custom scorer), start servers, or read and write local paths, which
+# python and the file tools are refused for without a project directory too.
+_TRACKING_DATA_MLFLOW_COMMANDS = {
+    "artifacts": {"download", "list"},
+    "datasets": {"list"},
+    "experiments": {"create", "csv", "delete", "get", "rename", "restore", "search", "update"},
+    "runs": {"create", "delete", "describe", "link-traces", "list", "restore"},
+    "scorers": {"list", "register-llm-judge"},
+    "skills": {"get", "get-version", "search", "search-versions"},
+    "traces": {
+        "delete",
+        "delete-assessment",
+        "delete-tag",
+        "get",
+        "get-assessment",
+        "log-expectation",
+        "log-feedback",
+        "search",
+        "set-tag",
+        "update-assessment",
+    },
+}
+# The options of the commands above that write their output to a local path. Every option of these
+# commands takes a value, so a short option can only be given as a word that starts with it.
+_MLFLOW_LOCAL_OUTPUT_OPTIONS = {
+    ("artifacts", "download"): ("--dst-path", "-d"),
+    ("experiments", "csv"): ("--filename", "-o"),
+}
 _SHELL_COMMAND_SEPARATORS = {"|", "||", "&&", ";"}
 # Redirects as /bin/sh (dash) parses them. bash's ``&>`` is not one: dash reads ``cmd &> f next`` as
 # ``cmd &`` and then runs ``next`` as a separate command.
@@ -200,7 +230,7 @@ def static_permission_error(
                 f"Permission denied: only {', '.join(sorted(_ALLOWED_BASH_COMMANDS))} "
                 "commands are allowed"
             )
-        if error := _command_permission_error(argv[0], cwd):
+        if error := _command_permission_error(argv, cwd):
             return error
 
     if tool_name in _FILE_TOOLS and not perms.allow_edit_files:
@@ -229,17 +259,47 @@ def static_permission_error(
     return None
 
 
-def _command_permission_error(command_name: str, cwd: Path | None) -> str | None:
+def _command_permission_error(argv: list[str], cwd: Path | None) -> str | None:
     # Applies to host execution. On the host, python/python3 can run arbitrary code, including
     # reading any file the server process can access, so require the same configured project
     # directory Read/Write/Edit do. Without this, GHSA-27c7-qx3r-x4f8's impact (arbitrary file read
     # when cwd is None) is reachable via Bash("python3 -c \"print(open(path).read())\"") even
-    # though Read itself is denied. The sandbox relaxes it only for a signed-in restricted caller on
-    # a server with authentication: a container started without a project directory mounts nothing
-    # from the host. For any other caller, the sandbox applies it too.
-    if command_name in {"python", "python3"} and cwd is None:
+    # though Read itself is denied. The same holds for the mlflow subcommands that run code or use
+    # local paths, so only the ones that work on tracking data are allowed without it. The sandbox
+    # relaxes it only for a signed-in restricted caller on a server with authentication: a
+    # container started without a project directory mounts nothing from the host. For any other
+    # caller, the sandbox applies it too.
+    if cwd is not None or not argv:
+        return None
+    command_name = argv[0]
+    if command_name in {"python", "python3"}:
         return f"Permission denied: {command_name} requires a configured project directory"
+    if command_name == "mlflow" and not _is_tracking_data_mlflow_command(argv[1:]):
+        return (
+            "Permission denied: without a configured project directory, only mlflow commands "
+            "that read or update tracking data are allowed"
+        )
     return None
+
+
+def _is_tracking_data_mlflow_command(args: list[str]) -> bool:
+    match args:
+        case ["--help" | "--version"]:
+            return True
+        case [group, "--help"]:
+            return group in _TRACKING_DATA_MLFLOW_COMMANDS
+        case [group, command, *options] if command in _TRACKING_DATA_MLFLOW_COMMANDS.get(group, ()):
+            match _MLFLOW_LOCAL_OUTPUT_OPTIONS.get((group, command)):
+                case (long_option, short_option):
+                    return not any(
+                        option == long_option
+                        or option.startswith((f"{long_option}=", short_option))
+                        for option in options
+                    )
+                case _:
+                    return True
+        case _:
+            return False
 
 
 def _sandbox_shell_permission_error(
@@ -309,7 +369,7 @@ def _sandbox_shell_permission_error(
         name = words[0]
         if name not in _ALLOWED_BASH_COMMANDS and name not in _SANDBOX_TEXT_COMMANDS:
             return f"Permission denied: only {', '.join(allowed)} commands are allowed"
-        if error := _command_permission_error(name, cwd):
+        if error := _command_permission_error(words, cwd):
             if not (get_config_user() and is_remote_caller()):
                 return error
     return None
@@ -428,9 +488,9 @@ async def _execute_bash_on_host(
             except ValueError:
                 return "Permission denied: malformed command", True
             # Checked here as well as in static_permission_error, so the sandbox's relaxed rule for
-            # python/python3 can never let a restricted command run on the host without a project
-            # directory.
-            if run_args and (error := _command_permission_error(run_args[0], cwd)):
+            # python/python3 and mlflow can never let a restricted command run on the host without a
+            # project directory.
+            if error := _command_permission_error(run_args, cwd):
                 return error, True
 
         proc = await asyncio.to_thread(

@@ -251,6 +251,99 @@ def test_bash_allows_mlflow_help():
     assert not is_error
 
 
+_MLFLOW_COMMAND_NEEDS_PROJECT = (
+    "Permission denied: without a configured project directory, only mlflow commands "
+    "that read or update tracking data are allowed"
+)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "mlflow run ./project --env-manager local",
+        "mlflow models serve -m models:/m/1",
+        "mlflow models predict -m models:/m/1 -i input.json",
+        "mlflow traces evaluate --experiment-id 1 --trace-ids t1 --scorers my_scorer",
+        "mlflow artifacts log-artifact --local-file notes.txt --run-id r1",
+        "mlflow artifacts log-artifacts --local-dir . --run-id r1",
+        "mlflow artifacts download --run-id r1 --dst-path out",
+        "mlflow artifacts download --run-id r1 --dst-path=out",
+        "mlflow artifacts download --run-id r1 -d out",
+        "mlflow artifacts download --run-id r1 -dartifacts",
+        "mlflow experiments csv --experiment-id 1 --filename out.csv",
+        "mlflow experiments csv --experiment-id 1 --filename=out.csv",
+        "mlflow experiments csv --experiment-id 1 -o out.csv",
+        "mlflow skills pull --skill-uri skills:/my-skill --destination out",
+        "mlflow --env-file .env traces search --experiment-id 1",
+        "mlflow server",
+        "mlflow traces",
+        "mlflow traces bogus",
+        "mlflow bogus --help",
+        "mlflow",
+    ],
+)
+def test_bash_mlflow_command_needs_project_without_cwd(command):
+    with mock.patch("mlflow.assistant.providers.tool_executor.subprocess.run") as run:
+        result = _run(execute_tool("Bash", {"command": command}))
+
+    assert result == (_MLFLOW_COMMAND_NEEDS_PROJECT, True)
+    run.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "mlflow --version",
+        "mlflow --help",
+        "mlflow traces --help",
+        "mlflow traces search --experiment-id 1 --output json",
+        "mlflow traces get --trace-id t1",
+        "mlflow traces log-feedback --trace-id t1 --name quality --value 0.8",
+        "mlflow runs list --experiment-id 1",
+        "mlflow experiments search",
+        "mlflow experiments csv --experiment-id 1",
+        "mlflow artifacts list --run-id r1",
+        "mlflow artifacts download --run-id r1 --artifact-path model",
+        "mlflow scorers list --experiment-id 1",
+        "mlflow datasets list --experiment-id 1",
+        "mlflow skills search --output json",
+    ],
+)
+def test_bash_allows_tracking_data_mlflow_commands_without_cwd(command):
+    with mock.patch(
+        "mlflow.assistant.providers.tool_executor.subprocess.run",
+        return_value=subprocess.CompletedProcess([], 0, b"ok", b""),
+    ) as run:
+        result = _run(execute_tool("Bash", {"command": command}))
+
+    assert result == ("ok", False)
+    run.assert_called_once()
+
+
+def test_bash_allows_any_mlflow_command_with_cwd(workspace):
+    command = "mlflow run . --env-manager local"
+    with mock.patch(
+        "mlflow.assistant.providers.tool_executor.subprocess.run",
+        return_value=subprocess.CompletedProcess([], 0, b"ok", b""),
+    ) as run:
+        result = _run(execute_tool("Bash", {"command": command}, cwd=workspace))
+
+    assert result == ("ok", False)
+    run.assert_called_once()
+
+
+def test_execute_bash_on_host_refuses_mlflow_run_without_project_in_restricted_mode():
+    with mock.patch("mlflow.assistant.providers.tool_executor.subprocess.run") as run:
+        result = _run(
+            _execute_bash_on_host(
+                "mlflow run ./project", cwd=None, tracking_uri=None, full_access=False
+            )
+        )
+
+    assert result == (_MLFLOW_COMMAND_NEEDS_PROJECT, True)
+    run.assert_not_called()
+
+
 def test_bash_strips_command_consistently_before_tokenizing():
     # Regression guard: static_permission_error stripped the command before shlex.split
     # but _execute_bash did not, so a leading non-ASCII whitespace character (e.g. NBSP,
@@ -700,6 +793,7 @@ def test_restricted_bash_in_sandbox_allows_python_in_a_project(workspace):
     [
         'python3 -c "import mlflow; print(mlflow.__version__)"',
         'mlflow --version; python -c "print(1)"',
+        "mlflow run ./project --env-manager local",
     ],
 )
 def test_restricted_bash_in_sandbox_allows_python_without_a_project_for_an_authenticated_user(
@@ -734,6 +828,36 @@ def test_restricted_bash_in_sandbox_refuses_python_without_a_project_or_authenti
 
     assert result == (f"Permission denied: {name} requires a configured project directory", True)
     run.assert_not_called()
+
+
+@pytest.mark.usefixtures("sandbox_on")
+@pytest.mark.parametrize(
+    "command",
+    [
+        "mlflow run ./project --env-manager local",
+        "mlflow runs list | mlflow run ./project",
+        "mlflow --version && mlflow models serve -m models:/m/1",
+    ],
+)
+def test_restricted_bash_in_sandbox_refuses_mlflow_commands_without_a_project(command):
+    with mock.patch("mlflow.server.sandbox.run_in_sandbox") as run:
+        result = _run(execute_tool("Bash", {"command": command}, permissions=PermissionsConfig()))
+
+    assert result == (_MLFLOW_COMMAND_NEEDS_PROJECT, True)
+    run.assert_not_called()
+
+
+@pytest.mark.usefixtures("sandbox_on")
+def test_restricted_bash_in_sandbox_allows_tracking_data_mlflow_commands_without_a_project():
+    command = "mlflow traces search --experiment-id 1 2>/dev/null | head -n 5"
+    with mock.patch(
+        "mlflow.server.sandbox.run_in_sandbox",
+        return_value=SandboxResult(exit_code=0, output="ok"),
+    ) as run:
+        result = _run(execute_tool("Bash", {"command": command}, permissions=PermissionsConfig()))
+
+    assert result == ("ok", False)
+    run.assert_called_once()
 
 
 @pytest.mark.usefixtures("sandbox_on", "authenticated_user")
