@@ -4,7 +4,7 @@ import { useIntl } from '@databricks/i18n';
 import { css, type SerializedStyles } from '@emotion/react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { size } from 'lodash';
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { isLongJsonString, JsonStringToggle } from '../JsonStringExpansion';
 import {
@@ -105,7 +105,7 @@ const JsonRowView = React.memo(function JsonRowView({
   row: JsonRow;
   styles: JsonRowStyles;
   onToggle: (container: WeakKey) => void;
-  onToggleString: (line: number) => void;
+  onToggleString: (line: number, restoreFocus?: boolean) => void;
 }) {
   const intl = useIntl();
   const indent = { paddingLeft: row.depth * styles.indentSize };
@@ -127,20 +127,26 @@ const JsonRowView = React.memo(function JsonRowView({
       const first = !expanded || row.start === 0;
       const last = !expanded || row.end === row.value.length;
       const value = row.value;
-      const canExpand = isLongJsonString(value);
+      const length = !expanded && isLongJsonString(value) ? size(value) : undefined;
       const toggle = () => onToggleString(row.line);
       return (
         <div css={styles.line}>
-          {first ? lineNumber : <span css={styles.lineNumber} />}
+          {first ? (
+            lineNumber
+          ) : (
+            <span css={styles.lineNumber} aria-hidden>
+              {'\u00A0'}
+            </span>
+          )}
           <div css={styles.primitive} style={indent}>
             {first && <JsonRowKey nodeKey={row.nodeKey} styles={styles} />}
-            {canExpand ? (
+            {expanded || length !== undefined ? (
               <span css={{ minWidth: 0, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
                 {first && <JsonStringToggle chevron expanded={expanded} onToggle={toggle} fieldName={row.nodeKey} />}
                 {expanded ? (
                   <span css={{ color: styles.colors.string }}>
                     {first && '"'}
-                    {value.slice(row.start, row.end)}
+                    {row.value.slice(row.start, row.end)}
                     {last && '"'}
                   </span>
                 ) : (
@@ -148,7 +154,11 @@ const JsonRowView = React.memo(function JsonRowView({
                 )}
                 {last && !row.isLast && <span css={styles.punctuation}>,</span>}
                 {last && (
-                  <JsonStringToggle expanded={expanded} onToggle={toggle} length={expanded ? undefined : size(value)} />
+                  <JsonStringToggle
+                    expanded={expanded}
+                    onToggle={() => onToggleString(row.line, true)}
+                    length={length}
+                  />
                 )}
               </span>
             ) : (
@@ -252,13 +262,16 @@ export function ModelTraceExplorerJsonRowsViewer({
     expanded: EMPTY_EXPANDED_STRINGS,
   });
   const expandedStrings = stringState.value === value ? stringState.expanded : EMPTY_EXPANDED_STRINGS;
+  const pendingFocusLine = useRef<number>();
   const onToggleString = useCallback(
-    (line: number) =>
+    (line: number, restoreFocus = false) => {
+      pendingFocusLine.current = restoreFocus ? line : undefined;
       setStringState((previous) => {
         const next = new Set(previous.value === value ? previous.expanded : EMPTY_EXPANDED_STRINGS);
         if (!next.delete(line)) next.add(line);
         return { value, expanded: next };
-      }),
+      });
+    },
     [value],
   );
   const onToggle = useCallback(
@@ -299,6 +312,30 @@ export function ModelTraceExplorerJsonRowsViewer({
     },
     overscan: 20,
   });
+  const virtualItems = virtualizer.getVirtualItems();
+
+  useLayoutEffect(() => {
+    const line = pendingFocusLine.current;
+    if (line === undefined) return;
+
+    const index = rows.findIndex(
+      (row) => (row.kind === 'primitive' || row.kind === 'stringChunk') && row.line === line,
+    );
+    if (index === -1) {
+      pendingFocusLine.current = undefined;
+      return;
+    }
+
+    const chevron = scrollRef.current?.querySelector<HTMLButtonElement>(
+      `[data-index="${index}"] [data-component-id="shared.model-trace-explorer.json-field-chevron"]`,
+    );
+    virtualizer.scrollToIndex(index, { align: chevron ? 'auto' : 'start' });
+    // Collapsing from the last chunk can put the first row outside the mounted range.
+    if (chevron) {
+      pendingFocusLine.current = undefined;
+      chevron.focus({ preventScroll: true });
+    }
+  }, [rows, virtualItems, virtualizer]);
 
   return (
     <div
@@ -331,7 +368,7 @@ export function ModelTraceExplorerJsonRowsViewer({
           css={{ position: 'relative', paddingRight: theme.spacing.md * 2 }}
           style={{ height: virtualizer.getTotalSize() }}
         >
-          {virtualizer.getVirtualItems().map((item) => (
+          {virtualItems.map((item) => (
             <div
               key={item.key}
               data-index={item.index}
