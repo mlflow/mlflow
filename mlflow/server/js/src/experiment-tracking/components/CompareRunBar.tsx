@@ -5,12 +5,13 @@ import {
   SimpleSelectOptionGroup,
   Typography,
 } from '@databricks/design-system';
-import { escape } from 'lodash';
+import { escape, truncate } from 'lodash';
 import { useState } from 'react';
 import { FormattedMessage, useIntl } from 'react-intl';
 import type { RunInfoEntity } from '../types';
 import { getStableColorForRun } from '../utils/RunNameUtils';
 import { CompareRunPlotContainer } from './CompareRunPlotContainer';
+import CompareRunUtil from './CompareRunUtil';
 import { LazyPlot } from './LazyPlot';
 
 type Value = { key: string; value: number | string };
@@ -35,12 +36,18 @@ export const CompareRunBar = ({
 }: CompareRunBarProps) => {
   const intl = useIntl();
   const [selection, setSelection] = useState<{ key: string; isParam: boolean }>();
-  const paramKeys = Array.from(new Set(paramLists.flat().map(({ key }) => key))).sort();
-  const metricKeys = Array.from(new Set(metricLists.flat().map(({ key }) => key))).sort();
+  const numericParams = paramLists.map((list) =>
+    list.map(({ key, value }) => {
+      const number = typeof value === 'string' && !value.trim() ? NaN : Number(value);
+      return { key, value: Number.isFinite(number) ? number : NaN };
+    }),
+  );
+  const paramKeys = CompareRunUtil.getKeys(numericParams, true);
+  const metricKeys = CompareRunUtil.getKeys(metricLists, false);
 
   const bars = selection
     ? runInfos.flatMap(({ runUuid }, index) => {
-        const list = (selection.isParam ? paramLists : metricLists)[index];
+        const list = (selection.isParam ? numericParams : metricLists)[index];
         const entry = list.find(({ key }) => key === selection.key);
         if (!entry) {
           return [];
@@ -48,7 +55,8 @@ export const CompareRunBar = ({
         return {
           runUuid,
           name: escape(runDisplayNames[index]),
-          value: typeof entry.value === 'string' ? escape(entry.value) : entry.value,
+          tickName: escape(truncate(runDisplayNames[index], { length: 24 })),
+          value: Number(entry.value),
           color: colorByRunUuid[runUuid] || getStableColorForRun(runUuid),
         };
       })
@@ -130,7 +138,7 @@ export const CompareRunBar = ({
               type: 'category',
               tickmode: 'array',
               tickvals: runIds,
-              ticktext: bars.map(({ name, runUuid }) => `${name}<br>${runUuid.slice(0, 8)}`),
+              ticktext: bars.map(({ tickName, runUuid }) => `${tickName}<br>${runUuid.slice(0, 8)}`),
               automargin: true,
               title: intl.formatMessage({
                 defaultMessage: 'Run',
