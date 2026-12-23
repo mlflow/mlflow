@@ -36,6 +36,19 @@ _LITELLM_CREDENTIAL_KEYS = frozenset({
 })
 
 
+def _sap_service_key_urls(service_key: str | None) -> list[Any]:
+    """Return the token URL and AI API URL that LiteLLM's SAP provider reads from the key."""
+    if not service_key:
+        return []
+    match json.loads(service_key):
+        case {"serviceurls": {"AI_API_URL": ai_api_url}, **rest}:
+            return [rest.get("url"), ai_api_url]
+        case dict(key):
+            return [key.get("url")]
+        case _:
+            return []
+
+
 def _usage_to_dict(usage: Any) -> dict[str, Any]:
     """Forward token usage in OpenAI shape, including cache-read tokens.
 
@@ -158,7 +171,8 @@ class LiteLLMProvider(BaseProvider):
         - When upstream protection is on, the stored configuration may choose the upstream
           only through ``api_base`` (``base_url`` is folded in, since litellm prefers it),
           which is resolved and checked. The remaining destination keys are refused because
-          only ``api_base`` is validated on write.
+          only ``api_base`` is validated on write. SAP endpoints carry their token URL and AI
+          API URL inside the JSON service key passed as ``api_key``, so both are checked too.
         """
         from fastapi import HTTPException
 
@@ -191,9 +205,12 @@ class LiteLLMProvider(BaseProvider):
                 detail=f"The endpoint's secret sets {', '.join(map(repr, stored_keys))}, which "
                 "is not supported: only 'api_base' may choose the upstream.",
             )
-        if api_base := kwargs.get("api_base"):
+        upstream_urls = [kwargs.get("api_base")]
+        if self.litellm_config.litellm_provider == "sap":
+            upstream_urls.extend(_sap_service_key_urls(kwargs.get("api_key")))
+        for url in filter(None, upstream_urls):
             try:
-                await assert_public_upstream_host(api_base)
+                await assert_public_upstream_host(url)
             except GatewaySSRFProtectionError as e:
                 raise HTTPException(status_code=502, detail=str(e)) from e
         return kwargs

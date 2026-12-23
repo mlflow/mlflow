@@ -796,14 +796,15 @@ def _enable_upstream_ssrf_protection(
 ) -> None:
     """Enable connect-time SSRF protection for the rest of this request when needed.
 
-    Needed when a secret carries a user-supplied destination (``api_base``, or any of its
-    LiteLLM aliases in ``GATEWAY_DESTINATION_KEYS`` on rows stored before those were
-    rejected on write) and on the raw proxy, where the caller also controls the path.
+    Needed when a secret carries a user-supplied destination (``api_base``, SAP's
+    ``auth_url``, or any of the LiteLLM aliases in ``GATEWAY_DESTINATION_KEYS`` on rows stored
+    before those were rejected on write) and on the raw proxy, where the caller also controls
+    the path.
     Providers' built-in base URLs such as Ollama's ``localhost:11434`` are operator code,
     so typed routes leave them alone.
     """
     if raw_proxy or any(
-        config and any(config.get(key) for key in GATEWAY_DESTINATION_KEYS)
+        config and any(config.get(key) for key in GATEWAY_DESTINATION_KEYS | {"auth_url"})
         for model in endpoint_config.models
         for config in (model.auth_config, model.secret_value)
     ):

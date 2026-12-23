@@ -1,4 +1,5 @@
 import asyncio
+import json
 from unittest import mock
 
 import pytest
@@ -1177,6 +1178,79 @@ async def test_embeddings_block_private_api_base_when_upstream_protection_is_on(
             await provider.embeddings(embeddings.RequestPayload(input="hello"))
 
     mock_embedding.assert_not_called()
+
+
+def sap_chat_config(auth_url, ai_api_url):
+    service_key = {
+        "clientid": "client-id",
+        "clientsecret": "client-secret",
+        "url": auth_url,
+        "serviceurls": {"AI_API_URL": ai_api_url},
+    }
+    return {
+        "name": "chat",
+        "endpoint_type": "llm/v1/chat",
+        "model": {
+            "provider": "litellm",
+            "name": "gpt-4o-mini",
+            "config": {
+                "litellm_provider": "sap",
+                "litellm_auth_config": {"api_key": json.dumps(service_key)},
+            },
+        },
+    }
+
+
+def _resolve_by_host(private_host):
+    return mock.AsyncMock(
+        side_effect=lambda hostname: _addrinfo(
+            "10.0.0.1" if hostname == private_host else "8.8.8.8"
+        )
+    )
+
+
+@pytest.mark.parametrize("private_host", ["auth.example.com", "api.example.com"])
+@pytest.mark.asyncio
+async def test_sap_chat_blocks_private_service_key_url_when_upstream_protection_is_on(
+    protected_request, private_host
+):
+    config = sap_chat_config("https://auth.example.com", "https://api.example.com/v2")
+    with (
+        mock.patch("litellm.acompletion") as mock_completion,
+        mock.patch(
+            "mlflow.gateway.ssrf._getaddrinfo", _resolve_by_host(private_host)
+        ) as mock_resolve,
+    ):
+        provider = LiteLLMProvider(EndpointConfig(**config))
+        payload = {"messages": [{"role": "user", "content": TEST_MESSAGE}]}
+        with pytest.raises(HTTPException, match=f"{private_host!r} resolves to 10.0.0.1") as exc:
+            await provider.chat(chat.RequestPayload(**payload))
+
+    assert exc.value.status_code == 502
+    mock_resolve.assert_awaited_with(private_host)
+    mock_completion.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_sap_chat_reaches_public_service_key_urls_when_upstream_protection_is_on(
+    protected_request,
+):
+    config = sap_chat_config("https://auth.example.com", "https://api.example.com/v2")
+    with (
+        mock.patch(
+            "litellm.acompletion", return_value=mock_litellm_chat_response()
+        ) as mock_completion,
+        mock.patch("mlflow.gateway.ssrf._getaddrinfo", _resolve_by_host(None)) as mock_resolve,
+    ):
+        provider = LiteLLMProvider(EndpointConfig(**config))
+        payload = {"messages": [{"role": "user", "content": TEST_MESSAGE}]}
+        await provider.chat(chat.RequestPayload(**payload))
+
+    assert [c.args for c in mock_resolve.await_args_list] == [
+        ("auth.example.com",),
+        ("api.example.com",),
+    ]
+    assert mock_completion.call_args[1]["model"] == "sap/gpt-4o-mini"
 
 
 def chat_config_with_base_url_alias():
