@@ -315,6 +315,10 @@
     "defaultMessage": "probability of true",
     "description": "Predicate decision probability summary"
   },
+  "/2GrsM": {
+    "defaultMessage": "Select a parameter or metric to plot.",
+    "description": "Prompt shown before selecting a value in the compare-runs bar chart"
+  },
   "/2InJv": {
     "defaultMessage": "Grounded",
     "description": "Evaluation results > grounded assessment > positive value label. Displayed if evaluation result is considered as grounded."
@@ -322,6 +326,10 @@
   "/2MZix": {
     "defaultMessage": "Run ID:",
     "description": "Row title for the run id on the experiment compare runs page"
+  },
+  "/2jWE4": {
+    "defaultMessage": "Bar Chart",
+    "description": "Tab pane title for the bar chart on the compare runs page"
   },
   "/2m1wK": {
     "defaultMessage": "Oops!",
@@ -4835,6 +4843,10 @@
     "defaultMessage": "Reject requests",
     "description": "Option of the budget policy \"On exceeded\" selector that rejects requests"
   },
+  "CPIl5S": {
+    "defaultMessage": "Run",
+    "description": "X axis title in the compare-runs bar chart"
+  },
   "CPO2ro": {
     "defaultMessage": "GenAI apps & agents",
     "description": "A short label for custom experiments automatically identified as being focused on generative AI app and agent development"
@@ -8562,6 +8574,10 @@
   "NwNrl4": {
     "defaultMessage": "Amount of time that has passed since the first metric value was logged",
     "description": "A tooltip line chart configuration for the step function of relative time"
+  },
+  "NyJ0dt": {
+    "defaultMessage": "Parameters",
+    "description": "Parameter option group in the compare-runs bar chart"
   },
   "NyzPHY": {
     "defaultMessage": "Expand description",
@@ -17303,6 +17319,10 @@
     "defaultMessage": "Machine learning",
     "description": "Label for custom experiments focused on machine learning"
   },
+  "nFv/Y/": {
+    "defaultMessage": "Metrics",
+    "description": "Metric option group in the compare-runs bar chart"
+  },
   "nGK/JU": {
     "defaultMessage": "create through API →",
     "description": "Link from skill registration to the API example"
@@ -19030,6 +19050,10 @@
   "sM0MBJ": {
     "defaultMessage": "Version {version}",
     "description": "Label for the version of a registered prompt in the registered prompts table"
+  },
+  "sMFbCy": {
+    "defaultMessage": "Value:",
+    "description": "Label for the value selector in the compare-runs bar chart"
   },
   "sN09sC": {
     "defaultMessage": "Probability for {label}",
@@ -21098,6 +21122,10 @@
   "yoD1c7": {
     "defaultMessage": "Usage Tracking",
     "description": "Section title for usage tracking configuration"
+  },
+  "ypSlvV": {
+    "defaultMessage": "Select parameter or metric",
+    "description": "Placeholder for the value selector in the compare-runs bar chart"
   },
   "yqauYf": {
     "defaultMessage": "Search saved views",

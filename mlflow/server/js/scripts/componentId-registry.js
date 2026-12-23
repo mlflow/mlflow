@@ -693,6 +693,7 @@ module.exports = {
   "mlflow.compare-model-versions.plots-tabs": "",
 
   // -- mlflow.compare-runs --
+  "mlflow.compare-runs.bar-chart.value-selector": "",
   "mlflow.compare-runs.visualizations-tabs": "",
 
   // -- mlflow.compare_runs --
