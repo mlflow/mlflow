@@ -1,4 +1,5 @@
-import { expect, test } from '@jest/globals';
+import { afterEach, expect, test } from '@jest/globals';
+import { act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { rest } from 'msw';
 
@@ -7,10 +8,13 @@ import { MemoryRouter } from '../../common/utils/RoutingUtils';
 import { setupServer } from '../../common/utils/setup-msw';
 import { renderWithDesignSystem, screen } from '../../common/utils/TestUtils.react18';
 import type { IssueReferenceAssessment } from '../../shared/web-shared/model-trace-explorer/ModelTrace.types';
+import { setActiveWorkspace } from '../../workspaces/utils/WorkspaceUtils';
 import { TraceFindingIssueAction } from './TraceFindingIssueAction';
 
 const description = 'The retriever found no matching article.';
 const endpoint = '*/ajax-api/3.0/mlflow';
+
+afterEach(() => setActiveWorkspace(null));
 const server = setupServer(
   rest.get(`${endpoint}/server-info`, (_req, res, ctx) => res(ctx.json({ store_type: 'SqlStore' }))),
 );
@@ -59,13 +63,14 @@ test('creates an issue only on click and retries a failed evidence write with th
   await user.click(action);
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not track this issue');
   first.unmount();
+  setActiveWorkspace('default');
 
   const retry = mount();
   await user.click(await screen.findByRole('button', { name: 'Track issue' }));
   const issueId = issueRequests[0].issue_id;
   expect(await screen.findByRole('link', { name: 'View issue' })).toHaveAttribute(
     'href',
-    `/experiments/1/issues?selectedIssueId=${issueId}`,
+    expect.stringContaining(`/experiments/1/issues?selectedIssueId=${issueId}`),
   );
   expect(issueRequests).toHaveLength(2);
   expect(issueRequests[1]).toEqual({ issue_id: issueId, experiment_id: '1', name: description, description });
@@ -84,4 +89,33 @@ test('creates an issue only on click and retries a failed evidence write with th
   expect(await screen.findByRole('link', { name: 'View issue' })).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Track issue' })).not.toBeInTheDocument();
   expect(issueRequests).toHaveLength(2);
+});
+
+test('opens the original Issue from a workspace-dependent reference after enabling the default workspace', async () => {
+  const originalIssueId = 'iss-00000000000000000000000000000001';
+  const timestamp = '2026-12-20T00:00:00.000Z';
+  mount([
+    {
+      assessment_id: 'a-existing',
+      assessment_name: originalIssueId,
+      trace_id: 'tr-test',
+      span_id: 'span-test',
+      source: { source_type: 'CODE', source_id: 'mlflow.trace_analysis' },
+      issue: { issue_name: description },
+      rationale: description,
+      create_time: timestamp,
+      last_update_time: timestamp,
+    },
+  ]);
+
+  const link = await screen.findByRole('link', { name: 'View issue' });
+  expect(link).toHaveAttribute('href', expect.stringContaining(`selectedIssueId=${originalIssueId}`));
+
+  act(() => setActiveWorkspace('default'));
+
+  expect(screen.getByRole('link', { name: 'View issue' })).toHaveAttribute(
+    'href',
+    expect.stringContaining(`selectedIssueId=${originalIssueId}`),
+  );
+  expect(screen.queryByRole('button', { name: 'Track issue' })).not.toBeInTheDocument();
 });

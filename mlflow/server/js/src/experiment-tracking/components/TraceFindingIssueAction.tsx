@@ -6,6 +6,7 @@ import { v5 } from 'uuid';
 
 import { fetchAPI, fetchOrFail, getAjaxUrl } from '../../common/utils/FetchUtils';
 import { createAssessment, type CreateAssessmentV3Response } from '../../shared/web-shared/model-trace-explorer/api';
+import { INTERNAL_ASSESSMENT_TRACE_ANALYSIS } from '../../shared/web-shared/model-trace-explorer/constants';
 import { useModelTraceExplorerUpdateTraceContext } from '../../shared/web-shared/model-trace-explorer/contexts/UpdateTraceContext';
 import { invalidateMlflowSearchTracesCache } from '../../shared/web-shared/model-trace-explorer/hooks/invalidateMlflowSearchTracesCache';
 import { isIssueReferenceAssessment } from '../../shared/web-shared/model-trace-explorer/IssueAssessmentUtils';
@@ -42,17 +43,21 @@ export function TraceFindingIssueAction({
   const { invalidateTraceQuery } = useModelTraceExplorerUpdateTraceContext();
   // A retry after either write must use the same IDs, even after reloading the trace.
   const id = v5(
-    JSON.stringify(['mlflow.trace_analysis', workspace, experimentId, traceId, spanId, description]),
+    JSON.stringify([INTERNAL_ASSESSMENT_TRACE_ANALYSIS, experimentId, traceId, spanId, description]),
     UUID_URL_NAMESPACE,
   ).replace(/-/g, '');
   const issueId = `iss-${id}`;
   const assessmentId = `a-${id}`;
-  const tracked = assessments?.some(
+  const trackedIssue = assessments?.find(
     (assessment) =>
       assessment.valid !== false &&
-      assessment.assessment_name === issueId &&
       assessment.span_id === spanId &&
-      isIssueReferenceAssessment(assessment),
+      isIssueReferenceAssessment(assessment) &&
+      (assessment.assessment_name === issueId ||
+        // Older references used the workspace in the ID. Keep opening the Issue they saved.
+        (assessment.source.source_type === 'CODE' &&
+          assessment.source.source_id === INTERNAL_ASSESSMENT_TRACE_ANALYSIS &&
+          assessment.rationale === description)),
   );
   const name = Array.from(description).slice(0, 250).join('');
   const track = useMutation({
@@ -89,7 +94,7 @@ export function TraceFindingIssueAction({
         assessment_name: issueId,
         trace_id: traceId,
         span_id: spanId,
-        source: { source_type: 'CODE', source_id: 'mlflow.trace_analysis' },
+        source: { source_type: 'CODE', source_id: INTERNAL_ASSESSMENT_TRACE_ANALYSIS },
         issue: { issue_name: issueName },
         rationale: description,
       };
@@ -125,8 +130,11 @@ export function TraceFindingIssueAction({
   if (serverInfo?.store_type !== 'SqlStore') {
     return null;
   }
-  return tracked || track.isSuccess ? (
-    <Link componentId="mlflow.trace-analysis.view-issue" to={getIssueDetailsHref(experimentId, { id: issueId, name })}>
+  return trackedIssue || track.isSuccess ? (
+    <Link
+      componentId="mlflow.trace-analysis.view-issue"
+      to={getIssueDetailsHref(experimentId, { id: trackedIssue?.assessment_name ?? issueId, name })}
+    >
       <FormattedMessage defaultMessage="View issue" description="Link to an Issue tracked from an AI trace finding" />
     </Link>
   ) : (
