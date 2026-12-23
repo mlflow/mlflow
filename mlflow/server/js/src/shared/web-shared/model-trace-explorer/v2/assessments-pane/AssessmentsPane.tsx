@@ -1,5 +1,5 @@
 import { uniqBy } from 'lodash';
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 
 import { Button, CloseIcon, Spacer, Tooltip, Typography, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage } from '@databricks/i18n';
@@ -23,6 +23,7 @@ export const AssessmentsPane = ({
   assessmentsTitleOverride,
   disableCloseButton,
   enableRunScorer = true,
+  traceAnalysis,
 }: {
   assessments: Assessment[];
   traceId: string;
@@ -32,6 +33,7 @@ export const AssessmentsPane = ({
   assessmentsTitleOverride?: (count?: number) => JSX.Element;
   disableCloseButton?: boolean;
   enableRunScorer?: boolean;
+  traceAnalysis?: ReactNode;
 }): JSX.Element => {
   const reconstructAssessments = useTraceCachedActions((state) => state.reconstructAssessments);
   const cachedActions = useTraceCachedActions((state) => state.assessmentActions[traceId]);
@@ -112,6 +114,12 @@ export const AssessmentsPane = ({
         )}
       </div>
       <hr css={{ border: 'none', borderTop: `1px solid ${theme.colors.border}`, margin: `${theme.spacing.xs}px 0` }} />
+      {traceAnalysis && (
+        <>
+          {traceAnalysis}
+          <Spacer size="sm" shrinks={false} />
+        </>
+      )}
       <AssessmentsPaneFeedbackSection
         enableRunScorer={
           enableRunScorer &&

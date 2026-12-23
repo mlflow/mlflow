@@ -392,6 +392,7 @@ from mlflow.server.auth.routes import (
     AJAX_ONLINE_SCORING_CONFIGS,
     AJAX_REMOVE_ROLE_PERMISSION,
     AJAX_REVOKE_USER_PERMISSION,
+    AJAX_SET_REVIEW_QUEUE_ITEM_ASSIGNEES,
     AJAX_UNASSIGN_ROLE,
     AJAX_UPDATE_ROLE,
     AJAX_UPDATE_ROLE_PERMISSION,
@@ -442,6 +443,7 @@ from mlflow.server.auth.routes import (
     REVOKE_USER_PERMISSION,
     SEARCH_DATASETS,
     SERVER_VERSION,
+    SET_REVIEW_QUEUE_ITEM_ASSIGNEES,
     SIGNUP,
     SYNC_ISSUE_DETECTION_SCHEDULE_STATE,
     UI_TELEMETRY,
@@ -5821,6 +5823,12 @@ def validate_can_view_review_queue_by_name():
     )
 
 
+def validate_can_set_review_queue_item_assignees():
+    username = authenticate_request().username
+    queue = _get_tracking_store().get_review_queue(_get_request_param("queue_id"))
+    return _can_own_or_manage_review_queue(queue, username)
+
+
 def validate_can_review_queue_item():
     # Submitting / reopening review work: EDIT on the queue plus membership in its
     # assigned-user pool (even a manager must assign themselves first).
@@ -6202,6 +6210,8 @@ BEFORE_REQUEST_VALIDATORS.update({
     (INVOKE_SCORER, "POST"): validate_can_invoke_scorer,
     (UPDATE_SCORER_TAGS, "POST"): validate_can_update_scorer_tags,
     (AJAX_UPDATE_SCORER_TAGS, "POST"): validate_can_update_scorer_tags,
+    (SET_REVIEW_QUEUE_ITEM_ASSIGNEES, "POST"): validate_can_set_review_queue_item_assignees,
+    (AJAX_SET_REVIEW_QUEUE_ITEM_ASSIGNEES, "POST"): validate_can_set_review_queue_item_assignees,
     # The schedule dialog calls this right after writing the schedule as experiment tags, and
     # it writes the schedule state back as tags, so it takes the same check as SetExperimentTag.
     (SYNC_ISSUE_DETECTION_SCHEDULE_STATE, "POST"): validate_can_update_experiment,
@@ -11011,7 +11021,9 @@ def add_fastapi_permission_middleware(app: FastAPI) -> None:
         # Authenticate using either the custom authorization_function (via Flask
         # request context bridge) or the native FastAPI Basic Auth path.
         try:
-            auth_result = authenticate_fastapi_request_user(request)
+            # Off the event loop: password verification is CPU-bound and would otherwise
+            # stall every request on this worker.
+            auth_result = await asyncio.to_thread(authenticate_fastapi_request_user, request)
             if isinstance(auth_result, StarletteResponse):
                 return auth_result
             user = auth_result

@@ -9,7 +9,7 @@ import {
   DangerIcon,
 } from '@databricks/design-system';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { FormattedMessage } from 'react-intl';
+import { defineMessages, FormattedMessage } from 'react-intl';
 import {
   AssessmentSchemaContextProvider,
   createTraceV4LongIdentifier,
@@ -17,17 +17,22 @@ import {
   ModelTraceExplorer,
   ModelTraceExplorerDrawer,
   ModelTraceExplorerPreferencesProvider,
+  ModelTraceExplorerSkeleton,
   ModelTraceExplorerRunJudgesContextProvider,
   ModelTraceExplorerUpdateTraceContextProvider,
   shouldEnableModelTraceComparisonV2,
   useUnifiedTraceTagsModal,
   type ModelTraceInfoV3,
 } from '@databricks/web-shared/model-trace-explorer';
-import { useQueryClient } from '@databricks/web-shared/query-client';
+import { getTraceSpanOutline } from '@databricks/web-shared/model-trace-explorer/api';
+import { shouldEnableRedesignedTraceExplorer } from '@databricks/web-shared/model-trace-explorer/shouldEnableRedesignedTraceExplorer';
+import { useQuery, useQueryClient } from '@databricks/web-shared/query-client';
 import {
   convertTraceInfoV3ToRunEvalEntry,
   doesTraceSupportV4API,
   getTraceV4QueryKey,
+  getSpansLocation,
+  TRACKING_STORE_SPANS_LOCATION,
   invalidateMlflowSearchTracesCache,
 } from '@databricks/web-shared/genai-traces-table';
 import { useRegisterAssistantContext } from '@mlflow/mlflow/src/assistant';
@@ -98,6 +103,19 @@ export interface TracesV4TraceDrawerProps {
 }
 
 const SESSION_ID_PREVIEW_LENGTH = 8;
+const LOADING_PREVIEW_MAX_LENGTH = 1000;
+const MIN_OUTLINE_TRACE_BYTES = 1024 * 1024;
+
+const previewMessages = defineMessages({
+  request_preview: {
+    defaultMessage: 'Input preview',
+    description: 'Trace input preview label in the drawer while spans are loading',
+  },
+  response_preview: {
+    defaultMessage: 'Output preview',
+    description: 'Trace output preview label in the drawer while spans are loading',
+  },
+});
 
 /** The id the URL uses for a trace: the V4 long id for UC-backed traces, the bare id otherwise. */
 const idOf = (trace: ModelTraceInfoV3): string =>
@@ -169,6 +187,29 @@ export const TracesV4TraceDrawer = ({
     candidateTraceId &&
     (traceId === baselineTraceId || traceId === candidateTraceId),
   );
+  const loadOutline =
+    isLoading &&
+    !session &&
+    !isComparisonMode &&
+    shouldEnableRedesignedTraceExplorer() &&
+    (currentInfo?.state === 'OK' || currentInfo?.state === 'ERROR') &&
+    getSpansLocation(currentInfo) === TRACKING_STORE_SPANS_LOCATION &&
+    Number(currentInfo.trace_metadata?.['mlflow.trace.sizeBytes']) >= MIN_OUTLINE_TRACE_BYTES;
+  const { data: outlineSpans } = useQuery({
+    queryKey: ['traceSpanOutline', currentInfo?.trace_id],
+    queryFn: ({ signal }) => getTraceSpanOutline(currentInfo?.trace_id ?? '', signal),
+    enabled: loadOutline,
+    cacheTime: 0,
+    retry: false,
+  });
+  const outlineTrace = useMemo(
+    () =>
+      loadOutline && currentInfo && outlineSpans?.length
+        ? { info: currentInfo, data: { spans: outlineSpans } }
+        : undefined,
+    [currentInfo, loadOutline, outlineSpans],
+  );
+  const traceForExplorer = traceData ?? outlineTrace;
   const navigationSession =
     sessionAnchorTime && !isComparisonMode && session?.viewMode === 'trace' ? session : undefined;
   const {
@@ -394,8 +435,45 @@ export const TracesV4TraceDrawer = ({
     });
   };
 
-  // The drawer renders its own skeleton while `isLoading`, so this only covers the settled states.
+  const showLoadingPreview =
+    isLoading &&
+    !outlineTrace &&
+    !session &&
+    !isComparisonMode &&
+    Boolean(currentInfo?.request_preview || currentInfo?.response_preview);
+
   const renderBody = () => {
+    if (showLoadingPreview && currentInfo) {
+      return (
+        <ModelTraceExplorerSkeleton
+          preview={
+            <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md }}>
+              <div role="status" css={{ color: theme.colors.textSecondary }}>
+                <FormattedMessage
+                  defaultMessage="Loading spans…"
+                  description="Status shown above trace previews while the drawer loads spans"
+                />
+              </div>
+              {(['request_preview', 'response_preview'] as const).map((field) => {
+                const value = currentInfo[field];
+                return value ? (
+                  <div key={field}>
+                    <Typography.Text bold>
+                      <FormattedMessage {...previewMessages[field]} />
+                    </Typography.Text>
+                    <div css={{ marginTop: theme.spacing.xs, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                      {value.length > LOADING_PREVIEW_MAX_LENGTH
+                        ? `${value.slice(0, LOADING_PREVIEW_MAX_LENGTH)}…`
+                        : value}
+                    </div>
+                  </div>
+                ) : null;
+              })}
+            </div>
+          }
+        />
+      );
+    }
     if (error) {
       return <TraceLoadError traceId={traceId} />;
     }
@@ -430,21 +508,22 @@ export const TracesV4TraceDrawer = ({
         </div>
       );
     }
-    if (traceData && (!isComparisonMode || counterpartTraceData)) {
+    if (traceForExplorer && (!isComparisonMode || counterpartTraceData)) {
       const explorer = (
         <div css={{ height: '100%', marginLeft: -theme.spacing.lg, marginRight: -theme.spacing.lg }}>
           <ModelTraceExplorerPreferencesProvider>
             <ModelTraceExplorerUpdateTraceContextProvider
-              modelTraceInfo={traceData.info}
+              modelTraceInfo={traceForExplorer.info}
               // Surfaces the Edit/Add-tags button next to the header's Tags field. `showTagAssignmentModal`
               // takes `ModelTrace['info']`, so the header's own trace info flows straight to the modal —
               // the modal edits exactly the trace shown. Gate on the shown trace being editable V3 info
               // (has a trace identity); a resolved-but-unidentifiable trace (no location) offers no edit.
-              onEditTags={isV3ModelTraceInfo(traceData.info) ? showTagAssignmentModal : undefined}
+              onEditTags={isV3ModelTraceInfo(traceForExplorer.info) ? showTagAssignmentModal : undefined}
             >
               {/* A session's trace opens with its assessments showing, as on the session page. */}
               <ModelTraceExplorer
-                modelTrace={traceData}
+                modelTrace={traceForExplorer}
+                isSpanContentLoading={Boolean(outlineTrace)}
                 selectedSpanId={searchParams.get('spanId') ?? undefined}
                 onSelectSpan={onSelectSpan}
                 {...(session ? { collapseAssessmentPane: 'force-open' as const } : {})}
@@ -533,7 +612,7 @@ export const TracesV4TraceDrawer = ({
         isPreviousAvailable={isPreviousAvailable}
         isNextAvailable={isNextAvailable}
         renderModalTitle={renderModalTitle}
-        isLoading={isLoading || (isComparisonMode && isCounterpartLoading)}
+        isLoading={!outlineTrace && !showLoadingPreview && (isLoading || (isComparisonMode && isCounterpartLoading))}
         experimentId={experimentId}
         traceInfo={currentInfo}
         traceComparison={

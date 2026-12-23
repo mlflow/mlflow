@@ -95,6 +95,7 @@ export interface TracesV4ToolbarParams {
   traces?: ModelTraceInfoV3[];
   /** Replaces the Filters button's fields (default: the trace filter fields for these traces). */
   filterFields?: FilterFieldDef[];
+  filterButtonRef?: TraceFilterButtonProps['filterButtonRef'];
   /** Explains the Filters button's matching semantics (default: none). */
   filterDescription?: TraceFilterButtonProps['description'];
   /** Rejects an Apply in the Filters button while keeping the draft editable (default: none). */
@@ -208,6 +209,7 @@ export const useTracesV4ToolbarSlots = ({
   hideFilterButton = false,
   traces,
   filterFields: filterFieldsOverride,
+  filterButtonRef,
   filterDescription,
   validateFilters,
   showSessionGrouping = true,
@@ -464,6 +466,7 @@ export const useTracesV4ToolbarSlots = ({
         onClearAll={onClearFilters}
         activeCount={activeFilterCount}
         renderTrigger={renderTrigger}
+        filterButtonRef={hideFilterButton ? filterButtonRef : undefined}
         description={filterDescription}
         validateFilters={effectiveValidateFilters}
       />
@@ -473,6 +476,7 @@ export const useTracesV4ToolbarSlots = ({
         {!hideFilterButton && (
           <TraceFilterButton
             fields={filterFields}
+            filterButtonRef={filterButtonRef}
             filterModel={filterModel}
             onChange={onFilterChange}
             onClearAll={onClearFilters}

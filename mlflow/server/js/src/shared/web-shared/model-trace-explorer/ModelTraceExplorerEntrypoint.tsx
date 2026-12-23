@@ -11,6 +11,7 @@ export type ModelTraceExplorerProps = React.ComponentProps<typeof LegacyModelTra
     | 'onShowSpanTreeChange'
     | 'hideAssessments'
     | 'selectedSpanRequest'
+    | 'isSpanContentLoading'
   >;
 
 export const ModelTraceExplorer = (props: ModelTraceExplorerProps): JSX.Element => {

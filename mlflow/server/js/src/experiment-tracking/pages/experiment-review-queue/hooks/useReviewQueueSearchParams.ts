@@ -8,6 +8,7 @@ export const SELECTED_ITEM_ID_QUERY_PARAM_KEY = 'selectedItemId';
 export const START_REVIEW_QUERY_PARAM_KEY = 'startReview';
 export const REVIEW_VIEW_QUERY_PARAM_KEY = 'reviewView';
 export const REVIEW_SOURCE_QUERY_PARAM_KEY = 'reviewSource';
+const QUEUE_SEARCH_QUERY_PARAM_KEY = 'queueSearch';
 export const MY_REVIEWS_VIEW = 'my-reviews';
 export const MY_REVIEWS_QUEUE_ID = '';
 export const ALL_REVIEW_SOURCES = 'all';
@@ -56,6 +57,24 @@ export const useReviewQueueSearchParams = () => {
   const openItemId = searchParams.get(SELECTED_ITEM_ID_QUERY_PARAM_KEY);
   const startReviewRequested = searchParams.has(START_REVIEW_QUERY_PARAM_KEY);
   const reviewSource = searchParams.get(REVIEW_SOURCE_QUERY_PARAM_KEY) ?? ALL_REVIEW_SOURCES;
+  const queueSearch = searchParams.get(QUEUE_SEARCH_QUERY_PARAM_KEY) ?? '';
+
+  const setQueueSearch = useCallback(
+    (value: string) => {
+      setSearchParams(
+        (params) => {
+          if (value) {
+            params.set(QUEUE_SEARCH_QUERY_PARAM_KEY, value);
+          } else {
+            params.delete(QUEUE_SEARCH_QUERY_PARAM_KEY);
+          }
+          return params;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
 
   const selectQueue = useCallback(
     (queueId: string | undefined, { preserveStartReview = false }: { preserveStartReview?: boolean } = {}) => {
@@ -159,6 +178,8 @@ export const useReviewQueueSearchParams = () => {
     openItemId,
     startReviewRequested,
     reviewSource,
+    queueSearch,
+    setQueueSearch,
     selectQueue,
     selectMyReviews,
     setReviewSource,

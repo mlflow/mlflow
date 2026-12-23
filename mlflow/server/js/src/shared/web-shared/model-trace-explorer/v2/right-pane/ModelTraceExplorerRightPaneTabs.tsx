@@ -4,6 +4,7 @@ import React, { useCallback, useMemo, useState } from 'react';
 
 import { Empty, Tabs, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from '@databricks/i18n';
+import { TraceAnalysis } from '@mlflow/mlflow/src/experiment-tracking/components/TraceAnalysis';
 
 import { ModelTraceExplorerAttributesTab, normalizeSpanAttributes } from './ModelTraceExplorerAttributesTab';
 import { ModelTraceExplorerContentTab } from './ModelTraceExplorerContentTab';
@@ -318,14 +319,26 @@ function ModelTraceExplorerRightPaneTabsImpl({
     </Tabs.Root>
   );
 
-  const AssessmentsPaneComponent = (
+  const renderAssessments = (traceAnalysis?: React.ReactNode) => (
     <AssessmentsPane
       key={activeSpan.key}
       assessments={displayedAssessments}
       traceId={activeSpan.traceId}
       activeSpanId={activeSpan.parentId ? String(activeSpan.key) : undefined}
+      traceAnalysis={traceAnalysis}
     />
   );
+  const assessmentsPane =
+    displayReadOnlyAssessments || selectedNodeComparisonRole ? (
+      renderAssessments()
+    ) : (
+      <TraceAnalysis
+        traceId={activeSpan.traceId}
+        spans={nodeMap}
+        onSelectSpan={onSelectSpan}
+        renderAssessments={renderAssessments}
+      />
+    );
 
   return !hideAssessments && assessmentsPaneEnabled && assessmentsPaneExpanded ? (
     <ModelTraceExplorerResizablePane
@@ -334,7 +347,7 @@ function ModelTraceExplorerRightPaneTabsImpl({
       setPaneWidth={setPaneWidth}
       leftChild={tabContent}
       leftMinWidth={CONTENT_PANE_MIN_WIDTH}
-      rightChild={AssessmentsPaneComponent}
+      rightChild={assessmentsPane}
       rightMinWidth={ASSESSMENT_PANE_MIN_WIDTH + 2 * theme.spacing.sm}
       onRatioChange={onSizeRatioChange}
     />

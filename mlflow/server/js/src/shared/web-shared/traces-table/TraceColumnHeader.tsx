@@ -4,6 +4,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   DropdownMenu,
+  FilterIcon,
   SortAscendingIcon,
   SortDescendingIcon,
   Tooltip,
@@ -13,6 +14,7 @@ import {
   VisibleOffIcon,
 } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from '@databricks/i18n';
+import { useRef } from 'react';
 import type { SortDirection, TraceColumnHeaderAction } from './types';
 
 // Static componentId prefix — the `@databricks/no-dynamic-property-value` rule needs static literals.
@@ -28,6 +30,7 @@ interface TraceColumnHeaderMenuProps {
   onSortDescending: () => void;
   /** Omit → no Hide item (and, on a non-sortable column, no menu at all). */
   onHide?: () => void;
+  onFilter?: () => void;
   action?: TraceColumnHeaderAction;
   /** Product options rendered above Hide column. */
   menuContent?: React.ReactNode;
@@ -41,12 +44,14 @@ export const TraceColumnHeaderMenu = ({
   onSortAscending,
   onSortDescending,
   onHide,
+  onFilter,
   action,
   menuContent,
   triggerLabel,
 }: TraceColumnHeaderMenuProps): JSX.Element => {
   const { theme } = useDesignSystemTheme();
   const iconCss = { marginRight: theme.spacing.sm };
+  const pendingFilterRef = useRef<() => void>();
 
   return (
     <DropdownMenu.Root modal={false}>
@@ -58,9 +63,21 @@ export const TraceColumnHeaderMenu = ({
           icon={<ChevronDownIcon css={{ color: theme.colors.textSecondary }} />}
           aria-label={triggerLabel}
           onClick={stopPropagation}
+          data-trace-column-filter-menu={onFilter ? '' : undefined}
         />
       </DropdownMenu.Trigger>
-      <DropdownMenu.Content align="start">
+      <DropdownMenu.Content
+        align="start"
+        data-trace-column-filter-menu={onFilter ? '' : undefined}
+        onCloseAutoFocus={(event) => {
+          const filter = pendingFilterRef.current;
+          pendingFilterRef.current = undefined;
+          if (filter) {
+            event.preventDefault();
+            filter();
+          }
+        }}
+      >
         {sortable && (
           <>
             <DropdownMenu.Item componentId={`${COMPONENT_ID}.sort-ascending`} onClick={onSortAscending}>
@@ -89,15 +106,29 @@ export const TraceColumnHeaderMenu = ({
             </DropdownMenu.Item>
           </>
         )}
-        {sortable && action && <DropdownMenu.Separator />}
+        {sortable && (action || onFilter) && <DropdownMenu.Separator />}
         {action && (
           <DropdownMenu.Item componentId={`${COMPONENT_ID}.action`} onClick={action.onClick}>
             <DropdownMenu.IconWrapper>{action.icon}</DropdownMenu.IconWrapper>
             {action.label}
           </DropdownMenu.Item>
         )}
+        {onFilter && (
+          <DropdownMenu.Item
+            componentId="web-shared.traces-table.header-menu.filter-by-column"
+            onSelect={() => {
+              pendingFilterRef.current = onFilter;
+            }}
+          >
+            <FilterIcon css={iconCss} />
+            <FormattedMessage
+              defaultMessage="Filter by this column"
+              description="Menu option to open the trace filters for the selected column"
+            />
+          </DropdownMenu.Item>
+        )}
         {menuContent}
-        {onHide && (sortable || action || menuContent) && <DropdownMenu.Separator />}
+        {onHide && (sortable || action || onFilter || menuContent) && <DropdownMenu.Separator />}
         {onHide && (
           <DropdownMenu.Item componentId={`${COMPONENT_ID}.hide-column`} onClick={onHide}>
             <VisibleOffIcon css={iconCss} />
@@ -122,6 +153,7 @@ export interface TraceColumnHeaderProps {
   onSortAscending: () => void;
   onSortDescending: () => void;
   onHide?: () => void;
+  onFilter?: () => void;
   action?: TraceColumnHeaderAction;
   /** Product options rendered in the column menu, above Hide column. */
   menuContent?: React.ReactNode;
@@ -147,6 +179,7 @@ export const TraceColumnHeader = ({
   onSortAscending,
   onSortDescending,
   onHide,
+  onFilter,
   action,
   menuContent,
   sortTooltip,
@@ -170,7 +203,7 @@ export const TraceColumnHeader = ({
         description: 'Accessible label for the per-column options menu button in the traces table header',
       });
 
-  const showMenu = sortable || Boolean(onHide) || Boolean(action) || Boolean(menuContent);
+  const showMenu = sortable || Boolean(onHide) || Boolean(action) || Boolean(onFilter) || Boolean(menuContent);
   const hasSummary = summary !== undefined && summary !== null;
   // A summary stacks under the title, so the menu trigger pins to the title's top like a rich header.
   const isBlockHeader = headerVariant === 'rich' || hasSummary;
@@ -275,6 +308,7 @@ export const TraceColumnHeader = ({
             onSortAscending={onSortAscending}
             onSortDescending={onSortDescending}
             onHide={onHide}
+            onFilter={onFilter}
             action={action}
             menuContent={menuContent}
             triggerLabel={triggerLabel}

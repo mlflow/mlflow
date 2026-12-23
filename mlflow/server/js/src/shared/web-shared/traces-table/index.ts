@@ -63,7 +63,7 @@ export {
   type ReorderableTraceColumnListProps,
   type ReorderableTraceColumnOption,
 } from './ReorderableTraceColumnList';
-export { TraceFilterButton, type TraceFilterButtonProps } from './TraceFilterButton';
+export { TraceFilterButton, type TraceFilterButtonHandle, type TraceFilterButtonProps } from './TraceFilterButton';
 export { TracesTableView, type TracesTableViewProps, type TracesTableViewState } from './TracesTableView';
 
 // State components

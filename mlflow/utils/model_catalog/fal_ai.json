@@ -1332,6 +1332,28 @@
       },
       "last_updated_at": "2026-11-11"
     },
+    "bytedance/seedance-2.6/flash/image-to-video": {
+      "mode": "video_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-23"
+    },
+    "bytedance/seedance-2.6/flash/text-to-video": {
+      "mode": "video_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-23"
+    },
     "bytedance/seedance-2.6/image-to-video": {
       "mode": "video_generation",
       "capabilities": {
@@ -8966,6 +8988,17 @@
       },
       "last_updated_at": "2026-11-19"
     },
+    "ideogram/v4.6/layerize": {
+      "mode": "image_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-23"
+    },
     "ideogram/v4/instant": {
       "mode": "image_generation",
       "capabilities": {
@@ -11100,6 +11133,28 @@
       },
       "last_updated_at": "2026-11-12"
     },
+    "mirelo-ai/sfx2.1/video-to-video": {
+      "mode": "video_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-23"
+    },
+    "mirelo-ai/sfx2.1/video-to-video/mono": {
+      "mode": "video_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-23"
+    },
     "moonvalley/marey/motion-transfer": {
       "mode": "video_generation",
       "capabilities": {
@@ -11616,6 +11671,39 @@
         "response_schema": false
       },
       "last_updated_at": "2026-11-17"
+    },
+    "speridlabs/iris360-dev": {
+      "mode": "image_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-23"
+    },
+    "speridlabs/iris360-dev/fast": {
+      "mode": "image_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-23"
+    },
+    "speridlabs/iris360-pro": {
+      "mode": "image_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-23"
     },
     "tbc/mischief-1/image-to-video": {
       "mode": "video_generation",

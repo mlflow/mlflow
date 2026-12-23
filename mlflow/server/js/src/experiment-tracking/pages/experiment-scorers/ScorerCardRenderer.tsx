@@ -64,6 +64,8 @@ interface ScorerCardRendererProps {
   scorer: ScheduledScorer;
   feedbackCount?: number;
   readOnly?: boolean;
+  versionControl?: React.ReactNode;
+  versionError?: React.ReactNode;
   isExpanded: boolean;
   onCardClick: () => void;
   onExpandToggle: (e: React.MouseEvent) => void;
@@ -79,6 +81,8 @@ const ScorerCardRenderer: React.FC<ScorerCardRendererProps> = ({
   scorer,
   feedbackCount,
   readOnly,
+  versionControl,
+  versionError,
   isExpanded,
   onCardClick,
   onExpandToggle,
@@ -124,7 +128,7 @@ const ScorerCardRenderer: React.FC<ScorerCardRendererProps> = ({
           disabled={false}
         />
         <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-1)' }}>
-          <div css={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--db-space-2)' }}>
+          <div css={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--db-space-2)' }}>
             <Typography.Title level={4} css={{ margin: 0, marginBottom: '0 !important' }}>
               {scorer.name}
             </Typography.Title>
@@ -135,10 +139,21 @@ const ScorerCardRenderer: React.FC<ScorerCardRendererProps> = ({
             >
               {getTypeDisplayName(scorer, intl)}
             </Tag>
+            {versionControl ??
+              (!isNil(scorer.version) && (
+                <Typography.Hint>
+                  <FormattedMessage
+                    defaultMessage="Version {version}"
+                    description="Version display for judge"
+                    values={{ version: scorer.version }}
+                  />
+                </Typography.Hint>
+              ))}
           </div>
+          {versionError}
           {feedbackCount !== undefined && <ScorerFeedbackCount count={feedbackCount} />}
           <ScorerTagPills tags={scorer.tags} onUpdate={readOnly ? undefined : onUpdateTags} />
-          {(!isExpanded || readOnly) && (!isNil(scorer.sampleRate) || scorer.filterString || !isNil(scorer.version)) ? (
+          {(!isExpanded || readOnly) && (!isNil(scorer.sampleRate) || scorer.filterString) ? (
             <div
               css={{
                 display: 'flex',
@@ -169,15 +184,6 @@ const ScorerCardRenderer: React.FC<ScorerCardRendererProps> = ({
                     defaultMessage="Filter: {filterString}"
                     description="Filter display for scorer"
                     values={{ filterString: scorer.filterString }}
-                  />
-                </Typography.Hint>
-              )}
-              {!isNil(scorer.version) && (
-                <Typography.Hint>
-                  <FormattedMessage
-                    defaultMessage="Version {version}"
-                    description="Version display for judge"
-                    values={{ version: scorer.version }}
                   />
                 </Typography.Hint>
               )}

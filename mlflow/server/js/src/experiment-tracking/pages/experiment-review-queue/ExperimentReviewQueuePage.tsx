@@ -86,6 +86,8 @@ const ExperimentReviewQueuePage = () => {
     openItemId,
     startReviewRequested,
     reviewSource,
+    queueSearch,
+    setQueueSearch,
     selectQueue,
     selectMyReviews,
     setReviewSource,
@@ -711,6 +713,8 @@ const ExperimentReviewQueuePage = () => {
               <div css={{ width: '100%', height: '100%', minHeight: 0, overflow: 'hidden' }}>
                 <ReviewQueueSidebar
                   queues={reviewQueues}
+                  search={queueSearch}
+                  onSearchChange={setQueueSearch}
                   selectedQueueId={selectedQueueId}
                   canManage={canManage}
                   canEdit={canEdit}

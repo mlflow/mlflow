@@ -5107,6 +5107,14 @@ def get_trace_artifact_handler() -> Response:
                 error_code=INTERNAL_ERROR,
             )
 
+    if request.args.get("span_projection") == "outline":
+        from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
+
+        spans = (
+            store.get_trace_span_outline(request_id) if isinstance(store, SqlAlchemyStore) else []
+        )
+        return jsonify({"span_outline": spans})
+
     trace_data = _fetch_trace_data_from_store(store, request_id)
     if trace_data is None:
         trace_info = store.get_trace_info(request_id)
@@ -5815,6 +5823,11 @@ def _remove_items_from_review_queue():
 @catch_mlflow_exception
 @_disable_if_artifacts_only
 def _list_review_queue_items():
+    include_assignees = request.args.get("include_assignees", "false").lower()
+    if include_assignees not in {"true", "false"}:
+        raise MlflowException.invalid_parameter_value(
+            "`include_assignees` must be 'true' or 'false'."
+        )
     request_message = _get_request_message(
         ListReviewQueueItems(),
         schema={
@@ -5837,12 +5850,42 @@ def _list_review_queue_items():
         items=[i.to_proto() for i in items],
         next_page_token=items.token or "",
     )
-    return _wrap_response(response)
+    result = _wrap_response(response)
+    # Keep protobuf clients on the existing response shape unless they opt in.
+    if include_assignees == "true":
+        data = result.get_json()
+        for entry, item in zip(data.get("items", []), items, strict=True):
+            entry["assignees"] = item.assignees
+        result.set_data(json.dumps(data))
+    return result
+
+
+@catch_mlflow_exception
+@_disable_if_artifacts_only
+def _set_review_queue_item_assignees():
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        raise MlflowException.invalid_parameter_value("Expected a JSON object.")
+    _validate_request_json_with_schema(
+        body,
+        {
+            "queue_id": [_assert_required, _assert_string],
+            "item_id": [_assert_required, _assert_string],
+            "assignees": [_assert_required, _assert_array, _assert_item_type_string],
+        },
+        proto_parsing_succeeded=None,
+    )
+    item = _get_tracking_store().set_review_queue_item_assignees(
+        body["queue_id"], item_id=body["item_id"], assignees=body["assignees"]
+    )
+    return jsonify({"assignees": item.assignees})
 
 
 @catch_mlflow_exception
 @_disable_if_artifacts_only
 def _set_review_queue_item_status():
+    from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
+
     request_message = _get_request_message(
         SetReviewQueueItemStatus(),
         schema={
@@ -5865,11 +5908,14 @@ def _set_review_queue_item_status():
         completed_by = (
             request_message.completed_by if request_message.HasField("completed_by") else None
         )
-    item = _get_tracking_store().set_review_queue_item_status(
+    store = _get_tracking_store()
+    kwargs = {"reviewer": username} if isinstance(store, SqlAlchemyStore) else {}
+    item = store.set_review_queue_item_status(
         request_message.queue_id,
         item_id=request_message.item_id,
         status=status,
         completed_by=completed_by,
+        **kwargs,
     )
     return _wrap_response(SetReviewQueueItemStatus.Response(item=item.to_proto()))
 
@@ -8820,6 +8866,10 @@ def get_endpoints(get_handler=get_handler):
         + [
             (path, _update_scorer_tags, ["POST"])
             for path in _get_paths("/mlflow/scorers/update-tags", version=3)
+        ]
+        + [
+            (path, _set_review_queue_item_assignees, ["POST"])
+            for path in _get_paths("/mlflow/review-queues/items/set-assignees", version=3)
         ]
         + get_service_endpoints(ModelRegistryService, get_handler)
         + get_service_endpoints(MlflowArtifactsService, get_handler)

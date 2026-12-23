@@ -106,6 +106,9 @@ export class MlflowService {
    */
   static deleteExperiment = (data: any) => postJson({ relativeUrl: 'ajax-api/2.0/mlflow/experiments/delete', data });
 
+  static restoreExperiment = (data: { experiment_id: string }) =>
+    postJson({ relativeUrl: 'ajax-api/2.0/mlflow/experiments/restore', data });
+
   /**
    * Update a mlflow experiment
    */

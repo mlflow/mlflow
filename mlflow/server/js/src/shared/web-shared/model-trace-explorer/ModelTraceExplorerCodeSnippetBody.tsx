@@ -9,6 +9,7 @@ import { CodeSnippetRenderMode } from './ModelTrace.types';
 import { useModelTraceExplorerExpandableContent } from './ModelTraceExplorerContentExpansionContext';
 import { getTextPreview } from './ModelTraceExplorerCodeSnippet.utils';
 import { CollapsibleJsonViewer } from './CollapsibleJsonViewer';
+import { JsonStringExpansionContext } from './JsonStringExpansion';
 import { ModelTraceExplorerHighlightedCodeSnippet } from './ModelTraceExplorerHighlightedCodeSnippet';
 import { GenAIMarkdownRenderer } from '../genai-markdown-renderer/GenAIMarkdownRenderer';
 import { CodeSnippet } from '../snippet/CodeSnippet';
@@ -64,6 +65,7 @@ export function ModelTraceExplorerCodeSnippetBody({
     expandable && !containsMatches,
     initialExpanded || containsMatches,
   );
+  const jsonStringExpansion = useMemo(() => ({ onExpand: () => setExpanded(true) }), [setExpanded]);
 
   // Truncate to the preview limits while collapsed.
   const displayedData = useMemo(() => {
@@ -114,7 +116,9 @@ export function ModelTraceExplorerCodeSnippetBody({
             position: 'relative',
           }}
         >
-          <CollapsibleJsonViewer data={data} initialExpanded renderMode={renderMode} />
+          <JsonStringExpansionContext.Provider value={jsonStringExpansion}>
+            <CollapsibleJsonViewer data={data} initialExpanded renderMode={renderMode} />
+          </JsonStringExpansionContext.Provider>
           {expandable && !expanded && (
             <div
               css={{

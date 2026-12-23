@@ -26,6 +26,7 @@ import { AssistantAwareActionBar } from '../../../common/components/AssistantAwa
 import { useLocationSelector, useNavigate } from '../../../common/utils/RoutingUtils';
 import { useRegisterSelectedIds } from '../../../assistant';
 import Routes from '../../routes';
+import { useServerInfo } from '../../hooks/useServerInfo';
 import { SELECTED_TRACE_ID_QUERY_PARAM } from '../../constants';
 import { useSlashFocusSearch } from '../experiment-evaluation-datasets-v2/hooks/useSlashFocusSearch';
 import { useDeleteTracesMutation } from '../../components/evaluations/hooks/useDeleteTraces';
@@ -356,6 +357,11 @@ export const EvalRunTracesV4Table = ({
     );
   }, [pendingDeleteIds, deleteTracesMutation, experimentId, bulk, refetchTracesAndSummaries, notify, intl]);
 
+  const { data: serverInfo } = useServerInfo();
+  const filterFields = useMlflowTraceFilterFields(assessments.candidateNames, page.traces, {
+    includeScorerRationale: true,
+    previewRegexSupported: serverInfo?.trace_search_regex_supported,
+  });
   const unifiedSearch = useTracesV4UnifiedSearch({
     filterModel,
     setFilterModel: controller.setFilterModel,
@@ -364,7 +370,6 @@ export const EvalRunTracesV4Table = ({
     searchInput,
   });
 
-  const filterFields = useMlflowTraceFilterFields(assessments.candidateNames, page.traces, true);
   const toolbarSlots = useTracesV4ToolbarSlots({
     filterFields,
     validateFilters: (model) => validateMetadataFilters(model, intl),

@@ -3,6 +3,8 @@ import type { CSSObject } from '@emotion/react';
 import { isObject } from 'lodash';
 import { Fragment, useMemo, useState } from 'react';
 
+import { ExpandableJsonString, isLongJsonString } from '../JsonStringExpansion';
+
 import {
   getJsonColors,
   getJsonContainerPreview,
@@ -152,6 +154,7 @@ function JsonNode({
   const brackets = isArrayValue ? { open: '[', close: ']' } : isObjectValue ? { open: '{', close: '}' } : null;
 
   if (isPrimitive) {
+    const comma = !isLast && <span css={{ color: colors.punctuation }}>,</span>;
     return (
       <div
         css={{
@@ -166,6 +169,7 @@ function JsonNode({
             display: 'flex',
             alignItems: 'flex-start',
             paddingLeft: depth * indentSize,
+            minWidth: 0,
             ...monoTextStyle,
           }}
         >
@@ -175,8 +179,14 @@ function JsonNode({
               <span css={{ color: colors.punctuation, marginLeft: 2, marginRight: theme.spacing.xs }}>:</span>
             </>
           )}
-          {renderPrimitiveValue(value, colors)}
-          {!isLast && <span css={{ color: colors.punctuation }}>,</span>}
+          {isLongJsonString(value) ? (
+            <ExpandableJsonString value={value} fieldName={nodeKey} color={colors.string} suffix={comma} />
+          ) : (
+            <>
+              {renderPrimitiveValue(value, colors)}
+              {comma}
+            </>
+          )}
         </div>
       </div>
     );
@@ -388,7 +398,11 @@ export function CollapsibleJsonViewer({
           borderRadius: theme.borders.borderRadiusSm,
         }}
       >
-        {renderPrimitiveValue(parseResult.data, colors)}
+        {isLongJsonString(parseResult.data) ? (
+          <ExpandableJsonString value={parseResult.data} color={colors.string} />
+        ) : (
+          renderPrimitiveValue(parseResult.data, colors)
+        )}
       </div>
     );
   }

@@ -4189,6 +4189,27 @@ class SqlReviewQueueItem(Base):
         )
 
 
+class SqlReviewQueueItemAssignee(Base):
+    __tablename__ = "review_queue_item_assignees"
+
+    queue_id = Column(String(36), nullable=False)
+    item_id = Column(String(50), nullable=False)
+    user_id = Column(String(250), nullable=False)
+
+    __table_args__ = (
+        PrimaryKeyConstraint(
+            "queue_id", "item_id", "user_id", name="review_queue_item_assignees_pk"
+        ),
+        ForeignKeyConstraint(
+            ["queue_id", "item_id"],
+            ["review_queue_items.queue_id", "review_queue_items.item_id"],
+            name="fk_review_queue_item_assignees_item",
+            ondelete="CASCADE",
+        ),
+        Index("index_review_queue_item_assignees_queue_user", "queue_id", "user_id"),
+    )
+
+
 class SqlReviewQueueLabelSchema(Base):
     """
     DB model for the questions (label schemas) attached to a *custom*

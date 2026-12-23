@@ -546,6 +546,16 @@ const getCostFromSpan = (costAttributeValue: any): SpanCostInfo | undefined => {
   return undefined;
 };
 
+const getModelTraceSpanError = (span: ModelTraceSpan): ModelTraceSpanNode['error'] => {
+  if (isV3ModelTraceSpan(span) || isV4ModelTraceSpan(span)) {
+    return span.status?.code === 'STATUS_CODE_ERROR' ? { message: span.status.message } : undefined;
+  }
+  if (span.status_code === 'ERROR' || span.status?.description === 'ERROR') {
+    return { message: span.status_message ?? undefined };
+  }
+  return undefined;
+};
+
 export const normalizeNewSpanData = (
   span: ModelTraceSpan,
   rootStartTime: number,
@@ -619,6 +629,7 @@ export const normalizeNewSpanData = (
       return attributes();
     },
     events,
+    error: getModelTraceSpanError(span),
     links,
     chatMessageFormat: messageFormat,
     get chatMessages() {
@@ -818,6 +829,7 @@ export function parseModelTraceToTreeWithMultipleRoots(trace: ModelTrace): Model
       outputs: span.outputs,
       attributes: span.attributes,
       events: span.events,
+      error: getModelTraceSpanError(span),
       parentId: span.parent_id ?? span.parent_span_id,
       assessments: [],
       traceId,

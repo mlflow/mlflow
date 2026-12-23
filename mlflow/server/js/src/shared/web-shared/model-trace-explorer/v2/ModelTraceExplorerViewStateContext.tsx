@@ -148,6 +148,7 @@ export const ModelTraceExplorerViewStateProvider = ({
   assessmentsPaneEnabled,
   initialAssessmentsPaneCollapsed,
   isTraceInitialLoading = false,
+  isSpanContentLoading = false,
   children,
   readOnly = false,
   hideAssessments = false,
@@ -166,6 +167,7 @@ export const ModelTraceExplorerViewStateProvider = ({
   assessmentsPaneEnabled: boolean;
   initialAssessmentsPaneCollapsed?: boolean | 'force-open';
   isTraceInitialLoading?: boolean;
+  isSpanContentLoading?: boolean;
   readOnly?: boolean;
   hideAssessments?: boolean;
   initialShowTimelineTreeGantt?: boolean;
@@ -256,6 +258,7 @@ export const ModelTraceExplorerViewStateProvider = ({
   const defaultActiveTab = getDefaultActiveTab(selectedNode);
   const [activeTab, setActiveTab] = useState<ModelTraceExplorerTab>(evidenceTab ?? defaultActiveTab);
   const previousSelectionRef = useRef({ node: selectedNode, evidenceTab, request: selectedSpanRequestOnRender });
+  const pendingDefaultTabRef = useRef(isSpanContentLoading);
   const explicitTabNodeRef = useRef<ModelTraceSpanNode>();
   const setSelectedNodeAndTab = useCallback((node: ModelTraceSpanNode, tab: ModelTraceExplorerTab) => {
     explicitTabNodeRef.current = previousSelectionRef.current.node === node ? undefined : node;
@@ -340,6 +343,13 @@ export const ModelTraceExplorerViewStateProvider = ({
   }, []);
 
   useEffect(() => {
+    if (isSpanContentLoading) {
+      pendingDefaultTabRef.current = true;
+      return;
+    }
+    const selectInitialTab = pendingDefaultTabRef.current;
+    if (selectInitialTab && selectedNode && nodeMap[String(selectedNode.key)] !== selectedNode) return;
+    pendingDefaultTabRef.current = false;
     const previous = previousSelectionRef.current;
     previousSelectionRef.current = { node: selectedNode, evidenceTab, request: selectedSpanRequestOnRender };
     const explicitTabNode = explicitTabNodeRef.current;
@@ -347,7 +357,10 @@ export const ModelTraceExplorerViewStateProvider = ({
     const defaultTab = getDefaultActiveTab(selectedNode);
     const hasLinks = (selectedNode?.links?.length ?? 0) > 0;
     const sameSpan =
-      selectedNode && selectedNode.key === previous.node?.key && selectedNode.traceId === previous.node.traceId;
+      !selectInitialTab &&
+      selectedNode &&
+      selectedNode.key === previous.node?.key &&
+      selectedNode.traceId === previous.node.traceId;
     const explicitTab = selectedNode !== undefined && selectedNode === explicitTabNode;
     if (
       evidenceTab &&
@@ -372,7 +385,7 @@ export const ModelTraceExplorerViewStateProvider = ({
       }
       return tab === 'attributes' ? tab : defaultTab;
     });
-  }, [selectedNode, selectedComparisonNode, evidenceTab, selectedSpanRequestOnRender]);
+  }, [selectedNode, selectedComparisonNode, evidenceTab, selectedSpanRequestOnRender, isSpanContentLoading, nodeMap]);
 
   const viewControls = useMemo(
     () => ({

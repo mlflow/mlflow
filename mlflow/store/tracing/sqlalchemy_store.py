@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Iterable, TypeVar
 
 import sqlalchemy
 from sqlalchemy import and_, case, exists, func, or_, select, sql
+from sqlalchemy.dialects import mysql
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Query, Session, aliased, joinedload, selectinload
 from sqlalchemy.sql.elements import ColumnElement
@@ -475,7 +476,10 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
     def _start_trace_once(self, trace_info: "TraceInfo") -> TraceInfo:
         trace_name = validate_trace_name(trace_info.tags.get(TraceTagKey.TRACE_NAME))
         with self._tracking_store.ManagedSessionMaker(read_only=False) as session:
-            experiment = self._tracking_store.get_experiment(trace_info.experiment_id)
+            # Reuse the write session instead of waiting for a second pooled connection.
+            experiment = self._tracking_store._get_experiment(
+                session, trace_info.experiment_id, ViewType.ALL
+            )
             self._tracking_store._check_experiment_is_active(experiment)
 
             # Use the provided trace_id
@@ -3035,6 +3039,55 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                     return TraceState.OK.value
         return None
 
+    def get_trace_span_outline(self, trace_id: str) -> list[dict[str, Any]]:
+        """Read span structure without selecting the stored payloads."""
+        with self._tracking_store.ManagedSessionMaker() as session:
+            eligible_trace = (
+                self
+                ._trace_query(session)
+                .with_entities(SqlTraceInfo.request_id)
+                .join(SqlTraceTag, SqlTraceTag.request_id == SqlTraceInfo.request_id)
+                .filter(
+                    SqlTraceInfo.request_id == trace_id,
+                    SqlTraceInfo.status.in_([TraceState.OK.value, TraceState.ERROR.value]),
+                    SqlTraceTag.key == TraceTagKey.SPANS_LOCATION,
+                    SqlTraceTag.value == SpansLocation.TRACKING_STORE.value,
+                )
+            )
+            spans = (
+                session
+                .query(
+                    SqlSpan.span_id,
+                    SqlSpan.parent_span_id,
+                    SqlSpan.name,
+                    SqlSpan.type,
+                    SqlSpan.status,
+                    SqlSpan.start_time_unix_nano,
+                    SqlSpan.end_time_unix_nano,
+                )
+                .filter(SqlSpan.trace_id.in_(eligible_trace), SqlSpan.content != "")
+                .order_by(SqlSpan.start_time_unix_nano, SqlSpan.span_id)
+                .all()
+            )
+        return [
+            {
+                "trace_id": trace_id,
+                "trace_state": "",
+                "span_id": span.span_id,
+                "parent_span_id": span.parent_span_id,
+                "name": span.name or "",
+                "start_time_unix_nano": str(span.start_time_unix_nano),
+                "end_time_unix_nano": str(span.end_time_unix_nano)
+                if span.end_time_unix_nano
+                else "",
+                "status": {"code": SpanStatusCode(span.status).to_otel_proto_status_code_name()},
+                "attributes": {SpanAttributeKey.SPAN_TYPE: json.dumps(span.type)}
+                if span.type
+                else {},
+            }
+            for span in spans
+        ]
+
     def get_trace(self, trace_id: str, *, allow_partial: bool = False) -> Trace:
         if not allow_partial:
             for retry_count in range(3):
@@ -4295,7 +4348,8 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
         """
         trace_name = validate_trace_name(tags.get(TraceTagKey.TRACE_NAME))
         with self._tracking_store.ManagedSessionMaker(read_only=False) as session:
-            experiment = self._tracking_store.get_experiment(experiment_id)
+            # Reuse the write session instead of waiting for a second pooled connection.
+            experiment = self._tracking_store._get_experiment(session, experiment_id, ViewType.ALL)
             self._tracking_store._check_experiment_is_active(experiment)
 
             request_id = generate_request_id_v2()
@@ -4688,9 +4742,18 @@ def _get_filter_clauses_for_search_traces(filter_string, session, dialect, scope
                 )
             else:
                 attribute = getattr(SqlTraceInfo, key_name)
-            attr_filter = SearchTraceUtils.get_sql_comparison_func(comparator, dialect)(
-                attribute, value
-            )
+            if (
+                dialect == MYSQL
+                and comparator == "RLIKE"
+                and key_name in SearchTraceUtils.TRACE_PREVIEW_ATTRIBUTES.values()
+            ):
+                # MySQL 8 ICU needs text operands with a case-sensitive collation.
+                text_preview = sqlalchemy.cast(attribute, mysql.CHAR(charset="utf8mb4"))
+                attr_filter = text_preview.collate("utf8mb4_bin").regexp_match(value)
+            else:
+                attr_filter = SearchTraceUtils.get_sql_comparison_func(comparator, dialect)(
+                    attribute, value
+                )
             attribute_filters.append(attr_filter)
         else:
             if SearchTraceUtils.is_tag(key_type, comparator) and key_name == TraceTagKey.TRACE_NAME:

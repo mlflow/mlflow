@@ -14,6 +14,7 @@ import { PageContainer } from '../../../common/components/PageContainer';
 import { useNavigate, useParams } from '../../../common/utils/RoutingUtils';
 import Utils from '../../../common/utils/Utils';
 import { RunPageTabName } from '../../constants';
+import { ExperimentTrashGate } from '../experiment-trash/ExperimentTrashGate';
 import { RenameRunModal } from '../modals/RenameRunModal';
 import { RunViewHeader, type RunViewHeaderProps } from './RunViewHeader';
 import { RunViewOverview } from './RunViewOverview';
@@ -369,4 +370,13 @@ export const RunPage = (props: RunPageProps) => {
   );
 };
 
-export default RunPage;
+const RunPageRoute = (props: RunPageProps) => {
+  const { experimentId } = useParams();
+  return (
+    <ExperimentTrashGate experimentId={experimentId}>
+      <RunPage {...props} />
+    </ExperimentTrashGate>
+  );
+};
+
+export default RunPageRoute;

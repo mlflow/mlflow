@@ -3,7 +3,7 @@ import React from 'react';
 import { DesignSystemProvider } from '@databricks/design-system';
 import { QueryClient, QueryClientProvider } from '@databricks/web-shared/query-client';
 import { renderWithIntl, screen } from '@mlflow/mlflow/src/common/utils/TestUtils.react18';
-import { waitFor } from '@testing-library/react';
+import { fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from '../../../common/utils/RoutingUtils';
 
@@ -110,13 +110,41 @@ describe('RunEvaluationButton', () => {
     );
   };
 
-  it('labels the page action Run evaluation and opens the same trace eval flow', async () => {
+  it('opens the trace eval flow from the page action setup dialog', async () => {
     renderButton('exp-1', true);
 
-    expect(screen.queryByRole('button', { name: 'Evaluate traces' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Run evaluation' }));
+    expect(await screen.findByRole('dialog', { name: 'Set up an evaluation' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Evaluate traces' }));
 
-    expect(await screen.findByRole('dialog')).toHaveTextContent('Evaluate traces');
+    expect(await screen.findByRole('dialog', { name: 'Evaluate traces' })).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Search judges')).toBeInTheDocument();
+  });
+
+  it('shows copyable Python for the current experiment and resets the chooser on close', async () => {
+    renderButton('exp-7', true);
+    const launcher = screen.getByRole('button', { name: 'Run evaluation' });
+    await user.click(launcher);
+    await user.click(screen.getByRole('button', { name: 'Use code' }));
+
+    const codeDialog = await screen.findByRole('dialog', { name: 'Run evaluation with Python' });
+    expect(codeDialog).toHaveTextContent('mlflow.set_experiment(experiment_id="exp-7")');
+    await user.click(screen.getByRole('button', { name: 'Copy' }));
+    const copied = await navigator.clipboard.readText();
+    expect(copied).toContain(`mlflow.set_tracking_uri("${window.location.origin}")`);
+    expect(copied).toContain('mlflow.set_experiment(experiment_id="exp-7")');
+    await user.click(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.queryByRole('dialog', { name: 'Run evaluation with Python' })).not.toBeInTheDocument();
+
+    expect(launcher).toHaveFocus();
+
+    await user.click(launcher);
+    expect(await screen.findByRole('dialog', { name: 'Set up an evaluation' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Use code' }));
+    await screen.findByRole('dialog', { name: 'Run evaluation with Python' });
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Done' }), { key: 'Escape', keyCode: 27 });
+    expect(screen.queryByRole('dialog', { name: 'Run evaluation with Python' })).not.toBeInTheDocument();
+    expect(launcher).toHaveFocus();
   });
 
   it('opens straight into the trace eval flow (no tabs, no code-snippet content)', async () => {
