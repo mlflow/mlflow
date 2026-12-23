@@ -101,7 +101,7 @@ export const ExperimentListEditDialog = ({
   experiment: ExperimentEntity;
   action: Exclude<ExperimentRowAction, 'delete'>;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: () => void | Promise<void>;
 }) => {
   const intl = useIntl();
   const isRename = action === 'rename';
@@ -135,7 +135,7 @@ export const ExperimentListEditDialog = ({
           value: updatedValue,
         });
       }
-      onSaved();
+      await onSaved();
       setVisible(false);
     } catch (error) {
       const message =

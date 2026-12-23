@@ -1,6 +1,7 @@
-import { afterEach, jest, test, expect } from '@jest/globals';
+import { afterEach, beforeEach, jest, test, expect } from '@jest/globals';
 import userEvent from '@testing-library/user-event';
 import { screen, renderWithIntl, waitFor, within } from '../../common/utils/TestUtils.react18';
+import { MockedProvider } from '../../common/utils/graphQLHooks';
 import { MemoryRouter } from '../../common/utils/RoutingUtils';
 import { Provider } from 'react-redux';
 import thunk from 'redux-thunk';
@@ -29,6 +30,10 @@ jest.mock('./experiment-page/hooks/useTagsFilter', () => ({
 }));
 
 const invalidateExperimentList = jest.fn();
+
+beforeEach(() => {
+  jest.spyOn(MlflowService, 'getExperiment').mockResolvedValue({ experiment: Fixtures.createExperiment() });
+});
 
 afterEach(() => {
   jest.restoreAllMocks();
@@ -83,7 +88,9 @@ const mountComponent = (props: { experiments: any[]; tagsFilter?: any[]; filterB
         })}
       >
         <MemoryRouter>
-          <ExperimentListView />
+          <MockedProvider>
+            <ExperimentListView />
+          </MockedProvider>
         </MemoryRouter>
       </Provider>
     </DesignSystemProvider>,
@@ -212,9 +219,11 @@ test('renames the selected row and keeps the dialog open if the server rejects t
 
   expect(await dialog.findByText('This name is already taken')).toBeInTheDocument();
   expect(invalidateExperimentList).not.toHaveBeenCalled();
+  expect(MlflowService.getExperiment).not.toHaveBeenCalled();
 
   await user.click(dialog.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(invalidateExperimentList).toHaveBeenCalledTimes(1));
+  expect(MlflowService.getExperiment).toHaveBeenCalledWith({ experiment_id: '1' });
   expect(updateExperiment).toHaveBeenLastCalledWith({ experiment_id: '1', new_name: 'Renamed Training' });
 });
 
@@ -237,6 +246,7 @@ test('edits the row description and invalidates the experiment list', async () =
   await user.click(dialog.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(invalidateExperimentList).toHaveBeenCalledTimes(1));
   await waitFor(() => expect(trigger).toHaveFocus());
+  expect(MlflowService.getExperiment).toHaveBeenCalledWith({ experiment_id: '1' });
   expect(setExperimentTag).toHaveBeenCalledWith({
     experiment_id: '1',
     key: NOTE_CONTENT_TAG,
@@ -244,7 +254,7 @@ test('edits the row description and invalidates the experiment list', async () =
   });
 });
 
-test('opens the existing delete confirmation for the row', async () => {
+test('returns focus to the row after canceling the delete confirmation', async () => {
   const user = userEvent.setup();
   mountComponent({
     experiments: [
@@ -253,7 +263,10 @@ test('opens the existing delete confirmation for the row', async () => {
     filterBySearch: true,
   });
 
-  await user.click(screen.getByRole('button', { name: 'Actions for Training' }));
+  const trigger = screen.getByRole('button', { name: 'Actions for Training' });
+  await user.click(trigger);
   await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
-  expect(await screen.findByRole('dialog', { name: 'Delete Experiment "Training"' })).toBeInTheDocument();
+  const dialog = within(await screen.findByRole('dialog', { name: 'Delete Experiment "Training"' }));
+  await user.click(dialog.getByRole('button', { name: 'Close' }));
+  expect(trigger).toHaveFocus();
 });

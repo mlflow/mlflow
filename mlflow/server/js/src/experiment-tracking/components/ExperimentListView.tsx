@@ -1,5 +1,9 @@
 import React, { useCallback, useState } from 'react';
 import { Interpolation, Theme } from '@emotion/react';
+import { useDispatch } from 'react-redux';
+import { useApolloClient } from '../../common/utils/graphQLHooks';
+import type { ThunkDispatch } from '../../redux-types';
+import { getExperimentApi } from '../actions';
 import {
   BeakerIcon,
   Button,
@@ -57,6 +61,8 @@ export const ExperimentListView = () => {
     setSorting,
   } = useExperimentListQuery({ searchFilter, tagsFilter });
   const invalidateExperimentList = useInvalidateExperimentList();
+  const dispatch = useDispatch<ThunkDispatch>();
+  const apolloClient = useApolloClient();
 
   const { EditTagsModal, showEditExperimentTagsModal } = useUpdateExperimentTags({
     onSuccess: invalidateExperimentList,
@@ -81,6 +87,11 @@ export const ExperimentListView = () => {
     ),
     [],
   );
+
+  const closeRowAction = () => {
+    rowAction?.trigger?.focus();
+    setRowAction(undefined);
+  };
 
   const handleSearchInputChange: React.ChangeEventHandler<HTMLInputElement> = (event) => {
     setSearchInput(event.target.value);
@@ -276,7 +287,7 @@ export const ExperimentListView = () => {
           experimentId={rowAction.experiment.experimentId}
           experimentName={rowAction.experiment.name}
           isOpen
-          onClose={() => setRowAction(undefined)}
+          onClose={closeRowAction}
           onExperimentDeleted={() => {
             setRowSelection((selection) => {
               const updatedSelection = { ...selection };
@@ -291,11 +302,17 @@ export const ExperimentListView = () => {
           <ExperimentListEditDialog
             experiment={rowAction.experiment}
             action={rowAction.action}
-            onClose={() => {
-              rowAction.trigger?.focus();
-              setRowAction(undefined);
+            onClose={closeRowAction}
+            onSaved={async () => {
+              const { experimentId } = rowAction.experiment;
+              apolloClient.cache.evict({
+                id: 'ROOT_QUERY',
+                fieldName: 'mlflowGetExperiment',
+                args: { input: { experimentId } },
+              });
+              await dispatch(getExperimentApi(experimentId)).catch(() => undefined);
+              invalidateExperimentList();
             }}
-            onSaved={invalidateExperimentList}
           />
         )
       )}
