@@ -437,7 +437,7 @@ mlflow.models.predict(
                   description="Subtext heading explaining the below section of the model artifact view on how users can load the registered logged model"
                 />
               ) : null}{' '}
-              {this.renderModelRegistryText()}
+              {!isLoggedModelsMode && this.renderModelRegistryText()}
             </div>
             <hr />
             <div

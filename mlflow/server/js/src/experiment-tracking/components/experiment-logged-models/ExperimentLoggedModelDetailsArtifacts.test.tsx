@@ -11,6 +11,7 @@ import thunk from 'redux-thunk';
 import { setupServer } from '../../../common/utils/setup-msw';
 import { render, screen, waitFor } from '../../../common/utils/TestUtils.react18';
 import { apis, artifactsByRunUuid } from '../../reducers/Reducers';
+import type { LoggedModelRegistrationProto } from '../../types';
 import { ExperimentLoggedModelDetailsArtifacts } from './ExperimentLoggedModelDetailsArtifacts';
 import { useGetRunQuery } from '../run-page/hooks/useGetRunQuery';
 import { MlflowService } from '../../sdk/MlflowService';
@@ -50,6 +51,7 @@ describe('ExperimentLoggedModelDetailsArtifacts integration test', () => {
               is_dir: false,
               file_size: 123,
             },
+            { path: 'MLmodel', is_dir: false, file_size: 80 },
             {
               path: 'requirements.txt',
               is_dir: false,
@@ -92,15 +94,19 @@ describe('ExperimentLoggedModelDetailsArtifacts integration test', () => {
         storageHeader: req.headers.get('x-storage-header'),
       });
       const path = decodeURIComponent(req.url.pathname.split('/').pop() ?? '');
+      if (path === 'MLmodel') {
+        return res(ctx.text('flavors: {}\nsignature:\n  inputs: \'[{"name":"weekly_demand","type":"double"}]\'\n'));
+      }
       return res(ctx.text('this is text file content of ' + path));
     }),
   );
 
-  const renderTestComponent = (sourceRunId?: string) => {
+  const renderTestComponent = (sourceRunId?: string, registrations?: LoggedModelRegistrationProto[]) => {
     const loggedModel = {
       info: {
         model_id: 'test-model-id',
         source_run_id: sourceRunId,
+        registrations,
         artifact_uri: 'dbfs:/databricks/mlflow-tracking/123/logged_models/test-model-id/artifacts',
       },
     };
@@ -224,6 +230,15 @@ describe('ExperimentLoggedModelDetailsArtifacts integration test', () => {
     jest.restoreAllMocks();
     capturedRequests = [];
     server.resetHandlers();
+  });
+
+  test('keeps registry messaging out of a registered logged model artifact preview', async () => {
+    renderTestComponent(undefined, [{ name: 'Forecast', version: '1' }]);
+
+    await userEvent.click(await screen.findByLabelText('MLmodel'));
+    expect(await screen.findByText('weekly_demand')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Show raw YAML' })).toBeVisible();
+    expect(screen.queryByRole('link', { name: /model registry/i })).not.toBeInTheDocument();
   });
 
   test('should render list of artifacts and display file contents', async () => {
