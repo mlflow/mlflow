@@ -1,4 +1,5 @@
 import { isObject } from 'lodash';
+import { getLargeTextRows } from './largeTextRows';
 
 // Shared with CollapsibleJsonViewer to keep nesting and default expansion consistent.
 export const JSON_ROWS_MAX_DEPTH = 100;
@@ -7,6 +8,16 @@ export const DEFAULT_JSON_ROWS_EXPAND_DEPTH = 5;
 
 export type JsonRow =
   | { kind: 'primitive'; depth: number; nodeKey?: string; value: unknown; isLast: boolean; line: number }
+  | {
+      kind: 'stringChunk';
+      depth: number;
+      nodeKey?: string;
+      value: string;
+      start: number;
+      end: number;
+      isLast: boolean;
+      line: number;
+    }
   | {
       kind: 'open';
       startLine: number;
@@ -53,7 +64,11 @@ const countJsonLines = (value: unknown, depth: number): number => {
  * Flattens a JSON value into the lines CollapsibleJsonViewer would draw, walking only expanded containers.
  * Line numbers count collapsed content as if it were expanded.
  */
-export const getJsonRows = (root: unknown, isExpanded: (container: WeakKey, depth: number) => boolean): JsonRow[] => {
+export const getJsonRows = (
+  root: unknown,
+  isExpanded: (container: WeakKey, depth: number) => boolean,
+  expandedStrings?: ReadonlySet<number>,
+): JsonRow[] => {
   const rows: JsonRow[] = [];
   let nextLine = 1;
 
@@ -63,7 +78,14 @@ export const getJsonRows = (root: unknown, isExpanded: (container: WeakKey, dept
       return;
     }
     if (!isObject(value)) {
-      rows.push({ kind: 'primitive', depth, nodeKey, value, isLast, line: nextLine++ });
+      const line = nextLine++;
+      if (typeof value === 'string' && expandedStrings?.has(line)) {
+        for (const { start, end } of getLargeTextRows(value)) {
+          rows.push({ kind: 'stringChunk', depth, nodeKey, value, start, end, isLast, line });
+        }
+      } else {
+        rows.push({ kind: 'primitive', depth, nodeKey, value, isLast, line });
+      }
       return;
     }
 
