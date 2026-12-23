@@ -2,6 +2,7 @@ import { jest, describe, beforeEach, it, expect, afterEach, test } from '@jest/g
 import { last } from 'lodash';
 import { render, screen, waitFor } from '@testing-library/react';
 import ArtifactPage from './ArtifactPage';
+import ShowArtifactPage from './artifact-view-components/ShowArtifactPage';
 import { RunViewArtifactTab } from './run-page/RunViewArtifactTab';
 import { QueryClient, QueryClientProvider } from '../../common/utils/reactQueryHooks';
 import * as FetchUtils from '../../common/utils/FetchUtils';
@@ -342,9 +343,13 @@ describe('Artifact page, artifact files rendering integration test', () => {
     const testReduxStoreState: DeepPartial<ReduxState> = {
       apis: alwaysFulfilledResponseApiStub,
       entities: {
-        modelVersionsByModel: {},
+        modelVersionsByModel: {
+          Forecast: {
+            1: { name: 'Forecast', version: '1', source: 'dbfs:/some-path/artifacts/logged_model', status: 'READY' },
+          },
+        },
         artifactRootUriByRunUuid: {
-          'test-run-uuid': 'dbfs:/some-path/',
+          'test-run-uuid': 'dbfs:/some-path/artifacts',
         },
         artifactsByRunUuid: {
           'test-run-uuid': new ArtifactNode(true, undefined, {
@@ -370,19 +375,60 @@ describe('Artifact page, artifact files rendering integration test', () => {
       ),
     });
 
-    await userEvent.click(await screen.findByLabelText('logged_model'));
     expect(await screen.findByText('test_model_input')).toBeVisible();
     expect(screen.getByText('test_model_output')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'model registry' })).toBeVisible();
 
     await userEvent.click(await screen.findByLabelText('MLmodel'));
     const showRawYaml = await screen.findByRole('button', { name: 'Show raw YAML' });
     expect(screen.getByText('test_model_input')).toBeVisible();
     expect(screen.getByText('test_model_output')).toBeVisible();
     expect(screen.getByText('Model schema')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'model registry' })).toBeVisible();
     await userEvent.click(showRawYaml);
     expect(screen.queryByText('Model schema')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Show model details' }));
     expect(screen.getByText('Model schema')).toBeVisible();
+  });
+  it.each(['[null]', '[{"type":"object","name":"broken"}]', '[{"type":"tensor"}]'])(
+    'falls back to raw YAML for malformed signature %s',
+    async (inputs) => {
+      const raw = `# Original model metadata\nflavors: {}\nsignature:\n  inputs: '${inputs}'\n`;
+      mockArtifactRetrieval(raw);
+
+      render(
+        <DesignSystemProvider>
+          <IntlProvider locale="en">
+            <ShowArtifactPage runUuid="test-run-uuid" artifactRootUri="artifacts" path="MLmodel" />
+          </IntlProvider>
+        </DesignSystemProvider>,
+      );
+
+      expect(await screen.findByText('# Original model metadata')).toBeVisible();
+      expect(screen.queryByText('Model schema')).not.toBeInTheDocument();
+    },
+  );
+
+  it('shows the nested model signature without snippets for the enclosing logged model', async () => {
+    mockArtifactRetrieval(loadLocalArtifactFixtureFile('models/MLmodel'));
+
+    render(
+      <DesignSystemProvider>
+        <IntlProvider locale="en">
+          <ShowArtifactPage
+            runUuid="test-run-uuid"
+            artifactRootUri="artifacts"
+            path="inner/MLmodel"
+            loggedModelId="m-outer"
+            isLoggedModelsMode
+          />
+        </IntlProvider>
+      </DesignSystemProvider>,
+    );
+
+    expect(await screen.findByText('test_model_input')).toBeVisible();
+    expect(screen.queryByText(/The code snippets below/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Validate the model before deployment')).not.toBeInTheDocument();
   });
 });
 

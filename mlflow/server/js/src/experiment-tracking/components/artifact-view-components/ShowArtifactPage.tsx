@@ -65,13 +65,14 @@ class ShowArtifactPage extends Component<ShowArtifactPageProps> {
         runUuid,
       };
 
-      const normalizedExtension = getExtension(this.props.path);
+      const normalizedExtension = getExtension(path);
+      const isMLmodelFile = !this.props.isDirectory && getBasename(path) === MLMODEL_FILE_NAME;
+      const modelPath = isMLmodelFile ? path.split('/').slice(0, -1).join('/') : path;
+      const modelSourceSuffix = modelPath ? `/artifacts/${modelPath}` : '/artifacts';
       let registeredModelLink;
       const { modelVersions } = this.props;
       if (modelVersions) {
-        const [registeredModel] = modelVersions.filter((model) =>
-          model.source.endsWith(`artifacts/${normalizedExtension}`),
-        );
+        const registeredModel = modelVersions.find((model) => model.source.endsWith(modelSourceSuffix));
         if (registeredModel) {
           const { name: registeredModelName, version } = registeredModel;
           registeredModelLink = ModelRegistryRoutes.getModelVersionPageRoute(registeredModelName, version);
@@ -91,7 +92,7 @@ class ShowArtifactPage extends Component<ShowArtifactPageProps> {
             />
           );
         }
-      } else if (getBasename(path) === MLMODEL_FILE_NAME && (this.props.size ?? 0) <= VERY_LARGE_ARTIFACT_SIZE) {
+      } else if (isMLmodelFile && (this.props.size ?? 0) <= VERY_LARGE_ARTIFACT_SIZE) {
         return (
           <ShowArtifactLoggedModelView
             {...commonArtifactProps}

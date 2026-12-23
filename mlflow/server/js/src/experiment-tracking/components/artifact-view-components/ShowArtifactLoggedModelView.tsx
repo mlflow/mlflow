@@ -83,6 +83,10 @@ export class ShowArtifactLoggedModelViewImpl extends Component<Props, State> {
       this.fetchLoggedModelMetadata();
     }
   }
+  static getDerivedStateFromError(error: Error) {
+    return { error, loading: false };
+  }
+
   static getLearnModelRegistryLinkUrl = () => RegisteringModelDocUrl;
 
   get modelUri() {
@@ -408,6 +412,9 @@ mlflow.models.predict(
         />
       );
     } else {
+      const { isLoggedModelsMode, isMLmodelFile, path } = this.props;
+      const isNestedLoggedModel = isLoggedModelsMode && isMLmodelFile && path.includes('/');
+      const flavor = isNestedLoggedModel ? undefined : this.state.flavor;
       return (
         <div className="mlflow-ShowArtifactPage">
           <div className="mlflow-show-artifact-logged-model-view">
@@ -419,12 +426,12 @@ mlflow.models.predict(
               <Title level={2}>
                 <FormattedMessage defaultMessage="MLflow Model" description="Heading text for mlflow model artifact" />
               </Title>
-              {this.state.flavor === 'pyfunc' ? (
+              {flavor === 'pyfunc' ? (
                 <FormattedMessage
                   defaultMessage="The code snippets below demonstrate how to make predictions using the logged model."
                   description="Subtext heading explaining the below section of the model artifact view on how users can prediction using the registered logged model"
                 />
-              ) : this.state.flavor ? (
+              ) : flavor ? (
                 <FormattedMessage
                   defaultMessage="The code snippets below demonstrate how to load the logged model."
                   description="Subtext heading explaining the below section of the model artifact view on how users can load the registered logged model"
@@ -469,9 +476,9 @@ mlflow.models.predict(
               className="artifact-logged-model-view-code-group"
               style={{ width: '50%', marginRight: 16, float: 'right' }}
             >
-              {this.state.flavor && this.renderModelPredictCodeSnippet()}
-              {this.state.flavor === 'pyfunc' && this.renderPyfuncCodeSnippet()}
-              {this.state.flavor && this.state.flavor !== 'pyfunc' && this.renderNonPyfuncCodeSnippet()}
+              {flavor && this.renderModelPredictCodeSnippet()}
+              {flavor === 'pyfunc' && this.renderPyfuncCodeSnippet()}
+              {flavor && flavor !== 'pyfunc' && this.renderNonPyfuncCodeSnippet()}
             </div>
           </div>
         </div>
