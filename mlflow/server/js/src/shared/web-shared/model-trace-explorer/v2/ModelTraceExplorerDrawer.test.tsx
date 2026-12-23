@@ -217,29 +217,35 @@ describe('ModelTraceExplorerDrawer', () => {
       tags: {},
     } as unknown as ModelTraceInfoV3;
 
-    const renderDrawerWithActions = () =>
+    const renderDrawerWithActions = (selectPreviousEval?: () => void, selectNextEval?: () => void) =>
       render(
         <IntlProvider locale="en">
           <DesignSystemProvider>
             <HashRouter>
               <ModelTraceExplorerContextProvider
                 renderExportTracesToDatasetsModal={({ visible }) => (visible ? <div>dataset modal</div> : null)}
-                renderAddToReviewQueueDropdown={({ children, open }) => (
+                renderAddToReviewQueueDropdown={({ children, open, onDialogOpenChange }) => (
                   <>
                     {children}
                     {open && (
                       <div role="menu">
                         <button role="menuitem">review menu option</button>
+                        <button type="button" onClick={() => onDialogOpenChange?.(true)}>
+                          Open review dialog
+                        </button>
+                        <button type="button" onClick={() => onDialogOpenChange?.(false)}>
+                          Close review dialog
+                        </button>
                       </div>
                     )}
                   </>
                 )}
               >
                 <ModelTraceExplorerDrawer
-                  selectPreviousEval={jest.fn()}
-                  selectNextEval={jest.fn()}
-                  isPreviousAvailable={false}
-                  isNextAvailable={false}
+                  selectPreviousEval={selectPreviousEval ?? jest.fn()}
+                  selectNextEval={selectNextEval ?? jest.fn()}
+                  isPreviousAvailable={Boolean(selectPreviousEval)}
+                  isNextAvailable={Boolean(selectNextEval)}
                   handleClose={jest.fn()}
                   experimentId="1"
                   traceInfo={traceInfo}
@@ -251,6 +257,26 @@ describe('ModelTraceExplorerDrawer', () => {
           </DesignSystemProvider>
         </IntlProvider>,
       );
+
+    test('pauses arrow navigation while a review queue dialog is open', async () => {
+      jest.mocked(shouldEnableNewEvalRunsUi).mockReturnValue(true);
+      const user = userEvent.setup();
+      const previous = jest.fn();
+      const next = jest.fn();
+      renderDrawerWithActions(previous, next);
+
+      await user.keyboard('r');
+      await user.click(screen.getByRole('button', { name: 'Open review dialog' }));
+      await user.keyboard('{ArrowLeft}{ArrowRight}');
+      expect(previous).not.toHaveBeenCalled();
+      expect(next).not.toHaveBeenCalled();
+      expect(screen.getByRole('button', { name: 'Open review dialog' })).toHaveFocus();
+
+      await user.click(screen.getByRole('button', { name: 'Close review dialog' }));
+      await user.keyboard('{ArrowLeft}{ArrowRight}');
+      expect(previous).toHaveBeenCalledTimes(1);
+      expect(next).toHaveBeenCalledTimes(1);
+    });
 
     test('flag on: d opens the dataset modal and r opens the review menu, but not while typing', async () => {
       jest.mocked(shouldEnableNewEvalRunsUi).mockReturnValue(true);

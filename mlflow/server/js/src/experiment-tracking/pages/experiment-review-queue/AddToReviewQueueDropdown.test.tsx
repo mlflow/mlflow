@@ -31,7 +31,13 @@ jest.mock('./hooks/useCanManageReviews', () => ({
   useCanManageReviews: () => mockCanManage,
   useCanEditReviews: () => mockCanEdit,
 }));
-jest.mock('./CreateReviewQueueModal', () => ({ CreateReviewQueueModal: () => null }));
+jest.mock('./CreateReviewQueueModal', () => ({
+  CreateReviewQueueModal: ({ onClose }: { onClose: () => void }) => (
+    <button type="button" onClick={onClose}>
+      Dismiss new queue
+    </button>
+  ),
+}));
 const mockAssignItems = jest.fn();
 jest.mock('./hooks/useSetReviewQueueItemAssigneesMutation', () => ({
   useSetReviewQueueItemAssigneesMutation: () => ({ mutate: mockAssignItems }),
@@ -109,6 +115,7 @@ const renderDropdown = (props?: {
   open?: boolean;
   traceIds?: string[];
   onOpenChange?: (open: boolean) => void;
+  onDialogOpenChange?: (open: boolean) => void;
   notify?: React.ComponentProps<typeof AddToReviewQueueDropdown>['notify'];
 }) =>
   render(
@@ -119,6 +126,7 @@ const renderDropdown = (props?: {
           selectedTraceInfos={(props?.traceIds ?? ['tr-1']).map((trace_id) => ({ trace_id }) as any)}
           open={props?.open}
           onOpenChange={props?.onOpenChange}
+          onDialogOpenChange={props?.onDialogOpenChange}
           notify={props?.notify}
         >
           <button type="button">Trigger</button>
@@ -277,11 +285,13 @@ describe('AddToReviewQueueDropdown', () => {
   it('offers assignment of the attached traces to members of a queue the reviewer manages', async () => {
     mockListQueues = [{ ...mockListQueues[0], users: ['alex', 'sam'] }];
     mockAddItems.mockResolvedValueOnce({ items: [{ item_id: 'tr-1' }] });
-    renderDropdown({ open: true });
+    const onDialogOpenChange = jest.fn();
+    renderDropdown({ open: true, onDialogOpenChange });
 
     expect(screen.queryByRole('button', { name: 'Assign reviewers in Relevance' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('option', { name: 'Relevance' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Assign reviewers in Relevance' }));
+    expect(onDialogOpenChange.mock.calls).toEqual([[true]]);
     fireEvent.click(screen.getByRole('combobox', { name: /^Select reviewers/ }));
     fireEvent.click(screen.getByRole('option', { name: 'alex' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -333,6 +343,16 @@ describe('AddToReviewQueueDropdown', () => {
     await waitFor(() => expect(mockAddItems).toHaveBeenCalledWith({ queue_id: 'rq-default', item_ids: ['tr-1'] }));
 
     expect(Utils.displayGlobalInfoNotification).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports opening and closing the new queue dialog', () => {
+    const onDialogOpenChange = jest.fn();
+    renderDropdown({ open: true, onDialogOpenChange });
+
+    fireEvent.click(screen.getByText('New queue'));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss new queue' }));
+
+    expect(onDialogOpenChange.mock.calls).toEqual([[true], [false]]);
   });
 
   it('hides the New-queue link for a READ-only user', () => {
