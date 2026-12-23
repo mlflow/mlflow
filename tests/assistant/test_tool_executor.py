@@ -284,7 +284,11 @@ _MLFLOW_COMMAND_NEEDS_PROJECT = (
         "mlflow server",
         "mlflow traces",
         "mlflow traces bogus",
-        "mlflow bogus --help",
+        "mlflow scorers list --experiment-id 1",
+        # Here --builtin is the value of the first -x, so this lists registered scorers.
+        "mlflow scorers list -x --builtin -x 1",
+        # Here --help is the value of --env-file.
+        "mlflow --env-file --help",
         "mlflow",
     ],
 )
@@ -302,6 +306,8 @@ def test_bash_mlflow_command_needs_project_without_cwd(command):
         "mlflow --version",
         "mlflow --help",
         "mlflow traces --help",
+        "mlflow models --help",
+        "mlflow run --help",
         "mlflow traces search --experiment-id 1 --output json",
         "mlflow traces get --trace-id t1",
         "mlflow traces log-feedback --trace-id t1 --name quality --value 0.8",
@@ -310,7 +316,8 @@ def test_bash_mlflow_command_needs_project_without_cwd(command):
         "mlflow experiments csv --experiment-id 1",
         "mlflow artifacts list --run-id r1",
         "mlflow artifacts download --run-id r1 --artifact-path model",
-        "mlflow scorers list --experiment-id 1",
+        "mlflow scorers list --builtin",
+        "mlflow scorers list -b --output json",
         "mlflow datasets list --experiment-id 1",
         "mlflow skills search --output json",
         "mlflow skills list",
@@ -856,8 +863,58 @@ def test_restricted_bash_in_sandbox_refuses_mlflow_commands_without_a_project(co
 
 
 @pytest.mark.usefixtures("sandbox_on")
-def test_restricted_bash_in_sandbox_allows_tracking_data_mlflow_commands_without_a_project():
-    command = "mlflow traces search --experiment-id 1 2>/dev/null | head -n 5"
+@pytest.mark.parametrize(
+    "command",
+    [
+        'mlflow experiments csv --experiment-id 1 --file"$UNSET"name /tmp/out.csv',
+        "mlflow experiments csv --experiment-id 1$IFS--filename=/tmp/out.csv",
+        "mlflow artifacts list -$@u /etc",
+        "mlflow artifacts list $'\\x2du' /etc",
+        "mlflow --version; mlflow artifacts list -$1u /etc",
+    ],
+)
+def test_restricted_bash_in_sandbox_refuses_shell_variables_in_mlflow_commands_without_a_project(
+    command,
+):
+    with mock.patch("mlflow.server.sandbox.run_in_sandbox") as run:
+        result, is_error = _run(
+            execute_tool("Bash", {"command": command}, permissions=PermissionsConfig())
+        )
+
+    assert is_error
+    assert "shell variables in mlflow commands" in result
+    run.assert_not_called()
+
+
+@pytest.mark.usefixtures("sandbox_on")
+def test_restricted_bash_in_sandbox_allows_shell_variables_in_a_project(workspace):
+    command = 'mlflow traces search --experiment-id "$MLFLOW_EXPERIMENT_ID"'
+    with mock.patch(
+        "mlflow.server.sandbox.run_in_sandbox",
+        return_value=SandboxResult(exit_code=0, output="ok"),
+    ) as run:
+        result = _run(
+            execute_tool(
+                "Bash", {"command": command}, cwd=workspace, permissions=PermissionsConfig()
+            )
+        )
+
+    assert result == ("ok", False)
+    run.assert_called_once()
+
+
+@pytest.mark.usefixtures("sandbox_on")
+@pytest.mark.parametrize(
+    "command",
+    [
+        "mlflow traces search --experiment-id 1 2>/dev/null | head -n 5",
+        # A trailing "$" is not a variable.
+        """mlflow traces search --experiment-id 1 --filter-string "name RLIKE 'chat$'\"""",
+    ],
+)
+def test_restricted_bash_in_sandbox_allows_tracking_data_mlflow_commands_without_a_project(
+    command,
+):
     with mock.patch(
         "mlflow.server.sandbox.run_in_sandbox",
         return_value=SandboxResult(exit_code=0, output="ok"),

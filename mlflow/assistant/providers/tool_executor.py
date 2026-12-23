@@ -132,7 +132,7 @@ _TRACKING_DATA_MLFLOW_COMMANDS = {
     "datasets": {"list"},
     "experiments": {"create", "csv", "delete", "get", "rename", "restore", "search", "update"},
     "runs": {"create", "delete", "describe", "link-traces", "list", "restore"},
-    "scorers": {"list", "register-llm-judge"},
+    "scorers": {"register-llm-judge"},
     "skills": {"get", "get-version", "list", "search", "search-versions", "view"},
     "traces": {
         "delete",
@@ -166,6 +166,9 @@ _FILE_DESCRIPTOR = re.compile(r"\d+")
 # substitution, ``${...}`` expansions (which can assign variables such as PATH), and newlines
 # (which separate commands like ``;``).
 _UNCHECKED_SHELL_SYNTAX = re.compile(r"`|\$\(|\$\{|[<>]\(|\n")
+# A ``$NAME`` or special parameter (``$@``, ``$1``) that the shell may expand, or bash's
+# ``$'\x2d'`` quoting, in a word whose quotes shlex already removed.
+_SHELL_VARIABLE = re.compile(r"\$[\w@*#?$!\\-]")
 
 # Tools executed on the CLIENT (browser), not the server: the assistant loop pauses the turn and
 # waits for a client-submitted result instead of routing the call through execute_tool/the static
@@ -289,8 +292,15 @@ def _is_tracking_data_mlflow_command(args: list[str]) -> bool:
     match args:
         case ["--help" | "--version"]:
             return True
-        case [group, "--help"]:
-            return group in _TRACKING_DATA_MLFLOW_COMMANDS
+        # Help never runs the command. A global option is excluded because it would take "--help" as
+        # its value (``mlflow --env-file --help``).
+        case [name, "--help"]:
+            return not name.startswith("-")
+        # Listing registered scorers can execute the stored code of a custom scorer, so only the
+        # built-in ones are allowed. The flag must come first: later, it could be the value of
+        # another option (``-x --builtin -x 1``).
+        case ["scorers", "list", "--builtin" | "-b", *_]:
+            return True
         case [group, command, *options] if command in _TRACKING_DATA_MLFLOW_COMMANDS.get(group, ()):
             local_path_options = _MLFLOW_LOCAL_PATH_OPTIONS.get((group, command), ())
             return not any(option.startswith(local_path_options) for option in options)
@@ -365,9 +375,21 @@ def _sandbox_shell_permission_error(
         name = words[0]
         if name not in _ALLOWED_BASH_COMMANDS and name not in _SANDBOX_TEXT_COMMANDS:
             return f"Permission denied: only {', '.join(allowed)} commands are allowed"
-        if error := _command_permission_error(words, cwd):
-            if not (get_config_user() and is_remote_caller()):
-                return error
+        error = _command_permission_error(words, cwd)
+        # The mlflow check reads the words before the shell expands them, so a variable could hide
+        # an option from it: ``--file"$UNSET"name`` becomes ``--filename``.
+        if (
+            error is None
+            and cwd is None
+            and name == "mlflow"
+            and any(_SHELL_VARIABLE.search(word) for word in words)
+        ):
+            error = (
+                "Permission denied: shell variables in mlflow commands require a configured "
+                "project directory"
+            )
+        if error and not (get_config_user() and is_remote_caller()):
+            return error
     return None
 
 
