@@ -34,7 +34,7 @@ from mlflow.server.fastapi_app import create_fastapi_app
 from mlflow.server.handlers import STATIC_PREFIX_ENV_VAR, get_handler
 from mlflow.tracking._tracking_service.utils import _get_store
 
-from tests.mcp.helpers import http_client, stdio_client
+from tests.mcp.helpers import http_client, mcp_basic_auth, stdio_client
 from tests.server.auth.auth_test_utils import (
     ADMIN_PASSWORD,
     ADMIN_USERNAME,
@@ -457,7 +457,9 @@ def test_authentication_for_discovery_and_tool_calls(basic_auth_url):
             assert "access-control-allow-origin" not in preflight.headers
 
     for credentials in (None, (reader[0], "wrong-password")):
-        assert httpx.post(f"{rest}/search", json={}, auth=credentials).status_code == 401
+        rest_response = httpx.post(f"{rest}/search", json={}, auth=credentials)
+        assert rest_response.status_code == 401
+        assert "You are not authenticated" in rest_response.text
         for method, params in [
             ("tools/list", {}),
             ("tools/call", {"name": "list_scorers", "arguments": {"builtin": True}}),
@@ -469,6 +471,12 @@ def test_authentication_for_discovery_and_tool_calls(basic_auth_url):
                 json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
             )
             assert response.status_code == 401
+            assert response.headers["www-authenticate"].startswith("Basic")
+            body = response.json()
+            assert body["jsonrpc"] == "2.0"
+            assert body["id"] is None
+            assert body["error"]["code"] == -32603
+            assert "401" in body["error"]["message"]
 
     for password, expected_exit_code in [(reader[1], 0), ("wrong-password", 1)]:
         listing = CliRunner().invoke(
@@ -493,7 +501,7 @@ async def auth_experiment(basic_auth_url):
     reader = create_user(url)
 
     def transport(user):
-        return Client(StreamableHttpTransport(f"{url}/mcp", auth=httpx.BasicAuth(*user)))
+        return Client(StreamableHttpTransport(f"{url}/mcp", auth=mcp_basic_auth(*user)))
 
     async with transport(owner) as alice, transport(reader) as bob:
         created = await alice.call_tool("create_experiment", {"experiment_name": "visible"})
@@ -690,7 +698,9 @@ async def test_workspace_argument_overrides_client_default_for_one_call(
         clients = [
             Client(
                 StreamableHttpTransport(
-                    f"{url}/mcp", auth=admin, headers={"X-MLFLOW-WORKSPACE": ws} if ws else {}
+                    f"{url}/mcp",
+                    auth=mcp_basic_auth(ADMIN_USERNAME, ADMIN_PASSWORD),
+                    headers={"X-MLFLOW-WORKSPACE": ws} if ws else {},
                 )
             )
             for ws in [None, "team"]
@@ -777,7 +787,7 @@ async def test_workspace_argument_overrides_client_default_for_one_call(
             async with Client(
                 StreamableHttpTransport(
                     f"{url}/mcp",
-                    auth=httpx.BasicAuth(user, password),
+                    auth=mcp_basic_auth(user, password),
                     headers={"X-MLFLOW-WORKSPACE": "team"},
                 )
             ) as restricted:

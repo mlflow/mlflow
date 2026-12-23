@@ -10973,6 +10973,25 @@ def authenticate_fastapi_request_user(
     return _authenticate_fastapi_request(request)
 
 
+def _unauthenticated_mcp_response() -> JSONResponse:
+    return JSONResponse(
+        {
+            "jsonrpc": "2.0",
+            "id": None,
+            "error": {
+                "code": -32603,
+                "message": (
+                    "401 Unauthorized. You are not authenticated. Please see "
+                    "https://www.mlflow.org/docs/latest/auth/index.html"
+                    "#authenticating-to-mlflow on how to authenticate."
+                ),
+            },
+        },
+        status_code=HTTPStatus.UNAUTHORIZED,
+        headers={"WWW-Authenticate": 'Basic realm="mlflow"'},
+    )
+
+
 def add_fastapi_permission_middleware(app: FastAPI) -> None:
     """
     Add permission middleware to FastAPI app for routes not handled by Flask.
@@ -11040,6 +11059,9 @@ def add_fastapi_permission_middleware(app: FastAPI) -> None:
                 content=json.loads(e.serialize_as_json()),
             )
         if user is None:
+            # MCP 2 drops a plain-text 401 and keeps a JSON-RPC error body.
+            if _strip_static_prefix(path) == "/mcp":
+                return _unauthenticated_mcp_response()
             return PlainTextResponse(
                 "You are not authenticated. Please see "
                 "https://www.mlflow.org/docs/latest/auth/index.html#authenticating-to-mlflow "
