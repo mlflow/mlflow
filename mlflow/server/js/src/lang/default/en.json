@@ -2199,13 +2199,13 @@
     "defaultMessage": "Runs per request (including children)",
     "description": "Label for the experiment Runs page size selector"
   },
-  "4iMYW6": {
-    "defaultMessage": "{count, plural, =0 {Add to dataset} one {Add to dataset} other {Add to # datasets}}",
-    "description": "Confirm-button label on the add-to-evaluation-datasets modal, reflecting how many datasets are selected"
-  },
   "4i0A75": {
     "defaultMessage": "Run",
     "description": "Experiment issues tab > Originating detection run filter dimension"
+  },
+  "4iMYW6": {
+    "defaultMessage": "{count, plural, =0 {Add to dataset} one {Add to dataset} other {Add to # datasets}}",
+    "description": "Confirm-button label on the add-to-evaluation-datasets modal, reflecting how many datasets are selected"
   },
   "4iVjvu": {
     "defaultMessage": "Create a user to get started.",
@@ -18486,6 +18486,10 @@
   "qmTNy1": {
     "defaultMessage": "Failed to delete sessions. Error: {error}",
     "description": "Error message when deleting sessions fails"
+  },
+  "qmdwNX": {
+    "defaultMessage": "Still loading spans…",
+    "description": "Empty span search results while span details are still loading"
   },
   "qnMgLj": {
     "defaultMessage": "Chunk relevance",

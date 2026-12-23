@@ -513,6 +513,7 @@ export const ModelTraceExplorerDetailView = ({
             >
               <TimelineTree
                 rootNodes={filteredTreeNodes}
+                isLoadingSpanContent={Boolean(isSpanContentLoading)}
                 selectedNode={selectedNode}
                 traceStartTime={traceStartTime}
                 traceEndTime={traceEndTime}

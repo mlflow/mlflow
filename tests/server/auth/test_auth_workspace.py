@@ -3599,7 +3599,7 @@ def test_create_promptlab_run_validator_denied_without_workspace_permission(
 
 
 @pytest.mark.parametrize("path", [GET_TRACE_ARTIFACT, GET_TRACE_ARTIFACT_V3])
-@pytest.mark.parametrize("span_projection", ["", "outline"])
+@pytest.mark.parametrize("span_projection", ["", "outline", "content"])
 def test_trace_artifact_validator_denied_without_workspace_permission(
     workspace_permission_setup, path, span_projection
 ):

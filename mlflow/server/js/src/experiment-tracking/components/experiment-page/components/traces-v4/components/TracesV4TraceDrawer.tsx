@@ -206,6 +206,12 @@ export const TracesV4TraceDrawer = ({
     isLoading: isFullTraceLoading,
     error,
   } = useGetTrace(traceId ?? '', undefined, currentInfo, fetchFullTrace);
+  useEffect(() => {
+    // A deep link can start the full request before its row becomes available.
+    if (!fetchFullTrace && outlineSpans?.length) {
+      void queryClient.cancelQueries({ queryKey: getDrawerTraceQueryKey(traceId ?? ''), exact: true });
+    }
+  }, [fetchFullTrace, outlineSpans, queryClient, traceId]);
   const isLoading = isFullTraceLoading || !fetchFullTrace;
   const traceInfo = traceData?.info;
   const assessments = useMemo(() => {

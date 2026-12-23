@@ -50,11 +50,16 @@ export function useProgressiveTrace(
     const controller = new AbortController();
     const load = { outline, spans: new Map<string, ModelTraceSpan>() };
     active.current = load;
-    const pending = new Set(outline.map((span) => span.span_id));
+    const outlineIds = new Set(outline.map((span) => span.span_id));
+    const pending = new Set(outlineIds);
     const root = outline.find((span) => !span.parent_span_id)?.span_id ?? outline[0].span_id;
+    const getFocus = () => {
+      const spanId = focus.current;
+      return spanId && outlineIds.has(spanId) ? spanId : root;
+    };
     const hydrate = async () => {
       while (pending.size) {
-        const focused = focus.current ?? root;
+        const focused = getFocus();
         const spanIds: string[] = pending.has(focused) ? [focused] : [];
         if (!spanIds.length) {
           for (const id of pending) {
@@ -74,7 +79,7 @@ export function useProgressiveTrace(
         }
         // A span can disappear from the SQL store if the trace is archived during the load.
         if (requested.size) throw new Error('The requested span content is no longer available');
-        if (pending.size && spanIds.includes(focus.current ?? root)) {
+        if (pending.size && spanIds.includes(getFocus())) {
           setProgress({ ...load, spans: new Map(load.spans) });
         }
       }

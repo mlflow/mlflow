@@ -14,6 +14,7 @@ import { useTimelineTreeRowVirtualizer } from './useTimelineTreeRowVirtualizer';
 
 export const TimelineTree = <NodeType extends ModelTraceSpanNode & { children?: NodeType[] }>({
   rootNodes,
+  isLoadingSpanContent,
   selectedNode,
   setSelectedNode,
   traceStartTime,
@@ -31,6 +32,7 @@ export const TimelineTree = <NodeType extends ModelTraceSpanNode & { children?: 
   traceStartTime: number;
   traceEndTime: number;
   rootNodes: NodeType[];
+  isLoadingSpanContent?: boolean;
   expandedKeys: Set<string | number>;
   setExpandedKeys: (keys: Set<string | number>) => void;
   spanFilterState: SpanFilterState;
@@ -233,10 +235,19 @@ export const TimelineTree = <NodeType extends ModelTraceSpanNode & { children?: 
                 paddingTop: theme.spacing.lg,
               }}
             >
-              <FormattedMessage
-                defaultMessage="No results found. Try using a different search term."
-                description="Model trace explorer > no results found"
-              />
+              {isLoadingSpanContent ? (
+                <span role="status">
+                  <FormattedMessage
+                    defaultMessage="Still loading spans…"
+                    description="Empty span search results while span details are still loading"
+                  />
+                </span>
+              ) : (
+                <FormattedMessage
+                  defaultMessage="No results found. Try using a different search term."
+                  description="Model trace explorer > no results found"
+                />
+              )}
             </div>
           )}
         </div>
