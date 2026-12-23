@@ -105,7 +105,7 @@ const JsonRowView = React.memo(function JsonRowView({
   row: JsonRow;
   styles: JsonRowStyles;
   onToggle: (container: WeakKey) => void;
-  onToggleString: (line: number, restoreFocus?: boolean) => void;
+  onToggleString: (line: number) => void;
 }) {
   const intl = useIntl();
   const indent = { paddingLeft: row.depth * styles.indentSize };
@@ -153,13 +153,7 @@ const JsonRowView = React.memo(function JsonRowView({
                   renderPrimitiveValue(value, styles.colors)
                 )}
                 {last && !row.isLast && <span css={styles.punctuation}>,</span>}
-                {last && (
-                  <JsonStringToggle
-                    expanded={expanded}
-                    onToggle={() => onToggleString(row.line, true)}
-                    length={length}
-                  />
-                )}
+                {last && <JsonStringToggle expanded={expanded} onToggle={toggle} length={length} />}
               </span>
             ) : (
               <>
@@ -264,8 +258,8 @@ export function ModelTraceExplorerJsonRowsViewer({
   const expandedStrings = stringState.value === value ? stringState.expanded : EMPTY_EXPANDED_STRINGS;
   const pendingFocusLine = useRef<number>();
   const onToggleString = useCallback(
-    (line: number, restoreFocus = false) => {
-      pendingFocusLine.current = restoreFocus ? line : undefined;
+    (line: number) => {
+      pendingFocusLine.current = line;
       setStringState((previous) => {
         const next = new Set(previous.value === value ? previous.expanded : EMPTY_EXPANDED_STRINGS);
         if (!next.delete(line)) next.add(line);
