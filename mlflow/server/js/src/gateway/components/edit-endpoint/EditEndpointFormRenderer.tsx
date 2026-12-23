@@ -153,8 +153,8 @@ export const EditEndpointFormRenderer = ({
   const isTracesTabDisabled = !experimentId && activeTab !== 'traces';
 
   // Kept as local component state (not URL-backed) to mirror the GatewayUsagePage
-  // pattern: filters affect charts immediately and propagate to the Logs tab only
-  // when the user clicks a chart-tooltip "View logs" link.
+  // pattern: filters affect charts immediately and propagate to the Traces tab only
+  // when the user clicks a chart-tooltip "View traces" link.
   const [metricFilters, setMetricFilters] = useState<MetricFilter[]>([]);
 
   const chartFilters = useMemo(() => translateToMetricsFilters(metricFilters), [metricFilters]);
@@ -348,18 +348,18 @@ export const EditEndpointFormRenderer = ({
               <Tooltip
                 componentId="mlflow.gateway.endpoint.traces-tab-tooltip"
                 content={intl.formatMessage({
-                  defaultMessage: 'Enable Usage Tracking in the Overview tab to view logs',
+                  defaultMessage: 'Enable Usage Tracking in the Overview tab to view traces',
                   description:
-                    'Tooltip shown on disabled Logs tab explaining that usage tracking must be enabled first',
+                    'Tooltip shown on disabled Traces tab explaining that usage tracking must be enabled first',
                 })}
               >
                 <Tabs.Trigger value="traces" disabled>
-                  <FormattedMessage defaultMessage="Logs" description="Tab label for endpoint logs" />
+                  <FormattedMessage defaultMessage="Traces" description="Tab label for endpoint traces" />
                 </Tabs.Trigger>
               </Tooltip>
             ) : (
               <Tabs.Trigger value="traces">
-                <FormattedMessage defaultMessage="Logs" description="Tab label for endpoint logs" />
+                <FormattedMessage defaultMessage="Traces" description="Tab label for endpoint traces" />
               </Tabs.Trigger>
             )}
           </Tabs.List>
@@ -626,7 +626,7 @@ export const EditEndpointFormRenderer = ({
             flexShrink: 0,
           }}
         >
-          <Button componentId="mlflow.gateway.edit-endpoint.cancel" onClick={onCancel}>
+          <Button componentId="mlflow.gateway.edit-endpoint.cancel" onClick={onCancel} disabled={isSubmitting}>
             <FormattedMessage defaultMessage="Cancel" description="Cancel button" />
           </Button>
           <Tooltip

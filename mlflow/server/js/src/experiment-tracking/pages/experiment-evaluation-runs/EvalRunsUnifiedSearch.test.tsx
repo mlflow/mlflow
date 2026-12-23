@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import { describe, expect, test } from '@jest/globals';
+import { describe, expect, jest, test } from '@jest/globals';
 import userEvent from '@testing-library/user-event';
 
 import { renderWithDesignSystem, screen } from '../../../common/utils/TestUtils.react18';
@@ -9,6 +9,8 @@ import type { RunEntity } from '../../types';
 import { EvalRunsFilterButton } from './EvalRunsFilterButton';
 import { EvalRunsUnifiedSearch } from './EvalRunsUnifiedSearch';
 import type { EvalRunsFilterClause } from './evalRunsFilterFields';
+
+jest.mock('../../components/AiFilterButton', () => ({ AiFilterButton: () => null }));
 
 const run = {
   info: { runName: 'Example run', status: 'FINISHED' },
@@ -69,7 +71,12 @@ describe('EvalRunsUnifiedSearch', () => {
           { key: 'agent_tokens/mean', value: 42 },
         ],
       },
-      inputs: { datasetInputs: [{ dataset: { name: 'returns-dataset' } }] },
+      inputs: {
+        datasetInputs: [
+          { dataset: { name: 'inline-returns', source: '{}' } },
+          { dataset: { name: 'returns-dataset', source: JSON.stringify({ dataset_id: 'd-returns' }) } },
+        ],
+      },
     } as RunEntity;
     renderWithDesignSystem(<Harness runs={[observedRun]} />);
 

@@ -6,10 +6,14 @@ import type {
   ModelTraceExplorerTab,
   ModelTraceExplorerView,
   ModelTraceSpanNode,
+  SearchMatch,
 } from './ModelTrace.types';
 import {
   buildModelTraceComparisonForest,
   getDefaultActiveTab,
+  getMatchesFromSpan,
+  getSpanExceptionCount,
+  hasSpanContent,
   parseModelTraceToTreeWithMultipleRoots,
 } from './ModelTraceExplorer.utils';
 import { getTimelineTreeNodesMap } from './timeline-tree/TimelineTree.utils';
@@ -23,6 +27,11 @@ type PaneSizeRatios = {
 
 const EMPTY_COMPARISON_NODE_MAP: Record<string, ModelTraceSpanNode> = {};
 const EMPTY_COMPARISON_NODE_ROLE_MAP: Record<string, ModelTraceComparisonRole> = {};
+
+/** One explicit request to reopen a span, optionally on an evidence excerpt. */
+export interface SelectedSpanRequest {
+  highlights?: string[];
+}
 
 // Default ratios of pane sizes in the model trace explorer.
 const getDefaultPaneSizeRatios = (): PaneSizeRatios => ({
@@ -41,6 +50,8 @@ export type ModelTraceExplorerViewState = {
   setActiveView: (view: ModelTraceExplorerView) => void;
   selectedNode: ModelTraceSpanNode | undefined;
   setSelectedNode: (node: ModelTraceSpanNode | undefined) => void;
+  spanEvidenceMatch?: { searchFilter: string; match: SearchMatch };
+  setSelectedNodeAndTab: (node: ModelTraceSpanNode, tab: ModelTraceExplorerTab) => void;
   activeTab: ModelTraceExplorerTab;
   setActiveTab: (tab: ModelTraceExplorerTab) => void;
   showGraph: boolean;
@@ -70,40 +81,58 @@ export type ModelTraceExplorerViewState = {
   selectedSpanIdOnRenderDisplayId?: string;
 };
 
-export const ModelTraceExplorerViewStateContext: React.Context<ModelTraceExplorerViewState> =
-  createContext<ModelTraceExplorerViewState>({
-    rootNode: null,
-    nodeMap: {},
-    activeView: 'detail',
-    setActiveView: () => {},
-    selectedNode: undefined,
-    setSelectedNode: () => {},
-    activeTab: 'content',
-    setActiveTab: () => {},
-    showGraph: false,
-    setShowGraph: () => {},
-    showTimelineTreeGantt: false,
-    setShowTimelineTreeGantt: () => {},
-    assessmentsPaneExpanded: false,
-    setAssessmentsPaneExpanded: () => {},
-    isTraceInitialLoading: false,
-    assessmentsPaneEnabled: true,
-    updatePaneSizeRatios: () => {},
-    getPaneSizeRatios: () => getDefaultPaneSizeRatios(),
-    readOnly: false,
-    hideAssessments: false,
-    topLevelNodes: [],
-    subscribeToHighlightEvent: () => () => {},
-    highlightAssessment: () => {},
-    refreshTrace: undefined,
-    isRefreshingTrace: false,
-    comparisonRole: undefined,
-    comparisonNodeMap: {},
-    comparisonNodeRoleMap: {},
-    selectedComparisonNode: undefined,
-    selectedNodeComparisonRole: undefined,
-    selectedSpanIdOnRenderDisplayId: undefined,
-  });
+const DEFAULT_VIEW_STATE: ModelTraceExplorerViewState = {
+  rootNode: null,
+  nodeMap: {},
+  activeView: 'detail',
+  setActiveView: () => {},
+  selectedNode: undefined,
+  setSelectedNode: () => {},
+  setSelectedNodeAndTab: () => {},
+  activeTab: 'content',
+  setActiveTab: () => {},
+  showGraph: false,
+  setShowGraph: () => {},
+  showTimelineTreeGantt: false,
+  setShowTimelineTreeGantt: () => {},
+  assessmentsPaneExpanded: false,
+  setAssessmentsPaneExpanded: () => {},
+  isTraceInitialLoading: false,
+  assessmentsPaneEnabled: true,
+  updatePaneSizeRatios: () => {},
+  getPaneSizeRatios: () => getDefaultPaneSizeRatios(),
+  readOnly: false,
+  hideAssessments: false,
+  topLevelNodes: [],
+  subscribeToHighlightEvent: () => () => {},
+  highlightAssessment: () => {},
+  refreshTrace: undefined,
+  isRefreshingTrace: false,
+  comparisonRole: undefined,
+  comparisonNodeMap: {},
+  comparisonNodeRoleMap: {},
+  selectedComparisonNode: undefined,
+  selectedNodeComparisonRole: undefined,
+  selectedSpanIdOnRenderDisplayId: undefined,
+};
+
+export const ModelTraceExplorerViewStateContext = createContext(DEFAULT_VIEW_STATE);
+
+// Row actions ignore selection and tabs; comparison refreshes still update the row pairing maps.
+export type ModelTraceExplorerSpanRowState = Pick<
+  ModelTraceExplorerViewState,
+  'setActiveTab' | 'setAssessmentsPaneExpanded' | 'comparisonNodeMap' | 'comparisonNodeRoleMap'
+>;
+export const ModelTraceExplorerSpanRowStateContext = createContext<ModelTraceExplorerSpanRowState>(DEFAULT_VIEW_STATE);
+export const useModelTraceExplorerSpanRowState = () => useContext(ModelTraceExplorerSpanRowStateContext);
+
+// Comparison consumers still receive refreshed pairing and selection data in this slice.
+export type ModelTraceExplorerViewControls = Omit<
+  ModelTraceExplorerViewState,
+  'rootNode' | 'nodeMap' | 'topLevelNodes' | 'selectedNode' | 'spanEvidenceMatch'
+>;
+export const ModelTraceExplorerViewControlsContext = createContext<ModelTraceExplorerViewControls>(DEFAULT_VIEW_STATE);
+export const useModelTraceExplorerViewControls = () => useContext(ModelTraceExplorerViewControlsContext);
 
 export const useModelTraceExplorerViewState = (): ModelTraceExplorerViewState => {
   return useContext(ModelTraceExplorerViewStateContext);
@@ -112,12 +141,14 @@ export const useModelTraceExplorerViewState = (): ModelTraceExplorerViewState =>
 export const ModelTraceExplorerViewStateProvider = ({
   modelTrace,
   selectedSpanIdOnRender,
+  selectedSpanRequestOnRender,
   // assessments pane is disabled if
   // the trace doesn't exist in the backend
   // (i.e. if the traceinfo fetch fails)
   assessmentsPaneEnabled,
   initialAssessmentsPaneCollapsed,
   isTraceInitialLoading = false,
+  isSpanContentLoading = false,
   children,
   readOnly = false,
   hideAssessments = false,
@@ -131,10 +162,12 @@ export const ModelTraceExplorerViewStateProvider = ({
 }: {
   modelTrace: ModelTrace;
   selectedSpanIdOnRender?: string;
+  selectedSpanRequestOnRender?: SelectedSpanRequest;
   children: React.ReactNode;
   assessmentsPaneEnabled: boolean;
   initialAssessmentsPaneCollapsed?: boolean | 'force-open';
   isTraceInitialLoading?: boolean;
+  isSpanContentLoading?: boolean;
   readOnly?: boolean;
   hideAssessments?: boolean;
   initialShowTimelineTreeGantt?: boolean;
@@ -175,7 +208,10 @@ export const ModelTraceExplorerViewStateProvider = ({
   const selectedSpanIdOnRenderDisplayId = selectedSpanOnRender ? String(selectedSpanOnRender.key) : undefined;
   const hasAssessments = (defaultSelectedNode?.assessments?.length ?? 0) > 0;
 
-  const preferences = useModelTraceExplorerPreferences();
+  const {
+    assessmentsPaneExpanded: preferredAssessmentsPaneExpanded,
+    setAssessmentsPaneExpanded: persistAssessmentsPaneExpanded,
+  } = useModelTraceExplorerPreferences();
 
   // Stores the pane size rations. Uses mutable ref instead of useState to avoid unnecessary rerenders,
   // as the pane size ratios are used only during the initial render.
@@ -196,15 +232,49 @@ export const ModelTraceExplorerViewStateProvider = ({
   const [selectedNode, setSelectedNode] = useState<ModelTraceSpanNode | undefined>(defaultSelectedNode);
   const selectedComparisonNode = selectedNode ? comparisonNodeMap[String(selectedNode.key)] : undefined;
   const selectedNodeComparisonRole = selectedNode ? comparisonNodeRoleMap[String(selectedNode.key)] : undefined;
+  const spanEvidenceMatch = useMemo(() => {
+    if (!selectedNode || selectedNode.key !== selectedSpanOnRender?.key) return undefined;
+    for (const excerpt of selectedSpanRequestOnRender?.highlights ?? []) {
+      const searchFilter = excerpt.trim().toLowerCase();
+      if (!searchFilter) continue;
+      // Match the serialized span and keep the raw text for the drawer highlight.
+      const escapedSearchFilter = JSON.stringify(searchFilter).slice(1, -1);
+      const match = getMatchesFromSpan(selectedNode, escapedSearchFilter).find(
+        ({ section, isKeyMatch }) =>
+          (section === 'inputs' || section === 'outputs' || section === 'attributes' || section === 'events') &&
+          !isKeyMatch,
+      );
+      if (match) return { searchFilter, match };
+    }
+    return undefined;
+  }, [selectedNode, selectedSpanOnRender?.key, selectedSpanRequestOnRender]);
+  const evidenceSection = spanEvidenceMatch?.match.section;
+  const evidenceTab =
+    evidenceSection === 'events' || evidenceSection === 'attributes'
+      ? evidenceSection
+      : spanEvidenceMatch
+        ? 'content'
+        : undefined;
   const defaultActiveTab = getDefaultActiveTab(selectedNode);
-  const [activeTab, setActiveTab] = useState<ModelTraceExplorerTab>(defaultActiveTab);
+  const [activeTab, setActiveTab] = useState<ModelTraceExplorerTab>(evidenceTab ?? defaultActiveTab);
+  const previousSelectionRef = useRef({ node: selectedNode, evidenceTab, request: selectedSpanRequestOnRender });
+  const pendingDefaultTabRef = useRef(isSpanContentLoading);
+  const explicitTabNodeRef = useRef<ModelTraceSpanNode>();
+  const setSelectedNodeAndTab = useCallback((node: ModelTraceSpanNode, tab: ModelTraceExplorerTab) => {
+    explicitTabNodeRef.current = previousSelectionRef.current.node === node ? undefined : node;
+    setSelectedNode(node);
+    setActiveTab(tab);
+  }, []);
   const [showGraph, setShowGraph] = useState(false);
   const [showTimelineTreeGantt, setShowTimelineTreeGantt] = useState(initialShowTimelineTreeGantt);
   const adoptedSpanIdRef = useRef(selectedSpanOnRender ? selectedSpanIdOnRender : undefined);
+  const appliedSpanRequestRef = useRef(selectedSpanOnRender ? selectedSpanRequestOnRender : undefined);
 
   useEffect(() => {
     // Spend the deep link after landing so later refreshes preserve the user's selection.
-    if (selectedSpanOnRender && adoptedSpanIdRef.current !== selectedSpanIdOnRender) {
+    const isNewSpanRequest = appliedSpanRequestRef.current !== selectedSpanRequestOnRender;
+    if (selectedSpanOnRender && (adoptedSpanIdRef.current !== selectedSpanIdOnRender || isNewSpanRequest)) {
+      appliedSpanRequestRef.current = selectedSpanRequestOnRender;
       if (selectedNode?.key !== selectedSpanOnRender.key) {
         setSelectedNode(selectedSpanOnRender);
         return;
@@ -216,10 +286,18 @@ export const ModelTraceExplorerViewStateProvider = ({
       return;
     }
     setSelectedNode(nodeMap[String(selectedNode.key)] ?? rootNode ?? topLevelNodes[0]);
-  }, [nodeMap, rootNode, selectedNode, selectedSpanIdOnRender, selectedSpanOnRender, topLevelNodes]);
+  }, [
+    nodeMap,
+    rootNode,
+    selectedNode,
+    selectedSpanIdOnRender,
+    selectedSpanOnRender,
+    selectedSpanRequestOnRender,
+    topLevelNodes,
+  ]);
   const [assessmentsPaneExpanded, setAssessmentsPaneExpandedInternal] = useState(() => {
-    if (preferences.assessmentsPaneExpanded !== undefined) {
-      return preferences.assessmentsPaneExpanded;
+    if (preferredAssessmentsPaneExpanded !== undefined) {
+      return preferredAssessmentsPaneExpanded;
     }
     return (
       (initialAssessmentsPaneCollapsed === false && hasAssessments) || initialAssessmentsPaneCollapsed === 'force-open'
@@ -229,9 +307,9 @@ export const ModelTraceExplorerViewStateProvider = ({
   const setAssessmentsPaneExpanded = useCallback(
     (expanded: boolean) => {
       setAssessmentsPaneExpandedInternal(expanded);
-      preferences.setAssessmentsPaneExpanded(expanded);
+      persistAssessmentsPaneExpanded(expanded);
     },
-    [preferences],
+    [persistAssessmentsPaneExpanded],
   );
 
   const pendingHighlightRef = useRef<string | null>(null);
@@ -265,22 +343,58 @@ export const ModelTraceExplorerViewStateProvider = ({
   }, []);
 
   useEffect(() => {
-    const defaultActiveTab = getDefaultActiveTab(selectedNode);
-    setActiveTab((currentTab) =>
-      currentTab === 'links' && (selectedNode?.links?.length ?? 0) > 0 ? currentTab : defaultActiveTab,
-    );
-  }, [selectedNode]);
+    if (isSpanContentLoading) {
+      pendingDefaultTabRef.current = true;
+      return;
+    }
+    const selectInitialTab = pendingDefaultTabRef.current;
+    if (selectInitialTab && selectedNode && nodeMap[String(selectedNode.key)] !== selectedNode) return;
+    pendingDefaultTabRef.current = false;
+    const previous = previousSelectionRef.current;
+    previousSelectionRef.current = { node: selectedNode, evidenceTab, request: selectedSpanRequestOnRender };
+    const explicitTabNode = explicitTabNodeRef.current;
+    explicitTabNodeRef.current = undefined;
+    const defaultTab = getDefaultActiveTab(selectedNode);
+    const hasLinks = (selectedNode?.links?.length ?? 0) > 0;
+    const sameSpan =
+      !selectInitialTab &&
+      selectedNode &&
+      selectedNode.key === previous.node?.key &&
+      selectedNode.traceId === previous.node.traceId;
+    const explicitTab = selectedNode !== undefined && selectedNode === explicitTabNode;
+    if (
+      evidenceTab &&
+      !explicitTab &&
+      (!sameSpan || evidenceTab !== previous.evidenceTab || selectedSpanRequestOnRender !== previous.request)
+    ) {
+      setActiveTab(evidenceTab);
+      return;
+    }
 
-  const value = useMemo(
+    setActiveTab((tab) => {
+      if (tab === 'links' && hasLinks) return tab;
+      if (!sameSpan && !explicitTab) return defaultTab;
+
+      const spans = [selectedNode, selectedComparisonNode];
+      if (tab === 'content' && spans.some(hasSpanContent)) return tab;
+      if (
+        tab === 'events' &&
+        spans.some((span) => span && ((span.events?.length ?? 0) > 0 || getSpanExceptionCount(span)))
+      ) {
+        return tab;
+      }
+      return tab === 'attributes' ? tab : defaultTab;
+    });
+  }, [selectedNode, selectedComparisonNode, evidenceTab, selectedSpanRequestOnRender, isSpanContentLoading, nodeMap]);
+
+  const viewControls = useMemo(
     () => ({
-      rootNode,
-      nodeMap,
       activeView,
       setActiveView,
       activeTab,
       setActiveTab,
-      selectedNode,
       setSelectedNode,
+      setSelectedNodeAndTab,
       showGraph,
       setShowGraph,
       showTimelineTreeGantt,
@@ -293,7 +407,6 @@ export const ModelTraceExplorerViewStateProvider = ({
       getPaneSizeRatios,
       readOnly,
       hideAssessments,
-      topLevelNodes,
       subscribeToHighlightEvent,
       highlightAssessment,
       refreshTrace,
@@ -308,10 +421,8 @@ export const ModelTraceExplorerViewStateProvider = ({
     [
       activeView,
       setActiveView,
-      nodeMap,
       activeTab,
-      rootNode,
-      selectedNode,
+      setSelectedNodeAndTab,
       showGraph,
       showTimelineTreeGantt,
       setShowTimelineTreeGantt,
@@ -323,7 +434,6 @@ export const ModelTraceExplorerViewStateProvider = ({
       getPaneSizeRatios,
       readOnly,
       hideAssessments,
-      topLevelNodes,
       refreshTrace,
       isRefreshingTrace,
       comparisonRole,
@@ -337,7 +447,21 @@ export const ModelTraceExplorerViewStateProvider = ({
     ],
   );
 
+  const value = useMemo(
+    () => ({ ...viewControls, rootNode, nodeMap, selectedNode, topLevelNodes, spanEvidenceMatch }),
+    [viewControls, rootNode, nodeMap, selectedNode, topLevelNodes, spanEvidenceMatch],
+  );
+  const spanRowState = useMemo(
+    () => ({ setActiveTab, setAssessmentsPaneExpanded, comparisonNodeMap, comparisonNodeRoleMap }),
+    [setActiveTab, setAssessmentsPaneExpanded, comparisonNodeMap, comparisonNodeRoleMap],
+  );
   return (
-    <ModelTraceExplorerViewStateContext.Provider value={value}>{children}</ModelTraceExplorerViewStateContext.Provider>
+    <ModelTraceExplorerViewStateContext.Provider value={value}>
+      <ModelTraceExplorerViewControlsContext.Provider value={viewControls}>
+        <ModelTraceExplorerSpanRowStateContext.Provider value={spanRowState}>
+          {children}
+        </ModelTraceExplorerSpanRowStateContext.Provider>
+      </ModelTraceExplorerViewControlsContext.Provider>
+    </ModelTraceExplorerViewStateContext.Provider>
   );
 };

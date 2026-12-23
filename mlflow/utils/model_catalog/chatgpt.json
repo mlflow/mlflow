@@ -363,6 +363,36 @@
       },
       "last_updated_at": "2026-11-17"
     },
+    "gpt-6.3-astra": {
+      "mode": "responses",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-12"
+    },
+    "gpt-6.3-astra-law": {
+      "mode": "responses",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-22"
+    },
     "gpt-rosalind-discovery": {
       "mode": "responses",
       "capabilities": {

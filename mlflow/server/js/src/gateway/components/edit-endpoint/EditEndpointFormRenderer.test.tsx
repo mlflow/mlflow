@@ -45,12 +45,14 @@ const TestHarness = ({
   trafficSplitModels = [],
   fallbackModels = [],
   hasChanges = false,
+  isSubmitting = false,
 }: {
   experimentId: string;
   initialEntry: string;
   trafficSplitModels?: EditEndpointFormData['trafficSplitModels'];
   fallbackModels?: EditEndpointFormData['fallbackModels'];
   hasChanges?: boolean;
+  isSubmitting?: boolean;
 }) => {
   const form = useForm<EditEndpointFormData>({
     defaultValues: {
@@ -68,7 +70,7 @@ const TestHarness = ({
       <EditEndpointFormRenderer
         form={form}
         isLoadingEndpoint={false}
-        isSubmitting={false}
+        isSubmitting={isSubmitting}
         loadError={null}
         mutationError={null}
         errorMessage={null}
@@ -91,6 +93,13 @@ const CurrentLocation = () => {
 };
 
 describe('EditEndpointFormRenderer', () => {
+  test('disables Cancel while a save is pending', () => {
+    renderWithDesignSystem(
+      <TestHarness experimentId="1" initialEntry="/gateway/endpoints/ep-1" hasChanges isSubmitting />,
+    );
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  });
+
   test('prevents saving a TypeSafe endpoint with a chat model fallback', () => {
     const model = {
       modelDefinitionName: 'jev',
@@ -104,7 +113,7 @@ describe('EditEndpointFormRenderer', () => {
       <TestHarness
         experimentId=""
         initialEntry="/?tab=overview"
-        trafficSplitModels={[{ ...model, weight: 100 }]}
+        trafficSplitModels={[{ ...model, clientId: 'primary-model', weight: 100 }]}
         fallbackModels={[{ ...model, provider: 'openai', modelName: 'gpt-4o', fallbackOrder: 1 }]}
         hasChanges
       />,
@@ -114,6 +123,18 @@ describe('EditEndpointFormRenderer', () => {
       screen.getByText('TypeSafe endpoints require all primary and fallback models to use TypeSafe.'),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+  });
+
+  test('opens the Traces tab from an existing chart deep link', () => {
+    const url = '/gateway/endpoints/ep-1?tab=traces&startTimeLabel=CUSTOM&filter=state::EQUALS::OK';
+    renderWithDesignSystem(<TestHarness experimentId="1" initialEntry={url} />);
+
+    expect(screen.getByRole('tab', { name: 'Traces', selected: true })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open full trace viewer' })).toHaveAttribute(
+      'href',
+      '/experiments/1/traces',
+    );
+    expect(screen.getByTestId('current-location')).toHaveTextContent(url);
   });
 
   test('disables Guardrails tab when experiment id is missing', () => {

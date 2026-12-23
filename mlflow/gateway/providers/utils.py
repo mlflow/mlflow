@@ -3,7 +3,7 @@ import time
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from typing import Any, AsyncGenerator
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import unquote, urlparse, urlunparse
 
 from mlflow.environment_variables import MLFLOW_GATEWAY_ROUTE_TIMEOUT_SECONDS
 from mlflow.gateway.constants import MLFLOW_GATEWAY_AUTH_HEADER
@@ -169,9 +169,20 @@ async def send_request(
         ) as response:
             content_type = response.headers.get("Content-Type")
             if content_type and "application/json" in content_type:
-                js = await response.json()
+                try:
+                    js = await response.json()
+                except ValueError:
+                    if response.status < 400:
+                        raise
+                    # A proxy can label an HTML error page or a truncated body as JSON;
+                    # keep the upstream status rather than surfacing the decode error.
+                    js = {"message": await response.text(errors="replace") or response.reason}
             elif content_type and "text/plain" in content_type:
                 js = {"message": await response.text()}
+            elif response.status >= 400:
+                # Keep the upstream status for error bodies in other formats, such as an
+                # HTML error page from a proxy, so clients can still act on 429 or 503.
+                js = {"message": await response.text(errors="replace") or response.reason}
             else:
                 raise HTTPException(
                     status_code=502,
@@ -181,7 +192,10 @@ async def send_request(
             try:
                 response.raise_for_status()
             except aiohttp.ClientResponseError as e:
-                detail = js.get("error", {}).get("message", e.message) if "error" in js else js
+                if isinstance(js, dict) and "error" not in js:
+                    detail = js
+                else:
+                    detail = _error_detail(js) or e.message
                 raise HTTPException(status_code=e.status, detail=detail)
     finally:
         # Record full provider HTTP time for non-streaming, even when raising.
@@ -253,6 +267,26 @@ def proxy_root_url(base_url: str) -> str:
 _STREAMING_CONTENT_TYPES = frozenset({"text/event-stream", "application/x-ndjson"})
 
 
+def _has_dot_segment(path: str) -> bool:
+    # aiohttp builds the request URL with yarl, which percent-decodes the path and resolves
+    # "." and ".." segments, so they would move the request above the base URL's path.
+    # yarl also drops tab, CR and LF characters before parsing, as urllib.parse.urlsplit does.
+    path = re.sub(r"[\t\r\n]", "", path)
+    path_only = re.split(r"[?#]", path, maxsplit=1)[0]
+    # Decode before splitting so encoded slashes (e.g. "..%2F..%2Fx") are treated as separators.
+    return any(segment in (".", "..") for segment in unquote(path_only).split("/"))
+
+
+def validate_proxy_path(path: str) -> None:
+    from fastapi import HTTPException
+
+    if _has_dot_segment(path):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid proxy path {path!r}: '.' and '..' segments are not allowed.",
+        )
+
+
 async def send_proxy_request(
     headers: dict[str, str],
     base_url: str,
@@ -273,6 +307,8 @@ async def send_proxy_request(
     """
     import aiohttp
     from fastapi import HTTPException
+
+    validate_proxy_path(path)
 
     start = time.perf_counter()
     try:
@@ -326,3 +362,18 @@ def rename_payload_keys(payload: dict[str, Any], mapping: dict[str, str]) -> dic
 
     """
     return {mapping.get(k, k): v for k, v in payload.items()}
+
+
+_REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+
+def clamp_reasoning_effort(reasoning_effort: str, supported: tuple[str, ...]) -> str:
+    """
+    Return the lowest level in ``supported`` (ordered from lowest to highest) that is at least
+    ``reasoning_effort``, or the highest supported level if there is none. Unrecognized values are
+    returned unchanged so that the provider can report them.
+    """
+    if reasoning_effort not in _REASONING_EFFORTS:
+        return reasoning_effort
+    candidates = _REASONING_EFFORTS[_REASONING_EFFORTS.index(reasoning_effort) :]
+    return next((level for level in supported if level in candidates), supported[-1])

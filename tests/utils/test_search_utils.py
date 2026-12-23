@@ -1113,6 +1113,38 @@ def test_like_pattern_with_plus_character():
     assert len(exps) == 1
 
 
+@pytest.mark.parametrize(
+    ("filter_string", "expected_run_ids"),
+    [
+        ("tags.k LIKE 'a%b'", ["newline-inside"]),
+        ("tags.k LIKE 'a_b'", ["newline-inside"]),
+        ("tags.k LIKE 'abc'", ["plain"]),
+        ("tags.k LIKE 'abc%'", ["trailing", "plain"]),
+        ("tags.k LIKE '%c'", ["plain"]),
+        ("tags.k ILIKE 'A_B'", ["newline-inside"]),
+        ("tags.k ILIKE 'ABC'", ["plain"]),
+    ],
+)
+def test_filter_runs_like_matches_newlines(filter_string, expected_run_ids):
+    runs = [
+        Run(
+            run_info=RunInfo(
+                run_id=run_id,
+                experiment_id=0,
+                user_id="user",
+                status=RunStatus.to_string(RunStatus.FINISHED),
+                start_time=1,
+                end_time=1,
+                lifecycle_stage=LifecycleStage.ACTIVE,
+            ),
+            run_data=RunData(tags=[RunTag("k", value)]),
+        )
+        for run_id, value in [("newline-inside", "a\nb"), ("trailing", "abc\n"), ("plain", "abc")]
+    ]
+    filtered = SearchUtils.filter(runs, filter_string)
+    assert [run.info.run_id for run in filtered] == expected_run_ids
+
+
 def test_filter_runs_by_tag_and_param_is_null():
     run_with_tag = Run(
         run_info=RunInfo(
@@ -1185,6 +1217,40 @@ def test_search_trace_utils_filter_tag_is_null():
 
     result = SearchTraceUtils.filter(traces, 'tag.region IS NULL AND tag.env = "staging"')
     assert {t.trace_id for t in result} == {"t2"}
+
+
+@pytest.mark.parametrize(
+    ("filter_string", "expected_trace_ids"),
+    [
+        ("attributes.name IN ('chat', 'plan')", {"t0", "t1"}),
+        ("trace.name NOT IN ('chat')", {"t1", "t2", "t3"}),
+        (r"attributes.name IN ('O''Reilly\new')", {"t3"}),
+        (r"attributes.name = 'O''Reilly\new'", {"t3"}),
+        (r"tag.`mlflow.traceName` IN ('O''Reilly\new')", {"t3"}),
+        (r"tag.`mlflow.traceName` = 'O''Reilly\new'", {"t3"}),
+    ],
+)
+def test_search_trace_utils_filter_trace_name(filter_string, expected_trace_ids):
+    loc = trace_location.TraceLocation.from_experiment_id("0")
+    traces = [
+        TraceInfo(
+            trace_id=f"t{i}",
+            trace_location=loc,
+            request_time=0,
+            state=TraceState.OK,
+            tags={"mlflow.traceName": name},
+        )
+        for i, name in enumerate(["chat", "plan", "summarize", r"O'Reilly\new"])
+    ]
+
+    result = SearchTraceUtils.filter(traces, filter_string)
+    assert {t.trace_id for t in result} == expected_trace_ids
+
+
+@pytest.mark.parametrize("operator", ["IN", "in", "NOT IN"])
+def test_search_trace_utils_rejects_other_tag_lists(operator):
+    with pytest.raises(MlflowException, match=r"Invalid comparator .* for tag 'env'"):
+        SearchTraceUtils.parse_search_filter_for_search_traces(f"tag.env {operator} ('prod')")
 
 
 def test_search_trace_utils_filter_metadata_is_null():
@@ -1280,6 +1346,35 @@ def test_sql_expression_comparison_func_delegates_on_other_dialects(dialect, com
     assert expression_func(column, "act%").compare(column_func(column, "act%"))
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("4", 4.0),
+        ("4.0", 4.0),
+        ("-0.5", -0.5),
+        ("1e3", 1000.0),
+        ("9007199254740991", 9007199254740991.0),
+        # Not the JSON spelling of a number
+        ("", None),
+        ("good", None),
+        ("true", None),
+        (" 4", None),
+        ("+4", None),
+        ("4.", None),
+        (".5", None),
+        ("1_000", None),
+        ("NaN", None),
+        ("Infinity", None),
+        # Too large to be told apart from its neighbors as a double
+        ("9007199254740992", None),
+        ("-9007199254740993", None),
+        ("1e999", None),
+    ],
+)
+def test_parse_assessment_number(value: str, expected: float | None):
+    assert SearchTraceUtils._parse_assessment_number(value) == expected
+
+
 @pytest.mark.parametrize("comparator", ["LIKE", "ILIKE"])
 def test_json_pattern_comparison_decodes_strings_with_openjson_on_mssql(comparator):
     from sqlalchemy.dialects import mssql
@@ -1295,3 +1390,16 @@ def test_json_pattern_comparison_decodes_strings_with_openjson_on_mssql(comparat
     assert "COLLATE" in sql
     # The OPENJSON subquery is correlated with the outer assessments table
     assert sql.count("FROM assessments") == 1
+
+
+def test_trace_preview_alias_does_not_replace_tag_or_metadata_keys():
+    parsed = SearchTraceUtils.parse_search_filter_for_search_traces(
+        "request RLIKE 'input' AND tag.request = 'tag' AND metadata.response = 'metadata'"
+    )
+    assert [clause["key"] for clause in parsed] == ["request_preview", "request", "response"]
+
+
+@pytest.mark.parametrize("field", ["request", "response"])
+def test_trace_preview_regex_requires_sql_store(field):
+    with pytest.raises(MlflowException, match="require a SQL-backed tracking store"):
+        SearchTraceUtils.filter([], f"{field} RLIKE 'pattern'")

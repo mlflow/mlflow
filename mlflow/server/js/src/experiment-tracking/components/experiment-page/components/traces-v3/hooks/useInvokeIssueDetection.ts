@@ -19,10 +19,11 @@ interface InvokeIssueDetectionResponse {
   /** Unset when the server started the run but could not record its job on it. */
   job_id?: string;
   run_id: string;
+  startTimeMs?: number;
 }
 
 interface DetectIssuesResponse {
-  issue_detection_run?: { run_id?: string };
+  issue_detection_run?: { run_id?: string; start_time?: number | string };
 }
 
 interface GetRunResponse {
@@ -89,7 +90,12 @@ export const useInvokeIssueDetection = () => {
       } catch {
         jobId = undefined;
       }
-      return { job_id: jobId, run_id: runId };
+      const startTimeMs = Number(response.issue_detection_run?.start_time);
+      return {
+        job_id: jobId,
+        run_id: runId,
+        ...(startTimeMs > 0 && Number.isFinite(startTimeMs) ? { startTimeMs } : {}),
+      };
     },
     onSuccess: ({ job_id }) => {
       // The dialog can't follow a run it has no job ID for, but the run did start, so the

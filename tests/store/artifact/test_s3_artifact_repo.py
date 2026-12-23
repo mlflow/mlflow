@@ -300,6 +300,44 @@ def test_download_file_artifact_succeeds_when_artifact_root_is_s3_bucket_root(
         assert f.read() == file_a_text
 
 
+def test_download_missing_file_artifact_raises_resource_does_not_exist(s3_artifact_root):
+    repo = S3ArtifactRepository(posixpath.join(s3_artifact_root, "some/path"))
+
+    with pytest.raises(MlflowException, match="Not Found") as exc_info:
+        repo.download_artifacts("missing/model")
+
+    assert exc_info.value.error_code == "RESOURCE_DOES_NOT_EXIST"
+    assert exc_info.value.get_http_status_code() == 404
+
+
+@pytest.mark.parametrize(
+    ("boto_error_code", "expected_error_code"),
+    [
+        ("NoSuchKey", "RESOURCE_DOES_NOT_EXIST"),
+        ("404", "RESOURCE_DOES_NOT_EXIST"),
+        ("AccessDenied", "PERMISSION_DENIED"),
+        ("403", "PERMISSION_DENIED"),
+        ("InvalidAccessKeyId", "UNAUTHENTICATED"),
+        ("SlowDown", "INTERNAL_ERROR"),
+    ],
+)
+def test_download_file_maps_client_error_to_mlflow_error_code(
+    s3_artifact_root, tmp_path, boto_error_code, expected_error_code
+):
+    repo = S3ArtifactRepository(s3_artifact_root)
+    mock_s3 = mock.Mock()
+    mock_s3.download_file.side_effect = botocore.exceptions.ClientError(
+        {"Error": {"Code": boto_error_code, "Message": "Some error"}}, "HeadObject"
+    )
+
+    with mock.patch.object(repo, "_get_s3_client", return_value=mock_s3):
+        with pytest.raises(MlflowException, match="Some error") as exc_info:
+            repo._download_file("a.txt", str(tmp_path / "a.txt"))
+
+    mock_s3.download_file.assert_called_once()
+    assert exc_info.value.error_code == expected_error_code
+
+
 def test_get_s3_file_upload_extra_args():
     os.environ.setdefault(
         "MLFLOW_S3_UPLOAD_EXTRA_ARGS",

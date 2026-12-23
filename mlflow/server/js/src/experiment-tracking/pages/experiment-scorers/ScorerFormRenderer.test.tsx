@@ -1,13 +1,21 @@
+import { jest, describe, beforeEach, afterEach, it, expect } from '@jest/globals';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { IntlProvider } from '@databricks/i18n';
 import { FormProvider, useForm } from 'react-hook-form';
 import { QueryClient, QueryClientProvider } from '@databricks/web-shared/query-client';
 import { DesignSystemProvider } from '@databricks/design-system';
+import { useFeatureEnabled } from '../../hooks/useServerInfo';
 import ScorerFormRenderer from './ScorerFormRenderer';
+import { copyToClipboard } from '../../../common/utils/copyToClipboard';
+import { setActiveWorkspace } from '../../../workspaces/utils/WorkspaceUtils';
 import type { ScorerFormData } from './utils/scorerTransformUtils';
 import { SCORER_FORM_MODE, ScorerEvaluationScope } from './constants';
-import { jest, describe, beforeEach, it, expect } from '@jest/globals';
+import { LLM_TEMPLATE } from './types';
+
+jest.mock('../../../common/utils/copyToClipboard', () => ({
+  copyToClipboard: jest.fn<typeof copyToClipboard>().mockResolvedValue(true),
+}));
 
 // Mock the feature flag
 jest.mock('../../../common/utils/FeatureUtils', () => ({
@@ -15,6 +23,11 @@ jest.mock('../../../common/utils/FeatureUtils', () => ({
   isEvaluatingSessionsInScorersEnabled: () => true,
   isScorerModelSelectionEnabled: () => true,
   isScorerOutputTypeSelectorEnabled: () => false,
+}));
+
+jest.mock('../../hooks/useServerInfo', () => ({
+  ...jest.requireActual<typeof import('../../hooks/useServerInfo')>('../../hooks/useServerInfo'),
+  useFeatureEnabled: jest.fn(),
 }));
 
 // Mock the endpoint selector to avoid API calls (forbidden in unit tests)
@@ -84,7 +97,7 @@ function TestWrapper({ defaultValues, initialSelectedItemIds }: TestWrapperProps
               control={form.control}
               setValue={form.setValue}
               getValues={form.getValues}
-              scorerType="llm"
+              scorerType={defaultValues?.scorerType ?? 'llm'}
               mutation={{ isLoading: false, error: null }}
               componentError={null}
               handleCancel={jest.fn()}
@@ -102,6 +115,30 @@ function TestWrapper({ defaultValues, initialSelectedItemIds }: TestWrapperProps
 describe('ScorerFormRenderer', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.mocked(useFeatureEnabled).mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    setActiveWorkspace(null);
+    queryClient.removeQueries({ queryKey: ['serverInfo'] });
+  });
+
+  it('copies a complete custom judge example with the current tracking connection and experiment', async () => {
+    setActiveWorkspace('team-a');
+    queryClient.setQueryData(['serverInfo'], { tracking_auth: 'kubernetes' });
+    render(<TestWrapper defaultValues={{ scorerType: 'custom-code' }} />);
+
+    expect(screen.getByText('MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS=true')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Copy full example' }));
+    expect(copyToClipboard).toHaveBeenCalledWith(expect.stringContaining('import os'));
+    expect(copyToClipboard).toHaveBeenCalledWith(
+      expect.stringContaining(
+        `os.environ["MLFLOW_TRACKING_AUTH"] = "kubernetes"\nmlflow.set_tracking_uri("${window.location.origin}")\nmlflow.set_workspace("team-a")\nmlflow.set_experiment(experiment_id="exp-123")`,
+      ),
+    );
+    expect(copyToClipboard).toHaveBeenCalledWith(expect.stringContaining('@scorer'));
+    expect(copyToClipboard).toHaveBeenCalledWith(expect.stringContaining('mlflow.genai.evaluate('));
+    expect(copyToClipboard).toHaveBeenCalledWith(expect.stringContaining('my_custom_judge.register()'));
   });
 
   describe('Preset Modal Behavior', () => {
@@ -124,6 +161,27 @@ describe('ScorerFormRenderer', () => {
       expect(screen.getByText('1 session selected')).toBeInTheDocument();
     });
 
+    it('clears the picked template and its instructions when the scope changes', async () => {
+      const user = userEvent.setup();
+      render(
+        <TestWrapper
+          defaultValues={{
+            evaluationScope: ScorerEvaluationScope.SESSIONS,
+            name: '',
+            llmTemplate: LLM_TEMPLATE.KNOWLEDGE_RETENTION,
+            instructions: 'Evaluate {{ conversation }}.',
+            isInstructionsJudge: true,
+          }}
+        />,
+      );
+
+      await user.click(screen.getByRole('radio', { name: /traces/i }));
+      await user.click(screen.getByRole('button', { name: /evaluation criteria/i }));
+
+      expect(screen.getByRole('combobox', { name: 'LLM judge' })).toHaveTextContent('Custom judge');
+      expect(screen.getByRole('textbox', { name: 'Instructions' })).toHaveValue('');
+    });
+
     it('should clear selectedItemIds when user changes scope', async () => {
       const user = userEvent.setup();
 
@@ -144,6 +202,21 @@ describe('ScorerFormRenderer', () => {
       // After scope change, selected items should be cleared, showing "Select traces"
       expect(screen.getByText('Select traces')).toBeInTheDocument();
     });
+  });
+
+  it('keeps a saved Gateway model visible and offers direct entry when AI Gateway is disabled', async () => {
+    jest.mocked(useFeatureEnabled).mockReturnValue(false);
+    const user = userEvent.setup();
+    render(<TestWrapper defaultValues={{ model: 'gateway:/quality-check.v1' }} />);
+
+    await user.click(screen.getByRole('button', { name: /Evaluation criteria/i }));
+    expect(screen.getByText('gateway:/quality-check.v1')).toBeInTheDocument();
+    expect(screen.getByText('AI Gateway is disabled on this server.')).toBeInTheDocument();
+    expect(screen.queryByTestId('endpoint-selector')).not.toBeInTheDocument();
+
+    await user.click(screen.getByText('enter a model identifier'));
+    expect(screen.getByRole('textbox', { name: /^Model\b/i })).toBeEnabled();
+    expect(screen.queryByText(/Use an endpoint instead/i)).not.toBeInTheDocument();
   });
 
   describe('Evaluation criteria model placement', () => {

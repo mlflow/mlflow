@@ -7,15 +7,20 @@ from mlflow.store.artifact.artifact_repository_registry import get_artifact_repo
 from mlflow.store.tracking.abstract_store import AbstractStore
 from mlflow.tracing.constant import SpansLocation, TraceTagKey
 from mlflow.tracing.utils.artifact_utils import get_artifact_uri_for_trace
+from mlflow.utils import chunk_list
 
 _logger = logging.getLogger(__name__)
+
+_TRACE_PAYLOAD_BATCH_SIZE = 500
 
 
 class OnlineTraceLoader:
     def __init__(self, tracking_store: AbstractStore):
         self._tracking_store = tracking_store
 
-    def fetch_traces(self, trace_ids: list[str]) -> list[Trace]:
+    def fetch_traces(
+        self, trace_ids: list[str], experiment_ids: list[str] | None = None
+    ) -> list[Trace]:
         """
         Fetch full traces by their IDs.
 
@@ -26,6 +31,9 @@ class OnlineTraceLoader:
 
         Args:
             trace_ids: List of trace IDs to fetch.
+            experiment_ids: Optional list of experiment IDs to scope the lookup to. When
+                provided, traces in other experiments are skipped before their span data
+                is loaded from the tracking store or the artifact repository.
 
         Returns:
             List of Trace objects (in same order as input, skipping any not found).
@@ -33,20 +41,26 @@ class OnlineTraceLoader:
         if not trace_ids:
             return []
 
-        traces = self._tracking_store.batch_get_traces(trace_ids)
+        scope = {} if experiment_ids is None else {"experiment_ids": experiment_ids}
+        # Keep span queries below database parameter limits for long sessions.
+        traces = []
+        for batch in chunk_list(trace_ids, _TRACE_PAYLOAD_BATCH_SIZE):
+            traces.extend(self._tracking_store.batch_get_traces(batch, **scope))
         trace_map = {t.info.trace_id: t for t in traces}
 
         # Identify traces that were not returned by batch_get_traces. This
         # happens when span data lives in the artifact repo (e.g. S3) instead
         # of the SQL tracking store.
         if missing_ids := [tid for tid in trace_ids if tid not in trace_map]:
-            artifact_traces = self._fetch_traces_from_artifact_repo(missing_ids)
+            artifact_traces = self._fetch_traces_from_artifact_repo(missing_ids, **scope)
             trace_map.update({t.info.trace_id: t for t in artifact_traces})
 
         # Preserve order, skip missing
         return [trace_map[tid] for tid in trace_ids if tid in trace_map]
 
-    def _fetch_traces_from_artifact_repo(self, trace_ids: list[str]) -> list[Trace]:
+    def _fetch_traces_from_artifact_repo(
+        self, trace_ids: list[str], experiment_ids: list[str] | None = None
+    ) -> list[Trace]:
         """
         Fetch traces whose span data is stored in an artifact repository.
 
@@ -55,11 +69,13 @@ class OnlineTraceLoader:
 
         Args:
             trace_ids: List of trace IDs whose spans are in artifact storage.
+            experiment_ids: Optional list of experiment IDs to scope the metadata lookup to.
 
         Returns:
             List of Trace objects with span data loaded from the artifact repo.
         """
-        trace_infos = self._tracking_store.batch_get_trace_infos(trace_ids)
+        scope = {} if experiment_ids is None else {"experiment_ids": experiment_ids}
+        trace_infos = self._tracking_store.batch_get_trace_infos(trace_ids, **scope)
 
         traces = []
         for trace_info in trace_infos:
@@ -94,7 +110,7 @@ class OnlineTraceLoader:
         start_time_ms: int,
         end_time_ms: int,
         filter_string: str | None = None,
-        max_traces: int = 500,
+        max_traces: int | None = 500,
         page_size: int = 100,
     ) -> list[TraceInfo]:
         """
@@ -105,7 +121,7 @@ class OnlineTraceLoader:
             start_time_ms: Start of time window (inclusive).
             end_time_ms: End of time window (inclusive).
             filter_string: Optional additional filter criteria.
-            max_traces: Maximum number of traces to return.
+            max_traces: Maximum number of traces to return, or None to fetch all pages.
             page_size: Number of traces to fetch per API call.
 
         Returns:
@@ -120,8 +136,12 @@ class OnlineTraceLoader:
         all_trace_infos = []
         page_token = None
 
-        while len(all_trace_infos) < max_traces:
-            batch_size = min(page_size, max_traces - len(all_trace_infos))
+        while max_traces is None or len(all_trace_infos) < max_traces:
+            batch_size = (
+                page_size
+                if max_traces is None
+                else min(page_size, max_traces - len(all_trace_infos))
+            )
 
             trace_batch, token = self._tracking_store.search_traces(
                 experiment_ids=[experiment_id],
@@ -140,7 +160,7 @@ class OnlineTraceLoader:
             if not trace_batch:
                 break
 
-            remaining = max_traces - len(all_trace_infos)
+            remaining = None if max_traces is None else max_traces - len(all_trace_infos)
             all_trace_infos.extend(trace_batch[:remaining])
             _logger.debug(
                 f"Fetched batch of {len(trace_batch)} traces, total: {len(all_trace_infos)}"

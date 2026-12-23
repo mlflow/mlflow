@@ -54,10 +54,12 @@ from mlflow.environment_variables import (
 from mlflow.exceptions import MlflowException
 from mlflow.genai import scorer as scorer_decorator
 from mlflow.store.db.trace_rollups import run_sql_trace_rollups
+from mlflow.store.tracing.sqlalchemy_store import SqlAlchemyTraceStore
 from mlflow.store.tracking.dbmodels.models import (
     SqlAssessmentDailyRollup,
     SqlEntityAssociation,
     SqlExperiment,
+    SqlReviewQueueItemAssignee,
     SqlSkill,
     SqlSkillAlias,
     SqlSkillTag,
@@ -86,6 +88,7 @@ from mlflow.tracing.constant import (
 from mlflow.tracing.utils import generate_request_id_v2
 from mlflow.tracking._tracking_service import utils as tracking_utils
 from mlflow.tracking._tracking_service.client import TrackingServiceClient
+from mlflow.utils.issue_utils import ISSUE_PULL_REQUEST_URL_KEY
 from mlflow.utils.mlflow_tags import MLFLOW_DATASET_CONTEXT
 from mlflow.utils.uri import append_to_uri_path
 from mlflow.utils.workspace_context import WorkspaceContext
@@ -127,11 +130,16 @@ def test_scorer_scope_direct_workspace_isolation(workspace_tracking_store):
         assert [s.experiment_id for s in store.list_scorers(b, scorer_scope=scope)] == [b]
         with pytest.raises(MlflowException, match="No Experiment"):
             store.list_scorers(a, scorer_scope=scope)
+        with pytest.raises(MlflowException, match="No Experiment"):
+            store.update_scorer_tags(a, "same", {"team": "other"}, [])
+        store.update_scorer_tags(b, "same", {"team": "local"}, [])
+        assert store.get_scorer(b, "same").tags == {"team": "local"}
     with WorkspaceContext("scope-a"):
         assert [
             s.experiment_id
             for s in store.list_scorers_across_experiments([a, b], scorer_scope=scope)
         ] == [a]
+        assert store.get_scorer(a, "same").tags == {}
 
 
 def _create_run(
@@ -281,6 +289,37 @@ def test_query_trace_metrics_by_gateway_caller_is_workspace_scoped(workspace_tra
             assert [(dp.dimensions, dp.values) for dp in result] == [
                 ({TraceMetricDimensionKey.GATEWAY_CALLER: caller}, {"COUNT": 1})
             ]
+
+
+def test_query_trace_metrics_by_tags_is_workspace_scoped(workspace_tracking_store):
+    regions = {"team-tags-a": "west", "team-tags-b": "east"}
+    experiment_ids = []
+    for workspace, region in regions.items():
+        with WorkspaceContext(workspace):
+            experiment_id = workspace_tracking_store.create_experiment(workspace)
+            experiment_ids.append(experiment_id)
+            _create_trace(
+                workspace_tracking_store,
+                f"trace-{workspace}",
+                experiment_id,
+                tags={"region": region, workspace: "present"},
+            )
+
+    for workspace, region in regions.items():
+        with WorkspaceContext(workspace):
+            for dimension, name, values in (
+                ("tag_key", "tag_key", {"region", workspace}),
+                ("tag_value:region", "tag_value", {region}),
+            ):
+                points = workspace_tracking_store.query_trace_metrics(
+                    experiment_ids=experiment_ids,
+                    view_type=MetricViewType.TRACES,
+                    metric_name=TraceMetricKey.TRACE_COUNT,
+                    aggregations=[MetricAggregation(AggregationType.COUNT)],
+                    dimensions=[dimension],
+                )
+                assert {point.dimensions[name] for point in points} == values
+                assert all(point.values == {"COUNT": 1} for point in points)
 
 
 def test_query_trace_metrics_serves_rollups_only_for_active_workspace(
@@ -560,6 +599,52 @@ def test_search_evaluation_datasets_name_in_is_workspace_scoped(workspace_tracki
             )
             assert [dataset.dataset_id for dataset in results] == [datasets[workspace].dataset_id]
             assert results.token is None
+
+
+def test_search_evaluation_datasets_allowed_experiment_ids_is_workspace_scoped(
+    workspace_tracking_store,
+):
+    with WorkspaceContext("team-b"):
+        exp_b = workspace_tracking_store.create_experiment("exp-b")
+        workspace_tracking_store.create_dataset(name="other", experiment_ids=[exp_b])
+
+    with WorkspaceContext("team-a"):
+        exp_a = workspace_tracking_store.create_experiment("exp-a")
+        private_a = workspace_tracking_store.create_experiment("private-a")
+        workspace_tracking_store.create_dataset(name="shared", experiment_ids=[exp_a])
+        workspace_tracking_store.create_dataset(name="linked", experiment_ids=[exp_a, private_a])
+        # The store does not check that an experiment belongs to the active workspace.
+        foreign = workspace_tracking_store.create_dataset(
+            name="foreign-link", experiment_ids=[exp_a, exp_b]
+        )
+        assert workspace_tracking_store.get_dataset_experiment_ids(foreign.dataset_id) == [exp_a]
+
+        # Like get_dataset_experiment_ids, neither call sees the link to another workspace's
+        # experiment, so it is not reported and does not have to be allowed.
+        assert set(workspace_tracking_store.search_dataset_experiment_ids([exp_a])) == {
+            exp_a,
+            private_a,
+        }
+        search_args = {
+            "experiment_ids": [exp_a],
+            "max_results": 1,
+            "order_by": ["name ASC"],
+            "allowed_experiment_ids": [exp_a],
+        }
+        page1 = workspace_tracking_store.search_datasets(**search_args)
+        assert [dataset.name for dataset in page1] == ["foreign-link"]
+        page2 = workspace_tracking_store.search_datasets(**search_args, page_token=page1.token)
+        assert [dataset.name for dataset in page2] == ["shared"]
+        assert page2.token is None
+
+    with WorkspaceContext("team-b"):
+        assert workspace_tracking_store.search_dataset_experiment_ids([exp_b]) == [exp_b]
+        results = workspace_tracking_store.search_datasets(
+            experiment_ids=[exp_b], allowed_experiment_ids=[exp_b]
+        )
+        assert [dataset.name for dataset in results] == ["other"]
+        # Experiments of another workspace are not a search scope here.
+        assert workspace_tracking_store.search_dataset_experiment_ids([exp_a]) == []
 
 
 @pytest.mark.parametrize("comparator", ["=", "!=", "LIKE", "ILIKE"])
@@ -1269,7 +1354,7 @@ def test_batch_get_traces_is_workspace_scoped_with_chunking(workspace_tracking_s
             exp_b, [create_test_span(trace_id=trace_id_b, span_id=206, trace_num=920006)]
         )
 
-        monkeypatch.setattr(SqlAlchemyStore, "_TRACE_BATCH_QUERY_ID_CHUNK_SIZE", 1)
+        monkeypatch.setattr(SqlAlchemyTraceStore, "_TRACE_BATCH_QUERY_ID_CHUNK_SIZE", 1)
         traces = workspace_tracking_store.batch_get_traces(
             [trace_id_a, trace_id_b], experiment_ids=[exp_a, exp_b]
         )
@@ -1316,9 +1401,9 @@ def test_log_spans_locks_and_recomputes_token_usage_in_workspace(workspace_track
         # The second batch hits the pre-existing trace path: it must lock the trace row and
         # recompute the trace-level usage from stored plus batch spans under the workspace store.
         with mock.patch.object(
-            workspace_tracking_store,
+            workspace_tracking_store.trace_store,
             "_trace_row_lock_query",
-            wraps=workspace_tracking_store._trace_row_lock_query,
+            wraps=workspace_tracking_store.trace_store._trace_row_lock_query,
         ) as mock_lock:
             workspace_tracking_store.log_spans(exp_id, [_span(2, 200)])
             mock_lock.assert_called_once()
@@ -1368,7 +1453,7 @@ def test_start_trace_conflict_update_is_workspace_scoped(
             trace_metadata={"source": "test"},
         )
 
-        original_trace_query = workspace_tracking_store._trace_query
+        original_trace_query = workspace_tracking_store.trace_store._trace_query
         conflict_workspace = None
 
         def trace_query_side_effect(session, for_update_or_delete=False, workspace=None):
@@ -1390,7 +1475,7 @@ def test_start_trace_conflict_update_is_workspace_scoped(
             )
 
         with mock.patch.object(
-            workspace_tracking_store,
+            workspace_tracking_store.trace_store,
             "_trace_query",
             side_effect=trace_query_side_effect,
         ):
@@ -1627,6 +1712,31 @@ def test_logged_model_operations_are_workspace_scoped(workspace_tracking_store):
             workspace_tracking_store.delete_logged_model_tag(model_a.model_id, "key")
 
 
+def test_experiment_lifecycle_of_logged_models_is_workspace_scoped(workspace_tracking_store):
+    with WorkspaceContext("team-model-a"):
+        exp_a = workspace_tracking_store.create_experiment("exp")
+        model_a = workspace_tracking_store.create_logged_model(exp_a, "model-a")
+
+    with WorkspaceContext("team-model-b"):
+        exp_b = workspace_tracking_store.create_experiment("exp")
+        model_b = workspace_tracking_store.create_logged_model(exp_b, "model-b")
+        assert workspace_tracking_store._get_logged_models_in_experiments([exp_a, exp_b]) == [
+            model_b.model_id
+        ]
+        workspace_tracking_store.delete_experiment(exp_b)
+        assert workspace_tracking_store.search_logged_models(experiment_ids=[exp_b]) == []
+
+    with WorkspaceContext("team-model-a"):
+        assert workspace_tracking_store.get_logged_model(model_a.model_id).model_id == (
+            model_a.model_id
+        )
+
+    with WorkspaceContext("team-model-b"):
+        workspace_tracking_store.restore_experiment(exp_b)
+        models = workspace_tracking_store.search_logged_models(experiment_ids=[exp_b])
+        assert [m.model_id for m in models] == [model_b.model_id]
+
+
 def test_search_logged_models_latest_metric_filter_is_workspace_scoped(
     workspace_tracking_store,
 ):
@@ -1818,6 +1928,52 @@ def test_search_traces_with_assessment_numeric_filters_is_workspace_scoped(
             workspace_tracking_store.search_traces(
                 locations=[exp_b], filter_string='feedback.score > "high"'
             )
+
+
+def test_search_traces_with_assessment_numeric_equality_filters_is_workspace_scoped(
+    workspace_tracking_store,
+):
+    source = AssessmentSource(source_type="HUMAN", source_id="user@example.com")
+
+    with WorkspaceContext("team-assessment-equality-a"):
+        exp_a = workspace_tracking_store.create_experiment("exp-assessment-equality-a")
+        _create_trace(workspace_tracking_store, "trace-a", exp_a)
+        workspace_tracking_store.create_assessment(
+            Feedback(trace_id="trace-a", name="rating", value=4.0, source=source)
+        )
+
+    with WorkspaceContext("team-assessment-equality-b"):
+        exp_b = workspace_tracking_store.create_experiment("exp-assessment-equality-b")
+        for trace_id, rating, count in [
+            ("trace-b1", 4, 42),
+            ("trace-b2", 4.0, 42.0),
+            ("trace-b3", "4", "42"),
+            ("trace-b4", 4.5, 42.5),
+        ]:
+            _create_trace(workspace_tracking_store, trace_id, exp_b)
+            workspace_tracking_store.create_assessment(
+                Feedback(trace_id=trace_id, name="rating", value=rating, source=source)
+            )
+            workspace_tracking_store.create_assessment(
+                Expectation(trace_id=trace_id, name="count", value=count, source=source)
+            )
+
+        def search(filter_string):
+            traces, _ = workspace_tracking_store.search_traces(
+                locations=[exp_b], filter_string=filter_string
+            )
+            return {trace.trace_id for trace in traces}
+
+        assert search("feedback.rating = '4'") == {"trace-b1", "trace-b2", "trace-b3"}
+        assert search("feedback.rating = '4.0'") == {"trace-b1", "trace-b2"}
+        assert search("feedback.rating != '4'") == {"trace-b4"}
+        assert search("expectation.count = '42'") == {"trace-b1", "trace-b2", "trace-b3"}
+        assert search("expectation.count != '42.0'") == {"trace-b3", "trace-b4"}
+
+        traces, _ = workspace_tracking_store.search_traces(
+            locations=[exp_a], filter_string="feedback.rating = '4'"
+        )
+        assert traces == []
 
 
 def test_search_traces_with_assessment_pattern_filters_is_workspace_scoped(
@@ -3238,6 +3394,27 @@ def test_gateway_config_resolver_scopes_endpoints(gateway_workspace_store):
         assert config_a.models[0].secret_value["api_key"] == "val-a"
 
 
+def test_issue_merge_resolution_is_workspace_scoped(workspace_tracking_store):
+    store = workspace_tracking_store
+    url = "https://github.com/example/project/pull/42"
+    metadata = {ISSUE_PULL_REQUEST_URL_KEY: url}
+    with WorkspaceContext("team-a"):
+        exp_a = store.create_experiment("linked-issues")
+        issue_a = store.create_issue(exp_a, "Issue A", "In team A", metadata=metadata)
+
+    with WorkspaceContext("team-b"):
+        exp_b = store.create_experiment("linked-issues")
+        issue_b = store.create_issue(exp_b, "Issue B", "In team B", metadata=metadata)
+        assert store.resolve_issues_for_merged_pull_request(exp_a, url) == 0
+
+    with WorkspaceContext("team-a"):
+        assert store.resolve_issues_for_merged_pull_request(exp_a, url) == 1
+        assert store.get_issue(issue_a.issue_id).status == IssueStatus.RESOLVED
+
+    with WorkspaceContext("team-b"):
+        assert store.get_issue(issue_b.issue_id).status == IssueStatus.PENDING
+
+
 def test_get_issue_is_workspace_scoped(workspace_tracking_store):
     with WorkspaceContext("team-a"):
         exp_id_a = workspace_tracking_store.create_experiment("issue-exp-a")
@@ -3543,6 +3720,9 @@ def test_review_queues_are_workspace_scoped(workspace_tracking_store):
             exp_a_id, name="triage", queue_type="custom", users=["alice"]
         )
         workspace_tracking_store.add_items_to_review_queue(queue_a.queue_id, item_ids=["tr-a"])
+        workspace_tracking_store.set_review_queue_item_assignees(
+            queue_a.queue_id, item_id="tr-a", assignees=["alice"]
+        )
 
     with WorkspaceContext("team-b"):
         exp_b_id = workspace_tracking_store.create_experiment("exp-b")
@@ -3567,6 +3747,14 @@ def test_review_queues_are_workspace_scoped(workspace_tracking_store):
         with pytest.raises(MlflowException, match="not found"):
             workspace_tracking_store.list_review_queue_items(queue_a.queue_id)
 
+        with pytest.raises(MlflowException, match="not found"):
+            workspace_tracking_store.set_review_queue_item_assignees(
+                queue_a.queue_id, item_id="tr-a", assignees=[]
+            )
+        with workspace_tracking_store.ManagedSessionMaker() as session:
+            assignments = workspace_tracking_store._get_query(session, SqlReviewQueueItemAssignee)
+            assert not assignments.all()
+
         # Cross-workspace delete silently no-ops (the queue is invisible).
         workspace_tracking_store.delete_review_queue(queue_a.queue_id)
 
@@ -3575,9 +3763,8 @@ def test_review_queues_are_workspace_scoped(workspace_tracking_store):
         intact = workspace_tracking_store.get_review_queue(queue_a.queue_id)
         assert intact.queue_id == queue_a.queue_id
         assert intact.users == ["alice"]
-        assert {
-            i.item_id for i in workspace_tracking_store.list_review_queue_items(queue_a.queue_id)
-        } == {"tr-a"}
+        items = workspace_tracking_store.list_review_queue_items(queue_a.queue_id)
+        assert {item.item_id: item.assignees for item in items} == {"tr-a": ["alice"]}
 
         # Within-workspace list resolves queue A via the experiment join only.
         listed = workspace_tracking_store.list_review_queues(exp_a_id)

@@ -12,7 +12,13 @@ import { MockedReduxStoreProvider } from '../../../common/utils/TestUtils';
 import { IntlProvider } from 'react-intl';
 import { DesignSystemProvider } from '@databricks/design-system';
 import { QueryClient, QueryClientProvider } from '@mlflow/mlflow/src/common/utils/reactQueryHooks';
+import { saveAs } from 'file-saver';
+import Utils from '../../../common/utils/Utils';
 import { shouldEnableNewEvalRunsUi } from '../../../common/utils/FeatureUtils';
+import { setLocalStorageItem } from '@databricks/web-shared/hooks';
+import { EVAL_RUNS_SEARCH_FILTER_QUERY_PARAM } from './hooks/useEvalRunsFilters';
+
+jest.mock('file-saver', () => ({ saveAs: jest.fn() }));
 
 jest.mock('../../../common/utils/FeatureUtils', () => ({
   ...jest.requireActual<typeof import('../../../common/utils/FeatureUtils')>('../../../common/utils/FeatureUtils'),
@@ -136,6 +142,62 @@ describe('ExperimentEvaluationRunsPage new eval runs UI flows', () => {
     jest.mocked(shouldEnableNewEvalRunsUi).mockReturnValue(true);
   });
 
+  test.each([true, false])('exports the whole selection only when every run loads (%s)', async (canLoadHiddenRun) => {
+    const visibleRun = createMockRun({ index: 1, metrics: [['correctness', 0.9123456]] });
+    const hiddenRun = createMockRun({
+      index: 2,
+      metrics: [
+        ['correctness', 0.7123456],
+        ['latency_only_hidden', 1.5],
+      ],
+    });
+    useSearchHandler((req, res, ctx) =>
+      res(ctx.json({ runs: req.body.filter?.includes('Test Run 1') ? [visibleRun] : [visibleRun, hiddenRun] })),
+    );
+    server.use(
+      rest.get('ajax-api/2.0/mlflow/runs/get', (req, res, ctx) => {
+        expect(req.url.searchParams.get('run_id')).toBe('run-2');
+        return canLoadHiddenRun ? res(ctx.json({ run: hiddenRun })) : res(ctx.status(404));
+      }),
+    );
+    jest.mocked(saveAs).mockClear();
+    const error = jest.spyOn(Utils, 'displayGlobalErrorNotification').mockImplementation(() => {});
+    try {
+      renderTestComponent();
+      const table = await prepareTable();
+      for (const name of ['Test Run 1', 'Test Run 2']) {
+        const row = await within(table).findByRole('row', { name: new RegExp(name) });
+        await userEvent.click(within(row).getByRole('checkbox'));
+      }
+
+      const search = screen.getByRole('combobox', { name: 'Search evaluation runs' });
+      await userEvent.type(search, 'Test Run 1{Enter}');
+      await waitFor(() => expect(screen.queryByRole('row', { name: /Test Run 2/ })).toBeNull());
+      await userEvent.click(screen.getByRole('button', { name: 'Actions' }));
+      await userEvent.click(screen.getByRole('menuitem', { name: 'Download 2 selected runs' }));
+
+      if (canLoadHiddenRun) {
+        await waitFor(() => expect(saveAs).toHaveBeenCalledTimes(1));
+        const [blob, filename] = jest.mocked(saveAs).mock.calls[0];
+        expect(filename).toBe('runs.csv');
+        const csv = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = reject;
+          reader.readAsText(blob as Blob);
+        });
+        expect(csv.split('\n')[0]).toMatch(/,"correctness","latency_only_hidden"$/);
+        expect(csv).toMatch(/"Test Run 1".*"0\.9123456",\n"Test Run 2".*"0\.7123456","1\.5"/);
+        expect(error).not.toHaveBeenCalled();
+      } else {
+        await waitFor(() => expect(error).toHaveBeenCalledWith('Could not download all selected runs. Try again.'));
+        expect(saveAs).not.toHaveBeenCalled();
+      }
+    } finally {
+      error.mockRestore();
+    }
+  });
+
   test('keeps chart assessment selections separate by experiment', async () => {
     useSearchHandler((req, res, ctx) =>
       res(
@@ -194,6 +256,33 @@ describe('ExperimentEvaluationRunsPage new eval runs UI flows', () => {
     await screen.findByTestId('line-judge');
     expect(screen.queryByTestId('line-quality')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'judge' })).toBeInTheDocument();
+  });
+
+  test('keeps the filtered chart cleared after a page remount', async () => {
+    const shown = createMockRun({ index: 0, metrics: [['shown', 0.8]] });
+    const hidden = createMockRun({ index: 1, metrics: [['hidden', 0.9]] });
+    useSearchHandler((req, res, ctx) =>
+      res(ctx.json({ runs: req.body.filter?.includes('Test Run 0') ? [shown] : [shown, hidden] })),
+    );
+    setLocalStorageItem('mlflow.eval-runs.chart-assessments.exp-1', 1, false, ['hidden']);
+    const initialEntry = `/experiments/exp-1/evaluation-runs?${EVAL_RUNS_SEARCH_FILTER_QUERY_PARAM}=Test%20Run%200`;
+
+    const filteredPage = renderTestComponent({ initialEntry });
+    await screen.findByTestId('line-shown');
+    await userEvent.click(screen.getByRole('button', { name: 'All assessments' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Unselect all' }));
+    expect(screen.getByRole('button', { name: 'No assessments' })).toBeInTheDocument();
+    filteredPage.unmount();
+
+    const remounted = renderTestComponent({ initialEntry });
+    await screen.findByText('Test Run 0');
+    expect(screen.getByRole('button', { name: 'No assessments' })).toBeInTheDocument();
+    expect(screen.queryByTestId('line-shown')).not.toBeInTheDocument();
+    remounted.unmount();
+
+    renderTestComponent();
+    await screen.findByTestId('line-hidden');
+    expect(screen.queryByTestId('line-shown')).not.toBeInTheDocument();
   });
 
   test('explains an empty time range and resets it to all time', async () => {

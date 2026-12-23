@@ -54,10 +54,48 @@ def _assertion_outcome(
 
 
 @dataclass
+class _FeedbackOutcome:
+    value: Any
+    error_message: str | None
+    rationale: str | None
+    scorer_name: str
+
+
+def _checked_feedback_outcomes(
+    assessments: Any, scorer_names_by_assessment_id: dict[str, str]
+) -> dict[str, list[_FeedbackOutcome]]:
+    """Group the given feedback logged on a trace by name.
+
+    Keeps every same-name feedback, unlike the single ``<name>/value`` cell in ``result_df``.
+    """
+    outcomes: dict[str, list[_FeedbackOutcome]] = {}
+    if not isinstance(assessments, list):
+        return outcomes
+    for a in assessments:
+        # Skip feedback that was overridden, matching Trace.search_assessments().
+        if a.get("valid") is False:
+            continue
+        scorer_name = scorer_names_by_assessment_id.get(a.get("assessment_id"))
+        if scorer_name is None:
+            continue
+        if feedback := a.get("feedback"):
+            outcomes.setdefault(a["assessment_name"], []).append(
+                _FeedbackOutcome(
+                    value=feedback.get("value"),
+                    error_message=(feedback.get("error") or {}).get("error_message"),
+                    rationale=a.get("rationale"),
+                    scorer_name=scorer_name,
+                )
+            )
+    return outcomes
+
+
+@dataclass
 class ScorerStat:
     """Statistics for a single scorer's invocations during evaluation.
 
-    Tracks the total number of invocations and how many failed with errors.
+    Tracks total invocations and counts an invocation as failed when any returned
+    feedback contains an error.
     """
 
     failure_count: int = 0
@@ -244,6 +282,9 @@ class EvalResult:
     """Name of the scorer that produced each feedback, keyed by feedback name. A scorer can name
     its feedback differently from itself, so this links a feedback back to its scorer."""
     scorer_names_by_feedback: dict[str, str] = field(default_factory=dict)
+    """Each feedback in ``assessments`` paired with the name of the scorer that produced it.
+    Unlike ``scorer_names_by_feedback``, this tells apart scorers that emit the same name."""
+    feedback_scorer_names: list[tuple[Feedback, str]] = field(default_factory=list)
 
     def to_pd_series(self) -> pd.Series:
         """Converts the EvalResult to a flattened pd.Series."""
@@ -289,6 +330,17 @@ class EvaluationResult:
     # the ``pass_criteria`` of the scorer that produced each row's feedback. Feedback without an
     # entry uses its own name as the scorer name. In-process only.
     scorer_names_by_feedback_by_trace: dict[str, dict[str, str]] = field(default_factory=dict)
+    # Feedback that is reported only as a metric and not checked by ``passed``, such as the
+    # per-span ``<name>/precision`` that ``RetrievalRelevance`` adds next to its per-document
+    # verdicts, mapped to the name of the scorer that reports it. Same-name feedback from another
+    # scorer is still checked. In-process only.
+    metric_only_feedback_names: dict[str, str] = field(default_factory=dict)
+    # The assessments this ``evaluate()`` call logged and ``passed`` checks, keyed by trace ID and
+    # then assessment ID, mapped to the name of the scorer that produced each. Excludes
+    # metric-only feedback. Lets ``passed`` check every same-name feedback while skipping
+    # feedback from earlier calls, other scorers' metric-only feedback, and overridden feedback.
+    # A ``/value`` column with no matching assessment falls back to its cell. In-process only.
+    checked_feedback_by_trace: dict[str, dict[str, str]] = field(default_factory=dict)
 
     def __repr__(self) -> str:
         metrics_str = "\n    ".join([f"{k}: {v}" for k, v in self.metrics.items()])
@@ -313,13 +365,17 @@ class EvaluationResult:
 
         A value passes when it is a ``yes`` rating (or ``"yes"``) or ``True``.
         Declare ``@scorer(pass_if=...)`` to define passing for other values.
-        Only the feedback this run's scorers produced is checked. Dataset expectations
-        and feedback logged on the traces outside this run stay in ``result_df`` but
-        don't affect ``passed``. A run does not pass when ``predict_fn`` raised for any
-        row (counted in the ``predict_error_count`` metric), when its per-row results are
-        unavailable, or when no scorer produced a value for any row. Scores are read from
-        the rows' traces, so scores that could not be logged to a trace (counted in the
-        ``assessment_logging_error_count`` metric) are not checked.
+        When a scorer returns several feedbacks with the same name for a row (for example
+        ``RetrievalGroundedness``, one per retriever span), each of them must pass.
+        ``RetrievalRelevance`` passes on its per-document verdicts; its ``/precision`` value
+        is reported as a metric only.
+        Only the feedback this ``evaluate()`` call's scorers produced is checked. Dataset
+        expectations and feedback logged on the traces outside this call stay in
+        ``result_df`` but don't affect ``passed``. A run does not pass when ``predict_fn``
+        raised for any row (counted in the ``predict_error_count`` metric), when its per-row
+        results are unavailable, or when no scorer produced a value for any row. Scores are
+        read from the rows' traces, so scores that could not be logged to a trace (counted in
+        the ``assessment_logging_error_count`` metric) are not checked.
 
         Usage::
 
@@ -374,23 +430,40 @@ class EvaluationResult:
                 # same name that was logged outside this run.
                 names = self.scorer_feedback_names_by_trace.get(row.get("trace_id"), set())
                 row_value_cols = [c for c in value_cols if c.removesuffix("/value") in names]
+            checked_outcomes = _checked_feedback_outcomes(
+                row.get("assessments"),
+                self.checked_feedback_by_trace.get(row.get("trace_id"), {}),
+            )
             for col in row_value_cols:
-                scorer_name = col.removesuffix("/value")
-                value = row.get(col)
-                error_msg = row.get(f"{scorer_name}/error_message")
-                error_msg = None if is_none_or_nan(error_msg) else error_msg
-                # Skip cells a scorer did not produce for this row.
-                if error_msg is None and is_none_or_nan(value):
-                    continue
-                num_scored += 1
-                rationale = row.get(f"{scorer_name}/rationale")
-                rationale = None if is_none_or_nan(rationale) else rationale
-                pass_if = self.pass_criteria.get(
-                    scorer_names_by_feedback.get(scorer_name, scorer_name)
-                )
-                passed, detail = _assertion_outcome(value, error_msg, rationale, pass_if)
-                if not passed:
-                    failures.append(f"{scorer_name}: {detail}" if detail else scorer_name)
+                feedback_name = col.removesuffix("/value")
+                # The cell holds only the last same-name feedback, so check every feedback this
+                # evaluation logged on the trace. Fall back to the cell when the row has none.
+                outcomes = checked_outcomes.get(feedback_name)
+                if not outcomes:
+                    cell_scorer_name = scorer_names_by_feedback.get(feedback_name, feedback_name)
+                    if self.metric_only_feedback_names.get(feedback_name) == cell_scorer_name:
+                        continue
+                    outcomes = [
+                        _FeedbackOutcome(
+                            value=row.get(col),
+                            error_message=row.get(f"{feedback_name}/error_message"),
+                            rationale=row.get(f"{feedback_name}/rationale"),
+                            scorer_name=cell_scorer_name,
+                        )
+                    ]
+                for outcome in outcomes:
+                    value = outcome.value
+                    error_msg = outcome.error_message
+                    error_msg = None if is_none_or_nan(error_msg) else error_msg
+                    # Skip cells a scorer did not produce for this row.
+                    if error_msg is None and is_none_or_nan(value):
+                        continue
+                    num_scored += 1
+                    rationale = None if is_none_or_nan(outcome.rationale) else outcome.rationale
+                    pass_if = self.pass_criteria.get(outcome.scorer_name)
+                    passed, detail = _assertion_outcome(value, error_msg, rationale, pass_if)
+                    if not passed:
+                        failures.append(f"{feedback_name}: {detail}" if detail else feedback_name)
         # Skipping a single missing cell is fine, but a run where no scorer produced a
         # value for any row has no evidence to pass on.
         if num_scored == 0:

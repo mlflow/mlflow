@@ -29,19 +29,21 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           REPO: ${{ github.repository }}
         run: |
-          run_ids=$(
+          runs=$(
             gh api --paginate \
               "repos/$REPO/actions/runs?head_sha=$HEAD_SHA&event=pull_request&per_page=100" \
-              --jq '.workflow_runs[] | select(.status != "completed" and .name != "release-note") | .id'
+              --jq '.workflow_runs[]
+                    | select(.status != "completed" and .name != "release-note")
+                    | "\(.id) \(.html_url)/attempts/\(.run_attempt)"'
           )
 
-          if [ -n "$run_ids" ]; then
-            while read -r run_id; do
+          if [ -n "$runs" ]; then
+            while read -r run_id run_url; do
               (
-                echo "Cancelling https://github.com/$REPO/actions/runs/$run_id"
+                echo "Cancelling $run_url"
                 gh run cancel "$run_id" --repo "$REPO" || true
               ) &
-            done <<< "$run_ids"
+            done <<< "$runs"
           fi
           wait
 

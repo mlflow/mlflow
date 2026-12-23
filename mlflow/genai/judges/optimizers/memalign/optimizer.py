@@ -189,7 +189,7 @@ Default model depends on the tracking URI setup:
 
 * Databricks: `databricks` (a default Databricks-hosted model designed
   for GenAI quality assessments)
-* Otherwise: `openai:/gpt-4o-mini`.
+* Otherwise: `openai:/gpt-6-luna`.
 """,
     "embedding_model": """Model to use for generating embeddings for
 example retrieval. Must be a form of `<provider>:/<model-name>`, such as

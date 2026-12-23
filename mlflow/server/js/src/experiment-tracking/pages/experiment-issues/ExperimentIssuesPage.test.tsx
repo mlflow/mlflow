@@ -68,6 +68,7 @@ const server = setupServer(
     searches.push(body);
     const matches = issues.filter(
       (issue) =>
+        (!body.filter_string || issue.source_run_id === /source_run_id = '([^']*)'/.exec(body.filter_string)?.[1]) &&
         (!body.name || issue.name.toLowerCase().includes(body.name.toLowerCase())) &&
         (!body.statuses?.length || body.statuses.includes(issue.status)),
     );
@@ -129,6 +130,7 @@ const renderPage = (query = '', withNotifications = false) => {
   return { ...result, client };
 };
 beforeEach(() => {
+  localStorage.clear();
   localStorage.setItem(`${DEFAULT_DETECT_ISSUES_GUIDANCE_STORAGE_KEY}_v1`, JSON.stringify(true));
   clearSubmittedIssueDetectionJob();
   jest.mocked(shouldEnableExperimentIssuesTab).mockReturnValue(true);
@@ -139,6 +141,60 @@ beforeEach(() => {
   jobStatus = 'SUCCEEDED';
 });
 describe('Experiment Issues', () => {
+  test('pages only the selected run’s issues and removing its chip preserves other filters', async () => {
+    const detectionRunId = '0123456789abcdef0123456789abcdef';
+    issues = [
+      { ...makeIssue('iss-a', 'Run result A'), source_run_id: detectionRunId },
+      { ...makeIssue('iss-b', 'Run result B'), source_run_id: 'run-other' },
+      { ...makeIssue('iss-c', 'Run result C'), source_run_id: detectionRunId },
+    ];
+    responsePageSize = 1;
+    renderPage(`?issueDetectionRun=${detectionRunId}&issueSearch=Run&issueSeverity=high&issueStatus=pending`);
+
+    expect(await screen.findByText('2 results')).toBeInTheDocument();
+    await screen.findByRole('button', { name: 'Next steps' });
+    expect(screen.getByText(`Run: ${detectionRunId}`)).toHaveAttribute('title', detectionRunId);
+    expect(screen.queryByText('Run result B')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    expect(await screen.findByText('Run result C')).toBeInTheDocument();
+    expect(screen.queryByText('Run result B')).not.toBeInTheDocument();
+    expect(searches.filter((body) => body['page_token'])).toEqual([
+      expect.objectContaining({ filter_string: `source_run_id = '${detectionRunId}'`, page_token: '1' }),
+    ]);
+
+    await userEvent.click(screen.getByRole('button', { name: `Remove ${detectionRunId} from Run filter` }));
+    expect(await screen.findByText('3 results')).toBeInTheDocument();
+    expect(screen.queryByText(`Run: ${detectionRunId}`)).not.toBeInTheDocument();
+    expect(searches[searches.length - 1]).toMatchObject({ name: 'Run', severities: ['high'], statuses: ['pending'] });
+    expect(searches[searches.length - 1]).not.toHaveProperty('filter_string');
+    expect(screen.getByLabelText('Current URL')).toHaveTextContent('issueSeverity=high');
+    expect(screen.getByLabelText('Current URL')).not.toHaveTextContent('issueDetectionRun');
+  });
+
+  test('Clear filters removes a lone run filter while keeping title search', async () => {
+    issues[0].source_run_id = 'run-first';
+    renderPage('?issueStatus=all&issueDetectionRun=run-first&issueSearch=response');
+    expect(await screen.findByText('1 result')).toBeInTheDocument();
+    await screen.findByRole('button', { name: 'Next steps' });
+    await userEvent.click(screen.getByRole('button', { name: 'Filter issues' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    await waitFor(() => expect(screen.queryByText('Run: run-first')).not.toBeInTheDocument());
+    expect(screen.getByLabelText('Current URL')).toHaveTextContent('issueSearch=response');
+    expect(screen.getByLabelText('Current URL')).not.toHaveTextContent('issueDetectionRun');
+    expect(searches[searches.length - 1]).not.toHaveProperty('filter_string');
+  });
+
+  test.each(["run' OR source_run_id != 'other", 'run\nother', 'run\n', 'x'.repeat(257)])(
+    'does not interpolate an invalid URL run ID into the issue filter: %s',
+    async (runId) => {
+      renderPage(`?issueDetectionRun=${encodeURIComponent(runId)}`);
+      expect(await screen.findByText('2 results')).toBeInTheDocument();
+      await screen.findByRole('button', { name: 'Next steps' });
+      expect(searches.every((body) => !body['filter_string'])).toBe(true);
+      expect(screen.queryByText(/^Run: /)).not.toBeInTheDocument();
+    },
+  );
+
   test.each(['network', 'server'])('allows retry when server information fails (%s)', async (failure) => {
     server.use(
       rest.get('*/ajax-api/3.0/mlflow/server-info', (_req, res, ctx) =>
@@ -175,6 +231,29 @@ describe('Experiment Issues', () => {
     expect(screen.getByLabelText('Current URL')).toHaveTextContent('selectedIssueId=iss-b');
     expect(screen.getByLabelText('Current URL')).toHaveTextContent('issueSearch=Wrong');
   });
+  test('marks open issues as read after their details are viewed and remembers this on return', async () => {
+    const resolvedIssue = { ...makeIssue('iss-c', 'Fixed issue'), status: 'resolved' as const };
+    issues.push(resolvedIssue);
+    const { unmount } = renderPage('?issueStatus=all');
+    const first = await screen.findByRole('button', { name: /Slow response/ });
+    const unread = screen.getByRole('button', { name: /Wrong answer/ });
+    const resolved = screen.getByRole('button', { name: /Fixed issue/ });
+
+    await screen.findByText('Description for iss-a');
+    expect(first).not.toHaveAccessibleDescription(/Unread/);
+    expect(resolved).not.toHaveAccessibleDescription(/Unread/);
+    expect(unread).toHaveAccessibleDescription(/Unread/);
+
+    await userEvent.click(unread);
+    await screen.findByText('Description for iss-b');
+    expect(unread).not.toHaveAccessibleDescription(/Unread/);
+
+    unmount();
+    renderPage();
+    const previouslyRead = await screen.findByRole('button', { name: /Wrong answer/ });
+    expect(previouslyRead).not.toHaveAccessibleDescription(/Unread/);
+  });
+
   test('keeps a deep-linked trace open on the issue it was shared with', async () => {
     renderPage('?selectedIssueId=iss-a&selectedEvaluationId=tr-1&selectedIssueSpanId=span-1');
 
@@ -359,22 +438,21 @@ describe('Experiment Issues', () => {
       }),
     );
     renderPage('?selectedIssueId=iss-a');
-    const statusButton = await screen.findByRole('button', { name: 'Open' });
+    const statusButton = await screen.findByRole('button', { name: 'Close' });
     await userEvent.click(statusButton);
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Mark resolved' }));
-    await waitFor(() => expect(statusButton).toHaveTextContent('Resolved'));
+    expect(await screen.findByRole('button', { name: 'loading' })).toHaveTextContent('Reopen');
     rejectPatch();
     expect(await screen.findByText('Unable to update issue')).toBeInTheDocument();
-    expect(await screen.findByRole('button', { name: 'Open' })).toBeEnabled();
+    expect(await screen.findByRole('button', { name: 'Close' })).toBeEnabled();
     expect(issues[0].status).toBe('pending');
   });
   test('resolves and reopens a linked issue even when its row is filtered out', async () => {
     renderPage('?selectedIssueId=iss-a');
-    await userEvent.click(await screen.findByRole('button', { name: 'Open' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Close' }));
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Mark resolved' }));
     await waitFor(() => expect(issues[0].status).toBe('resolved'));
-    await userEvent.click(await screen.findByRole('button', { name: 'Resolved' }));
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Reopen' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Reopen' }));
     await waitFor(() => expect(issues[0].status).toBe('pending'));
     expect(await screen.findByText('Description for iss-a')).toBeInTheDocument();
   });
@@ -404,6 +482,21 @@ describe('Experiment Issues', () => {
     );
     expect(screen.getByRole('textbox', { name: 'Search issues by title' })).toHaveValue('Slow');
   });
+  test('shows the next steps until an issue is resolved and filters to open issues from the checklist', async () => {
+    renderPage('?issueStatus=all');
+    const trigger = await screen.findByRole('button', { name: 'Next steps' });
+    await userEvent.click(trigger);
+    const checklist = screen.getByRole('dialog', { name: 'Next steps' });
+    expect(within(checklist).getByText('First detection complete')).toBeInTheDocument();
+    await userEvent.click(within(checklist).getByRole('button', { name: 'Filter to open issues' }));
+    expect(screen.queryByRole('dialog', { name: 'Next steps' })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText('Current URL')).not.toHaveTextContent('issueStatus=all'));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Mark resolved' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Next steps' })).not.toBeInTheDocument());
+  });
+
   test('opens the detection run history from the toolbar, ahead of the settings gear', async () => {
     // The schedule dialog's footer link was the only way in, which is a narrow door for a page
     // that lists the ad-hoc runs started from this very toolbar.
@@ -454,10 +547,10 @@ describe('Experiment Issues', () => {
     await userEvent.keyboard('{Enter}');
     await screen.findByText('Description for iss-b');
     expect(row).toHaveAttribute('aria-pressed', 'true');
-    await userEvent.click(screen.getByRole('button', { name: 'Open' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Not an issue' }));
     await waitFor(() => expect(issues[1].status).toBe('rejected'));
-    expect(await screen.findByRole('button', { name: 'Not an issue' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Reopen' })).toBeInTheDocument();
   });
   test('opens the existing detector with recent trace IDs without an experiment EDIT grant', async () => {
     renderPage();
@@ -613,7 +706,9 @@ describe('Experiment Issues', () => {
         name: mode.includes('empty') ? 'Run issue detection' : 'Detect issues in traces',
       });
       await waitFor(() => expect(client.isFetching()).toBe(0));
-      expect(searches.filter((body) => body['max_results'] === 1)).toHaveLength(mode === 'filtered-empty' ? 1 : 0);
+      expect(searches.filter((body) => body['max_results'] === 1 && body['statuses'] === undefined)).toHaveLength(
+        mode === 'filtered-empty' ? 1 : 0,
+      );
     },
   );
   test('retries a failed existence check without calling it a completed empty scan', async () => {
@@ -844,6 +939,7 @@ describe('Experiment Issues', () => {
       expect(screen.queryByText('Unable to update detection progress')).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Detect issues in traces' })).toHaveAttribute('aria-busy', 'false');
       expect(screen.getByRole('button', { name: 'Detect issues in traces' })).toBeEnabled();
+      await screen.findByRole('button', { name: 'Next steps' });
       const searchCount = searches.length;
       await act(async () => {
         await client.invalidateQueries(['LATEST_ISSUE_DETECTION']);

@@ -24,13 +24,19 @@ import { SELECTED_RUN_UUID_QUERY_PARAM } from '../../components/evaluations/hook
 import { EndpointSelector } from '../../components/EndpointSelector';
 import { SelectTracesModal } from '../../components/SelectTracesModal';
 import { useMonitoringFiltersTimeRange } from '../../hooks/useMonitoringFilters';
-import { formatGatewayModelFromEndpoint, getEndpointNameFromGatewayModel } from '../../../gateway/utils/gatewayUtils';
+import {
+  formatGatewayModelFromEndpoint,
+  getEndpointNameFromGatewayModel,
+  isExplicitGatewayModel,
+} from '../../../gateway/utils/gatewayUtils';
+import { SERVER_FEATURE_KEYS, useFeatureEnabled } from '../../hooks/useServerInfo';
 import { ScorerEvaluationScope } from '../experiment-scorers/constants';
 import { useGetScheduledScorers } from '../experiment-scorers/hooks/useGetScheduledScorers';
 import { useTemplateOptions } from '../experiment-scorers/llmScorerUtils';
 import { TEMPLATE_INSTRUCTIONS_MAP } from '../experiment-scorers/prompts';
 import { LLM_TEMPLATE, type LLMScorer, type ScheduledScorer } from '../experiment-scorers/types';
 import { transformScheduledScorer } from '../experiment-scorers/utils/scorerTransformUtils';
+import { EvaluationSetupDialog } from './EvaluationSetupDialog';
 import { useInvokeGenAIEvaluation } from './hooks/useInvokeGenAIEvaluation';
 
 type JudgeSelectionMode = 'llm' | 'template';
@@ -47,9 +53,12 @@ export const RunEvaluationButton = ({
 }) => {
   const intl = useIntl();
   const { theme } = useDesignSystemTheme();
+  const gatewayEnabled = useFeatureEnabled(SERVER_FEATURE_KEYS.GATEWAY);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { displayMap, templateOptions } = useTemplateOptions(ScorerEvaluationScope.TRACES);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [showSetup, setShowSetup] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
   const [selectedTraceIds, setSelectedTraceIds] = useState<string[]>([]);
   const [isSelectTracesModalOpen, setIsSelectTracesModalOpen] = useState(false);
@@ -58,8 +67,13 @@ export const RunEvaluationButton = ({
   const [currentEndpointModel, setCurrentEndpointModel] = useState<string | undefined>(undefined);
   const hasSelectedTemplates = selectedTemplates.length > 0;
   const selectedJudgeCount = selectedScorers.length + selectedTemplates.length;
+  const hasUnavailableSelection =
+    !gatewayEnabled && (hasSelectedTemplates || selectedScorers.some((scorer) => isExplicitGatewayModel(scorer.model)));
   const runJudgeDisabled =
-    selectedTraceIds.length === 0 || selectedJudgeCount === 0 || (hasSelectedTemplates && !currentEndpointModel);
+    selectedTraceIds.length === 0 ||
+    selectedJudgeCount === 0 ||
+    (hasSelectedTemplates && !currentEndpointModel) ||
+    hasUnavailableSelection;
 
   const {
     mutate: invokeGenAIEvaluation,
@@ -150,6 +164,9 @@ export const RunEvaluationButton = ({
   };
 
   const handleSubmit = () => {
+    if (runJudgeDisabled) {
+      return;
+    }
     let serializedScorers: string[];
     try {
       serializedScorers = buildSerializedScorers();
@@ -181,10 +198,11 @@ export const RunEvaluationButton = ({
   return (
     <>
       <Button
+        ref={triggerRef}
         componentId="mlflow.eval-runs.start-run-button"
         {...(isPageAction ? {} : { icon: <ChartLineIcon /> })}
         type="primary"
-        onClick={() => setIsOpen(true)}
+        onClick={isPageAction ? () => setShowSetup(true) : () => setIsOpen(true)}
       >
         {isPageAction ? (
           <FormattedMessage
@@ -198,6 +216,19 @@ export const RunEvaluationButton = ({
           />
         )}
       </Button>
+      {showSetup && (
+        <EvaluationSetupDialog
+          experimentId={experimentId}
+          onClose={() => {
+            setShowSetup(false);
+            triggerRef.current?.focus();
+          }}
+          onEvaluateTraces={() => {
+            setShowSetup(false);
+            setIsOpen(true);
+          }}
+        />
+      )}
       <Modal
         componentId="mlflow.eval-runs.start-run-modal"
         title={
@@ -226,6 +257,19 @@ export const RunEvaluationButton = ({
         onCancel={isSubmitting ? undefined : closeAndResetSelections}
       >
         <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.lg }}>
+          {!gatewayEnabled && (
+            <Alert
+              componentId="mlflow.eval-runs.start-run-modal.gateway-disabled"
+              type="warning"
+              message={
+                <FormattedMessage
+                  defaultMessage="AI Gateway is disabled on this server. Judges that require a Gateway endpoint are unavailable."
+                  description="Warning when AI Gateway judges cannot be selected"
+                />
+              }
+              closable={false}
+            />
+          )}
           {submissionError && (
             <Alert
               componentId="mlflow.eval-runs.start-run-modal.error"
@@ -285,13 +329,14 @@ export const RunEvaluationButton = ({
             <JudgesSelectionSection
               experimentId={experimentId}
               enabled={isOpen}
+              gatewayEnabled={gatewayEnabled}
               templateOptions={templateOptions}
               selectedScorers={selectedScorers}
               selectedTemplates={selectedTemplates}
               onToggleScorer={toggleScorer}
               onToggleTemplate={toggleTemplate}
             />
-            {hasSelectedTemplates && (
+            {gatewayEnabled && hasSelectedTemplates && (
               <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}>
                 <Typography.Text bold>
                   <FormattedMessage
@@ -336,6 +381,7 @@ const HIDDEN_PRE_BUILT_TEMPLATES = [LLM_TEMPLATE.CUSTOM, LLM_TEMPLATE.GUIDELINES
 const JudgesSelectionSection = ({
   experimentId,
   enabled,
+  gatewayEnabled,
   templateOptions,
   selectedScorers,
   selectedTemplates,
@@ -344,6 +390,7 @@ const JudgesSelectionSection = ({
 }: {
   experimentId: string;
   enabled: boolean;
+  gatewayEnabled: boolean;
   templateOptions: ReturnType<typeof useTemplateOptions>['templateOptions'];
   selectedScorers: LLMScorer[];
   selectedTemplates: LLM_TEMPLATE[];
@@ -433,6 +480,7 @@ const JudgesSelectionSection = ({
               <JudgeScorerOption
                 key={scorer.name}
                 scorer={scorer}
+                requiresDisabledGateway={!gatewayEnabled && isExplicitGatewayModel(scorer.model)}
                 selected={selectedScorers.some((s) => s.name === scorer.name)}
                 onToggle={() => onToggleScorer(scorer)}
               />
@@ -453,6 +501,7 @@ const JudgesSelectionSection = ({
               <JudgeTemplateOption
                 key={template.value}
                 template={template}
+                requiresDisabledGateway={!gatewayEnabled}
                 selected={selectedTemplates.includes(template.value)}
                 onToggle={() => onToggleTemplate(template.value)}
               />
@@ -468,15 +517,16 @@ const judgeRowWrapperStyle = {
   height: '100%',
   display: 'flex',
   alignItems: 'center',
-  cursor: 'pointer',
 } as const;
 
 const JudgeScorerOption = ({
   scorer,
   selected,
+  requiresDisabledGateway,
   onToggle,
 }: {
   scorer: LLMScorer;
+  requiresDisabledGateway: boolean;
   selected: boolean;
   onToggle: () => void;
 }) => {
@@ -486,6 +536,7 @@ const JudgeScorerOption = ({
       <Checkbox
         componentId="mlflow.eval-runs.start-run-modal.judge-llm"
         isChecked={selected}
+        isDisabled={!selected && requiresDisabledGateway}
         onChange={onToggle}
         wrapperStyle={judgeRowWrapperStyle}
       >
@@ -506,9 +557,11 @@ const JudgeScorerOption = ({
 const JudgeTemplateOption = ({
   template,
   selected,
+  requiresDisabledGateway,
   onToggle,
 }: {
   template: { value: LLM_TEMPLATE; label: string; hint: string };
+  requiresDisabledGateway: boolean;
   selected: boolean;
   onToggle: () => void;
 }) => {
@@ -518,6 +571,7 @@ const JudgeTemplateOption = ({
       <Checkbox
         componentId="mlflow.eval-runs.start-run-modal.judge-template"
         isChecked={selected}
+        isDisabled={!selected && requiresDisabledGateway}
         onChange={onToggle}
         wrapperStyle={judgeRowWrapperStyle}
       >

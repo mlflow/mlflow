@@ -133,8 +133,36 @@ Start from what you want to do, then jump to the relevant section:
 | Open the server to your team (securely)  | `--host` + `--allowed-hosts` / `--cors-allowed-origins` | [Secure Tracking Server](#tracking-auth)                                    |
 | Archive old trace payloads               | `--trace-archival-config`                               | [Trace Archival](#trace-archival)                                           |
 | Isolate experiments, models, and prompts | `--enable-workspaces`                                   | [Getting Started with Workspaces](/self-hosting/workspaces/getting-started) |
+| Connect remote MCP clients               | `--enable-mcp`                                          | [Enable the MCP endpoint](#enable-the-mcp-endpoint)                         |
 
 For the exhaustive list of flags, run `mlflow server --help` or see the [CLI reference](https://mlflow.org/docs/latest/api_reference/cli.html#mlflow-server).
+
+### Enable the MCP endpoint
+
+MCP is disabled by default. Install `mlflow[mcp]` on the server and enable it with
+`--enable-mcp` or `MLFLOW_SERVER_ENABLE_MCP=true`:
+
+```bash
+pip install 'mlflow[mcp]'
+mlflow server --enable-mcp
+```
+
+Only the default Uvicorn tracking server serves `/mcp`, under any configured static prefix.
+To expose only read-only tools, set `MLFLOW_SERVER_MCP_READ_ONLY=true` before starting the
+server. Write tools are neither listed nor callable over HTTP MCP. This setting does not
+restrict the REST API or local stdio MCP servers.
+For shared deployments, use HTTPS and [configure authentication](#tracking-auth) separately.
+Tools call the same server's REST API in process, forwarding `Authorization`
+(including Basic or Bearer) and `X-MLFLOW-WORKSPACE`. An explicit tool `workspace`
+overrides that header for one call. To forward additional headers, set
+`MLFLOW_SERVER_MCP_EXTRA_FORWARDED_HEADERS` to a comma-separated list (empty by default).
+`Cookie`, `Origin`, and MLflow's internal gateway and assistant delegation credential
+headers cannot be forwarded.
+For custom authentication, include every additional header the plugin needs to identify the caller.
+Allowlisting a header forwards the caller's value; it does not verify it. Internal
+REST requests bypass your external proxy, so do not enable MCP if only the proxy
+enforces per-operation permissions.
+See the [MCP client guide](/genai/mcp#connect-to-a-tracking-server-over-http) to connect.
 
 ### Backend Store
 
@@ -352,6 +380,26 @@ to the artifact store. It does not proxy these through the tracking server by de
 
 For this reason, the client needs direct access to the artifact store. For instructions on setting up these credentials,
 see [Artifact Stores documentation](/self-hosting/architecture/artifact-store#artifacts-stores-manage-access).
+:::
+
+:::note[TypeScript SDK]
+The TypeScript SDK (`@mlflow/core`) writes trace data directly to `s3://` artifact locations, such as those
+of SageMaker managed MLflow. Install the optional `@aws-sdk/client-s3` package next to `@mlflow/core`:
+
+```bash
+npm install @mlflow/core @aws-sdk/client-s3
+```
+
+Credentials and region come from the AWS SDK default credential provider chain, and `MLFLOW_S3_ENDPOINT_URL`
+points the SDK at S3-compatible storage. Spans are also sent to the tracking server, so a trace keeps its span
+data if either the S3 upload or the server's span ingestion succeeds. For a trace whose spans the server
+already keeps in the tracking store (its `mlflow.trace.spansLocation` tag is `TRACKING_STORE`), the SDK
+uploads only if the server does not store the new spans. The SDK cannot write other remote
+locations (such as `gs://` or `wasbs://`) and relies on span ingestion for them. With background trace
+logging (`MLFLOW_ENABLE_ASYNC_TRACE_LOGGING`), it does not write to `s3://` locations either.
+
+Deleting a trace does not delete its `traces.json` from the bucket. If trace data must not outlive the trace,
+delete the object as well or set an S3 lifecycle rule on the bucket.
 :::
 
 :::note

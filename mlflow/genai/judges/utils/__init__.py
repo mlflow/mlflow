@@ -38,7 +38,7 @@ def get_default_model() -> str:
     if is_databricks_uri(mlflow.get_tracking_uri()):
         return _DATABRICKS_DEFAULT_JUDGE_MODEL
     else:
-        return "openai:/gpt-4.1-mini"
+        return "openai:/gpt-6-luna"
 
 
 def get_default_optimizer() -> AlignmentOptimizer:

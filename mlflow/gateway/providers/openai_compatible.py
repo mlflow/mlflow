@@ -208,6 +208,10 @@ class OpenAICompatibleProvider(BaseProvider):
         return getattr(self._provider_config, "api_base", None) or self.DEFAULT_API_BASE
 
     @property
+    def base_url(self) -> str:
+        return self._api_base
+
+    @property
     def _api_key(self) -> str:
         return self._provider_config.api_key
 

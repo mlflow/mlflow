@@ -8,6 +8,7 @@ import {
   PlusIcon,
   SegmentedControlButton,
   SegmentedControlGroup,
+  TableFilterInput,
   Typography,
   useDesignSystemTheme,
 } from '@databricks/design-system';
@@ -16,8 +17,9 @@ import { FormattedMessage, useIntl } from 'react-intl';
 
 import { useIsAuthAvailable } from '../../../account/hooks';
 import { buildReviewQueueItemsQuery } from './hooks/useListReviewQueueItemsQuery';
+import { MY_REVIEWS_QUEUE_ID } from './hooks/useReviewQueueSearchParams';
 import { displayUser } from './hooks/useReviewer';
-import { canInspectQueue, isQueueOwner } from './queuePermissions';
+import { canInspectQueue, isQueueMember, isQueueOwner, sameUser } from './queuePermissions';
 import type { ReviewQueueItem, ReviewQueue } from './types';
 
 const CID = 'mlflow.experiment-review-queue.sidebar';
@@ -125,7 +127,7 @@ const QueueRow = ({
         opacity: inspectable ? 1 : 0.5,
         backgroundColor: selected ? theme.colors.actionDefaultBackgroundPress : undefined,
         '&:hover': inspectable
-          ? { backgroundColor: selected ? undefined : theme.colors.actionDefaultBackgroundHover }
+          ? { backgroundColor: selected ? undefined : 'var(--db-accent-surface-subtle)' }
           : undefined,
       }}
     >
@@ -155,21 +157,29 @@ const QueueRow = ({
 export const ReviewQueueSidebar = ({
   queues,
   selectedQueueId,
+  search,
+  onSearchChange,
   canManage,
   canEdit,
   canCreateQueue,
   reviewer,
   onSelect,
+  myReviewsSelected = false,
+  onSelectMyReviews,
   onNewQueue,
   onManageQuestions,
 }: {
   queues: ReviewQueue[];
   selectedQueueId: string | undefined;
+  search: string;
+  onSearchChange: (value: string) => void;
   canManage: boolean;
   canEdit: boolean;
   canCreateQueue: boolean;
   reviewer: string;
   onSelect: (queueId: string) => void;
+  myReviewsSelected?: boolean;
+  onSelectMyReviews?: () => void;
   onNewQueue: () => void;
   onManageQuestions: () => void;
 }) => {
@@ -178,6 +188,11 @@ export const ReviewQueueSidebar = ({
   const [sortKey, setSortKey] = useState<SortKey>('name');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
   const [mineOnly, setMineOnly] = useState(false);
+  const searchTerm = search.trim().toLowerCase();
+  const searchLabel = intl.formatMessage({
+    defaultMessage: 'Search queues',
+    description: 'Search field for review queue names, owners, and reviewers',
+  });
 
   // Owner is only meaningful on an auth server; the filter only helps users who
   // can see queues they don't own (i.e. editors).
@@ -202,6 +217,30 @@ export const ReviewQueueSidebar = ({
       pendingByQueueId.set(q.queue_id, items.filter((i) => i.status === 'PENDING').length);
     }
   });
+
+  const ownsUserQueue = queues.some((queue) => queue.queue_type === 'USER' && sameUser(queue.name, reviewer));
+  const personalQueues = ownsUserQueue
+    ? []
+    : queues.filter((queue) => queue.queue_type === 'CUSTOM' && isQueueMember(queue, reviewer));
+  const virtualPersonalQueue: ReviewQueue | undefined = personalQueues.length
+    ? {
+        queue_id: MY_REVIEWS_QUEUE_ID,
+        experiment_id: personalQueues[0].experiment_id,
+        name: reviewer,
+        queue_type: 'USER',
+        created_by: reviewer,
+        users: [reviewer],
+        creation_time_ms: 0,
+        last_update_time_ms: Math.max(...personalQueues.map((queue) => queue.last_update_time_ms)),
+      }
+    : undefined;
+  const personalPending = personalQueues.map((queue) => pendingByQueueId.get(queue.queue_id));
+  if (virtualPersonalQueue && personalPending.every((count) => count !== undefined)) {
+    pendingByQueueId.set(
+      MY_REVIEWS_QUEUE_ID,
+      personalPending.reduce<number>((sum, count) => sum + (count ?? 0), 0),
+    );
+  }
 
   const labelOf = (q: ReviewQueue) => (q.queue_type === 'USER' ? displayUser(q.name, intl) : q.name);
   const ownerOf = (q: ReviewQueue) => q.created_by ?? '';
@@ -237,10 +276,16 @@ export const ReviewQueueSidebar = ({
   // Ignore a stale `mineOnly` once the filter is hidden (can't get stuck filtered),
   // and always keep the selected queue visible even when it isn't owned.
   const effectiveMineOnly = showFilter && mineOnly;
-  const visible = (
-    effectiveMineOnly ? queues.filter((q) => isQueueOwner(q, reviewer) || q.queue_id === selectedQueueId) : queues
-  )
-    .slice()
+  const queueRows = virtualPersonalQueue ? [...queues, virtualPersonalQueue] : queues;
+  const visible = queueRows
+    .filter((queue) => !effectiveMineOnly || isQueueOwner(queue, reviewer) || queue.queue_id === selectedQueueId)
+    .filter(
+      (queue) =>
+        !searchTerm ||
+        [labelOf(queue), ...(showOwner ? [ownerOf(queue), ...(queue.users ?? [])] : [])].some((value) =>
+          value.toLowerCase().includes(searchTerm),
+        ),
+    )
     .sort(compare);
 
   return (
@@ -292,6 +337,18 @@ export const ReviewQueueSidebar = ({
             />
           </SegmentedControlButton>
         </SegmentedControlGroup>
+      )}
+
+      {queues.length > 0 && (
+        <TableFilterInput
+          componentId="mlflow.experiment-review-queue.sidebar.search"
+          aria-label={searchLabel}
+          placeholder={searchLabel}
+          value={search}
+          onChange={(event) => onSearchChange(event.target.value)}
+          onClear={() => onSearchChange('')}
+          ignoreFilterMediaSizing
+        />
       )}
 
       {queues.length > 0 && (
@@ -348,17 +405,26 @@ export const ReviewQueueSidebar = ({
               showOwner={showOwner}
               pending={pendingByQueueId.get(queue.queue_id)}
               inspectable={inspectable(queue)}
-              selected={queue.queue_id === selectedQueueId}
-              onSelect={() => onSelect(queue.queue_id)}
+              selected={queue.queue_id ? queue.queue_id === selectedQueueId : myReviewsSelected}
+              onSelect={() => (queue.queue_id ? onSelect(queue.queue_id) : onSelectMyReviews?.())}
             />
           ))}
+        </div>
+      ) : searchTerm && queues.length > 0 ? (
+        <div role="status" css={{ paddingLeft: 'var(--db-space-2)' }}>
+          <Typography.Text color="secondary">
+            <FormattedMessage
+              defaultMessage="No queues match your search."
+              description="Review queue sidebar: empty state for queue search"
+            />
+          </Typography.Text>
         </div>
       ) : (
         effectiveMineOnly &&
         queues.length > 0 && (
           <Typography.Text color="secondary" css={{ paddingLeft: 'var(--db-space-2)' }}>
             <FormattedMessage
-              defaultMessage="You don't own any queues yet."
+              defaultMessage="You don't own any queues yet. Switch to All queues to find other queues."
               description="Review queue sidebar: empty state for the My-queues filter"
             />
           </Typography.Text>

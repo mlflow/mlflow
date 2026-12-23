@@ -13,6 +13,13 @@ Write a concise, free-form `comment` addressing the request, including changes t
 triage or implementation results and verification. Do not repeat the original report
 or include a `verdict`.
 
+## Visual aids
+
+In initial reports and follow-ups, consider an [explanatory diagram](../viz-aid.md)
+to compare design options or show how a feature would change an existing workflow.
+You can illustrate a proposal without a prototype. Clearly label what is proposed
+and what you verified.
+
 ## Pull request eligibility
 
 Only propose a PR on a maintainer follow-up requesting implementation, when the behavior

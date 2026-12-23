@@ -22,7 +22,8 @@ import {
   isScorerModelSelectionEnabled,
   shouldSupportRunningDatabricksProviderJudgesFromUI,
 } from '../../../common/utils/FeatureUtils';
-import { getModelProvider, ModelProvider } from '../../../gateway/utils/gatewayUtils';
+import { getModelProvider, isExplicitGatewayModel, ModelProvider } from '../../../gateway/utils/gatewayUtils';
+import { SERVER_FEATURE_KEYS, useFeatureEnabled } from '../../hooks/useServerInfo';
 
 interface SampleScorerOutputPanelContainerProps {
   control: Control<ScorerFormData>;
@@ -42,6 +43,7 @@ const SampleScorerOutputPanelContainer: React.FC<SampleScorerOutputPanelContaine
   onSelectedItemIdsChange,
 }) => {
   const intl = useIntl();
+  const isGatewayEnabled = useFeatureEnabled(SERVER_FEATURE_KEYS.GATEWAY);
   const {
     warehouseId: selectedWarehouseId,
     setWarehouseId: setSelectedWarehouseId,
@@ -54,6 +56,7 @@ const SampleScorerOutputPanelContainer: React.FC<SampleScorerOutputPanelContaine
   const llmTemplate = useWatch({ control, name: 'llmTemplate' });
   const guidelines = useWatch({ control, name: 'guidelines' });
   const modelValue = useWatch({ control, name: 'model' });
+  const isGatewayModelUnavailable = !isGatewayEnabled && isExplicitGatewayModel(modelValue);
   const { errors } = useFormState({ control });
   const isInstructionsJudge = useWatch({ control, name: 'isInstructionsJudge' });
   const evaluationScopeFormValue = useWatch({ control, name: 'evaluationScope' });
@@ -77,7 +80,7 @@ const SampleScorerOutputPanelContainer: React.FC<SampleScorerOutputPanelContaine
   // Handle the "Run scorer" button click
   const handleRunScorer = useCallback(async () => {
     // Validate inputs based on mode
-    if (isInstructionsJudge ? !judgeInstructions : !llmTemplate) {
+    if (isGatewayModelUnavailable || (isInstructionsJudge ? !judgeInstructions : !llmTemplate)) {
       return;
     }
 
@@ -118,6 +121,7 @@ const SampleScorerOutputPanelContainer: React.FC<SampleScorerOutputPanelContaine
     }
     // prettier-ignore
   }, [
+    isGatewayModelUnavailable,
     isInstructionsJudge,
     judgeInstructions,
     llmTemplate,
@@ -211,6 +215,13 @@ const SampleScorerOutputPanelContainer: React.FC<SampleScorerOutputPanelContaine
     }
 
     // Model checks
+    if (isGatewayModelUnavailable) {
+      return intl.formatMessage({
+        defaultMessage: 'AI Gateway is disabled on this server, so this judge cannot run in the preview.',
+        description: 'Tooltip for the disabled sample judge button when the model requires AI Gateway',
+      });
+    }
+
     if (isScorerModelSelectionEnabled() && !modelValue) {
       return intl.formatMessage({
         defaultMessage: 'Please select a model to run the judge',
@@ -290,6 +301,7 @@ const SampleScorerOutputPanelContainer: React.FC<SampleScorerOutputPanelContaine
     return undefined;
   }, [
     isSessionLevelScorer,
+    isGatewayModelUnavailable,
     modelValue,
     isInstructionsJudge,
     judgeInstructions,
@@ -315,7 +327,9 @@ const SampleScorerOutputPanelContainer: React.FC<SampleScorerOutputPanelContaine
       currentEvalResult={currentEvalResult}
       assessments={assessments}
       handleRunScorer={handleRunScorer}
-      handleCancel={reset}
+      // Called with no arguments: the button passes its click event, which `reset` would take as the key
+      // of one evaluation to cancel, and find none.
+      handleCancel={() => reset()}
       handlePrevious={handlePrevious}
       handleNext={handleNext}
       totalTraces={data?.length ?? 0}
