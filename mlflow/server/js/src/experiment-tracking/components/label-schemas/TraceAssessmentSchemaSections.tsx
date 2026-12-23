@@ -183,7 +183,7 @@ export const TraceAssessmentSchemaSections = ({
                 }
               >
                 <DialogComboboxTrigger allowClear={false} disabled={toggleSelection.isLoading} maxWidth="100%" />
-                <DialogComboboxContent align="start" maxHeight={280}>
+                <DialogComboboxContent align="start" maxHeight={280} maxWidth={240}>
                   <DialogComboboxOptionList>
                     <DialogComboboxOptionListSearch
                       style={{ flex: 1, minWidth: 0, width: 0 }}
