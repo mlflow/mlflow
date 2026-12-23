@@ -941,7 +941,8 @@ class ToolCallCorrectness(BuiltInScorer):
         should_exact_match: If True, use exact matching for tool names and arguments.
             If False (default), use LLM-based fuzzy matching for semantic comparison.
         should_consider_ordering: If True, consider the order of tool calls when comparing.
-            If False (default), ignore ordering and compare as sets.
+            If False (default), ignore ordering (for exact matching, compare occurrence
+            counts of each tool call rather than sets).
 
     Example (ground-truth free):
 
