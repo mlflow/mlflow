@@ -68,6 +68,8 @@ describe('formatLlmMessagePreview', () => {
       { output: { message: { role: 'assistant', content: [{ text: 'Answer' }] } } },
       'Answer',
     ],
+    ['Gemini plain prompt', 'input', { contents: 'Question' }, 'Question'],
+    ['Responses plain prompt', 'input', { input: 'Question' }, 'Question'],
     ['LangChain batch of one', 'input', [[{ type: 'human', data: { content: 'Question' } }]], 'Question'],
   ] as const)('extracts a %s', (_name, direction, value, expected) => {
     expect(formatLlmMessagePreview(JSON.stringify(value), direction)).toBe(expected);

@@ -26,6 +26,7 @@ import {
   getEvaluationResultAssessmentValue,
   KnownEvaluationResultAssessmentStringValue,
   stringifyValue,
+  tryExtractUserMessageContent,
 } from '../components/GenAiEvaluationTracesReview.utils';
 import { KnownEvaluationResultAssessmentName } from '../enum';
 import { CUSTOM_METADATA_COLUMN_ID, TAGS_COLUMN_ID } from '../hooks/useTableColumns';
@@ -364,9 +365,16 @@ export const convertTraceInfoV3ToRunEvalEntry = (
   let inputs: Record<string, any> = {};
   let outputs: Record<string, any> = {};
   try {
-    inputs = JSON.parse(rawInputs);
-
-    inputsTitle = getLlmMessagePreview(inputs, 'input') ?? stringifyValue(inputs);
+    const parsedInputs: Record<string, any> | null = JSON.parse(rawInputs);
+    inputs = parsedInputs ?? { request: rawInputs };
+    if (parsedInputs !== null) {
+      const messages = inputs['messages'];
+      inputsTitle =
+        getLlmMessagePreview(inputs, 'input') ??
+        (Array.isArray(messages) && !isNil(messages[0]?.content)
+          ? messages[messages.length - 1]?.content
+          : (tryExtractUserMessageContent(inputs) ?? stringifyValue(inputs)));
+    }
   } catch {
     inputs = {
       request: rawInputs,

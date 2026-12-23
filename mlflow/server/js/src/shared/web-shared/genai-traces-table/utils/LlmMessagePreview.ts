@@ -91,6 +91,9 @@ const getOpenAiResponsePreview = (payload: JsonRecord): string | undefined => {
 
 const getGeminiPreview = (payload: JsonRecord, direction: PreviewDirection): string | undefined => {
   const messages = direction === 'input' ? payload['contents'] : payload['candidates'];
+  if (direction === 'input' && typeof messages === 'string') {
+    return nonEmptyText(messages);
+  }
   if (!Array.isArray(messages)) {
     return undefined;
   }
@@ -113,8 +116,10 @@ const getBedrockResponsePreview = (payload: JsonRecord): string | undefined => {
     : undefined;
 };
 
-const getOpenAiResponsesInputPreview = (payload: JsonRecord): string | undefined =>
-  getFinalMessageText(payload['input'], INPUT_ROLES, { allowedTypes: INPUT_TEXT_BLOCK_TYPES });
+const getOpenAiResponsesInputPreview = (input: unknown): string | undefined =>
+  typeof input === 'string'
+    ? nonEmptyText(input)
+    : getFinalMessageText(input, INPUT_ROLES, { allowedTypes: INPUT_TEXT_BLOCK_TYPES });
 
 const getOpenAiResponsesPreview = (payload: JsonRecord): string | undefined => {
   if (!Array.isArray(payload['output'])) {
@@ -158,12 +163,12 @@ export const getLlmMessagePreview = (value: unknown, direction: PreviewDirection
       preview: () => getMessagesEnvelopePreview(payload, direction),
     },
     {
-      matches: direction === 'input' && Array.isArray(payload['contents']),
+      matches: direction === 'input' && (typeof payload['contents'] === 'string' || Array.isArray(payload['contents'])),
       preview: () => getGeminiPreview(payload, direction),
     },
     {
-      matches: direction === 'input' && Array.isArray(payload['input']),
-      preview: () => getOpenAiResponsesInputPreview(payload),
+      matches: direction === 'input' && (typeof payload['input'] === 'string' || Array.isArray(payload['input'])),
+      preview: () => getOpenAiResponsesInputPreview(payload['input']),
     },
     {
       matches: direction === 'output' && payload['role'] === 'assistant' && Array.isArray(payload['content']),
