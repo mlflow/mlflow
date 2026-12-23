@@ -16,7 +16,10 @@ import { MLFLOW_LOGGED_ARTIFACTS_TAG } from '../constants';
 import Utils from '../../common/utils/Utils';
 import { Services } from '../../model-registry/services';
 import type { ReduxState } from '../../redux-types';
-import { applyMiddleware, combineReducers, createStore, type DeepPartial } from 'redux';
+import { applyMiddleware, createStore, type DeepPartial } from 'redux';
+import { Provider } from 'react-redux';
+import promiseMiddleware from 'redux-promise-middleware';
+import { artifactsByRunUuid } from '../reducers/Reducers';
 import type { KeyValueEntity } from '../../common/types';
 // eslint-disable-next-line import/no-nodejs-modules
 import { readFileSync } from 'fs';
@@ -242,6 +245,16 @@ describe('Artifact page, artifact files rendering integration test', () => {
     mockArtifactRetrieval('artifact content');
 
     const queryClient = new QueryClient({ defaultOptions: { queries: { cacheTime: 0 } } });
+    const store = createStore(
+      (current = state, action): DeepPartial<ReduxState> => ({
+        ...current,
+        entities: {
+          ...current.entities,
+          artifactsByRunUuid: artifactsByRunUuid(current.entities?.artifactsByRunUuid, action),
+        },
+      }),
+      applyMiddleware(promiseMiddleware()),
+    );
     render(
       <RunViewArtifactTab
         runUuid={runUuid}
@@ -261,7 +274,7 @@ describe('Artifact page, artifact files rendering integration test', () => {
                 <DesignSystemProvider>
                   <IntlProvider locale="en">
                     <QueryClientProvider client={queryClient}>
-                      <MockedReduxStoreProvider state={state}>{children}</MockedReduxStoreProvider>
+                      <Provider store={store}>{children}</Provider>
                     </QueryClientProvider>
                   </IntlProvider>
                 </DesignSystemProvider>,
@@ -280,11 +293,14 @@ describe('Artifact page, artifact files rendering integration test', () => {
       } else {
         await userEvent.click(await findTreeNode('model-notes.txt'));
         expect(await screen.findByTitle('model-notes.txt')).toBeVisible();
-        jest.mocked(MlflowService.listArtifacts).mockResolvedValue({
+        const listRunArtifacts = jest.mocked(MlflowService.listArtifacts);
+        listRunArtifacts.mockClear().mockResolvedValue({
           files: [{ path: 'first-run-file.txt', is_dir: false, file_size: 20 }],
         });
-        await userEvent.click(screen.getByRole('button', { name: runUuid }));
+        const runSource = screen.getByRole('button', { name: runUuid, expanded: false });
+        await userEvent.click(runSource);
         expect(await findTreeNode('first-run-file.txt')).toBeVisible();
+        expect(listRunArtifacts).toHaveBeenCalledWith({ run_uuid: runUuid });
         expect(screen.getByRole('button', { name: 'Forecast model' })).toHaveAttribute('aria-expanded', 'true');
         expect(screen.getByTitle('model-notes.txt')).toBeVisible();
       }
