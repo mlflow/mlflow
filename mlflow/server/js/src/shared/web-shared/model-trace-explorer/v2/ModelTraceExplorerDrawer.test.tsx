@@ -223,7 +223,13 @@ describe('ModelTraceExplorerDrawer', () => {
           <DesignSystemProvider>
             <HashRouter>
               <ModelTraceExplorerContextProvider
-                renderExportTracesToDatasetsModal={({ visible }) => (visible ? <div>dataset modal</div> : null)}
+                renderExportTracesToDatasetsModal={({ visible, setVisible }) =>
+                  visible ? (
+                    <button type="button" onClick={() => setVisible(false)}>
+                      Close dataset dialog
+                    </button>
+                  ) : null
+                }
                 renderAddToReviewQueueDropdown={({ children, open, onDialogOpenChange }) => (
                   <>
                     {children}
@@ -285,7 +291,7 @@ describe('ModelTraceExplorerDrawer', () => {
 
       await user.click(screen.getByRole('textbox', { name: 'Trace input' }));
       await user.keyboard('dr');
-      expect(screen.queryByText('dataset modal')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Close dataset dialog' })).not.toBeInTheDocument();
       expect(screen.queryByRole('menuitem', { name: 'review menu option' })).not.toBeInTheDocument();
 
       screen.getByRole('button', { name: 'Flag for review' }).focus();
@@ -295,17 +301,32 @@ describe('ModelTraceExplorerDrawer', () => {
       // A focused option inside the open review menu keeps its keys.
       screen.getByRole('menuitem', { name: 'review menu option' }).focus();
       await user.keyboard('d');
-      expect(screen.queryByText('dataset modal')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Close dataset dialog' })).not.toBeInTheDocument();
     });
 
-    test('flag on: d opens the dataset modal from the drawer', async () => {
+    test('flag on: d opens the dataset dialog and pauses arrow navigation until it closes', async () => {
       jest.mocked(shouldEnableNewEvalRunsUi).mockReturnValue(true);
       const user = userEvent.setup();
-      renderDrawerWithActions();
+      const previous = jest.fn();
+      const next = jest.fn();
+      renderDrawerWithActions(previous, next);
 
-      screen.getByRole('button', { name: 'Add to dataset' }).focus();
+      const addToDataset = screen.getByRole('button', { name: 'Add to dataset' });
+      addToDataset.focus();
       await user.keyboard('d');
-      expect(screen.getByText('dataset modal')).toBeInTheDocument();
+      const close = screen.getByRole('button', { name: 'Close dataset dialog' });
+      close.focus();
+
+      await user.keyboard('{ArrowLeft}{ArrowRight}');
+      expect(previous).not.toHaveBeenCalled();
+      expect(next).not.toHaveBeenCalled();
+      expect(close).toHaveFocus();
+
+      await user.click(close);
+      addToDataset.focus();
+      await user.keyboard('{ArrowLeft}{ArrowRight}');
+      expect(previous).toHaveBeenCalledTimes(1);
+      expect(next).toHaveBeenCalledTimes(1);
     });
 
     test('flag on: the review tooltip names its shortcut', async () => {
@@ -324,7 +345,7 @@ describe('ModelTraceExplorerDrawer', () => {
 
       screen.getByRole('button', { name: 'Add to dataset' }).focus();
       await user.keyboard('dr');
-      expect(screen.queryByText('dataset modal')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Close dataset dialog' })).not.toBeInTheDocument();
       expect(screen.queryByRole('menuitem', { name: 'review menu option' })).not.toBeInTheDocument();
     });
   });

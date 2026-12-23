@@ -106,7 +106,7 @@ export const ModelTraceExplorerDrawer = ({
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
-      if (isReviewQueueDialogOpen) {
+      if (showDatasetModal || isReviewQueueDialogOpen) {
         return;
       }
       if (e.target instanceof HTMLElement) {
@@ -126,7 +126,14 @@ export const ModelTraceExplorerDrawer = ({
         selectNextEval();
       }
     },
-    [isPreviousAvailable, isNextAvailable, selectPreviousEval, selectNextEval, isReviewQueueDialogOpen],
+    [
+      isPreviousAvailable,
+      isNextAvailable,
+      selectPreviousEval,
+      selectNextEval,
+      showDatasetModal,
+      isReviewQueueDialogOpen,
+    ],
   );
 
   useEffect(() => {
