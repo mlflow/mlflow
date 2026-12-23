@@ -572,7 +572,7 @@ export const ModelTraceExplorerDrawer = ({
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
-      if (isReviewQueueDialogOpen) {
+      if (showDatasetModal || isReviewQueueDialogOpen) {
         return;
       }
       if (isNewEvalRunsUi && (!isDrawerOpen || isClosingRef.current)) {
@@ -598,12 +598,7 @@ export const ModelTraceExplorerDrawer = ({
       } else if (isNewEvalRunsUi && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.repeat) {
         // The new eval runs UI opens the dataset (d) and review (r) actions from the keyboard. In a trace
         // comparison, which has neither action, r toggles pairwise review instead.
-        if (
-          showDatasetModal ||
-          isAddToDatasetDropdownOpen ||
-          isFlagForReviewDropdownOpen ||
-          isShortcutInteractiveTarget(e.target)
-        ) {
+        if (isAddToDatasetDropdownOpen || isFlagForReviewDropdownOpen || isShortcutInteractiveTarget(e.target)) {
           return;
         }
         if (traceComparison) {
