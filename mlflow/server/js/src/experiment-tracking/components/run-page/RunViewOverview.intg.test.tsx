@@ -81,6 +81,8 @@ const testRunInfo = {
 
 const testEntitiesState: Partial<ReduxState['entities']> = {
   artifactRootUriByRunUuid: {},
+  artifactsByRunUuid: {},
+  modelVersionsByModel: {},
   tagsByRunUuid: {
     [testRunUuid]: {},
   },

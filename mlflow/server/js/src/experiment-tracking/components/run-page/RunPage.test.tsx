@@ -41,6 +41,7 @@ jest.mock('../../actions', () => ({
   getExperimentApi: jest.fn(() => mockAction('experiment_request')),
   getRunApi: jest.fn(() => mockAction('run_request')),
   updateRunApi: jest.fn(() => mockAction('run_request')),
+  listArtifactsApi: jest.fn(() => mockAction('artifacts_request')),
 }));
 
 jest.mock('../../../model-registry/actions', () => ({
@@ -51,6 +52,7 @@ jest.mock('../../../model-registry/actions', () => ({
 
 const testRunUuid = 'test-run-uuid';
 const testExperimentId = '12345';
+const artifactEntities = { artifactRootUriByRunUuid: {}, artifactsByRunUuid: {}, modelVersionsByModel: {} };
 const testRunInfo: Partial<RunInfoEntity> = {
   runName: 'Test run Name',
   experimentId: testExperimentId,
@@ -71,7 +73,7 @@ describe('RunPage (legacy redux + REST API)', () => {
     const state: DeepPartial<ReduxState> = {
       entities: merge(
         {
-          artifactRootUriByRunUuid: {},
+          ...artifactEntities,
           runInfosByUuid: {},
           experimentsById: {},
           tagsByRunUuid: {},
@@ -291,7 +293,10 @@ describe('RunPage (GraphQL API)', () => {
       <TestApolloProvider disableCache>
         <QueryClientProvider client={queryClient}>
           <MockedReduxStoreProvider
-            state={{ entities: { modelVersionsByRunUuid: {}, tagsByRunUuid: {}, modelByName: {} } }}
+            state={{
+              entities: { ...artifactEntities, modelVersionsByRunUuid: {}, tagsByRunUuid: {}, modelByName: {} },
+              apis: {},
+            }}
           >
             <DesignSystemProvider>
               <TestRouter

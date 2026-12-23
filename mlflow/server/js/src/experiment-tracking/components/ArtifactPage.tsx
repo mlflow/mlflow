@@ -168,7 +168,7 @@ export class ArtifactPageImpl extends Component<ArtifactPageImplProps, ArtifactP
   };
 
   componentDidMount() {
-    if (this.props.runUuid && this.isWorkspaceModelRegistryEnabled) {
+    if (this.props.runUuid && this.isWorkspaceModelRegistryEnabled && !this.props.sourceView?.getArtifactLink) {
       this.pollModelVersionsForCurrentRun();
       this.pollIntervalId = setInterval(this.pollModelVersionsForCurrentRun, POLL_INTERVAL);
     }

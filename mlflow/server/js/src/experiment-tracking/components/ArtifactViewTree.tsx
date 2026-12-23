@@ -81,6 +81,8 @@ decorators.Header = ({ style, node }: DecoratorStyle) => {
             componentId="mlflow.artifact-browser.file-link"
             to={node.link}
             onClick={(event) => event.stopPropagation()}
+            // Treebeard positions the row wrapper, so the link also covers the icon and trailing space.
+            css={{ '&::after': { content: '""', position: 'absolute', inset: 0 } }}
           >
             {node.name}
           </Link>

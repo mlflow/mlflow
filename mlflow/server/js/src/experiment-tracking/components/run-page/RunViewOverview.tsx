@@ -1,5 +1,5 @@
 import { FormattedMessage, useIntl } from 'react-intl';
-import { useMemo } from 'react';
+import { lazy, useMemo } from 'react';
 
 import { Spacer, Spinner, Typography, useDesignSystemTheme } from '@databricks/design-system';
 
@@ -41,8 +41,12 @@ import { useRunDetailsPageOverviewSectionsV2 } from './hooks/useRunDetailsPageOv
 import { RunViewDetailsMetadataBox } from './overview/RunViewDetailsMetadataBox';
 import { shouldEnableRunDetailsMetadataBoxOnRunDetailsPage } from '@mlflow/mlflow/src/common/utils/FeatureUtils';
 import Routes from '../../routes';
-import { RunViewArtifactTab } from './RunViewArtifactTab';
+import { RunPageLazyTab } from './RunPageLazyTab';
 import { getSelectedArtifactSearch } from './hooks/useSelectedArtifactBySearchParam';
+
+const RunViewArtifactTab = lazy(() =>
+  import('./RunViewArtifactTab').then((module) => ({ default: module.RunViewArtifactTab })),
+);
 
 const EmptyValue = () => <Typography.Hint>—</Typography.Hint>;
 
@@ -344,16 +348,20 @@ export const RunViewOverview = ({
           </Link>
         </div>
         <div css={{ display: 'flex', maxHeight: 280, overflow: 'auto' }}>
-          <RunViewArtifactTab
-            runUuid={runUuid}
-            runName={runInfo.runName}
-            runInputs={runInputs}
-            runOutputs={runOutputs}
-            runTags={tags}
-            experimentId={experimentId}
-            artifactUri={runInfo.artifactUri ?? undefined}
-            getArtifactLink={(sourceId, path) => `${artifactsRoute}${getSelectedArtifactSearch(sourceId, path)}`}
-          />
+          <RunPageLazyTab tab="overview-artifacts" resetKey={runUuid} fallback={<Spinner />}>
+            <RunViewArtifactTab
+              runUuid={runUuid}
+              runName={runInfo.runName}
+              runInputs={runInputs}
+              runOutputs={runOutputs}
+              runTags={tags}
+              experimentId={experimentId}
+              artifactUri={runInfo.artifactUri ?? undefined}
+              loggedModels={loggedModelsV3}
+              isLoadingLoggedModels={isLoadingLoggedModels}
+              getArtifactLink={(sourceId, path) => `${artifactsRoute}${getSelectedArtifactSearch(sourceId, path)}`}
+            />
+          </RunPageLazyTab>
         </div>
       </section>
       <div
