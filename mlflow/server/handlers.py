@@ -53,6 +53,7 @@ from mlflow.entities import (
     InputTag,
     IssueSeverity,
     IssueStatus,
+    LifecycleStage,
     Metric,
     Param,
     RunStatus,
@@ -95,6 +96,7 @@ from mlflow.environment_variables import (
     MLFLOW_ENABLE_PROXY_MULTIPART_DOWNLOAD,
     MLFLOW_ENABLE_PROXY_MULTIPART_UPLOAD,
     MLFLOW_ENABLE_WORKSPACES,
+    MLFLOW_OTLP_MAX_DECOMPRESSED_TRACE_SIZE,
     MLFLOW_PRESIGNED_DOWNLOAD_URL_TTL_SECONDS,
     MLFLOW_SERVER_ENABLE_JOB_EXECUTION,
     MLFLOW_SERVER_INFO_TRACKING_AUTH,
@@ -425,8 +427,10 @@ from mlflow.telemetry.utils import (
     fetch_ui_telemetry_config,
     is_telemetry_disabled,
 )
+from mlflow.tracing.atif.importer import build_atif_traces
 from mlflow.tracing.constant import SpansLocation, TraceTagKey
 from mlflow.tracing.trace_archival_config import get_trace_archival_server_config
+from mlflow.tracing.utils import add_size_stats_to_trace_metadata
 from mlflow.tracing.utils.artifact_utils import (
     TRACE_DATA_FILE_NAME,
     get_archive_uri_for_trace,
@@ -8938,6 +8942,7 @@ def get_endpoints(get_handler=get_handler):
         ]
         + get_gateway_endpoints()
         + get_demo_endpoints()
+        + get_trace_import_endpoints()
         + get_issues_detection_endpoints()
         + get_genai_evaluate_endpoints()
         + get_job_endpoints()
@@ -9032,6 +9037,62 @@ def get_demo_endpoints():
             ["POST"],
         ),
     ]
+
+
+def get_trace_import_endpoints():
+    """Returns endpoint tuples for importing trace files from the UI."""
+    return [(_get_ajax_path("/mlflow/traces/import-atif", version=3), _import_atif, ["POST"])]
+
+
+@catch_mlflow_exception
+@_disable_if_artifacts_only
+def _import_atif():
+    """
+    Import an ATIF v2.0 document as traces. A UI-only AJAX endpoint for the Traces tab's
+    "Import trajectories" action.
+    """
+    _validate_content_type(request, ["application/json"])
+    # Same cap as OTLP trace ingest. shortcut: a chunked body has no length and isn't capped.
+    max_size = MLFLOW_OTLP_MAX_DECOMPRESSED_TRACE_SIZE.get()
+    if (request.content_length or 0) > max_size:
+        raise MlflowException.invalid_parameter_value(
+            f"The import request exceeds {max_size} bytes. Set "
+            f"{MLFLOW_OTLP_MAX_DECOMPRESSED_TRACE_SIZE.name} to raise this limit."
+        )
+    args = request.get_json(silent=True)
+    if not isinstance(args, dict):
+        raise MlflowException.invalid_parameter_value("The request body must be a JSON object.")
+    experiment_id = args.get("experiment_id")
+    content = args.get("content")
+    tags = args.get("tags") or {}
+    if not isinstance(experiment_id, str) or not isinstance(content, str):
+        raise MlflowException.invalid_parameter_value(
+            "`experiment_id` and `content` must be strings."
+        )
+    if not isinstance(tags, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in tags.items()
+    ):
+        raise MlflowException.invalid_parameter_value("`tags` must map strings to strings.")
+
+    store = _get_tracking_store()
+    experiment = store.get_experiment(experiment_id)
+    if experiment.lifecycle_stage != LifecycleStage.ACTIVE:
+        raise MlflowException.invalid_parameter_value(
+            f"Experiment {experiment_id!r} is {experiment.lifecycle_stage}; restore it first."
+        )
+    # Convert every trajectory before writing any, so an invalid document stores nothing.
+    traces = build_atif_traces(content, experiment_id, tags)
+    for trace in traces:
+        add_size_stats_to_trace_metadata(trace)
+        try:
+            store.log_spans(experiment_id, trace.data.spans)
+        except NotImplementedError:
+            raise MlflowException(
+                f"Importing traces is not supported by {store.__class__.__name__}.",
+                error_code=NOT_IMPLEMENTED,
+            )
+        store.start_trace(trace.info)
+    return jsonify({"trace_ids": [trace.info.trace_id for trace in traces]})
 
 
 @catch_mlflow_exception

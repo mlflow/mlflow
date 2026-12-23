@@ -576,6 +576,11 @@ def test_demo_routes_gating():
     assert dele is a.sender_is_admin
 
 
+def test_import_atif_takes_the_start_trace_check():
+    req = _Req("/ajax-api/3.0/mlflow/traces/import-atif", "POST")
+    assert a._find_validator(req) is a.validate_can_start_trace
+
+
 def test_signup_form_submit_takes_the_create_user_check():
     # /signup renders a form that posts to create-ui. Without the same check as the page and the
     # JSON create route, a workspace admin could open the form but never submit it.

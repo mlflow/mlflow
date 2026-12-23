@@ -428,6 +428,7 @@ from mlflow.server.auth.routes import (
     GET_USER_PERMISSION,
     GRANT_USER_PERMISSION,
     HOME,
+    IMPORT_ATIF,
     INVOKE_GENAI_EVALUATE,
     INVOKE_SCORER,
     JOB_CANCEL,
@@ -6220,6 +6221,7 @@ BEFORE_REQUEST_VALIDATORS.update({
     # it writes the schedule state back as tags, so it takes the same check as SetExperimentTag.
     (SYNC_ISSUE_DETECTION_SCHEDULE_STATE, "POST"): validate_can_update_experiment,
     (INVOKE_GENAI_EVALUATE, "POST"): validate_can_invoke_genai_evaluate,
+    (IMPORT_ATIF, "POST"): validate_can_start_trace,
     # Demo: generate needs create rights in the request workspace; delete is admin-only.
     (DEMO_GENERATE, "POST"): validate_can_generate_demo,
     (DEMO_DELETE, "POST"): sender_is_admin,
