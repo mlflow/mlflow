@@ -6,8 +6,8 @@ from fastapi import HTTPException
 
 from mlflow.entities.gateway_endpoint import FallbackStrategy
 from mlflow.gateway.config import EndpointConfig
-from mlflow.gateway.exceptions import AIGatewayException
-from mlflow.gateway.providers.base import FallbackProvider
+from mlflow.gateway.exceptions import AIGatewayException, AIGatewayRequestRefusedException
+from mlflow.gateway.providers.base import FallbackProvider, PassthroughAction
 from mlflow.gateway.schemas import chat, embeddings
 
 from tests.gateway.providers.test_openai import (
@@ -496,3 +496,52 @@ async def test_fallback_chat_keeps_thought_signature_for_next_provider():
             }
         ],
     }
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("operation", ["chat", "passthrough"])
+@pytest.mark.parametrize("key", ["oci_key", "oci_region"])
+@pytest.mark.asyncio
+async def test_fallback_does_not_retry_refused_request_fields(key, operation, stream):
+    litellm_config = {
+        "name": "chat",
+        "endpoint_type": "llm/v1/chat",
+        "model": {
+            "provider": "litellm",
+            "name": "meta.llama-3.3-70b-instruct",
+            "config": {"litellm_provider": "oci", "litellm_auth_config": {"oci_user": "user"}},
+        },
+    }
+    provider = _get_fallback_provider([litellm_config, chat_config()])
+    body = {"messages": [{"role": "user", "content": "Hello"}], key: "caller-value"}
+
+    async def call():
+        if operation == "passthrough":
+            result = await provider.passthrough(
+                PassthroughAction.OPENAI_CHAT, body | {"stream": stream}
+            )
+        elif stream:
+            result = provider.chat_stream(chat.RequestPayload(**body))
+        else:
+            result = await provider.chat(chat.RequestPayload(**body))
+        if stream:
+            async for _ in result:
+                pass
+
+    mock_client = mock_http_client(
+        MockAsyncStreamingResponse(chat_stream_response())
+        if stream
+        else MockAsyncResponse(chat_response())
+    )
+    with (
+        mock.patch("aiohttp.ClientSession", return_value=mock_client),
+        mock.patch("litellm.acompletion") as mock_completion,
+    ):
+        with pytest.raises(
+            AIGatewayRequestRefusedException, match=f"^The request must not set '{key}'"
+        ) as exc:
+            await call()
+
+    assert exc.value.status_code == 400
+    mock_completion.assert_not_called()
+    mock_client.post.assert_not_called()

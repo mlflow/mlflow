@@ -9,7 +9,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.gateway.base_models import ConfigModel
 from mlflow.gateway.config import EndpointConfig
 from mlflow.gateway.constants import GatewaySpanAttributeKey
-from mlflow.gateway.exceptions import AIGatewayException
+from mlflow.gateway.exceptions import AIGatewayException, AIGatewayRequestRefusedException
 from mlflow.gateway.schemas import chat, completions, embeddings
 from mlflow.tracing.constant import SpanAttributeKey, TokenUsageKey
 from mlflow.tracing.fluent import start_span_no_context
@@ -850,6 +850,7 @@ class FallbackProvider(BaseProvider):
             Result from the first successful provider call
 
         Raises:
+            AIGatewayRequestRefusedException: If a provider refuses a field the request sets.
             AIGatewayException: If all fallback attempts fail, with status code
                 propagated from the last exception if it was an AIGatewayException
                 or HTTPException
@@ -862,6 +863,8 @@ class FallbackProvider(BaseProvider):
             try:
                 method = getattr(provider, method_name)
                 return await method(*args, **kwargs)
+            except AIGatewayRequestRefusedException:
+                raise
             except Exception as e:
                 last_error = e
                 if attempt < self._max_attempts:
@@ -896,6 +899,7 @@ class FallbackProvider(BaseProvider):
             Stream chunks from the first successful provider call
 
         Raises:
+            AIGatewayRequestRefusedException: If a provider refuses a field the request sets.
             AIGatewayException: If all fallback attempts fail, with status code
                 propagated from the last exception if it was an AIGatewayException
                 or HTTPException
@@ -919,6 +923,8 @@ class FallbackProvider(BaseProvider):
                     yielded = True
                     yield chunk
                 return
+            except AIGatewayRequestRefusedException:
+                raise
             except Exception as e:
                 if yielded:
                     raise

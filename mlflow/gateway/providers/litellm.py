@@ -6,6 +6,7 @@ from typing import Any, AsyncIterable
 
 from mlflow.exceptions import MlflowException
 from mlflow.gateway.config import EndpointConfig, LiteLLMConfig
+from mlflow.gateway.exceptions import AIGatewayRequestRefusedException
 from mlflow.gateway.providers.anthropic import _normalize_anthropic_input_tokens
 from mlflow.gateway.providers.base import BaseProvider, PassthroughAction, ProviderAdapter
 from mlflow.gateway.schemas import chat, embeddings
@@ -180,16 +181,14 @@ class LiteLLMProvider(BaseProvider):
         )
 
         if caller_keys := sorted((GATEWAY_DESTINATION_KEYS | GATEWAY_REGION_KEYS) & set(payload)):
-            raise HTTPException(
-                status_code=400,
-                detail=f"The request must not set {', '.join(map(repr, caller_keys))}: the "
-                "upstream destination is fixed by the endpoint configuration.",
+            raise AIGatewayRequestRefusedException(
+                f"The request must not set {', '.join(map(repr, caller_keys))}: the "
+                "upstream destination is fixed by the endpoint configuration."
             )
         if credential_keys := sorted(_LITELLM_CREDENTIAL_KEYS & set(payload)):
-            raise HTTPException(
-                status_code=400,
-                detail=f"The request must not set {', '.join(map(repr, credential_keys))}: "
-                "provider credentials are fixed by the endpoint configuration.",
+            raise AIGatewayRequestRefusedException(
+                f"The request must not set {', '.join(map(repr, credential_keys))}: "
+                "provider credentials are fixed by the endpoint configuration."
             )
         kwargs = self._build_litellm_kwargs(payload)
         # Secrets stored before file paths were refused on write are checked here too.
