@@ -1234,6 +1234,7 @@ module.exports = {
   "mlflow.experiment-review-queue.list.bulk-assign-limit": "",
   "mlflow.experiment-review-queue.list.bulk-remove-assignees": "",
   "mlflow.experiment-review-queue.list.edit-assignees": "",
+  "mlflow.experiment-review-queue.queue-settings.removing-reviewers": "",
   "mlflow.experiment-review-queue.sidebar.search": "",
 
   // -- mlflow.experiment-scorers --

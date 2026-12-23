@@ -20503,6 +20503,10 @@
     "defaultMessage": "Trace breakdown",
     "description": "Header for the span tree within the MLflow trace UI"
   },
+  "w4F3R6": {
+    "defaultMessage": "Saving will unassign removed reviewers from their items.",
+    "description": "Queue settings warning before saving a reviewer removal"
+  },
   "w4YHAs": {
     "defaultMessage": "Cost",
     "description": "Header for the traces table cost column"
