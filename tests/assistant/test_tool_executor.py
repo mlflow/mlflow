@@ -270,6 +270,12 @@ _MLFLOW_COMMAND_NEEDS_PROJECT = (
         "mlflow artifacts download --run-id r1 --dst-path=out",
         "mlflow artifacts download --run-id r1 -d out",
         "mlflow artifacts download --run-id r1 -dartifacts",
+        "mlflow artifacts download --artifact-uri /etc/passwd",
+        "mlflow artifacts download -u /etc/passwd",
+        "mlflow artifacts list --artifact-uri /etc/ssh",
+        "mlflow artifacts list --artifact-uri=file:///etc/ssh",
+        "mlflow artifacts list -u /etc/ssh",
+        "mlflow artifacts list -u/etc/ssh",
         "mlflow experiments csv --experiment-id 1 --filename out.csv",
         "mlflow experiments csv --experiment-id 1 --filename=out.csv",
         "mlflow experiments csv --experiment-id 1 -o out.csv",
@@ -307,6 +313,8 @@ def test_bash_mlflow_command_needs_project_without_cwd(command):
         "mlflow scorers list --experiment-id 1",
         "mlflow datasets list --experiment-id 1",
         "mlflow skills search --output json",
+        "mlflow skills list",
+        "mlflow skills view tracing",
     ],
 )
 def test_bash_allows_tracking_data_mlflow_commands_without_cwd(command):

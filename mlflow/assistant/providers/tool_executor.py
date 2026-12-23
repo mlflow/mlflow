@@ -123,7 +123,8 @@ _ALLOWED_BASH_COMMANDS = {"mlflow", "python3", "python"}
 # are left out).
 _SANDBOX_TEXT_COMMANDS = {"cat", "cut", "echo", "grep", "head", "tail", "tr", "wc"}
 # The mlflow subcommands allowed without a configured project directory: they only read or update
-# tracking data through the tracking API. The others can run code (``mlflow run``, ``models serve``,
+# tracking data through the tracking API, or print the skills bundled with MLflow (``skills list``
+# and ``skills view``). The others can run code (``mlflow run``, ``models serve``,
 # ``traces evaluate`` with a custom scorer), start servers, or read and write local paths, which
 # python and the file tools are refused for without a project directory too.
 _TRACKING_DATA_MLFLOW_COMMANDS = {
@@ -132,7 +133,7 @@ _TRACKING_DATA_MLFLOW_COMMANDS = {
     "experiments": {"create", "csv", "delete", "get", "rename", "restore", "search", "update"},
     "runs": {"create", "delete", "describe", "link-traces", "list", "restore"},
     "scorers": {"list", "register-llm-judge"},
-    "skills": {"get", "get-version", "search", "search-versions"},
+    "skills": {"get", "get-version", "list", "search", "search-versions", "view"},
     "traces": {
         "delete",
         "delete-assessment",
@@ -146,10 +147,12 @@ _TRACKING_DATA_MLFLOW_COMMANDS = {
         "update-assessment",
     },
 }
-# The options of the commands above that write their output to a local path. Every option of these
-# commands takes a value, so a short option can only be given as a word that starts with it.
-_MLFLOW_LOCAL_OUTPUT_OPTIONS = {
-    ("artifacts", "download"): ("--dst-path", "-d"),
+# The options of the commands above that read or write a local path (an artifact URI can be a local
+# path or a ``file://`` URI). Every option of these commands takes a value, so a short option can
+# only be given as a word that starts with it.
+_MLFLOW_LOCAL_PATH_OPTIONS = {
+    ("artifacts", "download"): ("--artifact-uri", "-u", "--dst-path", "-d"),
+    ("artifacts", "list"): ("--artifact-uri", "-u"),
     ("experiments", "csv"): ("--filename", "-o"),
 }
 _SHELL_COMMAND_SEPARATORS = {"|", "||", "&&", ";"}
@@ -289,15 +292,8 @@ def _is_tracking_data_mlflow_command(args: list[str]) -> bool:
         case [group, "--help"]:
             return group in _TRACKING_DATA_MLFLOW_COMMANDS
         case [group, command, *options] if command in _TRACKING_DATA_MLFLOW_COMMANDS.get(group, ()):
-            match _MLFLOW_LOCAL_OUTPUT_OPTIONS.get((group, command)):
-                case (long_option, short_option):
-                    return not any(
-                        option == long_option
-                        or option.startswith((f"{long_option}=", short_option))
-                        for option in options
-                    )
-                case _:
-                    return True
+            local_path_options = _MLFLOW_LOCAL_PATH_OPTIONS.get((group, command), ())
+            return not any(option.startswith(local_path_options) for option in options)
         case _:
             return False
 
