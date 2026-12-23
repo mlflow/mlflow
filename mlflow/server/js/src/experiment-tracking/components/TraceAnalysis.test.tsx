@@ -270,7 +270,9 @@ test('shows complete streaming findings before saving the completed analysis', a
   await user.click(screen.getByRole('button', { name: 'Analyze trace' }));
 
   expect(await screen.findByText('Reviewed the retrieval.')).toBeVisible();
+  expect(invoke.mock.calls[0][0].messages[0].content).toContain('"description" and "span_id"');
   expect(screen.getByText('The retrieval was too slow.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'View span: Retrieval' })).toBeVisible();
   expect(screen.getByText('Receiving analysis…')).toBeVisible();
   expect(saveAnalysis).not.toHaveBeenCalled();
 
