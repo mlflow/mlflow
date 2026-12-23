@@ -1,5 +1,9 @@
 import { useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage } from 'react-intl';
+import { useSelector } from 'react-redux';
+import type { ReduxState } from '../../../redux-types';
+import { getArtifacts } from '../../reducers/Reducers';
+import { ArtifactNode } from '../../utils/ArtifactUtils';
 import type { KeyValueEntity } from '../../../common/types';
 import ArtifactPage from '../ArtifactPage';
 import { ArtifactBrowser, type ArtifactBrowserSource } from '../ArtifactBrowser';
@@ -60,6 +64,13 @@ export const RunViewArtifactTab = ({
     ];
   });
 
+  const rootArtifact = useSelector((state: ReduxState) => getArtifacts(runUuid, state));
+  const firstOutputId = runOutputs?.modelOutputs?.[0]?.modelId;
+  const defaultModelSource =
+    rootArtifact && ArtifactNode.isEmpty(rootArtifact)
+      ? modelSources.find(({ id }) => id === firstOutputId)
+      : undefined;
+
   return (
     <div css={{ flex: 1, overflow: 'hidden', display: 'flex', paddingBottom: theme.spacing.md, position: 'relative' }}>
       {isLoading ? (
@@ -67,7 +78,7 @@ export const RunViewArtifactTab = ({
       ) : modelSources.length > 0 ? (
         <ArtifactBrowser
           key={runUuid}
-          initialSourceId={runUuid}
+          defaultSourceId={defaultModelSource?.id ?? runUuid}
           useAutoHeight={useAutoHeight}
           sections={[
             {

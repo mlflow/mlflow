@@ -334,7 +334,7 @@ const mapStateToProps = (state: any, ownProps: ArtifactPageOwnProps & WithRouter
   const currentPathname = location?.pathname || '';
 
   const initialSelectedArtifactPathMatch =
-    ownProps.sourceView && ownProps.isLoggedModelsMode
+    ownProps.sourceView && !ownProps.sourceView.useRouteArtifactPath
       ? null
       : currentPathname.match(/\/(?:artifactPath|artifacts)\/(.+)/);
 

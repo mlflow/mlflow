@@ -10,22 +10,24 @@ export interface ArtifactBrowserSource {
 
 export const ArtifactBrowser = ({
   sections,
-  initialSourceId,
+  defaultSourceId,
   useAutoHeight,
 }: {
   sections: { heading: ReactNode; sources: ArtifactBrowserSource[] }[];
-  initialSourceId: string;
+  defaultSourceId: string;
   useAutoHeight?: boolean;
 }) => {
   const { theme } = useDesignSystemTheme();
   const [previewContainer, setPreviewContainer] = useState<HTMLDivElement | null>(null);
-  const [activeSourceId, setActiveSourceId] = useState(initialSourceId);
+  const [activeSourceId, setActiveSourceId] = useState<string>();
   // Keep a visited source mounted so closing its tree preserves its expansion and preview.
-  const [openSources, setOpenSources] = useState({ [initialSourceId]: true });
+  const [openSources, setOpenSources] = useState<Partial<Record<string, boolean>>>({});
+  const isSourceOpen = (id: string) => openSources[id] ?? id === defaultSourceId;
 
   const toggleSource = (id: string) => {
-    if (!openSources[id]) setActiveSourceId(id);
-    setOpenSources((current) => ({ ...current, [id]: !current[id] }));
+    const open = isSourceOpen(id);
+    if (!open) setActiveSourceId(id);
+    setOpenSources((current) => ({ ...current, [id]: !open }));
   };
 
   return (
@@ -46,19 +48,20 @@ export const ArtifactBrowser = ({
                 <Button
                   componentId="mlflow.artifact-browser.source"
                   type="tertiary"
-                  aria-expanded={Boolean(openSources[id])}
-                  icon={openSources[id] ? <ChevronDownIcon /> : <ChevronRightIcon />}
+                  aria-expanded={isSourceOpen(id)}
+                  icon={isSourceOpen(id) ? <ChevronDownIcon /> : <ChevronRightIcon />}
                   onClick={() => toggleSource(id)}
                   css={{ maxWidth: '100%', justifyContent: 'flex-start' }}
                 >
                   <Typography.Text ellipsis>{name}</Typography.Text>
                 </Button>
-                {id in openSources && (
-                  <div hidden={!openSources[id]} css={{ paddingLeft: theme.spacing.sm }}>
+                {(id === defaultSourceId || id in openSources) && (
+                  <div hidden={!isSourceOpen(id)} css={{ paddingLeft: theme.spacing.sm }}>
                     <ArtifactPage
                       {...artifactPageProps}
                       sourceView={{
-                        previewContainer: activeSourceId === id ? previewContainer : null,
+                        previewContainer: (activeSourceId ?? defaultSourceId) === id ? previewContainer : null,
+                        useRouteArtifactPath: id === defaultSourceId,
                         onSelect: () => setActiveSourceId(id),
                       }}
                     />

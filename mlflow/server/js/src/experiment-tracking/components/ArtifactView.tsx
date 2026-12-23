@@ -607,7 +607,7 @@ export class ArtifactViewImpl extends Component<ArtifactViewImplProps, ArtifactV
     if (sourceView) {
       return (
         <>
-          {tree}
+          <div css={{ whiteSpace: 'nowrap' }}>{tree}</div>
           {sourceView.previewContainer && createPortal(this.renderPreview(), sourceView.previewContainer)}
         </>
       );
