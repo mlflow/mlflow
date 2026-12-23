@@ -14,6 +14,7 @@ import {
   VisibleOffIcon,
 } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from '@databricks/i18n';
+import { useRef } from 'react';
 import type { SortDirection, TraceColumnHeaderAction } from './types';
 
 // Static componentId prefix — the `@databricks/no-dynamic-property-value` rule needs static literals.
@@ -50,6 +51,7 @@ export const TraceColumnHeaderMenu = ({
 }: TraceColumnHeaderMenuProps): JSX.Element => {
   const { theme } = useDesignSystemTheme();
   const iconCss = { marginRight: theme.spacing.sm };
+  const pendingFilterRef = useRef<() => void>();
 
   return (
     <DropdownMenu.Root modal={false}>
@@ -64,7 +66,18 @@ export const TraceColumnHeaderMenu = ({
           data-trace-column-filter-menu={onFilter ? '' : undefined}
         />
       </DropdownMenu.Trigger>
-      <DropdownMenu.Content align="start" data-trace-column-filter-menu={onFilter ? '' : undefined}>
+      <DropdownMenu.Content
+        align="start"
+        data-trace-column-filter-menu={onFilter ? '' : undefined}
+        onCloseAutoFocus={(event) => {
+          const filter = pendingFilterRef.current;
+          pendingFilterRef.current = undefined;
+          if (filter) {
+            event.preventDefault();
+            filter();
+          }
+        }}
+      >
         {sortable && (
           <>
             <DropdownMenu.Item componentId={`${COMPONENT_ID}.sort-ascending`} onClick={onSortAscending}>
@@ -101,7 +114,12 @@ export const TraceColumnHeaderMenu = ({
           </DropdownMenu.Item>
         )}
         {onFilter && (
-          <DropdownMenu.Item componentId="web-shared.traces-table.header-menu.filter-by-column" onSelect={onFilter}>
+          <DropdownMenu.Item
+            componentId="web-shared.traces-table.header-menu.filter-by-column"
+            onSelect={() => {
+              pendingFilterRef.current = onFilter;
+            }}
+          >
             <FilterIcon css={iconCss} />
             <FormattedMessage
               defaultMessage="Filter by this column"

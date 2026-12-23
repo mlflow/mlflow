@@ -26,14 +26,14 @@ export const getTraceColumnFilter = (
   }
   if (isAssessmentColumnId(columnId)) {
     const key = assessmentNameFromColumnId(columnId);
-    let field = 'assessment';
+    let hasExpectation = false;
     for (const trace of traces) {
       const assessment = pickCellAssessment(trace, key);
       if (!assessment) continue;
       if (!isExpectationAssessment(assessment)) return { field: 'assessment', key };
-      field = 'expectation';
+      hasExpectation = true;
     }
-    return { field, key };
+    return hasExpectation ? { field: 'expectation', key } : undefined;
   }
   return undefined;
 };

@@ -36,7 +36,9 @@ describe('Traces V4 column filters', () => {
     await screen.findByRole('button', { name: 'Expand session support-1' });
     const searches = state.searchCalls.length;
     await filterByColumn(user, 'Session');
-    expect(await screen.findByRole('combobox', { name: 'Filter field' })).toHaveTextContent('Session');
+    const field = await screen.findByRole('combobox', { name: 'Filter field' });
+    expect(field).toHaveTextContent('Session');
+    await waitFor(() => expect(field).toHaveFocus());
     await user.click(screen.getByRole('textbox', { name: 'Filter value' }));
     await user.paste('discard me');
     await user.keyboard('{Escape}');
@@ -62,7 +64,9 @@ describe('Traces V4 column filters', () => {
     const searches = state.searchCalls.length;
 
     await filterByColumn(user, 'quality');
-    expect(await screen.findByRole('combobox', { name: 'Filter key' })).toHaveTextContent('quality');
+    await waitFor(() =>
+      expect(screen.getAllByRole('combobox', { name: 'Filter key' }).at(-1)).toHaveTextContent('quality'),
+    );
     const values = await screen.findAllByRole('combobox', { name: 'Filter value' });
     await user.click(values[1]);
     await user.click(await screen.findByRole('option', { name: 'pass' }));
@@ -74,6 +78,7 @@ describe('Traces V4 column filters', () => {
         'Input',
       ]),
     );
+    await waitFor(() => expect(screen.getAllByRole('combobox', { name: 'Filter field' }).at(-1)).toHaveFocus());
     expect(state.searchCalls).toHaveLength(searches);
     await user.click(screen.getByRole('button', { name: 'Apply filters' }));
     await waitFor(() => expect(state.searchCalls.at(-1)?.filter).toContain("feedback.`quality` = 'pass'"));

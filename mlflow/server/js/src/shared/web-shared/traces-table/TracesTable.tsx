@@ -356,8 +356,9 @@ export interface TracesTableProps {
   renderRunName?: (trace: ModelTraceInfoV3) => React.ReactNode;
   /** Hides the column with the given id — wired to the per-header menu's "Hide column" item. */
   onHideColumn: (columnId: string) => void;
-  /** Per-column extra header-menu actions (e.g. "Expand tag columns"), keyed by column id. */
+  /** Returns the action to open a filter for the column, when available. */
   getColumnFilterAction?: (columnId: string) => (() => void) | undefined;
+  /** Per-column extra header-menu actions (e.g. "Expand tag columns"), keyed by column id. */
   columnHeaderActions?: Readonly<Partial<Record<string, TraceColumnHeaderAction>>>;
   /** Groups traces with a session id into collapsible session rows. Standalone traces remain rows. */
   isGroupedBySession?: boolean;

@@ -538,6 +538,14 @@ export const TraceFilterButton: React.FC<TraceFilterButtonProps> = ({
     scheduleOpen();
   };
 
+  const editorRef = useRef<HTMLDivElement>(null);
+  const focusAppendedField = useRef(false);
+  useEffect(() => {
+    if (!open || !focusAppendedField.current) return;
+    focusAppendedField.current = false;
+    editorRef.current?.querySelector<HTMLElement>(`[id="${COMPONENT_ID}-filter-field-${draft.length - 1}"]`)?.focus();
+  }, [open, draft.length]);
+
   useImperativeHandle(filterButtonRef, () => ({
     openForField: (fieldId, key) => {
       const field = fields.find(({ id }) => id === fieldId);
@@ -546,6 +554,7 @@ export const TraceFilterButton: React.FC<TraceFilterButtonProps> = ({
       const clause = makeEmptyClause([field]);
       if (field.requiresKey) clause.key = key ?? '';
       const preserveDraft = open || openTimerRef.current !== undefined;
+      focusAppendedField.current = true;
       setDraft((current) => {
         if (!preserveDraft) return [...filterModel, clause];
         const existing =
@@ -721,6 +730,7 @@ export const TraceFilterButton: React.FC<TraceFilterButtonProps> = ({
         </div>
       </Popover.Anchor>
       <Popover.Content
+        ref={editorRef}
         align={renderTrigger ? 'start' : 'end'}
         css={{ padding: theme.spacing.md }}
         // Clicks on the anchor pill (the toggle buttons) must not trigger Radix's outside-close, or the
