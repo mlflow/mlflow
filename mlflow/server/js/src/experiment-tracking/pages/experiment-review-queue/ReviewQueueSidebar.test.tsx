@@ -98,6 +98,25 @@ describe('ReviewQueueSidebar', () => {
     expect(screen.getAllByText(/^(Alpha|Beta|Gamma)$/).map((element) => element.textContent)).toEqual(expected);
   });
 
+  it.each([false, true])('searches the default identity only with authentication (%s)', (authAvailable) => {
+    mockAuthAvailable = authAvailable;
+    try {
+      renderSidebar({
+        search: 'fault',
+        queues: [
+          queue({ queue_id: 'a', name: 'Alpha', created_by: 'default' }),
+          queue({ queue_id: 'b', name: 'Beta', users: ['default'] }),
+          queue({ queue_id: 'd', name: 'default', queue_type: 'USER' }),
+        ],
+      });
+
+      expect(screen.getByText('Default')).toBeInTheDocument();
+      expect(screen.queryAllByText(/^(Alpha|Beta)$/)).toHaveLength(authAvailable ? 2 : 0);
+    } finally {
+      mockAuthAvailable = true;
+    }
+  });
+
   it('combines the queue search with My queues', () => {
     renderSidebar({ search: 'bob' });
     expect(screen.getByText('Gamma')).toBeInTheDocument();

@@ -282,7 +282,7 @@ export const ReviewQueueSidebar = ({
     .filter(
       (queue) =>
         !searchTerm ||
-        [labelOf(queue), ownerOf(queue), ...(queue.users ?? [])].some((value) =>
+        [labelOf(queue), ...(showOwner ? [ownerOf(queue), ...(queue.users ?? [])] : [])].some((value) =>
           value.toLowerCase().includes(searchTerm),
         ),
     )
