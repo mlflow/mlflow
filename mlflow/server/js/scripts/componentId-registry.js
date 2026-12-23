@@ -1222,6 +1222,7 @@ module.exports = {
   "mlflow.experiment-review-queue.item-assignees.error": "",
   "mlflow.experiment-review-queue.item-assignees.modal": "",
   "mlflow.experiment-review-queue.item-assignees.reviewers": "",
+  "mlflow.experiment-review-queue.list.assignee-filter": "",
   "mlflow.experiment-review-queue.list.assignees-header": "",
   "mlflow.experiment-review-queue.list.auto-assign": "",
   "mlflow.experiment-review-queue.list.auto-assign-limit": "",

@@ -39,6 +39,7 @@ const makeItem = (itemId: string, queueId = 'rq-1'): ReviewQueueItem => ({
 });
 
 let mockReviewItems: ReviewQueueItem[];
+const mockRefetchQueueItems = jest.fn<() => Promise<{ data: { items: ReviewQueueItem[] } }>>();
 let mockReviewQueues: ReviewQueue[] = [queue];
 let mockLabelSchemas: LabelSchema[] = [];
 let mockPersonalReview: {
@@ -51,7 +52,11 @@ jest.mock('./hooks/useListReviewQueuesQuery', () => ({
   useListReviewQueuesQuery: () => ({ reviewQueues: mockReviewQueues, isLoading: false }),
 }));
 jest.mock('./hooks/useListReviewQueueItemsQuery', () => ({
-  useListReviewQueueItemsQuery: () => ({ items: mockReviewItems, isLoading: false }),
+  useListReviewQueueItemsQuery: () => ({
+    items: mockReviewItems,
+    isLoading: false,
+    refetch: mockRefetchQueueItems,
+  }),
 }));
 jest.mock('../../components/label-schemas', () => ({
   ...jest.requireActual<typeof import('../../components/label-schemas')>('../../components/label-schemas'),
@@ -125,6 +130,7 @@ jest.mock('./FocusedReview', () => ({
     onCreateCustomView,
     onSelect,
     onBack,
+    resolveNextPendingItem,
   }: {
     item: ReviewQueueItem;
     traceViewDisplayMode?: ModelTraceExplorerDisplayMode;
@@ -132,12 +138,21 @@ jest.mock('./FocusedReview', () => ({
     onCreateCustomView?: () => void;
     onSelect: (itemId: string) => void;
     onBack: () => void;
+    resolveNextPendingItem: (candidates: ReviewQueueItem[]) => Promise<{ nextItemKey?: string }>;
   }) => (
     <div>
       <div>{`focused ${item.item_id} in ${traceViewDisplayMode} mode`}</div>
       <button onClick={() => onTraceViewDisplayModeChange?.('custom')}>Choose saved view</button>
       <button onClick={() => onSelect('tr-2')}>Go to next item</button>
       <button onClick={onBack}>Back to list</button>
+      <button
+        onClick={async () => {
+          const { nextItemKey } = await resolveNextPendingItem(mockReviewItems.slice(1));
+          if (nextItemKey) onSelect(nextItemKey);
+        }}
+      >
+        Check next pending item
+      </button>
       {onCreateCustomView && <button onClick={onCreateCustomView}>Create custom view</button>}
     </div>
   ),
@@ -167,10 +182,29 @@ describe('ExperimentReviewQueuePage', () => {
     mockPersonalReview = { sourceQueues: [], rows: [], isLoading: false, failedSourceNames: [] };
     windowOpen.mockClear();
     mockProviderMounts.mockClear();
+    mockRefetchQueueItems.mockReset();
   });
 
   afterEach(() => {
     windowOpen.mockClear();
+  });
+
+  it('skips newly reassigned or completed candidates when the queue refreshes after a review', async () => {
+    mockReviewItems = ['tr-1', 'tr-2', 'tr-3', 'tr-4', 'tr-5'].map((id) => makeItem(id));
+    mockRefetchQueueItems.mockResolvedValue({
+      data: {
+        items: [
+          { ...makeItem('tr-2'), assignees: ['bob'] },
+          { ...makeItem('tr-3'), status: 'COMPLETE' },
+          // tr-4 was removed from the queue.
+          { ...makeItem('tr-5'), assignees: ['alice'] },
+        ],
+      },
+    });
+
+    renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: 'Check next pending item' }));
+    expect(await screen.findByText('focused tr-5 in default mode')).toBeInTheDocument();
   });
 
   it('mounts the experiment saved views and keeps the selected mode across item navigation', async () => {

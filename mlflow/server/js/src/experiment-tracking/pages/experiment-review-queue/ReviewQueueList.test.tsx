@@ -101,6 +101,46 @@ describe('ReviewQueueList', () => {
     expect(last).toBeChecked();
   });
 
+  it('filters custom queue rows by assignee and clears the selection and range anchor', async () => {
+    const user = userEvent.setup();
+    const items = [
+      { ...item('tr-1', 'PENDING'), assignees: ['Alice'] },
+      { ...item('tr-2', 'PENDING'), assignees: ['bob'] },
+      { ...item('tr-3', 'PENDING'), assignees: ['alice'] },
+      item('tr-4', 'PENDING'),
+    ];
+    const props: React.ComponentProps<typeof ReviewQueueList> = {
+      title: 'Customer support',
+      queueReviewers: ['alice', 'bob'],
+      onOpen: jest.fn(),
+      onRemoveItems: jest.fn<(ids: string[]) => Promise<void>>(),
+      nowMs: NOW,
+      items,
+    };
+    const { rerender } = renderWithProviders(<ReviewQueueList {...props} />);
+
+    await user.click(screen.getAllByRole('checkbox')[1]);
+    await user.click(screen.getByRole('combobox', { name: 'Filter by assignee' }));
+    await user.click(screen.getByRole('option', { name: 'alice' }));
+    expect(screen.getAllByRole('checkbox')).toHaveLength(3);
+    expect(screen.queryByText('bob')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Unassign' })).not.toBeInTheDocument();
+
+    const [, first, last] = screen.getAllByRole('checkbox');
+    fireEvent.click(last, { shiftKey: true });
+    expect(first).not.toBeChecked();
+    expect(last).toBeChecked();
+
+    rerender(
+      <ReviewQueueList
+        {...props}
+        items={items.map((row) => (row.item_id === 'tr-3' ? { ...row, assignees: ['bob'] } : row))}
+      />,
+    );
+    expect(screen.getAllByRole('checkbox')).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Unassign' })).not.toBeInTheDocument();
+  });
+
   it('shows assignees in a custom queue and limits editing to managers', () => {
     renderWithProviders(
       <ReviewQueueList
