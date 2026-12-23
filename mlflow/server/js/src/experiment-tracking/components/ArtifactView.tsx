@@ -43,7 +43,6 @@ import { getArtifactRootUri, getArtifacts } from '../reducers/Reducers';
 import { getAllModelVersions } from '../../model-registry/reducers';
 import { listArtifactsApi, listArtifactsLoggedModelApi } from '../actions';
 import { MLMODEL_FILE_NAME } from '../constants';
-import { FallbackToLoggedModelArtifactsInfo } from './artifact-view-components/FallbackToLoggedModelArtifactsInfo';
 import {
   getArtifactDownloadBlob,
   getArtifactLocationUrl,
@@ -254,11 +253,8 @@ export class ArtifactViewImpl extends Component<ArtifactViewImplProps, ArtifactV
     runUuid: any,
     artifactPath: any,
     loggedModelId?: string,
-    isFallbackToLoggedModelArtifacts?: boolean,
   ) {
-    const isLoggedModelsMode = Boolean(
-      this.props.isLoggedModelsMode || isFallbackToLoggedModelArtifacts || (!runUuid && loggedModelId),
-    );
+    const isLoggedModelsMode = Boolean(this.props.isLoggedModelsMode || (!runUuid && loggedModelId));
     try {
       const params = {
         runUuid,
@@ -307,7 +303,7 @@ export class ArtifactViewImpl extends Component<ArtifactViewImplProps, ArtifactV
   }
 
   renderControls() {
-    const { runUuid, loggedModelId, isFallbackToLoggedModelArtifacts } = this.props;
+    const { runUuid, loggedModelId } = this.props;
     const { activeNodeId } = this.state;
     return (
       <div style={{ display: 'flex', alignItems: 'flex-start' }}>
@@ -340,9 +336,7 @@ export class ArtifactViewImpl extends Component<ArtifactViewImplProps, ArtifactV
             <Button
               componentId="codegen_mlflow_app_src_experiment-tracking_components_artifactview.tsx_337"
               icon={<DownloadIcon />}
-              onClick={() =>
-                this.onDownloadClick(runUuid, activeNodeId, loggedModelId, isFallbackToLoggedModelArtifacts)
-              }
+              onClick={() => this.onDownloadClick(runUuid, activeNodeId, loggedModelId)}
             />
           </Tooltip>
         </div>
@@ -566,9 +560,6 @@ export class ArtifactViewImpl extends Component<ArtifactViewImplProps, ArtifactV
     const { loggedModelId, isLoggedModelsMode } = this.props;
     return (
       <>
-        {this.props.isFallbackToLoggedModelArtifacts && this.props.loggedModelId && (
-          <FallbackToLoggedModelArtifactsInfo loggedModelId={this.props.loggedModelId} />
-        )}
         {this.state.activeNodeId ? this.renderArtifactInfo() : null}
         <ShowArtifactPage
           runUuid={this.props.runUuid}
@@ -645,8 +636,7 @@ const mapStateToProps = (state: any, ownProps: any) => {
   const artifactNode =
     isLoggedModelsMode && loggedModelId ? getArtifacts(loggedModelId, state) : getArtifacts(runUuid, state);
   const artifactRootUri =
-    ownProps?.artifactRootUri ??
-    (isLoggedModelsMode || ownProps?.isFallbackToLoggedModelArtifacts ? undefined : getArtifactRootUri(runUuid, state));
+    ownProps?.artifactRootUri ?? (isLoggedModelsMode ? undefined : getArtifactRootUri(runUuid, state));
   const modelVersions = getAllModelVersions(state);
   const modelVersionsWithNormalizedSource = flatMap(modelVersions, (version) => {
     // @ts-expect-error TS(2698): Spread types may only be created from object types... Remove this comment to see the full error message

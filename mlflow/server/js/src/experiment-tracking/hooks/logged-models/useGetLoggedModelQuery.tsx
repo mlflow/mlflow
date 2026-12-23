@@ -64,24 +64,3 @@ export const useGetLoggedModelLazyQuery = () => {
     [client],
   );
 };
-
-/**
- * A non-hook version of useGetLoggedModelQuery that can be used in async functions.
- * @deprecated Use useGetLoggedModelQuery instead. This function is provided for backward compatibility for legacy class-based components.
- */
-export const asyncGetLoggedModel = async (
-  loggedModelId: string,
-  failSilently = false,
-): Promise<UseGetLoggedModelQueryResponseType | undefined> => {
-  try {
-    const data = await fetchAPI(
-      getAjaxUrl(`ajax-api/2.0/mlflow/logged-models/${encodeLoggedModelIdPathSegment(loggedModelId)}`),
-    );
-    return data;
-  } catch (error) {
-    if (failSilently) {
-      return undefined;
-    }
-    throw error;
-  }
-};
