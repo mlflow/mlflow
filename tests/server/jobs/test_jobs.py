@@ -708,6 +708,49 @@ def test_job_lease_expiry_can_be_reused_on_reattachment(db_uri):
     assert store.get_job(job.job_id).lease_expires_at == original_expiry == 31_000
 
 
+@pytest.mark.parametrize("stopped_in_time", [True, False])
+def test_canceled_executor_claim_has_fixed_stop_window(db_uri, workspaces_enabled, stopped_in_time):
+    store_cls = WorkspaceAwareSqlAlchemyJobStore if workspaces_enabled else SqlAlchemyJobStore
+    store = store_cls(db_uri)
+    job = store.create_job("test_job", "{}")
+    now = 1_000
+    with mock.patch.object(
+        mlflow.store.jobs.sqlalchemy_store,
+        "get_current_time_millis_expression",
+        side_effect=lambda *args, **kwargs: select(now).scalar_subquery(),
+    ) as clock:
+        assert store.claim_executor_job(job.job_id, "original", 5, 60) == JobUpdateStatus.APPLIED
+        now = 3_000
+        assert store.cancel_job(job.job_id).last_update_time == now
+        for now in (5_000, 7_000):
+            assert store.renew_job_lease(job.job_id, 5, claim_id="original") == (
+                JobUpdateStatus.APPLIED
+            )
+            updated = store.get_job(job.job_id)
+            assert updated.lease_expires_at == 8_000
+            assert updated.last_update_time == 3_000
+            assert store.list_executor_jobs_for_recovery() == []
+
+        if stopped_in_time:
+            assert (
+                store.finish_executor_job(job.job_id, "original", JobStatus.CANCELED, stopped=True)
+                == JobUpdateStatus.APPLIED
+            )
+            assert store.get_job(job.job_id).lease_expires_at is None
+        else:
+            now = 8_000
+            assert store.renew_job_lease(job.job_id, 5, claim_id="original") == (
+                JobUpdateStatus.WRONG_STATE
+            )
+            [(candidate, previous_claim)] = store.list_executor_jobs_for_recovery()
+            assert (candidate.job_id, previous_claim) == (job.job_id, "original")
+            assert store.claim_executor_recovery(job.job_id, "original", "successor", 5) == (
+                JobUpdateStatus.APPLIED
+            )
+        clock.assert_called()
+    assert store.get_job(job.job_id).status == JobStatus.CANCELED
+
+
 def test_lease_renewal_overwrites_the_claim_timestamp(db_uri):
     store = SqlAlchemyJobStore(db_uri)
     job = store.create_job("test_job", "{}", timeout=60)

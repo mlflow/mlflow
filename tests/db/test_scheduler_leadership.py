@@ -415,6 +415,143 @@ def test_mysql_renewal_refuses_lease_that_expires_while_waiting(scheduler_stores
     assert successor.owner_token != lease.owner_token
 
 
+def _run_job_operation_across_row_lock_wait(store, job_id, release_at, operation):
+    db_now = select(get_current_time_millis_expression(store.db_type, wall_clock=True))
+    if store.db_type == MYSQL:
+        waiting_query = text(
+            "SELECT 1 FROM information_schema.processlist "
+            "WHERE ID <> CONNECTION_ID() AND LOCATE(:job_id, INFO) > 0"
+        )
+    else:
+        waiting_query = text(
+            "SELECT 1 FROM pg_locks WHERE NOT granted "
+            "AND pg_backend_pid() = ANY(pg_blocking_pids(pid))"
+        )
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="job-row-lock") as pool:
+        with store.engine.begin() as blocker:
+            blocker.execute(select(SqlJob.id).where(SqlJob.id == job_id).with_for_update())
+            outcome = pool.submit(operation)
+            deadline = time.monotonic() + 10
+            while blocker.execute(waiting_query, {"job_id": job_id}).first() is None:
+                assert not outcome.done()
+                assert time.monotonic() < deadline
+                time.sleep(0.05)
+            assert blocker.scalar(db_now) < release_at
+            while (now := blocker.scalar(db_now)) < release_at:
+                assert time.monotonic() < deadline
+                time.sleep(0.05)
+        return outcome.result(timeout=10), now
+
+
+@pytest.mark.parametrize("operation", ["renew", "guard", "reattach", "finish", "mark", "lock"])
+def test_job_owner_cannot_act_after_waiting_past_expiry(scheduler_stores, operation):
+    leader, follower, key = scheduler_stores
+    if leader.db_type not in (MYSQL, POSTGRES):
+        pytest.skip("Requires MySQL or PostgreSQL lock-wait inspection")
+    lease = JobLockManager(leader).acquire_scheduler_lease(key, ttl_seconds=60)
+    job = _enqueue(leader, lease)
+    running = operation in {"mark", "lock"}
+    with ServerWorkspaceContext(job.workspace):
+        if running:
+            assert leader.claim_executor_job(job.job_id, "old", 3, 60) == JobUpdateStatus.APPLIED
+        else:
+            assert leader.claim_executor_job(job.job_id, "initial", 60, 60) == (
+                JobUpdateStatus.APPLIED
+            )
+            assert leader.mark_job_needs_recovery(job.job_id, claim_id="initial") == (
+                JobUpdateStatus.APPLIED
+            )
+            assert leader.claim_executor_recovery(job.job_id, "initial", "old", 3) == (
+                JobUpdateStatus.APPLIED
+            )
+        expires_at = leader.get_job(job.job_id).lease_expires_at
+
+    def try_operation():
+        with ServerWorkspaceContext(job.workspace):
+            match operation:
+                case "guard":
+                    with leader.guard_executor_recovery(job.job_id, "old", 60) as owned:
+                        return owned
+                case "reattach":
+                    return leader.reattach_job(job.job_id, 60, claim_id="old")
+                case "finish":
+                    return leader.finish_executor_job(
+                        job.job_id, "old", JobStatus.TIMEOUT, stopped=True
+                    )
+                case "mark":
+                    return leader.mark_job_needs_recovery(job.job_id, claim_id="old")
+                case "lock":
+                    return JobLockManager(leader).acquire_exclusive_lock(
+                        key, job.job_id, claim_id="old"
+                    )
+                case _:
+                    return leader.renew_job_lease(job.job_id, 60, claim_id="old", recovering=True)
+
+    outcome, _ = _run_job_operation_across_row_lock_wait(
+        follower, job.job_id, expires_at, try_operation
+    )
+    if operation == "guard":
+        assert outcome is False
+    elif operation == "lock":
+        assert outcome is None
+    else:
+        assert outcome == JobUpdateStatus.WRONG_STATE
+
+    with ServerWorkspaceContext(job.workspace):
+        unchanged = follower.get_job(job.job_id)
+        assert unchanged.lease_expires_at == expires_at
+        assert unchanged.status == (JobStatus.RUNNING if running else JobStatus.NEEDS_RECOVERY)
+        if running:
+            owner = SchedulerLeaseOwner(key, lease.owner_token)
+            assert follower.mark_stale_executor_jobs(owner) == 1
+        assert follower.claim_executor_recovery(job.job_id, "old", "successor", 60) == (
+            JobUpdateStatus.APPLIED
+        )
+
+
+@pytest.mark.parametrize("operation", ["claim", "takeover", "cancel"])
+def test_job_deadlines_start_after_waiting_for_row_lock(scheduler_stores, operation):
+    leader, follower, key = scheduler_stores
+    if leader.db_type not in (MYSQL, POSTGRES):
+        pytest.skip("Requires MySQL or PostgreSQL lock-wait inspection")
+    lease = JobLockManager(leader).acquire_scheduler_lease(key, ttl_seconds=60)
+    job = _enqueue(leader, lease)
+    with ServerWorkspaceContext(job.workspace):
+        if operation != "claim":
+            assert leader.claim_executor_job(job.job_id, "old", 60, 60) == JobUpdateStatus.APPLIED
+        if operation == "takeover":
+            assert leader.mark_job_needs_recovery(job.job_id, claim_id="old") == (
+                JobUpdateStatus.APPLIED
+            )
+
+    def try_operation():
+        with ServerWorkspaceContext(job.workspace):
+            match operation:
+                case "claim":
+                    return leader.claim_executor_job(job.job_id, "new", 60, 100)
+                case "takeover":
+                    return leader.claim_executor_recovery(job.job_id, "old", "new", 60)
+                case _:
+                    return leader.cancel_job(job.job_id)
+
+    db_now = select(get_current_time_millis_expression(follower.db_type, wall_clock=True))
+    with follower.engine.connect() as observer:
+        release_at = observer.scalar(db_now) + 1_000
+    outcome, unlocked_at = _run_job_operation_across_row_lock_wait(
+        follower, job.job_id, release_at, try_operation
+    )
+    if operation == "cancel":
+        assert outcome.status == JobStatus.CANCELED
+        assert outcome.last_update_time >= unlocked_at
+    else:
+        assert outcome == JobUpdateStatus.APPLIED
+        with follower.ManagedSessionMaker() as session:
+            row = session.get(SqlJob, job.job_id)
+            assert row.lease_expires_at >= unlocked_at + 60_000
+            if operation == "claim":
+                assert row.hard_timeout_at >= unlocked_at + 115_000
+
+
 @job(name="scheduler_leadership_test_job", max_workers=1)
 def _scheduler_leadership_test_job(value):
     return value

@@ -17,6 +17,7 @@ from mlflow.environment_variables import (
 )
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST, TEMPORARILY_UNAVAILABLE
+from mlflow.store.db.db_types import MSSQL, SQLITE
 from mlflow.store.db.utils import (
     _get_managed_session_maker,
     _safe_initialize_tables,
@@ -337,6 +338,7 @@ class SqlAlchemyJobStore(AbstractJobStore):
                 SqlJob.executor_backend, executor_backend
             )
         with self.ManagedSessionMaker(read_only=False) as session:
+            self._lock_job_before_clock_check(session, job_id)
             return self._try_claim_job(
                 session,
                 job_id,
@@ -404,6 +406,7 @@ class SqlAlchemyJobStore(AbstractJobStore):
         self, job_id: str, previous_claim: str, claim_id: str, lease_duration: float
     ) -> JobUpdateStatus:
         with self.ManagedSessionMaker(read_only=False) as session:
+            self._lock_job_before_clock_check(session, job_id)
             return self._conditional_status_update(
                 session,
                 job_id,
@@ -422,6 +425,19 @@ class SqlAlchemyJobStore(AbstractJobStore):
             SqlJob.lease_expires_at
             > get_current_time_millis_expression(self.db_type, wall_clock=True),
         )
+
+    def _lock_job_before_clock_check(self, session, job_id: str) -> None:
+        # SQLite takes its writer lock before evaluating the UPDATE. On shared SQL stores,
+        # the lease predicate or clock expression can be evaluated before the row lock wait.
+        if self.db_type == SQLITE:
+            return
+        query = self._get_query(session, SqlJob).with_entities(SqlJob.id)
+        query = query.filter(SqlJob.id == job_id)
+        if self.db_type == MSSQL:
+            query = query.with_hint(SqlJob, "WITH (UPDLOCK)", "mssql")
+        else:
+            query = query.with_for_update()
+        query.one_or_none()
 
     @contextmanager
     def guard_executor_recovery(
@@ -445,6 +461,7 @@ class SqlAlchemyJobStore(AbstractJobStore):
         # A lease alone cannot fence a delayed ID-only backend lookup. Block takeover while
         # recover_jobs resolves/stops the workload, but never hold this guard across wait_for_job.
         with self.ManagedSessionMaker(read_only=False) as session:
+            self._lock_job_before_clock_check(session, job_id)
             locked = (
                 self._conditional_status_update(
                     session,
@@ -505,6 +522,7 @@ class SqlAlchemyJobStore(AbstractJobStore):
         transient: bool = False,
     ) -> JobUpdateStatus:
         with self.ManagedSessionMaker(read_only=False) as session:
+            self._lock_job_before_clock_check(session, job_id)
             current = self._get_sql_job(session, job_id)
             current_status = JobStatus.from_int(current.status)
             if current_status not in {
@@ -572,18 +590,34 @@ class SqlAlchemyJobStore(AbstractJobStore):
                 "`lease_duration` must be provided when renewing a job lease."
             )
         with self.ManagedSessionMaker(read_only=False) as session:
+            expires_at = self._lease_expiration_time(lease_duration)
             update_time = get_current_time_millis()
+            statuses = (JobStatus.RUNNING,)
+            filters = (SqlJob.claim_id.is_(None),)
+            if claim_id is not None:
+                self._lock_job_before_clock_check(session, job_id)
+                filters = self._executor_owner(claim_id)
+                if recovering:
+                    statuses = (JobStatus.NEEDS_RECOVERY, JobStatus.CANCELED)
+                else:
+                    statuses = (JobStatus.RUNNING, JobStatus.CANCELED)
+                    canceled = SqlJob.status == JobStatus.CANCELED.to_int()
+                    # Preserve the cancellation timestamp so renewal cannot reset the stop window.
+                    stop_deadline = SqlJob.last_update_time + int(lease_duration * 1000)
+                    now = get_current_time_millis_expression(self.db_type, wall_clock=True)
+                    filters += (sqlalchemy.or_(~canceled, stop_deadline > now),)
+                    expires_at = sqlalchemy.case(
+                        (canceled & (stop_deadline < expires_at), stop_deadline), else_=expires_at
+                    )
+                    update_time = sqlalchemy.case(
+                        (canceled, SqlJob.last_update_time), else_=update_time
+                    )
             return self._conditional_status_update(
                 session,
                 job_id,
-                (JobStatus.NEEDS_RECOVERY, JobStatus.CANCELED)
-                if recovering
-                else (JobStatus.RUNNING,),
-                {
-                    SqlJob.lease_expires_at: self._lease_expiration_time(lease_duration),
-                    SqlJob.last_update_time: update_time,
-                },
-                self._executor_owner(claim_id) if claim_id else (SqlJob.claim_id.is_(None),),
+                statuses,
+                {SqlJob.lease_expires_at: expires_at, SqlJob.last_update_time: update_time},
+                filters,
             )
 
     def retry_job(self, job_id: str) -> int:
@@ -608,6 +642,8 @@ class SqlAlchemyJobStore(AbstractJobStore):
         self, job_id: str, *, claim_id: str | None = None
     ) -> JobUpdateStatus:
         with self.ManagedSessionMaker(read_only=False) as session:
+            if claim_id:
+                self._lock_job_before_clock_check(session, job_id)
             update_time = get_current_time_millis()
             return self._conditional_status_update(
                 session,
@@ -625,6 +661,8 @@ class SqlAlchemyJobStore(AbstractJobStore):
         self, job_id: str, lease_duration: float | None = None, *, claim_id: str | None = None
     ) -> JobUpdateStatus:
         with self.ManagedSessionMaker(read_only=False) as session:
+            if claim_id:
+                self._lock_job_before_clock_check(session, job_id)
             update_time = get_current_time_millis()
             return self._conditional_status_update(
                 session,
@@ -1092,8 +1130,16 @@ class SqlAlchemyJobStore(AbstractJobStore):
             MlflowException: If job with the given ID is not found
         """
         with self.ManagedSessionMaker(read_only=False) as session:
+            self._lock_job_before_clock_check(session, job_id)
             update_time = get_current_time_millis()
             values = self._terminal_update_values(JobStatus.CANCELED, None, update_time)
+            values[SqlJob.last_update_time] = sqlalchemy.case(
+                (
+                    SqlJob.claim_id.is_not(None),
+                    get_current_time_millis_expression(self.db_type, wall_clock=True),
+                ),
+                else_=update_time,
+            )
             values[SqlJob.lease_expires_at] = sqlalchemy.case(
                 (SqlJob.claim_id.is_not(None), SqlJob.lease_expires_at), else_=None
             )

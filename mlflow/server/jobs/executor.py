@@ -125,7 +125,11 @@ class AbstractJobExecutor(ABC):
 
     @abstractmethod
     def cancel_job(self, job_id: str) -> None:
-        """Request cancellation of backend work for the given job."""
+        """Request cancellation of backend work for the given job.
+
+        Bound the request with client timeouts and limited retries. Stop is confirmed separately
+        by observing workload termination; a request timeout does not establish that it stopped.
+        """
 
     @abstractmethod
     def recover_jobs(self, unfinished_job_ids: list[str]) -> list[JobRecoveryResult]:
@@ -140,6 +144,11 @@ class AbstractJobExecutor(ABC):
         cannot still start from an in-progress submission. Backend lookup or cleanup errors
         are not evidence of stop. Do not mutate the job store from this method; the framework
         owns recovery transitions.
+
+        Bound recovery calls with client timeouts and limited retries. Each runner inspects
+        jobs serially, so a blocked call delays recovery for other jobs. On non-SQLite stores,
+        the framework holds the job row lock during plugin recovery to prevent takeover while
+        the plugin resolves the workload by ID. Cancellation of that job also waits for the lock.
 
         Args:
             unfinished_job_ids: Job IDs whose previous monitor no longer owns them.

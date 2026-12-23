@@ -121,12 +121,19 @@ class _LeaseRenewer:
 
     def _renew_until_stopped(self) -> None:
         # Event.wait returns True once stopped and False on each timeout; renew on timeout.
+        stop_deadline = time.monotonic() + self._lease_duration if self._recovering else None
         with ServerWorkspaceContext(self._workspace):
             while not self._stop.wait(self._interval):
+                lease_duration = self._lease_duration
+                if stop_deadline is not None:
+                    # Do not keep an unconfirmed stop owned indefinitely, even if wait hangs.
+                    lease_duration = min(lease_duration, stop_deadline - time.monotonic())
+                    if lease_duration <= 0:
+                        return
                 try:
                     status = self._job_store.renew_job_lease(
                         self._job_id,
-                        self._lease_duration,
+                        lease_duration,
                         claim_id=self._claim_id,
                         recovering=self._recovering,
                     )

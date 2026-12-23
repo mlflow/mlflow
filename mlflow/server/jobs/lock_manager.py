@@ -91,7 +91,7 @@ class JobLockManager:
     """
 
     def __init__(self, job_store: SqlAlchemyJobStore):
-
+        self._job_store = job_store
         self.db_type = job_store.db_type
         self._session_maker = job_store.ManagedSessionMaker
 
@@ -401,6 +401,7 @@ class JobLockManager:
         with self._session_maker(read_only=False) as session:
             if claim_id is not None:
                 # Serialize acquisition with recovery and finalization of this claim.
+                self._job_store._lock_job_before_clock_check(session, job_id)
                 guarded = session.execute(
                     update(SqlJob)
                     .where(
