@@ -7,7 +7,6 @@ import { ArtifactNode } from '../../utils/ArtifactUtils';
 import type { KeyValueEntity } from '../../../common/types';
 import ArtifactPage from '../ArtifactPage';
 import { ArtifactBrowser, type ArtifactBrowserSource } from '../ArtifactBrowser';
-import { ArtifactViewBrowserSkeleton } from '../artifact-view-components/ArtifactViewSkeleton';
 import { useMediaQuery } from '@databricks/web-shared/hooks';
 import { compact, uniq } from 'lodash';
 import { useQueries } from '../../../common/utils/reactQueryHooks';
@@ -38,7 +37,6 @@ export const RunViewArtifactTab = ({
     compact([...(runInputs?.modelInputs ?? []), ...(runOutputs?.modelOutputs ?? [])].map(({ modelId }) => modelId)),
   );
   const modelQueries = useQueries({ queries: modelIds.map(getLoggedModelQueryOptions) });
-  const isLoading = modelQueries.some((query) => query.isLoading);
   const runPageProps = {
     runUuid,
     runTags,
@@ -73,29 +71,33 @@ export const RunViewArtifactTab = ({
 
   return (
     <div css={{ flex: 1, overflow: 'hidden', display: 'flex', paddingBottom: theme.spacing.md, position: 'relative' }}>
-      {isLoading ? (
-        <ArtifactViewBrowserSkeleton />
-      ) : modelSources.length > 0 ? (
+      {modelIds.length > 0 ? (
         <ArtifactBrowser
           key={runUuid}
           defaultSourceId={defaultModelSource?.id ?? runUuid}
           useAutoHeight={useAutoHeight}
           sections={[
             {
+              id: 'run',
               heading: (
                 <FormattedMessage defaultMessage="Run artifacts" description="Artifact browser section for the run" />
               ),
               sources: [{ id: runUuid, name: runName || runUuid, artifactPageProps: runPageProps }],
             },
-            {
-              heading: (
-                <FormattedMessage
-                  defaultMessage="Logged model artifacts"
-                  description="Artifact browser section for models related to a run"
-                />
-              ),
-              sources: modelSources,
-            },
+            ...(modelSources.length
+              ? [
+                  {
+                    id: 'models',
+                    heading: (
+                      <FormattedMessage
+                        defaultMessage="Logged model artifacts"
+                        description="Artifact browser section for models related to a run"
+                      />
+                    ),
+                    sources: modelSources,
+                  },
+                ]
+              : []),
           ]}
         />
       ) : (

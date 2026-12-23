@@ -13,7 +13,7 @@ export const ArtifactBrowser = ({
   defaultSourceId,
   useAutoHeight,
 }: {
-  sections: { heading: ReactNode; sources: ArtifactBrowserSource[] }[];
+  sections: { id: string; heading: ReactNode; sources: ArtifactBrowserSource[] }[];
   defaultSourceId: string;
   useAutoHeight?: boolean;
 }) => {
@@ -26,8 +26,7 @@ export const ArtifactBrowser = ({
 
   const toggleSource = (id: string) => {
     const open = isSourceOpen(id);
-    if (!open) setActiveSourceId(id);
-    setOpenSources((current) => ({ ...current, [id]: !open }));
+    setOpenSources((current) => ({ [defaultSourceId]: true, ...current, [id]: !open }));
   };
 
   return (
@@ -40,8 +39,8 @@ export const ArtifactBrowser = ({
       }}
     >
       <div css={{ width: 260, flexShrink: 0, overflow: 'auto', borderRight: `1px solid ${theme.colors.border}` }}>
-        {sections.map(({ heading, sources }) => (
-          <div key={sources[0].id} css={{ padding: theme.spacing.sm }}>
+        {sections.map(({ id: sectionId, heading, sources }) => (
+          <div key={sectionId} css={{ padding: theme.spacing.sm }}>
             <Typography.Text bold>{heading}</Typography.Text>
             {sources.map(({ id, name, artifactPageProps }) => (
               <div key={id}>

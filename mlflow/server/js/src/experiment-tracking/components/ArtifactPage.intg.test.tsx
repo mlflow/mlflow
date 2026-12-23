@@ -212,9 +212,17 @@ describe('Artifact page, artifact files rendering integration test', () => {
     const modelId = 'm-test';
     const findTreeNode = (name: string) =>
       screen.findByLabelText(name, { selector: '[data-testid="artifact-tree-node"]' });
-    const fetchModel = jest.spyOn(FetchUtils, 'fetchAPI').mockResolvedValue({
+    const modelResponse = {
       model: { info: { model_id: modelId, name: 'Forecast model', experiment_id: 'test-experiment-id' } },
-    });
+    };
+    let resolveModel = () => {};
+    const fetchModel = jest.spyOn(FetchUtils, 'fetchAPI').mockImplementation(() =>
+      modelOnly
+        ? Promise.resolve(modelResponse)
+        : new Promise((resolve) => {
+            resolveModel = () => resolve(modelResponse);
+          }),
+    );
     const listModelArtifacts = jest.spyOn(MlflowService, 'listArtifactsLoggedModel').mockResolvedValue({});
     const rootWithFile = (path: string) =>
       new ArtifactNode(true, undefined, {
@@ -267,7 +275,19 @@ describe('Artifact page, artifact files rendering integration test', () => {
     if (modelOnly) {
       expect(await findTreeNode('model-notes.txt')).toBeVisible();
       expect(screen.getByRole('button', { name: 'Forecast model' })).toHaveAttribute('aria-expanded', 'true');
-      if (artifactPath) expect(await screen.findByTitle('model-notes.txt')).toBeVisible();
+      if (artifactPath) {
+        expect(await screen.findByTitle('model-notes.txt')).toBeVisible();
+      } else {
+        await userEvent.click(await findTreeNode('model-notes.txt'));
+        expect(await screen.findByTitle('model-notes.txt')).toBeVisible();
+        jest.mocked(MlflowService.listArtifacts).mockResolvedValue({
+          files: [{ path: 'first-run-file.txt', is_dir: false, file_size: 20 }],
+        });
+        await userEvent.click(screen.getByRole('button', { name: runUuid }));
+        expect(await findTreeNode('first-run-file.txt')).toBeVisible();
+        expect(screen.getByRole('button', { name: 'Forecast model' })).toHaveAttribute('aria-expanded', 'true');
+        expect(screen.getByTitle('model-notes.txt')).toBeVisible();
+      }
       return;
     }
 
@@ -275,8 +295,10 @@ describe('Artifact page, artifact files rendering integration test', () => {
     expect(fetchModel).toHaveBeenCalledWith(expect.stringContaining(`/logged-models/${modelId}`));
     expect(await screen.findByTitle('run-notes.txt')).toBeVisible();
     expect(listModelArtifacts).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Forecast model' })).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', { name: 'Forecast model' }));
+    resolveModel();
+    await userEvent.click(await screen.findByRole('button', { name: 'Forecast model' }));
     await userEvent.click(await findTreeNode('model-notes.txt'));
     expect(await screen.findByTitle('model-notes.txt')).toBeVisible();
     expect(screen.queryByTitle('run-notes.txt')).not.toBeInTheDocument();
