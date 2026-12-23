@@ -441,45 +441,45 @@ mlflow.models.predict(
               {showRegistryText && this.renderModelRegistryText()}
             </div>
             <hr />
-            <div
-              className="artifact-logged-model-view-schema-table"
-              style={{ width: '45%', marginLeft: 16, float: 'left' }}
-            >
-              <Title level={3}>
-                <FormattedMessage
-                  defaultMessage="Model schema"
-                  description="Heading text for the model schema of the registered model from the experiment run"
-                />
-              </Title>
-              <div className="content">
-                <Text>
+            <div css={{ display: 'flex', flexWrap: 'wrap', gap: 16, paddingInline: 16 }}>
+              <div className="artifact-logged-model-view-schema-table" css={{ flex: '1 1 320px', minWidth: 0 }}>
+                <Title level={3}>
                   <FormattedMessage
-                    defaultMessage="Input and output schema for your model. <link>Learn more</link>"
-                    description="Input and output params of the model that is registered from the experiment run"
-                    values={{
-                      link: (
-                        chunks: any, // Reported during ESLint upgrade
-                      ) => (
-                        // eslint-disable-next-line react/jsx-no-target-blank
-                        <a href={ModelSignatureUrl} target="_blank">
-                          {chunks}
-                        </a>
-                      ),
-                    }}
+                    defaultMessage="Model schema"
+                    description="Heading text for the model schema of the registered model from the experiment run"
                   />
-                </Text>
+                </Title>
+                <div className="content">
+                  <Text>
+                    <FormattedMessage
+                      defaultMessage="Input and output schema for your model. <link>Learn more</link>"
+                      description="Input and output params of the model that is registered from the experiment run"
+                      values={{
+                        link: (
+                          chunks: any, // Reported during ESLint upgrade
+                        ) => (
+                          // eslint-disable-next-line react/jsx-no-target-blank
+                          <a href={ModelSignatureUrl} target="_blank">
+                            {chunks}
+                          </a>
+                        ),
+                      }}
+                    />
+                  </Text>
+                </div>
+                <div style={{ marginTop: 12 }}>
+                  <SchemaTable
+                    schema={{ inputs: this.state.inputs, outputs: this.state.outputs }}
+                    defaultExpandAllRows
+                  />
+                </div>
               </div>
-              <div style={{ marginTop: 12 }}>
-                <SchemaTable schema={{ inputs: this.state.inputs, outputs: this.state.outputs }} defaultExpandAllRows />
-              </div>
-            </div>
-            <div
-              className="artifact-logged-model-view-code-group"
-              style={{ width: '50%', marginRight: 16, float: 'right' }}
-            >
-              {flavor && this.renderModelPredictCodeSnippet()}
-              {flavor === 'pyfunc' && this.renderPyfuncCodeSnippet()}
-              {flavor && flavor !== 'pyfunc' && this.renderNonPyfuncCodeSnippet()}
+              {flavor && (
+                <div className="artifact-logged-model-view-code-group" css={{ flex: '1 1 320px', minWidth: 0 }}>
+                  {this.renderModelPredictCodeSnippet()}
+                  {flavor === 'pyfunc' ? this.renderPyfuncCodeSnippet() : this.renderNonPyfuncCodeSnippet()}
+                </div>
+              )}
             </div>
           </div>
         </div>
