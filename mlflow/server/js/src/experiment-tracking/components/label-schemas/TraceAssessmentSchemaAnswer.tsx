@@ -1,14 +1,13 @@
 import { useState } from 'react';
 
 import { Button, Input, Typography, useDesignSystemTheme } from '@databricks/design-system';
-import { getAssessmentValue } from '@databricks/web-shared/model-trace-explorer/assessments-pane/utils';
 import { useCreateAssessment } from '@databricks/web-shared/model-trace-explorer/hooks/useCreateAssessment';
 import { useDeleteAssessment } from '@databricks/web-shared/model-trace-explorer/hooks/useDeleteAssessment';
 import { useUpdateAssessment } from '@databricks/web-shared/model-trace-explorer/hooks/useUpdateAssessment';
 import type { Assessment } from '@databricks/web-shared/model-trace-explorer/v2/ModelTrace.types';
 import { FormattedMessage, useIntl } from 'react-intl';
 
-import { isValidTraceSchemaValue, SCHEMA_ID_METADATA_KEY } from './traceSchemaAnswers';
+import { getTraceSchemaValue, isValidTraceSchemaValue, SCHEMA_ID_METADATA_KEY } from './traceSchemaAnswers';
 import type { LabelSchema } from './types';
 import { LabelSchemaInputRenderer, type LabelSchemaValue } from './widgets/LabelSchemaInputRenderer';
 
@@ -25,19 +24,25 @@ export const TraceAssessmentSchemaAnswer = ({
 }) => {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
-  const [value, setValue] = useState<LabelSchemaValue>(() => assessment && getAssessmentValue(assessment));
+  const [value, setValue] = useState<LabelSchemaValue>(() => assessment && getTraceSchemaValue(assessment));
   const [rationale, setRationale] = useState(assessment?.rationale ?? '');
   const [dirty, setDirty] = useState(false);
+  // The refreshed assessment key remounts the form with the saved value.
+  const [awaitingRefresh, setAwaitingRefresh] = useState(false);
+  const waitForRefresh = () => setAwaitingRefresh(true);
   const { createAssessmentMutation, isLoading: creating } = useCreateAssessment({
     traceId,
-    onSuccess: () => setDirty(false),
+    onSuccess: waitForRefresh,
   });
   const { updateAssessmentMutation, isLoading: updating } = useUpdateAssessment({
     assessment,
-    onSuccess: () => setDirty(false),
+    onSuccess: waitForRefresh,
   });
-  const { deleteAssessmentMutation, isLoading: deleting } = useDeleteAssessment({ assessment });
-  const busy = creating || updating || deleting;
+  const { deleteAssessmentMutation, isLoading: deleting } = useDeleteAssessment({
+    assessment,
+    onSuccess: waitForRefresh,
+  });
+  const busy = creating || updating || deleting || awaitingRefresh;
   const disabled = !sourceId || busy;
   const input = schema.input;
   const rationaleLabel = intl.formatMessage({
@@ -49,6 +54,7 @@ export const TraceAssessmentSchemaAnswer = ({
     <form
       noValidate
       aria-label={schema.name}
+      aria-busy={busy}
       css={{
         display: 'flex',
         flexDirection: 'column',
@@ -95,7 +101,7 @@ export const TraceAssessmentSchemaAnswer = ({
         componentId="mlflow.trace-assessment-schema.answer"
         label={schema.name}
       />
-      {schema.enable_comment && (
+      {schema.enable_comment ? (
         <Input.TextArea
           componentId="mlflow.trace-assessment-schema.comment"
           aria-label={rationaleLabel}
@@ -107,6 +113,8 @@ export const TraceAssessmentSchemaAnswer = ({
           }}
           disabled={disabled}
         />
+      ) : (
+        assessment?.rationale && <Typography.Paragraph>{assessment.rationale}</Typography.Paragraph>
       )}
       <div css={{ display: 'flex', justifyContent: 'flex-end', gap: theme.spacing.sm }}>
         {assessment && (
@@ -117,7 +125,14 @@ export const TraceAssessmentSchemaAnswer = ({
             disabled={disabled}
             onClick={() => deleteAssessmentMutation()}
           >
-            <FormattedMessage defaultMessage="Reset" description="Clear the recorded trace schema answer" />
+            {assessment.overrides ? (
+              <FormattedMessage
+                defaultMessage="Restore previous answer"
+                description="Remove a trace schema answer and restore the one it superseded"
+              />
+            ) : (
+              <FormattedMessage defaultMessage="Remove answer" description="Remove the recorded trace schema answer" />
+            )}
           </Button>
         )}
         <Button

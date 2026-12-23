@@ -60,7 +60,13 @@ export const AssessmentsPane = ({
   const { experimentId } = useModelTraceExplorerContext();
   const schemaState = useTraceAssessmentSchemas(activeSpanId || sessionId ? undefined : experimentId);
   const { answers, feedbacks, expectations } = useMemo(() => {
-    const answers = getTraceSchemaAnswers(traceId, schemaState.selected, allAssessments, schemaState.sourceId);
+    const answers = getTraceSchemaAnswers(
+      traceId,
+      schemaState.selected,
+      allAssessments,
+      schemaState.sourceId,
+      schemaState.noAuth,
+    );
     const answerIds = new Set(Array.from(answers.values(), ({ assessment_id }) => assessment_id));
     const feedbacks: FeedbackAssessment[] = [];
     const expectations: ExpectationAssessment[] = [];
@@ -75,7 +81,7 @@ export const AssessmentsPane = ({
       }
     }
     return { answers, feedbacks, expectations };
-  }, [traceId, schemaState.selected, schemaState.sourceId, allAssessments]);
+  }, [traceId, schemaState.selected, schemaState.sourceId, schemaState.noAuth, allAssessments]);
   const runJudgeConfiguration = useModelTraceExplorerRunJudgesContext();
 
   return (

@@ -1,3 +1,5 @@
+import { getUser } from '@databricks/web-shared/global-settings/getUser';
+import { getAssessmentValue } from '@databricks/web-shared/model-trace-explorer/assessments-pane/utils';
 import { SESSION_ID_METADATA_KEY } from '@databricks/web-shared/model-trace-explorer/constants';
 import type { Assessment } from '@databricks/web-shared/model-trace-explorer/v2/ModelTrace.types';
 
@@ -32,15 +34,37 @@ export const isValidTraceSchemaValue = (
   );
 };
 
+export const getTraceSchemaValue = (assessment: Assessment): LabelSchemaValue => {
+  if ('expectation' in assessment && 'serialized_value' in assessment.expectation) {
+    const { serialization_format, value } = assessment.expectation.serialized_value;
+    if (serialization_format !== 'JSON_FORMAT') return undefined;
+    try {
+      const parsed: unknown = JSON.parse(value);
+      if (Array.isArray(parsed) && parsed.every((item) => typeof item === 'string')) return parsed;
+      if (typeof parsed === 'number') {
+        return Number.isFinite(parsed) && (!Number.isInteger(parsed) || Number.isSafeInteger(parsed))
+          ? parsed
+          : undefined;
+      }
+      return typeof parsed === 'string' || typeof parsed === 'boolean' ? parsed : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return getAssessmentValue(assessment);
+};
+
 export const getTraceSchemaAnswers = (
   traceId: string,
   schemas: LabelSchema[],
   assessments: Assessment[],
   sourceId?: string,
+  noAuth = false,
 ) => {
   const byName = new Map(schemas.map((schema) => [schema.name, schema]));
   const answers = new Map<string, Assessment>();
   if (!sourceId) return answers;
+  const legacySourceId = noAuth ? getUser() : sourceId;
   for (const assessment of assessments) {
     if (
       assessment.trace_id !== traceId ||
@@ -48,7 +72,7 @@ export const getTraceSchemaAnswers = (
       assessment.span_id ||
       assessment.metadata?.[SESSION_ID_METADATA_KEY] ||
       assessment.source.source_type !== 'HUMAN' ||
-      assessment.source.source_id !== sourceId
+      (assessment.source.source_id !== sourceId && assessment.source.source_id !== legacySourceId)
     ) {
       continue;
     }
@@ -61,7 +85,11 @@ export const getTraceSchemaAnswers = (
       schema.type === 'FEEDBACK'
         ? 'feedback' in assessment && !assessment.feedback?.error
         : 'expectation' in assessment;
-    if (!kindMatches || (schemaId && schemaId !== schema.schema_id)) {
+    if (
+      !kindMatches ||
+      (schemaId && schemaId !== schema.schema_id) ||
+      !isValidTraceSchemaValue(schema.input, getTraceSchemaValue(assessment))
+    ) {
       continue;
     }
     const current = answers.get(schema.schema_id);

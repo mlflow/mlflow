@@ -13,12 +13,12 @@ import { useMutation, useQuery, useQueryClient } from '@databricks/web-shared/qu
 import { useMemo } from 'react';
 import { FormattedMessage, useIntl } from 'react-intl';
 
-import { getUser } from '@databricks/web-shared/global-settings/getUser';
 import { NOTES_ASSESSMENT_NAME } from '@databricks/web-shared/model-trace-explorer/constants';
 import type { Assessment } from '@databricks/web-shared/model-trace-explorer/v2/ModelTrace.types';
 
 import { useCurrentUserQuery } from '../../../account/hooks';
 import { useCanEditExperiment } from '../../hooks/useCanEditExperiment';
+import { DEFAULT_REVIEWER } from '../../pages/experiment-review-queue/hooks/useReviewer';
 import { MlflowService } from '../../sdk/MlflowService';
 import { useListLabelSchemasQuery } from './hooks/useListLabelSchemasQuery';
 import type { LabelSchema, LabelSchemaType } from './types';
@@ -41,7 +41,8 @@ export const useTraceAssessmentSchemas = (experimentId?: string) => {
   );
   const canEdit = useCanEditExperiment(experimentId ?? '');
   const user = useCurrentUserQuery();
-  const sourceId = user.isSuccess ? user.data.user?.username : canEdit ? getUser() : undefined;
+  const noAuth = !user.isSuccess && canEdit;
+  const sourceId = noAuth ? DEFAULT_REVIEWER : user.isSuccess ? user.data.user?.username : undefined;
   const queryClient = useQueryClient();
   const selectionKey = ['trace-assessment-schema-selection', experimentId];
   const {
@@ -78,7 +79,7 @@ export const useTraceAssessmentSchemas = (experimentId?: string) => {
     () => (hidden || selectionError ? [] : labelSchemas.filter(({ schema_id }) => selectedIds?.has(schema_id))),
     [hidden, selectionError, labelSchemas, selectedIds],
   );
-  return { labelSchemas, selected, selectedIds, selectionError, toggleSelection, hidden, canEdit, sourceId };
+  return { labelSchemas, selected, selectedIds, selectionError, toggleSelection, hidden, canEdit, sourceId, noAuth };
 };
 
 export const TraceAssessmentSchemaSections = ({

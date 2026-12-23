@@ -16651,6 +16651,10 @@
     "defaultMessage": "Learn more about the AI Gateway in the {gatewayDocs}.",
     "description": "AI Gateway setup guide > Documentation link"
   },
+  "knglwB": {
+    "defaultMessage": "Restore previous answer",
+    "description": "Remove a trace schema answer and restore the one it superseded"
+  },
   "ko0/Vb": {
     "defaultMessage": "Review",
     "description": "Action that opens pairwise review for the compared traces"
@@ -17894,10 +17898,6 @@
   "oWtdfc": {
     "defaultMessage": "Failed Calls",
     "description": "Label for failed calls statistic"
-  },
-  "oXFPEG": {
-    "defaultMessage": "Reset",
-    "description": "Clear the recorded trace schema answer"
   },
   "oY+vPi": {
     "defaultMessage": "Showing all runs",
@@ -20322,6 +20322,10 @@
   "w0ZdqD": {
     "defaultMessage": "Last modified",
     "description": "Header for the last modified column in the Skill Registry table"
+  },
+  "w0s5V5": {
+    "defaultMessage": "Remove answer",
+    "description": "Remove the recorded trace schema answer"
   },
   "w2+rkp": {
     "defaultMessage": "Search metrics",
