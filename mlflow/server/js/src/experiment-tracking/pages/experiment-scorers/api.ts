@@ -91,6 +91,13 @@ export async function getRegisteredScorer(experimentId: string, name: string, ve
     .catch(catchNetworkErrorIfExists) as Promise<{ scorer: MLflowScorer }>;
 }
 
+export async function listRegisteredScorerVersions(experimentId: string, name: string) {
+  const params = new URLSearchParams({ experiment_id: experimentId, name });
+  return fetchOrFail(getAjaxUrl(`ajax-api/3.0/mlflow/scorers/versions?${params.toString()}`))
+    .then((res) => res.json())
+    .catch(catchNetworkErrorIfExists) as Promise<{ scorers?: MLflowScorer[] }>;
+}
+
 export function updateScorerTags(
   experimentId: string,
   name: string,
