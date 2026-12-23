@@ -2763,6 +2763,8 @@ module.exports = {
   "shared.model-trace-explorer.header-metadata-pill": "",
   "shared.model-trace-explorer.hide-timeline-info-tooltip": "",
   "shared.model-trace-explorer.image-preview": "",
+  "shared.model-trace-explorer.json-field-chevron": "",
+  "shared.model-trace-explorer.json-field-toggle": "",
   "shared.model-trace-explorer.key-value-tag": "",
   "shared.model-trace-explorer.key-value-tag.hover-tooltip": "",
   "shared.model-trace-explorer.key-value-tag.link": "",

@@ -1,7 +1,7 @@
 /* eslint-disable @databricks/no-hardcoded-colors */
 import { truncate } from 'lodash';
 
-const MAX_STRING_LENGTH = 1000;
+import { MAX_JSON_STRING_LENGTH } from '../JsonStringExpansion';
 
 export type JsonColors = {
   key: string;
@@ -39,7 +39,7 @@ export function renderPrimitiveValue(val: unknown, colors: JsonColors): React.Re
     return <span css={{ color: colors.null }}>undefined</span>;
   }
   if (typeof val === 'string') {
-    const truncated = truncate(val, { length: MAX_STRING_LENGTH });
+    const truncated = truncate(val, { length: MAX_JSON_STRING_LENGTH });
     return <span css={{ color: colors.string }}>"{truncated}"</span>;
   }
   if (typeof val === 'number') {

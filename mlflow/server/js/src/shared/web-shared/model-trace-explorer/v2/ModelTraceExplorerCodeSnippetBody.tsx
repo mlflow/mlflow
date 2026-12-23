@@ -10,6 +10,8 @@ import { CodeSnippetRenderMode } from './ModelTrace.types';
 import { LARGE_TRACE_TEXT_LIMIT, ModelTraceExplorerLargeText } from './ModelTraceExplorerLargeText';
 import { getTextPreview } from '../ModelTraceExplorerCodeSnippet.utils';
 import { CollapsibleJsonViewer, getJsonColors } from './CollapsibleJsonViewer';
+import { JsonStringExpansionContext } from '../JsonStringExpansion';
+import { LARGE_JSON_MIN_CHARS } from './ModelTraceExplorerJsonRows.utils';
 import { ModelTraceExplorerHighlightedCodeSnippet } from '../ModelTraceExplorerHighlightedCodeSnippet';
 import { formatJsonStringAsYaml, getYamlCollectionPreview, yamlJsonMayContain } from './ModelTraceExplorerYaml.utils';
 import { useCachedPayloadGetter, useCachedPayloadResult } from './right-pane/ModelTraceExplorerPayloadCache';
@@ -72,6 +74,10 @@ export function ModelTraceExplorerCodeSnippetBody({
   );
   const [isContentLong, setIsContentLong] = useState(false);
   const [expanded, setExpanded] = useState(initialExpanded || containsMatches);
+  const jsonStringExpansion = useMemo(
+    () => ({ onExpand: () => setExpanded(true), disabled: !expanded && data.length >= LARGE_JSON_MIN_CHARS }),
+    [expanded, data.length],
+  );
   const needsExpandedYaml = isPartialYaml && expanded && !needsSearchYaml && !(useLargeSearch && containsMatches);
   const expandedYaml = useCachedPayloadResult('yaml', needsExpandedYaml ? data : undefined, () =>
     needsExpandedYaml ? formatJsonStringAsYaml(data) : '',
@@ -178,7 +184,9 @@ export function ModelTraceExplorerCodeSnippetBody({
             position: 'relative',
           }}
         >
-          <CollapsibleJsonViewer data={data} initialExpanded virtualizeLargeJson={expanded} />
+          <JsonStringExpansionContext.Provider value={jsonStringExpansion}>
+            <CollapsibleJsonViewer data={data} initialExpanded virtualizeLargeJson={expanded} />
+          </JsonStringExpansionContext.Provider>
           {expandable && !expanded && (
             <div
               css={{
