@@ -116,9 +116,11 @@ class UcTablePrefixLocation(_message.Message):
     annotations_table_name: _builtins.str
     attachment_volume: _builtins.str
     """The full name (`<catalog>.<schema>.<volume>`) of the Unity Catalog volume where MLflow
-    stores media that traces in this location refer to, such as images and PDFs. When creating
-    the location or linking an experiment to it, set this to use an existing volume instead of
-    the default one. Empty when the location has no attachment volume.
+    stores media that traces in this location refer to, such as images and PDFs. In the
+    CreateLocation, LinkTraceLocation and EnableAttachments responses, this is the volume in use:
+    the default `<table_prefix>_attachments` volume in the location's schema, or the one chosen
+    instead. Empty when the location has no attachment volume. When creating the location or
+    linking an experiment to it, set this to use an existing volume instead of the default one.
     """
     def __init__(
         self,
