@@ -5,6 +5,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import uuid
 from typing import Any, NamedTuple
 from unittest import mock
@@ -45,6 +46,7 @@ from mlflow.models.evaluation import (
 )
 from mlflow.models.evaluation.artifacts import ImageEvaluationArtifact
 from mlflow.models.evaluation.base import (
+    _block_imports_from_results,
     _get_model_from_deployment_endpoint_uri,
     _is_model_deployment_endpoint_uri,
     _start_run_or_reuse_active_run,
@@ -512,6 +514,179 @@ def test_classifier_evaluate(multiclass_logistic_regressor_model_uri, iris_datas
             confusion_matrix_image_artifact.content,
             new_confusion_matrix_image_artifact.content,
         )
+
+
+def _write_evaluation_result(path, class_name):
+    artifacts_dir = path / "artifacts"
+    artifacts_dir.mkdir(parents=True)
+    (path / "metrics.json").write_text(json.dumps({"accuracy": 1.0}))
+    (path / "artifacts_metadata.json").write_text(
+        json.dumps({"table": {"uri": "file:///results/table.csv", "class_name": class_name}})
+    )
+    (artifacts_dir / "table.csv").write_text("a\n1\n")
+    (artifacts_dir / "table_module.py").write_text("import sys\nsys.table_module_imported = True\n")
+
+
+@pytest.mark.parametrize(
+    "class_name", ["collections.OrderedDict", "os.path.join", "mlflow.models.evaluation.base"]
+)
+def test_evaluation_result_load_rejects_non_artifact_class(tmp_path, class_name):
+    # "mlflow.models.evaluation.base" resolves to the module attribute `base`, not a class
+    _write_evaluation_result(tmp_path, class_name)
+    with pytest.raises(MlflowException, match="not a subclass of EvaluationArtifact"):
+        EvaluationResult.load(tmp_path)
+
+
+def test_evaluation_result_load_refuses_results_on_python_path(tmp_path, monkeypatch):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.delattr(sys, "table_module_imported", raising=False)
+    results = tmp_path / "results"
+    _write_evaluation_result(results, "results.artifacts.table_module.Table")
+
+    with pytest.raises(MlflowException, match="inside a directory on the Python path"):
+        EvaluationResult.load(results)
+    assert not hasattr(sys, "table_module_imported")
+
+
+def test_evaluation_result_load_refuses_symlinked_results_on_python_path(tmp_path, monkeypatch):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    monkeypatch.delattr(sys, "table_module_imported", raising=False)
+    real_results = tmp_path / "real_results"
+    _write_evaluation_result(real_results, "results.artifacts.table_module.Table")
+    python_path_dir = tmp_path / "python_path"
+    python_path_dir.mkdir()
+    (python_path_dir / "results").symlink_to(real_results, target_is_directory=True)
+    monkeypatch.syspath_prepend(str(python_path_dir))
+
+    with pytest.raises(MlflowException, match="inside a directory on the Python path"):
+        EvaluationResult.load(python_path_dir / "results")
+    assert not hasattr(sys, "table_module_imported")
+
+
+def test_evaluation_result_load_refuses_results_imported_through_symlink(tmp_path, monkeypatch):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    monkeypatch.delattr(sys, "table_module_imported", raising=False)
+    real_results = tmp_path / "real_results"
+    _write_evaluation_result(real_results, "results.artifacts.table_module.Table")
+    python_path_dir = tmp_path / "python_path"
+    python_path_dir.mkdir()
+    (python_path_dir / "results").symlink_to(real_results, target_is_directory=True)
+    monkeypatch.syspath_prepend(str(python_path_dir))
+
+    with pytest.raises(MlflowException, match="would be imported from files in the results"):
+        EvaluationResult.load(real_results)
+    assert not hasattr(sys, "table_module_imported")
+
+
+def test_evaluation_result_load_refuses_results_module_imported_by_parent_package(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    monkeypatch.delattr(sys, "table_module_imported", raising=False)
+    real_results = tmp_path / "real_results"
+    _write_evaluation_result(real_results, "plugin.table_module.Table")
+    plugin_dir = tmp_path / "python_path" / "plugin"
+    plugin_dir.mkdir(parents=True)
+    (plugin_dir / "__init__.py").write_text("from . import table_module\n")
+    (plugin_dir / "table_module.py").symlink_to(real_results / "artifacts" / "table_module.py")
+    monkeypatch.syspath_prepend(str(tmp_path / "python_path"))
+
+    with pytest.raises(MlflowException, match="would be imported from files in the results"):
+        EvaluationResult.load(real_results)
+    assert not hasattr(sys, "table_module_imported")
+    assert "plugin" not in sys.modules
+
+
+def test_evaluation_result_load_refuses_results_module_imported_while_loading_artifact(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    monkeypatch.delattr(sys, "table_module_imported", raising=False)
+    real_results = tmp_path / "real_results"
+    _write_evaluation_result(real_results, "plugin.Table")
+    plugin_dir = tmp_path / "python_path" / "plugin"
+    plugin_dir.mkdir(parents=True)
+    (plugin_dir / "__init__.py").write_text(
+        "from mlflow.models.evaluation.base import EvaluationArtifact\n"
+        "class Table(EvaluationArtifact):\n"
+        "    def _load_content_from_file(self, local_artifact_path):\n"
+        "        from . import helper\n"
+        "    def _save(self, output_artifact_path):\n"
+        "        pass\n"
+    )
+    (plugin_dir / "helper.py").symlink_to(real_results / "artifacts" / "table_module.py")
+    monkeypatch.syspath_prepend(str(tmp_path / "python_path"))
+
+    try:
+        with pytest.raises(MlflowException, match="would be imported from files in the results"):
+            EvaluationResult.load(real_results)
+    finally:
+        for name in ["plugin", "plugin.helper"]:
+            sys.modules.pop(name, None)
+    assert not hasattr(sys, "table_module_imported")
+
+
+def test_evaluation_result_load_refuses_python_path_entry_inside_results(tmp_path, monkeypatch):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    monkeypatch.delattr(sys, "table_module_imported", raising=False)
+    results = tmp_path / "results"
+    _write_evaluation_result(results, "table_module.Table")
+    monkeypatch.syspath_prepend(str(results / "artifacts"))
+
+    with pytest.raises(MlflowException, match="inside a directory on the Python path"):
+        EvaluationResult.load(results)
+    assert not hasattr(sys, "table_module_imported")
+
+
+def test_nested_results_import_blockers_check_every_results_dir(tmp_path, monkeypatch):
+    monkeypatch.delattr(sys, "table_module_imported", raising=False)
+    outer_results = tmp_path / "outer_results"
+    _write_evaluation_result(outer_results, "plugin.table_module.Table")
+    plugin_dir = tmp_path / "python_path" / "plugin"
+    plugin_dir.mkdir(parents=True)
+    (plugin_dir / "__init__.py").touch()
+    (plugin_dir / "table_module.py").symlink_to(outer_results / "artifacts" / "table_module.py")
+    (plugin_dir / "other_module.py").touch()
+    monkeypatch.syspath_prepend(str(tmp_path / "python_path"))
+
+    try:
+        with (
+            _block_imports_from_results(outer_results, "plugin.table_module.Table"),
+            _block_imports_from_results(tmp_path / "inner_results", "plugin.other_module.Table"),
+        ):
+            import plugin.other_module  # noqa: F401
+
+            with pytest.raises(MlflowException, match="outer_results"):
+                import plugin.table_module  # noqa: F401
+    finally:
+        for name in ["plugin", "plugin.other_module", "plugin.table_module"]:
+            sys.modules.pop(name, None)
+    assert not hasattr(sys, "table_module_imported")
+
+
+@pytest.mark.parametrize("allow_code_execution", ["true", "false"])
+def test_evaluation_result_load_artifact_class_outside_python_path(
+    tmp_path, monkeypatch, allow_code_execution
+):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", allow_code_execution)
+    _write_evaluation_result(tmp_path, "mlflow.models.evaluation.artifacts.CsvEvaluationArtifact")
+
+    result = EvaluationResult.load(tmp_path)
+
+    pd.testing.assert_frame_equal(result.artifacts["table"].content, pd.DataFrame({"a": [1]}))
+
+
+def test_evaluation_result_load_on_python_path_when_code_execution_allowed(tmp_path, monkeypatch):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "true")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    _write_evaluation_result(
+        tmp_path / "results", "mlflow.models.evaluation.artifacts.CsvEvaluationArtifact"
+    )
+
+    result = EvaluationResult.load(tmp_path / "results")
+
+    pd.testing.assert_frame_equal(result.artifacts["table"].content, pd.DataFrame({"a": [1]}))
 
 
 def test_regressor_evaluate(linear_regressor_model_uri, diabetes_dataset):

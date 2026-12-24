@@ -1,3 +1,4 @@
+import importlib.abc
 import inspect
 import json
 import keyword
@@ -5,6 +6,7 @@ import logging
 import os
 import pathlib
 import signal
+import sys
 import urllib.parse
 from abc import ABCMeta, abstractmethod
 from contextlib import contextmanager, nullcontext
@@ -23,6 +25,7 @@ from mlflow.entities.dataset_input import DatasetInput
 from mlflow.entities.input_tag import InputTag
 from mlflow.entities.logged_model_input import LoggedModelInput
 from mlflow.entities.metric import Metric
+from mlflow.environment_variables import MLFLOW_ALLOW_MODEL_CODE_EXECUTION
 from mlflow.exceptions import MlflowException
 from mlflow.models.evaluation.utils.trace import configure_autologging_for_evaluation
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
@@ -595,6 +598,56 @@ class EvaluationArtifact(metaclass=ABCMeta):
         return f"{self.__class__.__name__}(uri='{self.uri}')"
 
 
+class _ResultsImportBlocker(importlib.abc.MetaPathFinder):
+    """
+    Refuses any import, including one made by an imported package's initializer, whose files are
+    inside the evaluation results. A `sys.path` entry can reach the results through a symlink
+    placed elsewhere, so the check uses the resolved location of each module found.
+    """
+
+    def __init__(self, path, class_name):
+        self._path = path
+        self._class_name = class_name
+        self._results_dir = pathlib.Path(path).resolve()
+
+    def find_spec(self, fullname, path=None, target=None):
+        # Overlapping loads, such as from several threads, each add a blocker. Skip all of them
+        # when searching so they don't call each other recursively, and check the spec against
+        # every active blocker because the import system only consults the first one.
+        finders = list(sys.meta_path)
+        blockers = [f for f in finders if isinstance(f, _ResultsImportBlocker)]
+        for finder in finders:
+            if isinstance(finder, _ResultsImportBlocker) or not hasattr(finder, "find_spec"):
+                continue
+            if (spec := finder.find_spec(fullname, path, target)) is not None:
+                break
+        else:
+            return None
+        locations = [spec.origin] if spec.has_location and spec.origin else []
+        locations.extend(spec.submodule_search_locations or [])
+        resolved = [pathlib.Path(loc).resolve() for loc in locations]
+        for blocker in blockers:
+            if any(loc.is_relative_to(blocker._results_dir) for loc in resolved):
+                raise MlflowException(
+                    f"Loading the evaluation results at '{blocker._path}' is disallowed because "
+                    "a module would be imported from files in the results while loading artifact "
+                    f"class '{blocker._class_name}'. If you trust these results, set environment "
+                    "variable "
+                    f"'{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to 'true'."
+                )
+        return spec
+
+
+@contextmanager
+def _block_imports_from_results(path, class_name):
+    blocker = _ResultsImportBlocker(path, class_name)
+    sys.meta_path.insert(0, blocker)
+    try:
+        yield
+    finally:
+        sys.meta_path.remove(blocker)
+
+
 class EvaluationResult:
     """
     Represents the model evaluation outputs of a `mlflow.evaluate()` API call, containing
@@ -613,6 +666,10 @@ class EvaluationResult:
     @classmethod
     def load(cls, path):
         """Load the evaluation results from the specified local filesystem path"""
+        # Imported lazily: `mlflow.utils.model_utils` imports `mlflow.models`, which imports this
+        # module.
+        from mlflow.utils.model_utils import _is_on_python_path
+
         with open(os.path.join(path, "metrics.json")) as fp:
             metrics = json.load(fp)
 
@@ -623,12 +680,42 @@ class EvaluationResult:
 
         artifacts_dir = os.path.join(path, "artifacts")
 
+        # Artifact class names are read from the results and imported. If the results are under
+        # a `sys.path` entry such as the current directory, a name can import their own files.
+        if (
+            artifacts_metadata
+            and not MLFLOW_ALLOW_MODEL_CODE_EXECUTION.get()
+            and _is_on_python_path(path)
+        ):
+            raise MlflowException(
+                f"Loading the evaluation results at '{path}' is disallowed because they are "
+                "inside a directory on the Python path (such as the current directory), so files "
+                "in the results can be imported and run. Move the results to a directory that is "
+                "not on the Python path or, if you trust these results, set environment variable "
+                f"'{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to 'true'."
+            )
+
         for artifact_name, meta in artifacts_metadata.items():
             uri = meta["uri"]
-            ArtifactCls = _get_class_from_string(meta["class_name"])
-            artifact = ArtifactCls(uri=uri)
-            filename = pathlib.Path(urllib.parse.urlparse(uri).path).name
-            artifact._load(os.path.join(artifacts_dir, filename))
+            class_name = meta["class_name"]
+            with (
+                nullcontext()
+                if MLFLOW_ALLOW_MODEL_CODE_EXECUTION.get()
+                else _block_imports_from_results(path, class_name)
+            ):
+                ArtifactCls = _get_class_from_string(class_name)
+                if not (
+                    isinstance(ArtifactCls, type) and issubclass(ArtifactCls, EvaluationArtifact)
+                ):
+                    raise MlflowException(
+                        f"Artifact '{artifact_name}' has class '{class_name}', which is not a "
+                        "subclass of EvaluationArtifact."
+                    )
+                # The artifact class can import more modules while constructing or loading
+                # the artifact, so keep refusing imports from the results until it finishes.
+                artifact = ArtifactCls(uri=uri)
+                filename = pathlib.Path(urllib.parse.urlparse(uri).path).name
+                artifact._load(os.path.join(artifacts_dir, filename))
             artifacts[artifact_name] = artifact
 
         return EvaluationResult(metrics=metrics, artifacts=artifacts)

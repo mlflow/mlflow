@@ -375,8 +375,17 @@ def _add_code_from_conf_to_system_path(local_path, conf, code_key=FLAVOR_CONFIG_
 
 
 def _is_on_python_path(path) -> bool:
-    path = Path(path).resolve()
-    return any(path.is_relative_to(Path(entry or os.getcwd()).resolve()) for entry in sys.path)
+    # Imports follow symlinks, so compare both the literal and the resolved locations. A
+    # `sys.path` entry inside `path` also makes files in `path` importable.
+    def _locations(p):
+        return {Path(os.path.abspath(p)), Path(p).resolve()}
+
+    paths = _locations(path)
+    for entry in sys.path:
+        entries = _locations(entry or os.getcwd())
+        if any(p.is_relative_to(e) or e.is_relative_to(p) for p in paths for e in entries):
+            return True
+    return False
 
 
 def _is_in_databricks_managed_environment() -> bool:
