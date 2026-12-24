@@ -119,14 +119,17 @@ def test_get_gateway_litellm_config_with_credentials_file(gateway_env):
         "sqlite:///mlflow.db",
         "/path/to/mlflow",
         "databricks",
+        "databricks://dogfood",
     ],
 )
 def test_get_gateway_litellm_config_invalid_uri(tracking_uri, monkeypatch):
     monkeypatch.delenv("MLFLOW_GATEWAY_URI", raising=False)
 
     with mock.patch("mlflow.genai.utils.gateway_utils.get_tracking_uri", return_value=tracking_uri):
-        with pytest.raises(MlflowException, match="Gateway provider requires an HTTP"):
+        with pytest.raises(MlflowException, match="Gateway provider requires an HTTP") as e:
             get_gateway_litellm_config("chat")
+    assert f"but got: '{tracking_uri}'" in e.value.message
+    assert "On Databricks, use a 'databricks:/<endpoint-name>' model" in e.value.message
 
 
 def test_server_gateway_uri_is_used_when_tracking_uri_is_not_http(monkeypatch):
