@@ -22,6 +22,7 @@ class GitContext:
             )
             self.info = None
             self.active_model = None
+            mlflow.clear_active_model()
             return
 
         git_tags = self.info.to_mlflow_tags()
