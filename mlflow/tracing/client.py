@@ -74,6 +74,7 @@ from mlflow.tracing.utils import TraceJSONEncoder, exclude_immutable_tags, parse
 from mlflow.tracing.utils.artifact_utils import get_artifact_uri_for_trace
 from mlflow.tracking._tracking_service.utils import _get_store, _resolve_tracking_uri
 from mlflow.utils import is_uuid
+from mlflow.utils.databricks_tracing_utils import uc_location_to_str
 from mlflow.utils.mlflow_tags import IMMUTABLE_TAGS
 from mlflow.utils.thread_utils import map_with_context
 from mlflow.utils.uri import (
@@ -83,6 +84,20 @@ from mlflow.utils.uri import (
 )
 
 _logger = logging.getLogger(__name__)
+
+
+def _normalize_locations(
+    locations: list[str | UnityCatalog] | None,
+) -> list[str] | None:
+    """Convert ``UnityCatalog`` locations to the ``catalog.schema[.prefix]`` strings stores read."""
+    if not locations:
+        return locations
+    return [
+        uc_location_to_str(loc.catalog_name, loc.schema_name, loc.table_prefix)
+        if isinstance(loc, UnityCatalog)
+        else loc
+        for loc in locations
+    ]
 
 
 class TracingClient:
@@ -315,7 +330,7 @@ class TracingClient:
         run_id: str | None = None,
         include_spans: bool = True,
         model_id: str | None = None,
-        locations: list[str] | None = None,
+        locations: list[str | UnityCatalog] | None = None,
     ) -> PagedList[Trace]:
         """
         Return traces that match the given list of search expressions within the experiments.
@@ -338,7 +353,8 @@ class TracingClient:
             locations: A list of locations to search over. To search over experiments, provide
                 a list of experiment IDs. To search over UC tables on databricks, provide
                 a list of locations in the format
-                `<catalog_name>.<schema_name>[.<table_prefix>]`.
+                `<catalog_name>.<schema_name>[.<table_prefix>]` or
+                :py:class:`UnityCatalog <mlflow.entities.UnityCatalog>` objects.
 
         Returns:
             A :py:class:`PagedList <mlflow.store.entities.PagedList>` of
@@ -348,6 +364,7 @@ class TracingClient:
             some store implementations may not support pagination and thus the returned token would
             not be meaningful in such cases.
         """
+        locations = _normalize_locations(locations)
         if model_id is not None:
             if filter_string:
                 raise MlflowException(

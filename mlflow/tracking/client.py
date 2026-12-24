@@ -45,6 +45,7 @@ from mlflow.entities import (
     SpanType,
     Trace,
     TraceArchivalConfig,
+    UnityCatalog,
     ViewType,
     Workspace,
     WorkspaceDeletionMode,
@@ -1503,7 +1504,7 @@ class MlflowClient:
         run_id: str | None = None,
         include_spans: bool = True,
         model_id: str | None = None,
-        locations: list[str] | None = None,
+        locations: list[str | UnityCatalog] | None = None,
         flush: bool = False,
     ) -> PagedList[Trace]:
         """
@@ -1525,7 +1526,9 @@ class MlflowClient:
             model_id: If specified, return traces associated with the model ID.
             locations: A list of locations to search over. To search over experiments, provide
                 a list of experiment IDs. To search over UC tables on databricks, provide
-                a list of locations in the format `<catalog_name>.<schema_name>`.
+                a list of locations in the format
+                `<catalog_name>.<schema_name>[.<table_prefix>]` or
+                :py:class:`UnityCatalog <mlflow.entities.UnityCatalog>` objects.
             flush: If ``True``, flush any pending async trace writes before searching.
                 Useful in tests or scripts to ensure all traces are visible. Default to ``False``.
 

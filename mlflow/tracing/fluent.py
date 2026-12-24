@@ -26,7 +26,7 @@ from mlflow.environment_variables import MLFLOW_SEARCH_TRACES_MAX_THREADS
 from mlflow.exceptions import MlflowException
 from mlflow.store.tracking import SEARCH_TRACES_DEFAULT_MAX_RESULTS
 from mlflow.tracing import provider
-from mlflow.tracing.client import TracingClient
+from mlflow.tracing.client import TracingClient, _normalize_locations
 from mlflow.tracing.constant import (
     STREAM_CHUNK_EVENT_NAME_FORMAT,
     STREAM_CHUNK_EVENT_VALUE_KEY,
@@ -66,6 +66,8 @@ _logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     import pandas
+
+    from mlflow.entities.trace_location import UnityCatalog
 
 
 _LAST_ACTIVE_TRACE_ID_GLOBAL = None
@@ -1020,7 +1022,7 @@ def search_traces(
     model_id: str | None = None,
     sql_warehouse_id: str | None = None,
     include_spans: bool = True,
-    locations: list[str] | None = None,
+    locations: list[str | UnityCatalog] | None = None,
     flush: bool = False,
 ) -> "pandas.DataFrame" | list[Trace]:
     """
@@ -1095,7 +1097,8 @@ def search_traces(
         locations: A list of locations to search over. To search over experiments, provide
             a list of experiment IDs. To search over UC tables on databricks, provide
             a list of locations in the format
-            `<catalog_name>.<schema_name>[.<table_prefix>]`.
+            `<catalog_name>.<schema_name>[.<table_prefix>]` or
+            :py:class:`UnityCatalog <mlflow.entities.UnityCatalog>` objects.
             If not provided, the search will be performed across the current active experiment.
 
         flush: If ``True``, flush any pending async trace writes before searching. Useful
@@ -1198,6 +1201,7 @@ def search_traces(
             )
 
     _validate_list_param("locations", locations, allow_none=True)
+    locations = _normalize_locations(locations)
 
     if flush:
         _flush_pending_async_trace_writes()
@@ -1249,7 +1253,7 @@ def search_sessions(
     run_id: str | None = None,
     model_id: str | None = None,
     include_spans: bool = True,
-    locations: list[str] | None = None,
+    locations: list[str | UnityCatalog] | None = None,
 ) -> list[Session]:
     """
     Return complete sessions that match the given search criteria.
@@ -1270,7 +1274,8 @@ def search_sessions(
         locations: A list of locations to search over. To search over experiments, provide
             a list of experiment IDs. To search over UC tables on databricks, provide
             a list of locations in the format
-            `<catalog_name>.<schema_name>[.<table_prefix>]`.
+            `<catalog_name>.<schema_name>[.<table_prefix>]` or
+            :py:class:`UnityCatalog <mlflow.entities.UnityCatalog>` objects.
             If not provided, the search will be performed across the current active experiment.
 
     Returns:

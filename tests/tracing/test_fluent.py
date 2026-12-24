@@ -29,6 +29,7 @@ from mlflow.entities.trace_location import (
     MlflowExperimentLocation,
     TraceLocation,
     UCSchemaLocation,
+    UnityCatalog,
 )
 from mlflow.entities.trace_state import TraceState
 from mlflow.environment_variables import MLFLOW_TRACE_SAMPLING_RATIO, MLFLOW_TRACKING_USERNAME
@@ -2576,6 +2577,22 @@ def test_search_traces_with_locations(mock_client):
     call_kwargs = mock_client.search_traces.call_args.kwargs
     assert call_kwargs["locations"] == ["catalog1.schema1", "catalog2.schema2"]
     assert call_kwargs.get("experiment_ids") is None
+
+
+def test_search_traces_with_unity_catalog_locations(mock_client):
+    mock_client.search_traces.return_value = PagedList([], token=None)
+
+    with pytest.warns(UserWarning, match="without a time range constraint"):
+        mlflow.search_traces(
+            locations=[
+                UnityCatalog(catalog_name="c", schema_name="s"),
+                UnityCatalog(catalog_name="c", schema_name="s", table_prefix="p"),
+                "123",
+            ]
+        )
+
+    call_kwargs = mock_client.search_traces.call_args.kwargs
+    assert call_kwargs["locations"] == ["c.s", "c.s.p", "123"]
 
 
 @pytest.mark.filterwarnings("ignore::FutureWarning")
