@@ -2,7 +2,7 @@ import json
 import os
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from unittest import mock
 
 import pytest
@@ -438,13 +438,11 @@ def test_async_bulk_export(monkeypatch):
     mlflow.set_tracking_uri("databricks")
     mlflow.tracing.set_destination(MlflowExperimentLocation(experiment_id=0))
 
-    # Create a mock function that simulates delay
-    def _mock_client_method(*args, **kwargs):
-        # Simulate a slow response
-        time.sleep(0.1)
-        mock_trace = mock.MagicMock()
-        mock_trace.info = mock.MagicMock()
-        return mock_trace
+    release_export = threading.Event()
+
+    def _mock_client_method(trace_info):
+        release_export.wait()
+        return trace_info
 
     with (
         mock.patch(
@@ -454,20 +452,20 @@ def test_async_bulk_export(monkeypatch):
             "mlflow.tracing.client.TracingClient._upload_trace_data", return_value=None
         ) as mock_upload_trace_data,
     ):
-        # Log many traces
-        start_time = time.time()
         with ThreadPoolExecutor(
             max_workers=10, thread_name_prefix="test-mlflow-v3-exporter"
         ) as executor:
-            for _ in range(100):
-                executor.submit(_predict, "hello")
-
-        # Trace logging should not block the main thread
-        assert time.time() - start_time < 5
+            # Predictions should finish while the backend is blocked.
+            try:
+                futures = [executor.submit(_predict, "hello") for _ in range(100)]
+                _, pending = wait(futures, timeout=30)
+            finally:
+                release_export.set()
 
         _flush_async_logging()
 
     # Verify the client methods were called the expected number of times
+    assert not pending
     assert mock_start_trace.call_count == 100
     assert mock_upload_trace_data.call_count == 100
 
@@ -482,11 +480,11 @@ def test_async_bulk_export_with_batch_span_processor(monkeypatch):
     mlflow.set_tracking_uri("databricks")
     mlflow.tracing.set_destination(MlflowExperimentLocation(experiment_id=0))
 
-    def _mock_client_method(*args, **kwargs):
-        time.sleep(0.1)
-        mock_trace = mock.MagicMock()
-        mock_trace.info = mock.MagicMock()
-        return mock_trace
+    release_export = threading.Event()
+
+    def _mock_client_method(trace_info):
+        release_export.wait()
+        return trace_info
 
     with (
         mock.patch(
@@ -496,21 +494,21 @@ def test_async_bulk_export_with_batch_span_processor(monkeypatch):
             "mlflow.tracing.client.TracingClient._upload_trace_data", return_value=None
         ) as mock_upload_trace_data,
     ):
-        # Log many traces concurrently
-        start_time = time.time()
         with ThreadPoolExecutor(
             max_workers=10, thread_name_prefix="test-mlflow-v3-exporter-batch"
         ) as executor:
-            for _ in range(100):
-                executor.submit(_predict, "hello")
-
-        # Trace logging should not block the main thread
-        assert time.time() - start_time < 5
+            # Predictions should finish while the backend is blocked.
+            try:
+                futures = [executor.submit(_predict, "hello") for _ in range(100)]
+                _, pending = wait(futures, timeout=30)
+            finally:
+                release_export.set()
 
         # Flush batch processor and async queue
         mlflow.flush_trace_async_logging(terminate=True)
 
     # Verify all traces were exported
+    assert not pending
     assert mock_start_trace.call_count == 100
     assert mock_upload_trace_data.call_count == 100
 
