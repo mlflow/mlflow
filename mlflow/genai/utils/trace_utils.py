@@ -748,7 +748,9 @@ def parse_outputs_to_str(value: Any) -> str:
 
     value = _to_dict(value)
 
-    # _to_dict returns numbers, booleans, and empty lists unchanged
+    # _to_dict returns non-dict JSON values as is, including the string form of Decimal, date, etc.
+    if isinstance(value, str):
+        return value
     if not isinstance(value, dict):
         return json.dumps(value, cls=TraceJSONEncoder)
 
