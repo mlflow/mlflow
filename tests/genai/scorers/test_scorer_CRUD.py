@@ -1311,7 +1311,7 @@ def test_register_keeps_changes_made_to_a_scorer_after_registering_it(monkeypatc
 
 @pytest.mark.parametrize(
     ("env_value", "expected_timeout"),
-    [(None, 60), ("20", None)],
+    [(None, 180), ("20", 20)],
 )
 def test_databricks_store_request_uses_short_retry_budget_unless_env_set(
     monkeypatch, env_value, expected_timeout
@@ -1323,15 +1323,17 @@ def test_databricks_store_request_uses_short_retry_budget_unless_env_set(
     store = DatabricksStore(tracking_uri="databricks")
     with (
         patch("mlflow.genai.scorers.registry.get_databricks_host_creds", return_value="creds"),
-        patch("mlflow.genai.scorers.registry.http_request") as mock_http,
+        patch(
+            "mlflow.genai.scorers.registry.http_request",
+            return_value=Mock(status_code=200, text=""),
+        ) as mock_http,
     ):
-        mock_http.return_value = Mock(status_code=200, text="")
         store._request("GET", "/api/2.0/endpoint")
 
     assert mock_http.call_args.kwargs["retry_timeout_seconds"] == expected_timeout
 
 
-@pytest.mark.parametrize(("env_value", "expected_seconds"), [(None, "60"), ("20", "20")])
+@pytest.mark.parametrize(("env_value", "expected_seconds"), [(None, "180"), ("20", "20")])
 def test_databricks_store_request_turns_429_timeout_into_clear_error(
     monkeypatch, env_value, expected_seconds
 ):
@@ -1343,7 +1345,7 @@ def test_databricks_store_request_turns_429_timeout_into_clear_error(
         monkeypatch.setenv("MLFLOW_DATABRICKS_ENDPOINT_HTTP_RETRY_TIMEOUT", env_value)
 
     def raise_429_timeout(**kwargs):
-        raise TimeoutError("Timed out after 0:01:00") from TooManyRequests("rate limited")
+        raise TimeoutError("Timed out after 0:03:00") from TooManyRequests("rate limited")
 
     store = DatabricksStore(tracking_uri="databricks")
     with (
