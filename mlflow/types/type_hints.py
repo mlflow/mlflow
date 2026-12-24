@@ -602,6 +602,8 @@ def _convert_data_to_type_hint(data: Any, type_hint: type[Any]) -> Any:
                 result = data.iloc[:, 0].tolist()
             else:
                 result = data.to_dict(orient="records")
+                if not is_dict_element:
+                    result = _drop_missing_fields_with_default(result, element_type)
         else:
             if len(data.columns) != 1:
                 # TODO: remove the warning and raise Exception once the bug about evaluate
@@ -618,6 +620,38 @@ def _convert_data_to_type_hint(data: Any, type_hint: type[Any]) -> Any:
         return _sanitize_data(result)
 
     return data
+
+
+def _drop_missing_fields_with_default(
+    records: list[dict[str, Any]], model: type[pydantic.BaseModel]
+) -> list[dict[str, Any]]:
+    """
+    Drop missing values (None, NaN, NaT, NA) of fields that have a default from records converted
+    from a pandas DataFrame, so that pydantic applies the default. pandas fills in a missing value
+    when a record omits a field. Fields that accept None are left as is, since the missing value
+    may be an explicit None.
+    """
+    import pandas as pd
+
+    droppable_keys = set()
+    for name, field in model_fields(model).items():
+        accepts_none = field.annotation is Any or NONE_TYPE in get_args(field.annotation)
+        if field_required(field) or accepts_none:
+            continue
+        droppable_keys.add(name)
+        # `alias` is also stored as `validation_alias`
+        if isinstance(field.validation_alias, str):
+            droppable_keys.add(field.validation_alias)
+
+    return [
+        {
+            key: value
+            for key, value in record.items()
+            # pd.isna returns an array for list-like values
+            if not (key in droppable_keys and pd.api.types.is_scalar(value) and pd.isna(value))
+        }
+        for record in records
+    ]
 
 
 def _sanitize_data(data: Any) -> Any:

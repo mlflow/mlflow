@@ -495,6 +495,48 @@ def test_maybe_convert_data_for_type_hint(data, type_hint, expected_data):
         assert _convert_data_to_type_hint(data, type_hint) == expected_data
 
 
+@pytest.mark.parametrize(
+    ("field_type", "field", "value"),
+    [
+        (float, 0.5, 0.1),
+        (str, "default", "a"),
+        (bool, True, False),
+        (list[str], pydantic.Field(default_factory=list), ["a"]),
+        (datetime.datetime, datetime.datetime(2020, 1, 1), datetime.datetime(2025, 1, 1)),
+        (float, pydantic.Field(default=0.5, alias="value"), 0.1),
+        (float, pydantic.Field(default=0.5, validation_alias="value"), 0.1),
+    ],
+)
+def test_dataframe_missing_value_uses_pydantic_field_default(field_type, field, value):
+    model = pydantic.create_model("Model", content=(str, ...), value=(field_type, field))
+    records = [{"content": "a"}, {"content": "b", "value": value}]
+
+    data = _convert_data_to_type_hint(pd.DataFrame(records), list[model])
+
+    assert data == records
+    assert _validate_data_against_type_hint(data, list[model]) == [model(**r) for r in records]
+
+
+@pytest.mark.parametrize(
+    ("field_type", "default"),
+    [
+        # None is a valid value for these fields, so it must not be replaced with the default
+        (float | None, 0.5),
+        (Any, 0.5),
+        # Required field
+        (float, ...),
+    ],
+)
+def test_dataframe_missing_value_is_kept_as_none(field_type, default):
+    model = pydantic.create_model("Model", content=(str, ...), value=(field_type, default))
+    df = pd.DataFrame([{"content": "a"}, {"content": "b", "value": 0.1}])
+
+    assert _convert_data_to_type_hint(df, list[model]) == [
+        {"content": "a", "value": None},
+        {"content": "b", "value": 0.1},
+    ]
+
+
 def test_maybe_convert_data_for_type_hint_errors():
     with mock.patch("mlflow.types.type_hints._logger.warning") as mock_warning:
         _convert_data_to_type_hint(pd.DataFrame({"a": ["x", "y"], "b": ["c", "d"]}), list[str])
