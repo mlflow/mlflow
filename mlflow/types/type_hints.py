@@ -633,38 +633,46 @@ def _drop_missing_fields_with_default(
     """
     import pandas as pd
 
-    key_to_field_name = {}
+    keys_with_default = set()
     for name, field in model_fields(model).items():
         if field_required(field):
             continue
-        key_to_field_name[name] = name
+        keys_with_default.add(name)
         # `alias` is also stored as `validation_alias`
         if isinstance(field.validation_alias, str):
-            key_to_field_name[field.validation_alias] = name
+            keys_with_default.add(field.validation_alias)
 
     result = []
     for record in records:
-        missing_keys = {
+        # A list, not a set, so that the keys are tried in a deterministic order below
+        missing_keys = [
             key
             for key, value in record.items()
             # pd.isna returns an array for list-like values
-            if key in key_to_field_name and pd.api.types.is_scalar(value) and pd.isna(value)
-        }
+            if key in keys_with_default and pd.api.types.is_scalar(value) and pd.isna(value)
+        ]
         if missing_keys:
-            record = {k: None if k in missing_keys else v for k, v in record.items()}
-            try:
-                # Pass a copy since a before-validator may mutate its input
-                model_validate(model, record.copy())
-            except pydantic.ValidationError as e:
-                rejected = {error["loc"][0] for error in e.errors() if error["loc"]}
-                # The location is the field name instead of the alias if `loc_by_alias=False`
-                record = {
-                    k: v
-                    for k, v in record.items()
-                    if k not in missing_keys or rejected.isdisjoint({k, key_to_field_name[k]})
-                }
+            record = record | dict.fromkeys(missing_keys)
+            if not _is_valid_record(record, model):
+                # Drop all missing values, then add back each None that the model accepts
+                record = {k: v for k, v in record.items() if k not in missing_keys}
+                for key in missing_keys:
+                    candidate = record | {key: None}
+                    if _is_valid_record(candidate, model):
+                        record = candidate
         result.append(record)
     return result
+
+
+def _is_valid_record(record: dict[str, Any], model: type[pydantic.BaseModel]) -> bool:
+    try:
+        # Pass a copy since a before-validator may mutate its input
+        model_validate(model, record.copy())
+    # pydantic only wraps ValueError and AssertionError, so a validator that doesn't expect None
+    # can raise anything, e.g. AttributeError from `value.strip()`
+    except Exception:
+        return False
+    return True
 
 
 def _sanitize_data(data: Any) -> Any:

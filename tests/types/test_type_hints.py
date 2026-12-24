@@ -536,11 +536,8 @@ def test_dataframe_missing_value_is_kept_as_none(field_type, default):
 
 
 @pytest.mark.parametrize("alias_kwarg", ["alias", "validation_alias"])
-@pytest.mark.parametrize("loc_by_alias", [True, False])
-def test_dataframe_missing_value_uses_default_of_aliased_field(alias_kwarg, loc_by_alias):
+def test_dataframe_missing_value_uses_default_of_aliased_field(alias_kwarg):
     class Model(pydantic.BaseModel):
-        model_config = pydantic.ConfigDict(loc_by_alias=loc_by_alias)
-
         content: str
         value: float = pydantic.Field(default=0.5, **{alias_kwarg: "aliased"})
 
@@ -588,6 +585,53 @@ def test_dataframe_missing_value_is_passed_to_before_validator(model):
 
     assert data == records
     assert [m.value for m in _validate_data_against_type_hint(data, list[model])] == [0.0, 0.1]
+
+
+class StripValidatorModel(pydantic.BaseModel):
+    nullable: str | None = "default"
+    value: str = "user"
+
+    @pydantic.field_validator("value", mode="before")
+    @classmethod
+    def _validate_value(cls, value):
+        return value.strip()
+
+
+class DependentValidatorModel(pydantic.BaseModel):
+    nullable: str | None = "default"
+    value: str = "user"
+    other: str = pydantic.Field(default="other", validate_default=True)
+
+    @pydantic.field_validator("other")
+    @classmethod
+    def _validate_other(cls, other, info):
+        # Raises KeyError if `value` is invalid
+        return other + info.data["value"]
+
+
+class RejectingModelValidatorModel(pydantic.BaseModel):
+    nullable: str | None = "default"
+    value: str = "user"
+
+    @pydantic.model_validator(mode="before")
+    @classmethod
+    def _validate_model(cls, data):
+        # The location of this error is empty
+        if data.get("value", "") is None:
+            raise ValueError("value must not be None")
+        return data
+
+
+@pytest.mark.parametrize(
+    "model", [StripValidatorModel, DependentValidatorModel, RejectingModelValidatorModel]
+)
+def test_dataframe_missing_value_uses_default_when_validator_raises_on_none(model):
+    records = [{"nullable": None}, {"nullable": "a", "value": "bot"}]
+
+    data = _convert_data_to_type_hint(pd.DataFrame(records), list[model])
+
+    assert data == records
+    assert [m.value for m in _validate_data_against_type_hint(data, list[model])] == ["user", "bot"]
 
 
 def test_dataframe_missing_values_drop_only_rejected_fields():
