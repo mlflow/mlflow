@@ -1307,3 +1307,66 @@ def test_register_keeps_changes_made_to_a_scorer_after_registering_it(monkeypatc
 
     stored = json.loads(_get_store().get_scorer(experiment_id, "second")._serialized_scorer)
     assert stored["description"] == "Counts characters"
+
+
+@pytest.mark.parametrize(
+    ("env_value", "expected_timeout"),
+    [(None, 60), ("20", None)],
+)
+def test_databricks_store_request_uses_short_retry_budget_unless_env_set(
+    monkeypatch, env_value, expected_timeout
+):
+    if env_value is None:
+        monkeypatch.delenv("MLFLOW_DATABRICKS_ENDPOINT_HTTP_RETRY_TIMEOUT", raising=False)
+    else:
+        monkeypatch.setenv("MLFLOW_DATABRICKS_ENDPOINT_HTTP_RETRY_TIMEOUT", env_value)
+    store = DatabricksStore(tracking_uri="databricks")
+    with (
+        patch("mlflow.genai.scorers.registry.get_databricks_host_creds", return_value="creds"),
+        patch("mlflow.genai.scorers.registry.http_request") as mock_http,
+    ):
+        mock_http.return_value = Mock(status_code=200, text="")
+        store._request("GET", "/api/2.0/endpoint")
+
+    assert mock_http.call_args.kwargs["retry_timeout_seconds"] == expected_timeout
+
+
+@pytest.mark.parametrize(("env_value", "expected_seconds"), [(None, "60"), ("20", "20")])
+def test_databricks_store_request_turns_429_timeout_into_clear_error(
+    monkeypatch, env_value, expected_seconds
+):
+    from databricks.sdk.errors import TooManyRequests
+
+    if env_value is None:
+        monkeypatch.delenv("MLFLOW_DATABRICKS_ENDPOINT_HTTP_RETRY_TIMEOUT", raising=False)
+    else:
+        monkeypatch.setenv("MLFLOW_DATABRICKS_ENDPOINT_HTTP_RETRY_TIMEOUT", env_value)
+
+    def raise_429_timeout(**kwargs):
+        raise TimeoutError("Timed out after 0:01:00") from TooManyRequests("rate limited")
+
+    store = DatabricksStore(tracking_uri="databricks")
+    with (
+        patch("mlflow.genai.scorers.registry.get_databricks_host_creds", return_value="creds"),
+        patch("mlflow.genai.scorers.registry.http_request", side_effect=raise_429_timeout),
+        pytest.raises(MlflowException, match=rf"HTTP 429.* {expected_seconds} seconds") as e,
+    ):
+        store._request("GET", "/api/2.0/endpoint")
+
+    assert e.value.error_code == "REQUEST_LIMIT_EXCEEDED"
+    assert "MLFLOW_DATABRICKS_ENDPOINT_HTTP_RETRY_TIMEOUT" in str(e.value)
+
+
+def test_databricks_store_request_keeps_non_429_timeout():
+    from databricks.sdk.errors import InternalError
+
+    def raise_other_timeout(**kwargs):
+        raise TimeoutError("Timed out") from InternalError("boom")
+
+    store = DatabricksStore(tracking_uri="databricks")
+    with (
+        patch("mlflow.genai.scorers.registry.get_databricks_host_creds", return_value="creds"),
+        patch("mlflow.genai.scorers.registry.http_request", side_effect=raise_other_timeout),
+        pytest.raises(TimeoutError, match="Timed out"),
+    ):
+        store._request("GET", "/api/2.0/endpoint")

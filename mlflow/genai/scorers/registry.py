@@ -17,6 +17,7 @@ from urllib.parse import quote
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from mlflow.entities import LifecycleStage, ScorerVersion
+from mlflow.environment_variables import MLFLOW_DATABRICKS_ENDPOINT_HTTP_RETRY_TIMEOUT
 from mlflow.exceptions import MlflowException, RestException
 from mlflow.genai.scorers.base import (
     SCORER_BACKEND_DATABRICKS,
@@ -30,6 +31,7 @@ from mlflow.protos.databricks_pb2 import (
     ALREADY_EXISTS,
     INTERNAL_ERROR,
     NOT_FOUND,
+    REQUEST_LIMIT_EXCEEDED,
     RESOURCE_DOES_NOT_EXIST,
     ErrorCode,
 )
@@ -42,6 +44,8 @@ from mlflow.utils.uri import get_uri_scheme, redact_uri_credentials
 
 if TYPE_CHECKING:
     from mlflow.genai.scorers.online.entities import OnlineScoringConfig
+
+_SCORER_RETRY_TIMEOUT_SECONDS = 60
 
 _T = TypeVar("_T")
 _SCORER_VERSION_ATTRIBUTE = "scorer_version"
@@ -587,13 +591,35 @@ class DatabricksStore(AbstractScorerStore):
         json_body: dict[str, Any] | None = None,
         params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        response = http_request(
-            host_creds=self.get_host_creds(),
-            endpoint=endpoint,
-            method=method,
-            json=json_body,
-            params=params,
-        )
+        from databricks.sdk.errors import TooManyRequests
+
+        env_set = MLFLOW_DATABRICKS_ENDPOINT_HTTP_RETRY_TIMEOUT.is_set()
+        try:
+            response = http_request(
+                host_creds=self.get_host_creds(),
+                endpoint=endpoint,
+                method=method,
+                json=json_body,
+                params=params,
+                # Fail a rate-limited scorer call in about a minute, not the 500s default.
+                retry_timeout_seconds=None if env_set else _SCORER_RETRY_TIMEOUT_SECONDS,
+            )
+        except TimeoutError as e:
+            # The SDK retries 429s itself and raises a bare TimeoutError once its budget runs out.
+            if not isinstance(e.__cause__, TooManyRequests):
+                raise
+            seconds = (
+                MLFLOW_DATABRICKS_ENDPOINT_HTTP_RETRY_TIMEOUT.get()
+                if env_set
+                else _SCORER_RETRY_TIMEOUT_SECONDS
+            )
+            raise MlflowException(
+                f"Scorer request to {endpoint} was rate limited (HTTP 429) and still failed "
+                f"after retrying for {seconds} seconds. Retry later, or set "
+                f"{MLFLOW_DATABRICKS_ENDPOINT_HTTP_RETRY_TIMEOUT.name} to change how long MLflow "
+                "retries.",
+                error_code=REQUEST_LIMIT_EXCEEDED,
+            ) from e
         verify_rest_response(response, endpoint)
         if not response.text:
             return {}
