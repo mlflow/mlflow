@@ -20,6 +20,11 @@ from mlflow.server.jobs.executor import (
     JobExecutorConfig,
     JobRecoveryResult,
     JobResult,
+    _guard_managed_launch,
+    _JobLaunchRejected,
+    _managed_submission,
+    _StoppedJob,
+    _UnsubmittedJobError,
 )
 from mlflow.server.jobs.utils import (
     _kill_process,
@@ -40,6 +45,20 @@ class _LocalJobSubmissionCanceled(Exception):
 
 class _LocalJobSubmissionTimedOut(Exception):
     """Raised internally when the hard deadline elapses during environment setup."""
+
+
+def _verify_process_group_stopped(process: subprocess.Popen, *, wait: bool = False) -> None:
+    # A reaped leader is not proof its children exited. Probe, but never signal a group
+    # by its old numeric ID after reaping: it may have been reused.
+    deadline = time.monotonic() + (1 if wait else 0)
+    while True:
+        try:
+            os.killpg(process.pid, 0)
+        except ProcessLookupError:
+            return
+        if time.monotonic() >= deadline:
+            raise MlflowException(f"Could not verify local process group {process.pid} stopped")
+        time.sleep(0.01)
 
 
 _STDERR_TAIL_MAX_CHARS = 4000
@@ -310,6 +329,7 @@ class _LocalJobProcess:
     # Hard deadline (monotonic clock) armed at submit-entry so the timeout covers
     # environment setup in addition to job execution. Always set at construction.
     deadline: float
+    attempt_id: str | None = None
     stderr_reader: _BoundedStderrReader | None = None
     cancel_requested: bool = False
     timed_out: bool = False
@@ -317,6 +337,10 @@ class _LocalJobProcess:
     # launched. Used by cancel_job to decide whether a failed cancellation should
     # roll back cancel_requested.
     job_process_launched: bool = False
+    finalizing: bool = False
+    result: JobResult | None = None
+    recovering: bool = False
+    recovery_stopped: bool = False
 
 
 class LocalJobExecutor(AbstractJobExecutor):
@@ -335,6 +359,9 @@ class LocalJobExecutor(AbstractJobExecutor):
         # - mutable fields on _LocalJobProcess stored in self._processes
         # Never hold while blocking on process.wait().
         self._state_lock = threading.RLock()
+        # A runner pairs submit and wait on one thread. Recovery may remove that attempt's
+        # record from the shared job-ID index before its monitor resumes.
+        self._submission = threading.local()
         self._stopped = False
 
     @property
@@ -355,13 +382,20 @@ class LocalJobExecutor(AbstractJobExecutor):
             record.stderr_reader.close()
         record.temporary_directory.cleanup()
 
+    def _bind_stopped_cleanup(self, job_id: str) -> Callable[[], None] | None:
+        with self._state_lock:
+            record = self._processes.get(job_id)
+            if record is None or (record.result is None and not record.recovery_stopped):
+                return None
+        return lambda: self._finalize_record(job_id, record)
+
     def _run_setup_command(
         self,
         job_id: str,
         record: _LocalJobProcess,
         setup_command: _PreparedJobSetupCommand,
     ) -> None:
-        with self._state_lock:
+        with _guard_managed_launch(), self._state_lock:
             if self._processes.get(job_id) is not record or record.cancel_requested:
                 raise _LocalJobSubmissionCanceled
             if time.monotonic() >= record.deadline:
@@ -387,11 +421,16 @@ class LocalJobExecutor(AbstractJobExecutor):
             with self._state_lock:
                 record.timed_out = True
                 _kill_process(process)
+            process.wait(timeout=5)
+            if record.attempt_id is not None:
+                _verify_process_group_stopped(process, wait=True)
+            with self._state_lock:
                 if record.active_process is process:
                     record.active_process = None
-            _reap_process(process)
             raise _LocalJobSubmissionTimedOut
 
+        if record.attempt_id is not None:
+            _verify_process_group_stopped(process, wait=record.cancel_requested)
         with self._state_lock:
             if record.active_process is process:
                 record.active_process = None
@@ -420,16 +459,24 @@ class LocalJobExecutor(AbstractJobExecutor):
                 f"Job ID mismatch: context.job_id={context.job_id!r} does not match {job_id!r}"
             )
 
+        submission = _managed_submission.get()
         effective_timeout = self._effective_timeout(timeout)
+        try:
+            workdir = tempfile.TemporaryDirectory()
+        except OSError as exc:
+            if submission is not None:
+                raise _UnsubmittedJobError from exc
+            raise
         record = _LocalJobProcess(
             active_process=None,
-            temporary_directory=tempfile.TemporaryDirectory(),
+            temporary_directory=workdir,
             result_path="",
             function_fullname=fn_fullname,
             timeout=effective_timeout,
             # Arm the hard deadline before any setup work so the timeout covers
             # environment setup in addition to job execution.
             deadline=time.monotonic() + effective_timeout,
+            attempt_id=submission.attempt_id if submission is not None else None,
         )
         with self._state_lock:
             if self._stopped:
@@ -441,6 +488,7 @@ class LocalJobExecutor(AbstractJobExecutor):
                     f"Job {job_id!r} is already being managed by LocalJobExecutor."
                 )
             self._processes[job_id] = record
+        self._submission.job = (job_id, record)
 
         try:
             function = _load_function(fn_fullname)
@@ -483,7 +531,7 @@ class LocalJobExecutor(AbstractJobExecutor):
             for setup_command in prepared_subprocess.setup_commands:
                 self._run_setup_command(job_id, record, setup_command)
 
-            with self._state_lock:
+            with _guard_managed_launch(), self._state_lock:
                 if self._processes.get(job_id) is not record or record.cancel_requested:
                     raise _LocalJobSubmissionCanceled
                 if time.monotonic() >= record.deadline:
@@ -502,36 +550,56 @@ class LocalJobExecutor(AbstractJobExecutor):
                     stderr=subprocess.PIPE,
                     start_new_session=True,
                 )
-                record.stderr_reader = _BoundedStderrReader(process.stderr, job_id=job_id)
                 record.active_process = process
                 record.job_process_launched = True
+                record.stderr_reader = _BoundedStderrReader(process.stderr, job_id=job_id)
         except _LocalJobSubmissionCanceled:
             return
         except _LocalJobSubmissionTimedOut:
             # The record is intentionally left in place (with timed_out=True) so
             # wait_for_job can report a TIMEOUT result to the caller.
             return
-        except Exception:
-            self._finalize_record(job_id, record)
+        except Exception as exc:
+            if record.active_process is None:
+                self._finalize_record(job_id, record)
+                if submission is not None and not isinstance(exc, _JobLaunchRejected):
+                    raise _UnsubmittedJobError from exc
             raise
 
     def wait_for_job(self, job_id: str) -> JobResult:
-        with self._state_lock:
-            record = self._processes.get(job_id)
+        stopped = self._wait_for_managed_job(job_id)
+        stopped.acknowledge()
+        assert stopped.result is not None
+        return stopped.result
+
+    def _wait_for_managed_job(self, job_id: str) -> _StoppedJob:
+        submitted_id, record = getattr(self._submission, "job", (None, None))
+        if submitted_id == job_id:
+            del self._submission.job
+        else:
+            with self._state_lock:
+                record = self._processes.get(job_id)
 
         if record is None:
             raise MlflowException.invalid_parameter_value(
                 f"Unknown job ID for LocalJobExecutor: {job_id!r}"
             )
 
+        result = self._wait(job_id, record)
+        with self._state_lock:
+            if record.recovering and record.result is None and record.attempt_id is not None:
+                raise MlflowException(f"Local job {job_id!r} is being stopped for recovery")
+            if not record.recovering:
+                record.result = result
+        return _StoppedJob(result, lambda: self._finalize_record(job_id, record))
+
+    def _wait(self, job_id: str, record: _LocalJobProcess) -> JobResult:
         process = record.active_process
         if process is None:
             if record.cancel_requested:
-                self._finalize_record(job_id, record)
                 return JobResult(status=JobStatus.CANCELED)
 
             if record.timed_out:
-                self._finalize_record(job_id, record)
                 return JobResult(
                     status=JobStatus.TIMEOUT,
                     error_message=(
@@ -540,7 +608,6 @@ class LocalJobExecutor(AbstractJobExecutor):
                     ),
                 )
 
-            self._finalize_record(job_id, record)
             return JobResult(
                 status=JobStatus.FAILED,
                 error_message=(
@@ -553,16 +620,20 @@ class LocalJobExecutor(AbstractJobExecutor):
         timed_out = False
         try:
             process.wait(timeout=remaining_timeout)
+            timed_out = time.monotonic() >= record.deadline
         except subprocess.TimeoutExpired:
             timed_out = True
 
         if timed_out:
             with self._state_lock:
+                if record.result is not None:
+                    return record.result
                 cancel_requested = record.cancel_requested
                 _kill_process(process)
             status = JobStatus.CANCELED if cancel_requested else JobStatus.TIMEOUT
-            _reap_process(process)
-            self._finalize_record(job_id, record)
+            process.wait(timeout=5)
+            if record.attempt_id is not None:
+                _verify_process_group_stopped(process, wait=True)
             return JobResult(
                 status=status,
                 error_message=(
@@ -575,17 +646,33 @@ class LocalJobExecutor(AbstractJobExecutor):
                 ),
             )
 
+        if record.attempt_id is not None:
+            _verify_process_group_stopped(process, wait=record.cancel_requested)
         with self._state_lock:
-            cancel_requested = record.cancel_requested
+            if record.result is not None:
+                return record.result
+            if record.cancel_requested:
+                return JobResult(status=JobStatus.CANCELED)
+            if record.finalizing:
+                raise MlflowException(f"Local job {job_id!r} is still finalizing")
+            record.finalizing = True
 
-        if cancel_requested:
-            self._finalize_record(job_id, record)
-            return JobResult(status=JobStatus.CANCELED)
+        return self._finish_result(record, process)
 
+    def _finish_result(self, record: _LocalJobProcess, process: subprocess.Popen) -> JobResult:
+        try:
+            result = self._read_result(record, process)
+            with self._state_lock:
+                record.result = result
+            return result
+        finally:
+            with self._state_lock:
+                record.finalizing = False
+
+    def _read_result(self, record: _LocalJobProcess, process: subprocess.Popen) -> JobResult:
         if process.returncode != 0:
             # Read the captured stderr before _finalize_record joins the reader.
             stderr_tail = record.stderr_reader.tail() if record.stderr_reader else ""
-            self._finalize_record(job_id, record)
             error_message = (
                 "The subprocess that executes job function "
                 f"{record.function_fullname} exited with error code {process.returncode}"
@@ -598,7 +685,6 @@ class LocalJobExecutor(AbstractJobExecutor):
             subprocess_result = _SubprocessJobResult.load(record.result_path)
         except Exception as exc:
             stderr_tail = record.stderr_reader.tail() if record.stderr_reader else ""
-            self._finalize_record(job_id, record)
             error_message = (
                 "Failed to load the local subprocess result for "
                 f"{record.function_fullname}: {exc!r}"
@@ -607,7 +693,6 @@ class LocalJobExecutor(AbstractJobExecutor):
                 error_message += f"\nSubprocess stderr (tail):\n{stderr_tail}"
             return JobResult(status=JobStatus.FAILED, error_message=error_message)
 
-        self._finalize_record(job_id, record)
         if subprocess_result.succeeded:
             return JobResult(status=JobStatus.SUCCEEDED, result=subprocess_result.result)
 
@@ -636,26 +721,73 @@ class LocalJobExecutor(AbstractJobExecutor):
                 record.cancel_requested = False
 
     def recover_jobs(self, unfinished_job_ids: list[str]) -> list[JobRecoveryResult]:
-        """Best-effort cleanup for unfinished local jobs.
-
-        LocalJobExecutor cannot reattach to prior subprocesses. Recovery therefore
-        always returns ``action="requeue"`` after killing/reaping any still-tracked
-        local process and removing its in-memory record.
-        """
-        recovery_results = []
+        results = []
         for job_id in unfinished_job_ids:
+            result = self._bind_recovery(job_id)()
+            if isinstance(result, _StoppedJob):
+                result.acknowledge()
+                result = JobRecoveryResult(job_id, "requeue")
+            results.append(result)
+        return results
+
+    def _bind_recovery(
+        self, job_id: str, *, attempt_id: str | None = None, timed_out: bool = False
+    ) -> Callable[[], JobRecoveryResult | _StoppedJob]:
+        with self._state_lock:
+            record = self._processes.get(job_id)
+
+        def acknowledge():
+            self._finalize_record(job_id, record)
+
+        def recover() -> JobRecoveryResult | _StoppedJob:
             with self._state_lock:
-                record = self._processes.get(job_id)
-                if record is not None:
-                    record.cancel_requested = True
-                    _kill_process(record.active_process)
+                if (
+                    record is None
+                    or (attempt_id is not None and record.attempt_id != attempt_id)
+                    or self._processes.get(job_id) is not record
+                ):
+                    return JobRecoveryResult(
+                        job_id, "fail", "The original local process could not be inspected."
+                    )
+                if record.result is not None or record.recovery_stopped:
+                    return _StoppedJob(record.result, acknowledge)
+                if record.finalizing:
+                    raise MlflowException(f"Local job {job_id!r} is still finalizing")
+                process = record.active_process
+                exited = (
+                    record.job_process_launched
+                    and process is not None
+                    and process.poll() is not None
+                    and not record.cancel_requested
+                    and not record.recovering
+                )
+                if exited:
+                    _verify_process_group_stopped(process)
+                    # poll() proves exit, not that it happened before the deadline.
+                    if timed_out or time.monotonic() >= record.deadline:
+                        record.result = JobResult(JobStatus.TIMEOUT)
+                        return _StoppedJob(record.result, acknowledge)
+                    record.finalizing = True
+                else:
+                    # The setup and launch paths check this latch under the same lock.
+                    record.recovering = record.cancel_requested = True
+                    if (
+                        process is not None
+                        and not _kill_process(process)
+                        and process.poll() is None
+                    ):
+                        raise MlflowException(f"Could not stop local process for job {job_id}")
 
-            if record is not None:
-                _reap_process(record.active_process)
-                self._finalize_record(job_id, record)
+            if exited:
+                return _StoppedJob(self._finish_result(record, process), acknowledge)
+            if process is not None:
+                process.wait(timeout=5)
+                _verify_process_group_stopped(process, wait=True)
+            with self._state_lock:
+                record.recovery_stopped = True
+            return _StoppedJob(None, acknowledge)
 
-            recovery_results.append(JobRecoveryResult(job_id=job_id, action="requeue"))
-        return recovery_results
+        return recover
 
     def stop_executor(self) -> None:
         with self._state_lock:

@@ -6,10 +6,9 @@ job store and runs each in its own worker thread through the ``AbstractJobExecut
 job was assigned at submission (``LocalJobExecutor`` by default; custom scorer jobs can be routed
 to a separate backend), then records the terminal state back to the store.
 
-Concurrency is bounded per job function by a semaphore sized to that function's ``max_workers``,
-so one job type cannot starve another and the scheduler thread never blocks on a running job.
-Each tick also forwards store-side cancellations to the executor for in-flight jobs. On startup the
-runner recovers jobs left unfinished by a previous server generation.
+Each runner admits new work up to ``max_workers`` per job type, counting adopted workloads
+toward that limit. The scheduler thread does not block on running jobs. Each tick forwards
+store-side cancellations and schedules recovery of jobs marked stale by periodic maintenance.
 
 Only job execution moves to the executor framework here. Periodic tasks (e.g. the online scoring
 scheduler) still run on Huey, independently of the job claim loop.
@@ -17,12 +16,13 @@ scheduler) still run on Huey, independently of the job claim loop.
 
 import json
 import logging
+import math
 import os
 import random
 import sys
 import threading
 import time
-from contextlib import nullcontext
+import uuid
 from dataclasses import dataclass
 from typing import Callable
 
@@ -35,23 +35,28 @@ from mlflow.environment_variables import (
 )
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import TEMPORARILY_UNAVAILABLE, ErrorCode
-from mlflow.server.constants import (
-    BACKEND_STORE_URI_ENV_VAR,
-    MLFLOW_SERVER_UP_TIME,
-)
+from mlflow.server.constants import BACKEND_STORE_URI_ENV_VAR
+from mlflow.server.jobs.docker_executor import DockerJobExecutor, _UnverifiedDockerStart
 from mlflow.server.jobs.executor import (
     _MIN_JOB_LEASE_TTL,
     EXECUTOR_JOB_RUNNER_FATAL_EXIT_CODE,
     AbstractJobExecutor,
     JobExecutionContext,
     JobResult,
+    _JobLaunchRejected,
+    _managed_submission,
+    _ManagedSubmission,
+    _StoppedJob,
+    _UnsubmittedJobError,
 )
 from mlflow.server.jobs.executor_registry import (
     _get_configured_backend_names,
     get_executor_registry,
 )
-from mlflow.server.jobs.lock_manager import JobLock, JobLockManager
-from mlflow.store.jobs.abstract_store import AbstractJobStore, JobUpdateStatus
+from mlflow.server.jobs.local_executor import LocalJobExecutor
+from mlflow.server.jobs.lock_manager import JobLockManager
+from mlflow.store.jobs.abstract_store import JobUpdateStatus
+from mlflow.store.jobs.sqlalchemy_store import SqlAlchemyJobStore
 from mlflow.utils.workspace_context import ServerWorkspaceContext
 
 # Use an explicit logger name rather than __name__: this module is launched as
@@ -69,12 +74,6 @@ _SHUTDOWN_JOIN_TIMEOUT = 5.0
 # short TTL cannot drive a busy renew loop.
 _LEASE_RENEWALS_PER_TTL = 3.0
 _MIN_LEASE_RENEW_INTERVAL = 0.2
-# Smallest lease TTL the executor accepts: the TTL at which the floored interval still fits the
-# designed renewals-per-TTL (i.e. _MIN_LEASE_RENEW_INTERVAL * _LEASE_RENEWALS_PER_TTL, written as a
-# literal to avoid float rounding rejecting the exact boundary). The scheduler rejects a configured
-# TTL below this at startup, so the renew interval is always strictly below the TTL (the floor
-# never reaches it) — no near-zero busy loop and no renewal that first fires after the lease has
-# already expired.
 
 
 class _UnschedulableJob(Exception):
@@ -88,7 +87,7 @@ class _UnschedulableJob(Exception):
 class _LeaseRenewer:
     """Keeps a running job's lease alive until the job finishes.
 
-    ``claim_job`` sets an initial lease when it moves a job to RUNNING. A job that runs longer than
+    A claim sets an initial lease when it moves a job to RUNNING. A job that runs longer than
     the lease TTL would otherwise look abandoned to stale-job recovery, so while the job runs this
     renews the lease on a daemon thread and stops as soon as the job returns. Used as a context
     manager wrapping both ``submit_job`` and ``wait_for_job``, so the renewal also covers any
@@ -97,14 +96,19 @@ class _LeaseRenewer:
 
     def __init__(
         self,
-        job_store: AbstractJobStore,
+        job_store: SqlAlchemyJobStore,
         job_id: str,
         lease_duration: float,
         workspace: str | None,
+        *,
+        claim_id: str,
+        recovering: bool = False,
     ) -> None:
         self._job_store = job_store
         self._job_id = job_id
         self._lease_duration = lease_duration
+        self._claim_id = claim_id
+        self._recovering = recovering
         # The renewer runs on its own thread, which does not inherit the worker's workspace
         # ContextVar. Rebind it here so the workspace-aware store resolves the right tenant;
         # without it renew_job_lease would raise "Active workspace is required" on every tick.
@@ -122,10 +126,22 @@ class _LeaseRenewer:
 
     def _renew_until_stopped(self) -> None:
         # Event.wait returns True once stopped and False on each timeout; renew on timeout.
+        stop_deadline = time.monotonic() + self._lease_duration if self._recovering else None
         with ServerWorkspaceContext(self._workspace):
             while not self._stop.wait(self._interval):
+                lease_duration = self._lease_duration
+                if stop_deadline is not None:
+                    # Do not keep an unconfirmed stop owned indefinitely, even if wait hangs.
+                    lease_duration = min(lease_duration, stop_deadline - time.monotonic())
+                    if lease_duration <= 0:
+                        return
                 try:
-                    status = self._job_store.renew_job_lease(self._job_id, self._lease_duration)
+                    status = self._job_store.renew_job_lease(
+                        self._job_id,
+                        lease_duration,
+                        claim_id=self._claim_id,
+                        recovering=self._recovering,
+                    )
                 except Exception:
                     # A transient store error must not silently kill renewal: log and retry on the
                     # next tick so the lease keeps being refreshed while the job runs.
@@ -195,89 +211,17 @@ def _build_execution_context(job: Job) -> JobExecutionContext:
     )
 
 
-def _record_result(
-    job_store: AbstractJobStore,
-    job_id: str,
-    job_name: str,
-    result: JobResult,
-    on_transient_release: Callable[[], bool] | None = None,
-) -> int | None:
-    """Map an executor ``JobResult`` onto the terminal job-store transition.
-
-    Returns the ``retry_count`` when a transient error re-pended the job for retry, or ``None``
-    otherwise, mirroring the outcome handling in the Huey ``_exec_job`` path. The retry backoff is
-    enforced by the store (it stamps ``next_attempt_at`` and the claim query withholds the job
-    until it is due), so this return value is informational here and does not drive a local wait.
-
-    ``on_transient_release`` (when given) releases the exclusivity lock and returns whether it
-    succeeded. It is called BEFORE the transient ``RUNNING -> PENDING`` re-pend so another replica
-    cannot claim the re-pended row while this worker still holds the lock. If it returns False the
-    job is NOT re-pended (leaving the row for recovery), since publishing a retry behind a
-    still-held lock would strand whoever re-claims it.
-    """
-    # If the job was canceled after it was claimed, it still ran to completion (or was killed by
-    # a forwarded cancel), but the cancel already finalized the row. Recording a terminal result
-    # now would raise an invalid-transition error and log a scary traceback for a normal user
-    # action, so skip it.
-    if job_store.get_job(job_id).status == JobStatus.CANCELED:
-        return None
-
-    if result.status == JobStatus.SUCCEEDED:
-        job_store.report_job_result(job_id, JobStatus.SUCCEEDED, result=result.result)
-    elif result.status == JobStatus.TIMEOUT:
-        job_store.report_job_result(job_id, JobStatus.TIMEOUT, error_message=result.error_message)
-    elif result.status == JobStatus.CANCELED:
-        # The executor reported the job as canceled while the store row is not CANCELED (a row
-        # canceled through the store is already handled by the early return above). Record the
-        # terminal CANCELED state so the claimed row is not left RUNNING forever. Tolerate a
-        # concurrent store cancel that finalized the row between the check above and here.
-        try:
-            job_store.report_job_result(job_id, JobStatus.CANCELED)
-        except MlflowException:
-            if job_store.get_job(job_id).status != JobStatus.CANCELED:
-                raise
-    elif result.is_transient_error:
-        # A transient error resets the job to PENDING (non-terminal) so a later poll can
-        # re-claim it, so this cannot go through report_job_result. Release the exclusivity lock
-        # first so the re-pended PENDING row does not keep holding it: the row is then cleanly
-        # re-claimable and the re-claiming run acquires the lock fresh (a full staleness budget).
-        # If release fails, do not re-pend -- leave the row for recovery.
-        if on_transient_release is not None and not on_transient_release():
-            _logger.error(
-                "Could not release exclusive lock before retrying job %s; leaving it for recovery",
-                job_id,
-            )
-            return None
-        return job_store.retry_or_fail_job(job_id, result.error_message or "")
-    else:
-        _logger.error(f"Job {job_id} ({job_name}) failed with error: {result.error_message}")
-        job_store.report_job_result(
-            job_id, JobStatus.FAILED, error_message=result.error_message or ""
-        )
-    return None
-
-
 def _execute_claimed_job(
-    job_store: AbstractJobStore,
+    job_store: SqlAlchemyJobStore,
     executor: AbstractJobExecutor,
     job: Job,
-    on_submitted: Callable[[], None] | None = None,
-    lease_duration: float | None = None,
-    workspace: str | None = None,
-    on_transient_release: Callable[[], bool] | None = None,
-) -> int | None:
-    """Execute a job that has already been claimed (moved to RUNNING) and record its result.
-
-    ``on_submitted`` is invoked right after the job reaches the executor, so the scheduler can
-    start forwarding cancellations only once there is a backend job to cancel.
-
-    While the job runs, its lease is renewed in the background (when ``lease_duration`` is set) so
-    a long-running job is not treated as abandoned by stale-job recovery.
-
-    Returns the ``retry_count`` when a transient error re-pended the job, or ``None`` otherwise.
-    The exclusivity lock is released at the re-pend via ``on_transient_release``; the retry backoff
-    itself is enforced by the store (``next_attempt_at``), not by the caller of this function.
-    """
+    *,
+    claim_id: str,
+    lease_duration: float,
+    workspace: str | None,
+    on_submitting: Callable[[], None],
+    on_submitted: Callable[[], None],
+) -> None:
     from mlflow.server.jobs.utils import _load_function, get_job_fn_fullname
 
     fn_fullname = get_job_fn_fullname(job.job_name)
@@ -286,44 +230,122 @@ def _execute_claimed_job(
     params = json.loads(job.params)
     context = _build_execution_context(job)
 
-    # A cancellation that arrived after the claim but before submission can't be forwarded to the
-    # executor (there is no backend job yet). Check the store here so such a job is not started at
-    # all; the row is already terminal CANCELED, so there is nothing to record.
-    if job_store.get_job(job.job_id).status == JobStatus.CANCELED:
-        return None
-
-    backend = _job_backend(job)
-    _logger.info(f"Executor engine running job {job.job_id} ({job.job_name}) on backend {backend}")
-
-    # Renew the lease across both submission and the wait, starting BEFORE submission. submit_job
-    # can do long synchronous setup (e.g. installing a job's environment) that outlasts the lease
-    # TTL, which would let stale-job recovery reclaim healthy work; renewing from here covers it.
-    # Starting the renewer first also keeps the submit/wait contract intact: if the renewer thread
-    # fails to start, it fails before submission, so there is never a submit_job without a paired
-    # wait_for_job.
-    lease_renewer = (
-        _LeaseRenewer(job_store, job.job_id, lease_duration, workspace)
-        if lease_duration is not None
-        else nullcontext()
-    )
-    with lease_renewer:
-        # Contract: every submit_job pairs with exactly one wait_for_job.
-        executor.submit_job(
-            job_id=job.job_id,
-            job_name=job.job_name,
-            fn_fullname=fn_fullname,
-            params=params,
-            context=context,
-            python_env=python_env,
-            timeout=job.timeout,
+    # Submission can include synchronous setup, so start renewal before calling the backend.
+    with _LeaseRenewer(job_store, job.job_id, lease_duration, workspace, claim_id=claim_id):
+        workload_bound = type(executor) in (LocalJobExecutor, DockerJobExecutor)
+        cleanup = executor._bind_stopped_cleanup(job.job_id) if workload_bound else None
+        owned = job_store.owns_executor_job(job.job_id, claim_id, JobStatus.RUNNING)
+        if owned and cleanup is not None:
+            # A fresh execution claim proves the previous attempt was retired, even if
+            # reconciliation could not observe its claim being cleared.
+            cleanup()
+            owned = job_store.owns_executor_job(job.job_id, claim_id, JobStatus.RUNNING)
+        if not owned:
+            if job_store.owns_executor_job(job.job_id, claim_id, JobStatus.CANCELED):
+                job_store.finish_executor_job(
+                    job.job_id, claim_id, JobStatus.CANCELED, stopped=True
+                )
+            return
+        _logger.info(
+            "Executor engine running job %s (%s) on backend %s",
+            job.job_id,
+            job.job_name,
+            _job_backend(job),
         )
-        if on_submitted is not None:
-            on_submitted()
-        result = executor.wait_for_job(job.job_id)
-    _logger.info(f"Executor engine job {job.job_id} finished with status {result.status.value}")
-    return _record_result(
-        job_store, job.job_id, job.job_name, result, on_transient_release=on_transient_release
+        on_submitting()
+        token = _managed_submission.set(
+            _ManagedSubmission(
+                claim_id, lambda: job_store.guard_executor_launch(job.job_id, claim_id)
+            )
+            if workload_bound
+            else None
+        )
+        try:
+            executor.submit_job(
+                job_id=job.job_id,
+                job_name=job.job_name,
+                fn_fullname=fn_fullname,
+                params=params,
+                context=context,
+                python_env=python_env,
+                timeout=job.timeout,
+            )
+        except _JobLaunchRejected:
+            if job_store.executor_job_timed_out(job.job_id, claim_id):
+                _finish_stopped_job(job_store, job.job_id, claim_id, JobStatus.TIMEOUT)
+            elif job_store.owns_executor_job(job.job_id, claim_id, JobStatus.CANCELED):
+                _finish_stopped_job(job_store, job.job_id, claim_id, JobStatus.CANCELED)
+            return
+        except _UnsubmittedJobError as exc:
+            _finish_stopped_job(
+                job_store, job.job_id, claim_id, JobStatus.FAILED, repr(exc.__cause__)
+            )
+            return
+        finally:
+            _managed_submission.reset(token)
+        on_submitted()
+        if type(executor) is DockerJobExecutor and not any(
+            job_store.owns_executor_job(job.job_id, claim_id, status)
+            for status in (JobStatus.RUNNING, JobStatus.CANCELED)
+        ):
+            # A reserved request may return after takeover. Stop only that attempt and leave
+            # its evidence for the recovery owner; the old claim cannot finalize it.
+            executor._bind_recovery(job.job_id, attempt_id=claim_id)()
+            return
+        if workload_bound:
+            stopped = executor._wait_for_managed_job(job.job_id)
+            assert stopped.result is not None
+            if _finish_monitored_job(job_store, job.job_id, claim_id, stopped.result):
+                stopped.acknowledge()
+        else:
+            result = executor.wait_for_job(job.job_id)
+            _finish_monitored_job(job_store, job.job_id, claim_id, result)
+
+
+def _finish_monitored_job(
+    store: SqlAlchemyJobStore, job_id: str, claim_id: str, result: JobResult
+) -> bool:
+    if not JobStatus.is_finalized(result.status):
+        raise MlflowException(f"Executor returned a non-terminal result for job {job_id}")
+    return _finish_stopped_job(
+        store,
+        job_id,
+        claim_id,
+        result.status,
+        result.result if result.status == JobStatus.SUCCEEDED else result.error_message,
+        transient=result.status == JobStatus.FAILED and result.is_transient_error,
     )
+
+
+def _finish_stopped_job(
+    store: SqlAlchemyJobStore,
+    job_id: str,
+    claim_id: str,
+    status: JobStatus,
+    payload: str | None = None,
+    *,
+    transient: bool = False,
+) -> bool:
+    for retried in (False, True):
+        try:
+            outcome = store.finish_executor_job(
+                job_id, claim_id, status, payload, stopped=True, transient=transient
+            )
+        except MlflowException as e:
+            if e.error_code != ErrorCode.Name(TEMPORARILY_UNAVAILABLE):
+                raise
+            if retried:
+                if store.executor_job_claim_cleared(job_id):
+                    return True
+                raise
+            _logger.warning("Transient store error finalizing job %s; retrying once", job_id)
+        else:
+            # A lost commit reply can leave no claim to retry. An expired or replaced
+            # claim is not proof of retirement: recovery may still need the result.
+            return outcome == JobUpdateStatus.APPLIED or (
+                retried and store.executor_job_claim_cleared(job_id)
+            )
+    return False
 
 
 def _max_workers_for(job_name: str) -> int:
@@ -343,25 +365,25 @@ class _InFlightJob:
     # The executor running this job (the backend it was assigned at submission), so cancellations
     # are forwarded to the right backend.
     executor: AbstractJobExecutor
+    claim_id: str
     # Set once the job has reached the executor. Cancellation is forwarded only after this, since
     # there is no backend job to cancel before submission.
     submitted: bool = False
     # Set once a store-side cancellation has been successfully forwarded to the executor, so it is
     # forwarded at most once (AbstractJobExecutor.cancel_job is not required to be idempotent).
     cancel_forwarded: bool = False
-    # The exclusive lock this job holds while it runs, released when the worker finishes. None for
-    # a non-exclusive job.
-    job_lock: JobLock | None = None
+    submitting: bool = False
+    stopping_for_shutdown: bool = False
+    capacity_released: bool = False
 
 
 class _JobScheduler:
     """Non-blocking scheduler for the executor engine.
 
-    Each ``tick()`` (1) forwards store-side cancellations to the executor for in-flight jobs, then
-    (2) claims PENDING jobs it has capacity for and runs each in a worker thread. A per-``job_name``
-    semaphore sized to that function's ``max_workers`` bounds how many jobs of a given type run at
-    once (a process-wide budget per job type, matching the Huey engine's per-function pool), so the
-    scheduler thread never blocks on a running job.
+    Each ``tick()`` forwards cancellations, starts a recovery pass if needed, and claims PENDING
+    jobs it has capacity to run in worker threads. New submissions are limited by the function's
+    ``max_workers``. Recovered workloads also count toward this per-job-type budget, even if they
+    are already running and put it over the limit.
 
     Worker threads re-enter the job's workspace with ``ServerWorkspaceContext``, which binds only
     the thread-local request ContextVar. ``WorkspaceContext`` must not be used here: it also mutates
@@ -376,12 +398,12 @@ class _JobScheduler:
 
     def __init__(
         self,
-        job_store: AbstractJobStore,
+        job_store: SqlAlchemyJobStore,
         executor: AbstractJobExecutor,
-        lease_duration: float | None,
+        lease_duration: float,
         executors: dict[str, AbstractJobExecutor] | None = None,
     ) -> None:
-        if lease_duration is not None and lease_duration < _MIN_JOB_LEASE_TTL:
+        if lease_duration < _MIN_JOB_LEASE_TTL:
             raise MlflowException(
                 f"The job lease TTL must be at least {_MIN_JOB_LEASE_TTL} seconds so a running "
                 "job's "
@@ -393,34 +415,44 @@ class _JobScheduler:
             dict(executors) if executors else {MLFLOW_JOB_DEFAULT_EXECUTOR_BACKEND.get(): executor}
         )
         self._lease_duration = lease_duration
+        self._stop_recovery = threading.Event()
+        self._recovery_thread: threading.Thread | None = None
+        self._recovering_job_id: str | None = None
+        self._next_recovery = 0.0
         # Coordinates exclusive-job locks (job_locks table) so that, across replicas, only one
         # job per exclusive key runs at a time.
         self._lock_manager = JobLockManager(job_store)
-        # One semaphore per job_name (value = that function's max_workers).
-        self._slots: dict[str, threading.Semaphore] = {}
-        self._slots_lock = threading.Lock()
+        self._worker_limits: dict[str, int] = {}
+        self._active_workers: dict[str, int] = {}
         # job_id -> _InFlightJob, for the cancel sweep and shutdown join. Guarded by
         # _in_flight_lock.
         self._in_flight: dict[str, _InFlightJob] = {}
         self._in_flight_lock = threading.Lock()
 
-    def _slot_for(self, job_name: str) -> threading.Semaphore:
-        with self._slots_lock:
-            sem = self._slots.get(job_name)
-        if sem is not None:
-            return sem
-        # Resolve max_workers (which may import the job module) before taking the lock, so the
-        # import runs outside the lock's critical section. This is a no-op under the single
-        # scheduler thread today, but keeps the hold time minimal if the scheduler ever runs
-        # multi-threaded.
-        max_workers = _max_workers_for(job_name)
-        with self._slots_lock:
-            return self._slots.setdefault(job_name, threading.Semaphore(max_workers))
-
-    def _mark_submitted(self, job_id: str) -> None:
+    def _try_reserve_worker(self, job_name: str) -> bool:
+        # Only the pending scheduler resolves the limit; adoption does not import the job function.
+        if job_name not in self._worker_limits:
+            self._worker_limits[job_name] = _max_workers_for(job_name)
         with self._in_flight_lock:
-            if (handle := self._in_flight.get(job_id)) is not None:
-                handle.submitted = True
+            if self._active_workers.get(job_name, 0) >= self._worker_limits[job_name]:
+                return False
+            self._reserve_worker(job_name)
+            return True
+
+    def _reserve_worker(self, job_name: str) -> None:
+        # Called under _in_flight_lock.
+        self._active_workers[job_name] = self._active_workers.get(job_name, 0) + 1
+
+    def _release_worker(self, job_name: str) -> None:
+        # Called under _in_flight_lock.
+        if self._active_workers[job_name] == 1:
+            del self._active_workers[job_name]
+        else:
+            self._active_workers[job_name] -= 1
+
+    def _release_reservation(self, job_name: str) -> None:
+        with self._in_flight_lock:
+            self._release_worker(job_name)
 
     def _exclusive_lock_key(self, job: Job, workspace: str | None) -> str | None:
         """Return the exclusive lock key for a job, or None if the job is not exclusive.
@@ -444,19 +476,10 @@ class _JobScheduler:
             raise _UnschedulableJob(f"job {job.job_id} has invalid params") from e
         return _compute_job_lock_key(job.job_name, params, exclusive, workspace)
 
-    def _release_lock(self, job_lock: JobLock | None) -> None:
-        if job_lock is None:
-            return
-        try:
-            self._lock_manager.release_exclusive_lock(job_lock)
-        except Exception:
-            # Best effort: a lock left behind is reclaimed once it goes stale (an exclusive job
-            # always has a timeout), so a failed release cannot wedge the key permanently.
-            _logger.exception("Failed to release exclusive lock %s", job_lock.lock_key)
-
     def tick(self) -> int:
         """Run one scheduler iteration. Returns the number of jobs newly scheduled."""
         self._forward_cancellations()
+        self._schedule_recovery()
         return self._schedule_pending()
 
     def _forward_cancellations(self) -> None:
@@ -470,7 +493,9 @@ class _JobScheduler:
                 continue
             try:
                 with ServerWorkspaceContext(handle.workspace):
-                    canceled = self._job_store.get_job(job_id).status == JobStatus.CANCELED
+                    canceled = self._job_store.owns_executor_job(
+                        job_id, handle.claim_id, JobStatus.CANCELED
+                    )
             except Exception:
                 _logger.exception("Failed to check cancellation state for job %s", job_id)
                 continue
@@ -478,8 +503,7 @@ class _JobScheduler:
                 continue
             try:
                 # Stop the still-running job so it cannot keep performing side effects after the
-                # caller cancelled it. The worker's wait_for_job then returns and _record_result
-                # skips the already-CANCELED row.
+                # caller cancelled it. Finalization preserves CANCELED and records backend stop.
                 handle.executor.cancel_job(job_id)
             except Exception:
                 # Leave cancel_forwarded false so the next tick retries rather than letting the
@@ -492,8 +516,8 @@ class _JobScheduler:
             with self._in_flight_lock:
                 # cancel_job may already have unblocked the worker, whose finally pops _in_flight;
                 # only record on the live handle so a finished job's id is not left behind.
-                if (live := self._in_flight.get(job_id)) is not None:
-                    live.cancel_forwarded = True
+                if self._in_flight.get(job_id) is handle:
+                    handle.cancel_forwarded = True
 
     def _schedule_pending(self) -> int:
         from mlflow.server.jobs.utils import _workspace_contexts_for_recovery
@@ -518,14 +542,15 @@ class _JobScheduler:
             with workspace_ctx as workspace:
                 for job in list(self._job_store.list_jobs(statuses=[JobStatus.PENDING])):
                     with self._in_flight_lock:
-                        already_in_flight = job.job_id in self._in_flight
+                        already_in_flight = (
+                            job.job_id in self._in_flight or job.job_id == self._recovering_job_id
+                        )
                     if already_in_flight:
-                        # A prior worker for this job is still finishing (executing, or re-pending a
-                        # transient failure). Skip it so this replica does not double-claim it while
-                        # that worker still holds it.
+                        # The monitor or recovery may have re-pended the job but not yet
+                        # acknowledged the old executor record on this replica.
                         continue
                     try:
-                        sem = self._slot_for(job.job_name)
+                        admitted = self._try_reserve_worker(job.job_name)
                     except Exception as exc:
                         # The function backing this job cannot be resolved (e.g. it was renamed or
                         # removed across an upgrade). Fail it, matching the old serial path, so it
@@ -533,7 +558,7 @@ class _JobScheduler:
                         # every tick.
                         self._fail_unschedulable_job(job, workspace, exc)
                         continue
-                    if not sem.acquire(blocking=False):
+                    if not admitted:
                         # This job type is already at max_workers; leave it PENDING for a
                         # later tick, once a slot frees.
                         continue
@@ -543,33 +568,62 @@ class _JobScheduler:
                     try:
                         lock_key = self._exclusive_lock_key(job, workspace)
                     except _UnschedulableJob as exc:
-                        sem.release()
+                        self._release_reservation(job.job_name)
                         self._fail_unschedulable_job(job, workspace, exc)
                         continue
+                    except Exception:
+                        self._release_reservation(job.job_name)
+                        raise
                     try:
+                        backend = _job_backend(job)
+                        job_executor = self._executors.get(backend)
+                        claim_id = str(uuid.uuid4())
+                        timeout = (
+                            job.timeout
+                            if job.timeout is not None
+                            else (
+                                job_executor or next(iter(self._executors.values()))
+                            ).config.default_timeout
+                        )
+                        finite_timeout = math.isfinite(timeout)
                         claimed = (
-                            self._job_store.claim_job(job.job_id, self._lease_duration)
+                            finite_timeout
+                            and (
+                                self._job_store.claim_executor_job(
+                                    job.job_id,
+                                    claim_id,
+                                    self._lease_duration,
+                                    # A nonpositive timeout is finalized below without submitting.
+                                    self._lease_duration if timeout <= 0 else timeout,
+                                    executor_backend=backend,
+                                )
+                            )
                             == JobUpdateStatus.APPLIED
                         )
                     except Exception:
-                        sem.release()
+                        self._release_reservation(job.job_name)
                         _logger.exception("Failed to claim job %s", job.job_id)
+                        continue
+                    if not finite_timeout:
+                        self._release_reservation(job.job_name)
+                        self._fail_unschedulable_job(
+                            job, workspace, MlflowException(f"Invalid job timeout: {timeout}")
+                        )
                         continue
                     if not claimed:
                         # A concurrent worker claimed it first, or its status changed.
-                        sem.release()
+                        self._release_reservation(job.job_name)
                         continue
-                    backend = _job_backend(job)
-                    job_executor = self._executors.get(backend)
                     if job_executor is None:
                         # Fail closed rather than run the job on a backend it was not assigned to
                         # (e.g. the backends were reconfigured after it was submitted). It is failed
                         # before any backend work is submitted, so there is nothing to cancel.
-                        sem.release()
-                        self._fail_claimed_job(
+                        self._release_reservation(job.job_name)
+                        self._finish_unsubmitted_job(
                             job.job_id,
                             workspace,
                             _unserved_backend_message(backend, self._executors),
+                            claim_id=claim_id,
                         )
                         continue
                     # Acquire the exclusive lock AFTER claiming, so the lock always references a
@@ -577,18 +631,18 @@ class _JobScheduler:
                     # by other replicas, so acquiring before the claim would let a second same-key
                     # job steal it and run too. The job is RUNNING now, so if we do not run it we
                     # cancel or fail it rather than leave it stranded.
-                    job_lock = None
                     if lock_key is not None:
                         try:
                             job_lock = self._lock_manager.acquire_exclusive_lock(
-                                lock_key, job.job_id
+                                lock_key,
+                                job.job_id,
+                                claim_id=claim_id,
                             )
                         except Exception:
                             # Do not fail the job on an infrastructure error (a store hiccup, or a
                             # leftover same-job lock from a crashed prior attempt that is not yet
-                            # stale). Leave the claimed row: its lease is not renewed, so recovery
-                            # reclaims it, and the leftover lock frees once it goes stale.
-                            sem.release()
+                            # stale). Leave the lease to expire so recovery can inspect the job.
+                            self._release_reservation(job.job_name)
                             _logger.exception(
                                 "Could not acquire exclusive lock for job %s; leaving it for "
                                 "recovery",
@@ -599,80 +653,88 @@ class _JobScheduler:
                             # Another running job holds this exclusivity key. Cancel this claimed
                             # job without submitting backend work; if the work is still needed, the
                             # next scheduler discovery cycle creates a fresh PENDING job.
-                            sem.release()
-                            self._cancel_exclusivity_conflict(job, lock_key)
+                            self._release_reservation(job.job_name)
+                            try:
+                                self._job_store.finish_executor_job(
+                                    job.job_id, claim_id, JobStatus.CANCELED, stopped=True
+                                )
+                            except Exception:
+                                _logger.exception(
+                                    "Could not finalize exclusive conflict for %s", job.job_id
+                                )
                             continue
+                    if timeout <= 0:
+                        # The executor previously reported an immediate timeout without launching.
+                        self._release_reservation(job.job_name)
+                        self._finish_unsubmitted_job(
+                            job.job_id, workspace, None, claim_id=claim_id, status=JobStatus.TIMEOUT
+                        )
+                        continue
                     try:
-                        started = self._start_worker(job, workspace, sem, job_lock, job_executor)
+                        started = self._start_worker(
+                            job,
+                            workspace,
+                            job_executor,
+                            claim_id=claim_id,
+                        )
                     except Exception:
-                        # _start_worker owns releasing the slot and lock on the failure paths it
-                        # handles; this guards the unexpected case so neither leaks if it raises.
-                        sem.release()
-                        self._release_lock(job_lock)
+                        # Return capacity; the unused claim and any lock are left for recovery.
+                        self._release_reservation(job.job_name)
                         _logger.exception("Failed to start worker for job %s", job.job_id)
                         continue
                     if started:
                         scheduled += 1
         return scheduled
 
-    def _cancel_exclusivity_conflict(self, job: Job, lock_key: str) -> None:
-        """Cancel a just-claimed job whose exclusivity key is held by another running job.
-
-        Cancellation is terminal and does NOT requeue or preserve the work item; correctness
-        depends on the scheduler's level-triggered discovery recreating a fresh PENDING job later
-        if the work is still needed. The job was claimed (RUNNING) but no backend work
-        was submitted, so cancelling moves it to CANCELED without anything having run. Runs inside
-        the caller's workspace context.
-        """
-        _logger.info("Skipping job %s - exclusive lock %s already held", job.job_id, lock_key)
-        try:
-            self._job_store.cancel_job(job.job_id)
-        except Exception:
-            # Do not represent a store hiccup as a job failure. Leave the claimed row: nothing
-            # renews its lease (no worker started), so recovery reclaims it and a later attempt
-            # cancels or runs it.
-            _logger.exception(
-                "Could not cancel job %s on exclusivity conflict; leaving it for recovery",
-                job.job_id,
-            )
-
-    def _fail_claimed_job(self, job_id: str, workspace: str | None, error: str) -> None:
-        """Transition a claimed (RUNNING) job to FAILED, retrying once on a transient store error.
-
-        A claimed job left RUNNING with no worker is only reclaimable by startup recovery, so a
-        transient store failure on the first attempt should not strand it there. The managed
-        session surfaces a transient DB error as ``MlflowException`` with
-        ``error_code == TEMPORARILY_UNAVAILABLE``; that is retried once. Anything else — an invalid
-        transition (the row is no longer RUNNING) or any other error — won't succeed on a retry, so
-        it is logged once and not retried.
-        """
+    def _finish_unsubmitted_job(
+        self,
+        job_id: str,
+        workspace: str | None,
+        payload: str | None,
+        *,
+        claim_id: str,
+        status: JobStatus = JobStatus.FAILED,
+    ) -> None:
+        """Finalize a claim before backend submission, retrying once on a transient store error."""
         temporarily_unavailable = ErrorCode.Name(TEMPORARILY_UNAVAILABLE)
         for attempt in (1, 2):
             try:
                 with ServerWorkspaceContext(workspace):
-                    self._job_store.fail_job(job_id, error)
+                    self._job_store.finish_executor_job(
+                        job_id, claim_id, status, payload, stopped=True
+                    )
                 return
             except MlflowException as e:
                 if attempt == 1 and e.error_code == temporarily_unavailable:
-                    _logger.warning("Transient store error failing job %s; retrying once", job_id)
+                    _logger.warning(
+                        "Transient store error finalizing job %s; retrying once", job_id
+                    )
                     continue
-                _logger.exception("Could not transition job %s to FAILED", job_id)
+                _logger.exception("Could not transition job %s to %s", job_id, status)
                 return
             except Exception:
                 # The store wraps its errors as MlflowException; a bare exception here is
                 # unexpected and not something a retry would fix, so log once and stop.
-                _logger.exception("Unexpected error transitioning job %s to FAILED", job_id)
+                _logger.exception("Unexpected error transitioning job %s to %s", job_id, status)
                 return
 
     def _fail_unschedulable_job(self, job: Job, workspace: str | None, exc: Exception) -> None:
-        """Claim and fail a PENDING job whose function cannot be resolved.
+        """Claim and fail a PENDING job that cannot be scheduled.
 
         ``workspace`` is the active workspace the claim runs under, so the fail targets the same
         workspace scope as the claim.
         """
+        claim_id = str(uuid.uuid4())
         try:
             claimed = (
-                self._job_store.claim_job(job.job_id, self._lease_duration)
+                # No backend will run; the job's execution timeout may itself be invalid.
+                self._job_store.claim_executor_job(
+                    job.job_id,
+                    claim_id,
+                    self._lease_duration,
+                    self._lease_duration,
+                    executor_backend=_job_backend(job),
+                )
                 == JobUpdateStatus.APPLIED
             )
         except Exception:
@@ -681,15 +743,15 @@ class _JobScheduler:
         if not claimed:
             return
         _logger.error("Job %s (%s) is not runnable: %r", job.job_id, job.job_name, exc)
-        self._fail_claimed_job(job.job_id, workspace, repr(exc))
+        self._finish_unsubmitted_job(job.job_id, workspace, repr(exc), claim_id=claim_id)
 
     def _start_worker(
         self,
         job: Job,
         workspace: str | None,
-        sem: threading.Semaphore,
-        job_lock: JobLock | None,
         executor: AbstractJobExecutor,
+        *,
+        claim_id: str,
     ) -> bool:
         """Start the worker thread for a claimed job on ``executor``. Returns whether it started.
 
@@ -697,123 +759,335 @@ class _JobScheduler:
         undone — the slot and any exclusive lock are released and the job is failed — so nothing is
         leaked and the job does not stay RUNNING with nothing running it.
         """
+
+        def run_worker():
+            self._run_managed_worker(job, handle)
+
         thread = threading.Thread(
-            target=self._run_worker,
-            args=(job, workspace, sem, executor),
+            target=run_worker,
             name=f"mlflow-executor-job-{job.job_id}",
             daemon=True,
         )
+        handle = _InFlightJob(
+            workspace=workspace,
+            thread=thread,
+            executor=executor,
+            claim_id=claim_id,
+        )
         with self._in_flight_lock:
-            self._in_flight[job.job_id] = _InFlightJob(
-                workspace=workspace, thread=thread, executor=executor, job_lock=job_lock
-            )
+            self._in_flight[job.job_id] = handle
         try:
             thread.start()
         except Exception:
             _logger.exception("Failed to start worker thread for job %s", job.job_id)
             with self._in_flight_lock:
-                self._in_flight.pop(job.job_id, None)
-            sem.release()
-            self._release_lock(job_lock)
-            self._fail_claimed_job(job.job_id, workspace, "Failed to start executor worker thread")
+                self._retire_monitor(job, handle)
+            self._finish_unsubmitted_job(
+                job.job_id, workspace, "Failed to start executor worker thread", claim_id=claim_id
+            )
             return False
         return True
 
-    def _run_worker(
+    def _run_managed_worker(
+        self,
+        job: Job,
+        handle: _InFlightJob,
+        *,
+        adopted: bool = False,
+        stop_status: JobStatus | None = None,
+    ) -> None:
+        job_id = job.job_id
+        claim_id = handle.claim_id
+        executor = handle.executor
+        workspace = handle.workspace
+
+        def mark_submitting():
+            handle.submitting = True
+
+        def mark_submitted():
+            handle.submitted = True
+
+        with ServerWorkspaceContext(workspace):
+            try:
+                if adopted:
+                    statuses = (
+                        (JobStatus.NEEDS_RECOVERY, JobStatus.CANCELED)
+                        if stop_status is not None
+                        else (JobStatus.RUNNING, JobStatus.CANCELED)
+                    )
+                    if not any(
+                        self._job_store.owns_executor_job(job_id, claim_id, status)
+                        for status in statuses
+                    ):
+                        return
+                    with _LeaseRenewer(
+                        self._job_store,
+                        job_id,
+                        self._lease_duration,
+                        workspace,
+                        claim_id=claim_id,
+                        recovering=stop_status is not None,
+                    ):
+                        if stop_status is not None:
+                            executor.cancel_job(job_id)
+                        result = executor.wait_for_job(job_id)
+                        if stop_status is not None:
+                            if not JobStatus.is_finalized(result.status):
+                                raise MlflowException(f"Backend for job {job_id} has not stopped")
+                            result = JobResult(stop_status)
+                        _finish_monitored_job(self._job_store, job_id, claim_id, result)
+                else:
+                    _execute_claimed_job(
+                        self._job_store,
+                        executor,
+                        job,
+                        on_submitted=mark_submitted,
+                        lease_duration=self._lease_duration,
+                        workspace=workspace,
+                        claim_id=claim_id,
+                        on_submitting=mark_submitting,
+                    )
+            except Exception as exc:
+                _logger.exception("Executor monitoring failed for job %s", job_id)
+                if handle.stopping_for_shutdown:
+                    # The shutdown path owns stop confirmation and the fallback to recovery.
+                    return
+                if adopted or handle.submitting:
+                    # A submit exception can mean the backend accepted the request.
+                    try:
+                        self._job_store.mark_job_needs_recovery(job_id, claim_id=claim_id)
+                    except Exception:
+                        _logger.exception("Failed to mark job %s for recovery", job_id)
+                else:
+                    self._finish_unsubmitted_job(job_id, workspace, repr(exc), claim_id=claim_id)
+            finally:
+                with self._in_flight_lock:
+                    self._retire_monitor(job, handle)
+
+    def _retire_monitor(self, job: Job, handle: _InFlightJob) -> None:
+        # Called under _in_flight_lock by recovery or the original monitor, whichever exits first.
+        if self._in_flight.get(job.job_id) is handle:
+            self._in_flight.pop(job.job_id)
+        self._release_monitor_capacity(job, handle)
+
+    def _release_monitor_capacity(self, job: Job, handle: _InFlightJob) -> None:
+        if not handle.capacity_released:
+            handle.capacity_released = True
+            self._release_worker(job.job_name)
+
+    def _schedule_recovery(self) -> None:
+        if time.monotonic() < self._next_recovery or (
+            self._recovery_thread is not None and self._recovery_thread.is_alive()
+        ):
+            return
+        self._next_recovery = time.monotonic() + _POLL_INTERVAL
+        self._recovery_thread = threading.Thread(
+            target=self._recover_jobs, name="mlflow-executor-recovery", daemon=True
+        )
+        self._recovery_thread.start()
+
+    def _recover_jobs(self) -> None:
+        from mlflow.server.jobs.utils import _workspace_contexts_for_recovery
+
+        try:
+            for workspace_ctx in _workspace_contexts_for_recovery():
+                with workspace_ctx as workspace:
+                    for job, previous_claim in self._job_store.list_executor_jobs_for_recovery():
+                        if self._stop_recovery.is_set():
+                            return
+                        with self._in_flight_lock:
+                            self._recovering_job_id = job.job_id
+                        try:
+                            self._recover_job(job, workspace, previous_claim)
+                        except Exception:
+                            # Leave the claim to expire; a failed inspection isn't proof of stop.
+                            _logger.exception("Could not recover executor job %s", job.job_id)
+                        finally:
+                            with self._in_flight_lock:
+                                self._recovering_job_id = None
+        except Exception:
+            _logger.exception("Could not list jobs for executor recovery")
+
+    def _recover_job(self, job: Job, workspace: str | None, previous_claim: str) -> None:
+        store = self._job_store
+        job_id = job.job_id
+        with self._in_flight_lock:
+            old_handle = self._in_flight.get(job_id)
+        claim_id = str(uuid.uuid4())
+        if (
+            store.claim_executor_recovery(job_id, previous_claim, claim_id, self._lease_duration)
+            != JobUpdateStatus.APPLIED
+        ):
+            return
+        backend = _job_backend(job)
+        executor = self._executors.get(backend)
+        if executor is None:
+            self._fail_recovery(
+                job_id, claim_id, backend, _unserved_backend_message(backend, self._executors)
+            )
+            return
+
+        statuses = (JobStatus.NEEDS_RECOVERY, JobStatus.CANCELED)
+        workload_bound = type(executor) in (LocalJobExecutor, DockerJobExecutor)
+        stopped = None
+        if workload_bound:
+            # Bind before checking ownership. If takeover occurs after the check, the old call
+            # can only stop the captured workload, never a later attempt with the same job ID.
+            attempt_id = store.get_executor_job_attempt_id(job_id, claim_id)
+            if attempt_id is None:
+                self._fail_recovery(job_id, claim_id, backend, "No verified execution attempt ID")
+                return
+            recover = (
+                executor._bind_recovery(
+                    job_id,
+                    attempt_id=attempt_id,
+                    timed_out=store.executor_job_timed_out(job_id, claim_id),
+                )
+                if type(executor) is LocalJobExecutor
+                else executor._bind_recovery(job_id, attempt_id=attempt_id)
+            )
+            if not any(store.owns_executor_job(job_id, claim_id, status) for status in statuses):
+                return
+            recovery = recover()
+            if isinstance(recovery, _StoppedJob):
+                stopped = recovery
+            else:
+                results = [recovery]
+            if not self._stop_recovery.is_set():
+                # If the call outlasted the lease, compete for the same claim without reviving it
+                # over a successor. Do not renew during I/O, so another runner can take over.
+                store.claim_executor_recovery(job_id, claim_id, claim_id, self._lease_duration)
+        else:
+            # The public job-ID-only API does not let us bind arbitrary plugin side effects.
+            with store.guard_executor_recovery(job_id, claim_id, self._lease_duration) as owned:
+                if not owned:
+                    return
+                results = executor.recover_jobs([job_id])
+
+        if self._stop_recovery.is_set() or not any(
+            store.owns_executor_job(job_id, claim_id, status) for status in statuses
+        ):
+            return
+        with _LeaseRenewer(
+            store, job_id, self._lease_duration, workspace, claim_id=claim_id, recovering=True
+        ):
+            if stopped is not None:
+                if stopped.result is not None:
+                    applied = _finish_monitored_job(store, job_id, claim_id, stopped.result)
+                else:
+                    timed_out = store.executor_job_timed_out(job_id, claim_id)
+                    applied = _finish_stopped_job(
+                        store,
+                        job_id,
+                        claim_id,
+                        JobStatus.TIMEOUT if timed_out else JobStatus.PENDING,
+                    )
+                if applied:
+                    try:
+                        stopped.acknowledge()
+                    finally:
+                        if old_handle is not None:
+                            with self._in_flight_lock:
+                                self._retire_monitor(job, old_handle)
+                return
+            if len(results) != 1 or results[0].job_id != job_id:
+                raise MlflowException(f"Invalid recovery response for job {job_id}")
+            result = results[0]
+            timed_out = store.executor_job_timed_out(job_id, claim_id)
+            if result.action == "requeue":
+                outcome = store.finish_executor_job(
+                    job_id,
+                    claim_id,
+                    JobStatus.TIMEOUT if timed_out else JobStatus.PENDING,
+                    stopped=True,
+                )
+                if outcome == JobUpdateStatus.APPLIED and old_handle is not None:
+                    with self._in_flight_lock:
+                        # A job-ID-only waiter may still touch a replacement. Let other jobs run
+                        # without forgetting this waiter.
+                        self._release_monitor_capacity(job, old_handle)
+            elif result.action == "fail":
+                applied = self._fail_recovery(
+                    job_id,
+                    claim_id,
+                    backend,
+                    result.error_message or "Executor could not recover the job",
+                )
+                if applied and isinstance(result, _UnverifiedDockerStart):
+                    result.cleanup_host_resources()
+            elif result.action == "reattach":
+                self._adopt_job(job, workspace, executor, claim_id, timed_out=timed_out)
+            else:
+                raise MlflowException(
+                    f"Invalid recovery action for job {job_id}: {result.action!r}"
+                )
+
+    def _fail_recovery(self, job_id: str, claim_id: str, backend: str, reason: str) -> bool:
+        store = self._job_store
+        outcome = store.finish_executor_job(
+            job_id, claim_id, JobStatus.FAILED, reason, stopped=False
+        )
+        # A canceled job keeps its status and does not store a failure reason.
+        if outcome != JobUpdateStatus.APPLIED and store.owns_executor_job(
+            job_id, claim_id, JobStatus.CANCELED
+        ):
+            _logger.warning(
+                "Could not confirm backend stop for canceled job %s on executor %s: %.500s",
+                job_id,
+                backend,
+                reason,
+            )
+        return outcome == JobUpdateStatus.APPLIED
+
+    def _adopt_job(
         self,
         job: Job,
         workspace: str | None,
-        sem: threading.Semaphore,
         executor: AbstractJobExecutor,
+        claim_id: str,
+        *,
+        timed_out: bool,
     ) -> None:
-        needs_recovery = False
-        lock_released = False
+        store = self._job_store
+        job_id = job.job_id
+        stop_status = JobStatus.TIMEOUT if timed_out else None
+        if store.owns_executor_job(job_id, claim_id, JobStatus.CANCELED):
+            stop_status = JobStatus.CANCELED
+        elif stop_status is None:
+            if store.reattach_job(job_id, self._lease_duration, claim_id=claim_id) != (
+                JobUpdateStatus.APPLIED
+            ):
+                if not store.owns_executor_job(job_id, claim_id, JobStatus.CANCELED):
+                    return
+                stop_status = JobStatus.CANCELED
+        elif not store.owns_executor_job(job_id, claim_id, JobStatus.NEEDS_RECOVERY):
+            return
 
-        def _release_before_retry() -> bool:
-            # Release the exclusive lock at the RUNNING -> PENDING transient re-pend, before the row
-            # becomes claimable again. Returns whether the release succeeded; on failure the caller
-            # does not re-pend (the row is left for recovery rather than published behind our lock).
-            nonlocal lock_released
-            with self._in_flight_lock:
-                handle = self._in_flight.get(job.job_id)
-            job_lock = handle.job_lock if handle is not None else None
-            if job_lock is None:
-                return True
-            try:
-                self._lock_manager.release_exclusive_lock(job_lock)
-            except Exception:
-                _logger.exception(
-                    "Failed to release exclusive lock before retrying job %s", job.job_id
-                )
-                return False
-            lock_released = True
-            return True
+        def wait_for_adopted_job():
+            self._run_managed_worker(job, handle, adopted=True, stop_status=stop_status)
 
-        try:
-            with ServerWorkspaceContext(workspace):
-                _execute_claimed_job(
-                    self._job_store,
-                    executor,
-                    job,
-                    on_submitted=lambda: self._mark_submitted(job.job_id),
-                    lease_duration=self._lease_duration,
-                    workspace=workspace,
-                    on_transient_release=_release_before_retry,
-                )
-        except Exception as exc:
-            with self._in_flight_lock:
-                handle = self._in_flight.get(job.job_id)
-                submitted = handle is not None and handle.submitted
-            if submitted:
-                # The failure happened after backend work was submitted, so that work may still be
-                # running and its monitoring is now untrustworthy. Do NOT fail-and-release (a
-                # same-key job could then start alongside it). Mark NEEDS_RECOVERY and keep the
-                # lock; backend recovery later confirms termination and decides requeue/fail.
-                # If the mark itself fails (a store hiccup), _mark_needs_recovery swallows it and
-                # the row stays RUNNING holding its lock: that is safe here -- startup recovery
-                # re-claims RUNNING orphans and reacquires the preserved lock, and the lock self-
-                # heals via staleness in the meantime, so exclusivity is never permanently wedged.
-                needs_recovery = True
-                _logger.error(
-                    "Job %s (%s) monitoring failed after submission: %r; marking NEEDS_RECOVERY",
-                    job.job_id,
-                    job.job_name,
-                    exc,
-                    exc_info=True,
-                )
-                self._mark_needs_recovery(job.job_id, workspace)
-            else:
-                # The failure happened before submission, so no backend work exists; fail it so a
-                # claimed row is not left RUNNING with nothing running it.
-                _logger.error(
-                    "Job %s (%s) raised before submission: %r",
-                    job.job_id,
-                    job.job_name,
-                    exc,
-                    exc_info=True,
-                )
-                self._fail_claimed_job(job.job_id, workspace, repr(exc))
-        finally:
-            # No local backoff sleep here: a transiently re-pended job carries its retry deadline in
-            # the store (next_attempt_at, stamped from the database clock) and the claim query holds
-            # it unclaimable until that deadline passes, so the worker slot is freed immediately and
-            # every replica honors the same delay. The exclusive lock was already released at the
-            # re-pend.
-            with self._in_flight_lock:
-                handle = self._in_flight.pop(job.job_id, None)
-            # Release the exclusive lock so a later same-key job can run -- EXCEPT when the job is
-            # NEEDS_RECOVERY (its backend work may still be running; recovery releases it after
-            # confirming termination) or it was already released at the transient re-pend above.
-            if handle is not None and not needs_recovery and not lock_released:
-                self._release_lock(handle.job_lock)
-            sem.release()
-
-    def _mark_needs_recovery(self, job_id: str, workspace: str | None) -> None:
-        try:
-            with ServerWorkspaceContext(workspace):
-                self._job_store.mark_job_needs_recovery(job_id)
-        except Exception:
-            _logger.exception("Failed to mark job %s NEEDS_RECOVERY", job_id)
+        thread = threading.Thread(
+            target=wait_for_adopted_job,
+            name=f"mlflow-adopted-job-{job_id}",
+            daemon=True,
+        )
+        handle = _InFlightJob(
+            workspace=workspace,
+            thread=thread,
+            executor=executor,
+            claim_id=claim_id,
+            submitted=True,
+            cancel_forwarded=stop_status is not None,
+        )
+        with self._in_flight_lock:
+            if self._stop_recovery.is_set():
+                return
+            # The worker cannot retire before its handle is published under this lock.
+            thread.start()
+            if (old_handle := self._in_flight.get(job_id)) is not None:
+                self._retire_monitor(job, old_handle)
+            self._reserve_worker(job.job_name)
+            self._in_flight[job_id] = handle
 
     def join(self, timeout: float | None = None) -> None:
         """Best-effort wait for in-flight workers to finish.
@@ -834,34 +1108,60 @@ class _JobScheduler:
             thread.join(remaining)
 
     def mark_orphans_for_recovery(self) -> None:
-        """Flag any still-in-flight jobs as needing recovery on shutdown.
-
-        Workers are daemon threads: if any are still running when the process exits, their
-        ``finally`` blocks may not run, leaving the store row RUNNING with nothing executing it.
-        Marking those rows NEEDS_RECOVERY lets startup recovery re-queue them on the next launch.
-
-        An orphan's exclusive lock (if any) is intentionally NOT released here, nor at startup
-        recovery: a daemon worker may still be executing during this best-effort shutdown, and no
-        code path clears lock rows at startup or shutdown, since a rolling restart could delete a
-        lock still protecting another replica's work. The leftover lock is reclaimed through normal
-        acquisition once its holder is terminal or its timeout + grace window elapses.
-        """
+        """Record verified built-in stops and flag unresolved jobs for recovery on shutdown."""
+        start_deadline = time.monotonic() + _SHUTDOWN_JOIN_TIMEOUT
         with self._in_flight_lock:
-            orphans = [(job_id, handle.workspace) for job_id, handle in self._in_flight.items()]
-        if not orphans:
-            return
-        _logger.warning(
-            "Shutdown cut off %d still-running job(s) before completion; marking them for "
-            "recovery on the next launch: %s",
-            len(orphans),
-            ", ".join(job_id for job_id, _ in orphans),
+            orphans = list(self._in_flight.items())
+        for job_id, handle in orphans:
+            with ServerWorkspaceContext(handle.workspace):
+                try:
+                    if self._finish_shutdown_job(job_id, handle, start_deadline):
+                        continue
+                except Exception:
+                    _logger.exception("Could not finalize job %s during shutdown", job_id)
+                try:
+                    self._job_store.mark_job_needs_recovery(job_id, claim_id=handle.claim_id)
+                except Exception:
+                    _logger.exception("Failed to mark orphaned job %s for recovery", job_id)
+
+    def _finish_shutdown_job(
+        self, job_id: str, handle: _InFlightJob, start_deadline: float
+    ) -> bool:
+        executor = handle.executor
+        if type(executor) not in (LocalJobExecutor, DockerJobExecutor):
+            return False
+        store = self._job_store
+        claim_id = handle.claim_id
+        attempt_id = store.get_executor_job_attempt_id(job_id, claim_id)
+        if attempt_id is None:
+            return False
+        timed_out = store.executor_job_timed_out(job_id, claim_id)
+        recover = (
+            executor._bind_recovery(job_id, attempt_id=attempt_id, timed_out=timed_out)
+            if type(executor) is LocalJobExecutor
+            else executor._bind_recovery(
+                job_id, attempt_id=attempt_id, start_deadline=start_deadline
+            )
         )
-        for job_id, workspace in orphans:
-            try:
-                with ServerWorkspaceContext(workspace):
-                    self._job_store.mark_job_needs_recovery(job_id)
-            except Exception:
-                _logger.exception("Failed to mark orphaned job %s for recovery", job_id)
+        handle.stopping_for_shutdown = True
+        if not any(
+            store.owns_executor_job(job_id, claim_id, status)
+            for status in (JobStatus.RUNNING, JobStatus.CANCELED)
+        ):
+            return False
+        stopped = recover()
+        if not isinstance(stopped, _StoppedJob):
+            return False
+        if stopped.result is not None:
+            applied = _finish_monitored_job(store, job_id, claim_id, stopped.result)
+        else:
+            timed_out = store.executor_job_timed_out(job_id, claim_id)
+            applied = _finish_stopped_job(
+                store, job_id, claim_id, JobStatus.TIMEOUT if timed_out else JobStatus.PENDING
+            )
+        if applied:
+            stopped.acknowledge()
+        return applied
 
 
 def run_executor_loop(
@@ -882,15 +1182,7 @@ def run_executor_loop(
     stop_event = stop_event or threading.Event()
     job_store = _get_job_store()
     lease_duration = executor.config.job_lease_ttl
-    # Reclaim jobs left RUNNING/NEEDS_RECOVERY by a previous server generation (a crash, or a
-    # shutdown that killed daemon workers) so they are re-scheduled instead of stuck. A transient
-    # store error here must not crash the runner (same reasoning as the tick loop below): log it
-    # and proceed to claim PENDING jobs; the next launch's recovery retries the reset.
-    try:
-        _recover_orphaned_executor_jobs(job_store, executor, executors=executors)
-    except Exception:
-        _logger.exception("Executor job recovery failed at startup; continuing.")
-    scheduler = _JobScheduler(job_store, executor, lease_duration, executors=executors)
+    scheduler = _JobScheduler(job_store, executor, lease_duration, executors)
     try:
         while not stop_event.is_set():
             try:
@@ -905,124 +1197,10 @@ def run_executor_loop(
                 _logger.debug("Executor engine scheduled %d job(s) this tick.", scheduled)
             stop_event.wait(poll_interval)
     finally:
+        scheduler._stop_recovery.set()
         scheduler.join(timeout=_SHUTDOWN_JOIN_TIMEOUT)
-        # Any worker still in flight after the join budget won't get to finalize its row on a
-        # daemon-thread exit; flag it so the next launch's recovery re-queues it.
+        # Daemon workers may not get to finalize when the process exits.
         scheduler.mark_orphans_for_recovery()
-
-
-def _recover_orphaned_executor_jobs(
-    job_store: AbstractJobStore,
-    executor: AbstractJobExecutor,
-    executors: dict[str, AbstractJobExecutor] | None = None,
-) -> None:
-    """Recover jobs left unfinished by a previous server generation.
-
-    Only jobs created before this server launch are touched, so it never races jobs submitted to
-    the running server. Each job is put to the executor of the backend it was assigned (see
-    ``_job_backend``; ``executors`` maps backend name to executor, defaulting to ``executor`` for
-    the default backend) via ``recover_jobs``, and the returned action is honored: ``requeue``
-    resets it to PENDING for the scheduler to re-claim, ``fail`` marks it FAILED, and ``reattach``
-    leaves it RUNNING because the executor is still monitoring it. A job assigned a backend this
-    runner does not serve is failed closed.
-
-    NOTE: with the in-tree ``LocalJobExecutor`` this always resolves to ``requeue`` (its only
-    action), and its kill/reap step is a no-op here because a fresh runner has no in-memory record
-    of the previous generation's subprocesses. So today the effect is the same reset-to-PENDING as
-    before; the call is routed through the executor so a remote executor (a follow-up) can reattach
-    to still-running work or fail it instead of blindly requeuing.
-
-    This is the single-instance crash/restart recovery. Reclaiming a job whose lease expires while
-    the runner is still live (a wedged worker, or another replica's jobs) is a follow-up that the
-    lease primitive exists to enable once there is more than one owner.
-    """
-    from mlflow.server.jobs.utils import _for_each_unfinished_job
-
-    server_up_time = os.environ.get(MLFLOW_SERVER_UP_TIME)
-    if server_up_time is None:
-        # Set by the server that launches this runner; without it we cannot bound recovery to the
-        # previous generation, so skip rather than risk resetting freshly submitted jobs.
-        _logger.debug("%s is unset; skipping executor job recovery.", MLFLOW_SERVER_UP_TIME)
-        return
-    try:
-        launch_ts = int(server_up_time)
-    except ValueError:
-        _logger.warning(
-            "%s is not an integer (%r); skipping executor job recovery.",
-            MLFLOW_SERVER_UP_TIME,
-            server_up_time,
-        )
-        return
-
-    # Collect the orphaned jobs first, keeping each job's workspace so the store transitions below
-    # run in the right workspace context. recover_jobs itself is workspace-agnostic (it acts on
-    # backend job ids), so it is called once per backend for all of that backend's orphans.
-    orphaned: list[tuple[Job, str | None]] = []
-    _for_each_unfinished_job(
-        job_store,
-        [JobStatus.RUNNING, JobStatus.NEEDS_RECOVERY],
-        launch_ts,
-        lambda job, workspace: orphaned.append((job, workspace)),
-    )
-    if not orphaned:
-        return
-
-    served = dict(executors) if executors else {MLFLOW_JOB_DEFAULT_EXECUTOR_BACKEND.get(): executor}
-    job_ids_by_backend: dict[str, list[str]] = {}
-    for job, _ in orphaned:
-        job_ids_by_backend.setdefault(_job_backend(job), []).append(job.job_id)
-
-    recovery_by_id = {}
-    for backend, job_ids in job_ids_by_backend.items():
-        if (backend_executor := served.get(backend)) is None:
-            continue  # Failed closed below.
-        try:
-            recovery_by_id.update({
-                result.job_id: result for result in backend_executor.recover_jobs(job_ids)
-            })
-        except Exception:
-            # A failure asking the executor how to recover must not strand its orphans. Fall back
-            # to requeue (the reset-to-PENDING the runner did before recovery routed through the
-            # executor) so the scheduler re-claims them on a later tick.
-            _logger.exception(
-                "recover_jobs failed for executor backend %r; requeuing its orphaned jobs", backend
-            )
-
-    for job, workspace in orphaned:
-        backend = _job_backend(job)
-        result = recovery_by_id.get(job.job_id)
-        action = result.action if result is not None else "requeue"
-        with ServerWorkspaceContext(workspace):
-            # Do NOT clear the job's exclusivity lock here. Startup must not delete lock rows: in a
-            # rolling restart another replica may still be protecting active work under the same
-            # key. A lock left by a crashed holder is reclaimed through normal acquisition instead;
-            # a recovered job reacquires its own preserved lock when it is re-claimed.
-            try:
-                if backend not in served:
-                    # Fail closed rather than requeue onto a backend the job was not assigned to.
-                    job_store.fail_job(job.job_id, _unserved_backend_message(backend, served))
-                elif action == "fail":
-                    job_store.fail_job(
-                        job.job_id,
-                        result.error_message or "Executor could not recover the job.",
-                    )
-                elif action == "reattach":
-                    # Reattach means the executor is still monitoring the job, but this runner does
-                    # not yet re-establish monitoring (no in-flight entry, no lease renewer) and
-                    # there is no live lease-based recovery. No in-tree executor returns reattach
-                    # today; fail loudly so whoever adds a remote executor that does must wire up
-                    # monitoring here rather than silently leaving a RUNNING job unmonitored.
-                    raise NotImplementedError(
-                        "reattach recovery is not implemented yet; the runner cannot resume "
-                        f"monitoring job {job.job_id}."
-                    )
-                else:  # "requeue"
-                    job_store.reset_job(job.job_id)
-                    _logger.info(
-                        "Recovered orphaned job %s (%s) to PENDING", job.job_id, job.job_name
-                    )
-            except Exception:
-                _logger.exception("Failed to recover orphaned job %s", job.job_id)
 
 
 def main() -> None:
@@ -1055,7 +1233,9 @@ def main() -> None:
                 f"(default backend={default_backend}, backends={sorted(executors)})"
             )
             run_executor_loop(
-                executors[default_backend], stop_event=stop_event, executors=executors
+                executors[default_backend],
+                stop_event=stop_event,
+                executors=executors,
             )
     except Exception:
         # (KeyboardInterrupt/SystemExit are intentionally not caught: a clean shutdown signal

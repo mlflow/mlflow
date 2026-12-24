@@ -311753,7 +311753,7 @@ public final class Service {
       "RAIL_STAGE_UNSPECIFIED\020\000\032\004\360\206\031\003\022\n\n\006BEFORE" +
       "\020\001\022\t\n\005AFTER\020\002*[\n\017GuardrailAction\022&\n\034GUAR" +
       "DRAIL_ACTION_UNSPECIFIED\020\000\032\004\360\206\031\003\022\016\n\nVALI" +
-      "DATION\020\001\022\020\n\014SANITIZATION\020\0022\215\312\001\n\rMlflowSe" +
+      "DATION\020\001\022\020\n\014SANITIZATION\020\0022\220\312\001\n\rMlflowSe" +
       "rvice\022\246\001\n\023getExperimentByName\022\033.mlflow.G" +
       "etExperimentByName\032$.mlflow.GetExperimen" +
       "tByName.Response\"L\362\206\031H\n,\n\003GET\022\037/mlflow/e" +
@@ -312337,71 +312337,71 @@ public final class Service {
       "ationJob.Response\"q\362\206\031m\n>\n\004POST\0220/mlflow" +
       "/prompt-optimization/jobs/{job_id}/cance" +
       "l\032\004\010\003\020\000\020\001\030\350\007\030\272\027\030\353\007\030\001*\036Cancel Prompt Opti" +
-      "mization Job\022\333\001\n\033deletePromptOptimizatio" +
+      "mization Job\022\336\001\n\033deletePromptOptimizatio" +
       "nJob\022#.mlflow.DeletePromptOptimizationJo" +
       "b\032,.mlflow.DeletePromptOptimizationJob.R" +
-      "esponse\"i\362\206\031e\n9\n\006DELETE\022)/mlflow/prompt-" +
+      "esponse\"l\362\206\031h\n9\n\006DELETE\022)/mlflow/prompt-" +
       "optimization/jobs/{job_id}\032\004\010\003\020\000\020\001\030\350\007\030\272\027" +
-      "\030\001*\036Delete Prompt Optimization Job\022\304\001\n\021c" +
-      "reateReviewQueue\022\'.mlflow.review_queues." +
-      "CreateReviewQueue\0320.mlflow.review_queues" +
-      ".CreateReviewQueue.Response\"T\362\206\031P\n*\n\004POS" +
-      "T\022\034/mlflow/review-queues/create\032\004\010\003\020\000\020\003\030" +
-      "\350\007\030\272\027\030\271\027\030\001*\025Create a review queue\022\345\001\n\024ge" +
-      "tOrCreateUserQueue\022*.mlflow.review_queue" +
-      "s.GetOrCreateUserQueue\0323.mlflow.review_q" +
-      "ueues.GetOrCreateUserQueue.Response\"l\362\206\031" +
-      "h\n6\n\004POST\022(/mlflow/review-queues/get-or-" +
-      "create-user\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\271\027\030\001*!Get or c" +
-      "reate a user review queue\022\261\001\n\016getReviewQ" +
-      "ueue\022$.mlflow.review_queues.GetReviewQue" +
-      "ue\032-.mlflow.review_queues.GetReviewQueue" +
-      ".Response\"J\362\206\031F\n&\n\003GET\022\031/mlflow/review-q" +
-      "ueues/get\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\022Get a review " +
-      "queue\022\323\001\n\024getReviewQueueByName\022*.mlflow." +
-      "review_queues.GetReviewQueueByName\0323.mlf" +
-      "low.review_queues.GetReviewQueueByName.R" +
-      "esponse\"Z\362\206\031V\n.\n\003GET\022!/mlflow/review-que" +
-      "ues/get-by-name\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\032Get a r" +
-      "eview queue by name\022\270\001\n\020listReviewQueues" +
-      "\022&.mlflow.review_queues.ListReviewQueues" +
-      "\032/.mlflow.review_queues.ListReviewQueues" +
-      ".Response\"K\362\206\031G\n\'\n\003GET\022\032/mlflow/review-q" +
-      "ueues/list\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\022List review " +
-      "queues\022\301\001\n\021updateReviewQueue\022\'.mlflow.re" +
-      "view_queues.UpdateReviewQueue\0320.mlflow.r" +
-      "eview_queues.UpdateReviewQueue.Response\"" +
-      "Q\362\206\031M\n*\n\004POST\022\034/mlflow/review-queues/upd" +
-      "ate\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\025Update a review que" +
-      "ue\022\301\001\n\021deleteReviewQueue\022\'.mlflow.review" +
-      "_queues.DeleteReviewQueue\0320.mlflow.revie" +
-      "w_queues.DeleteReviewQueue.Response\"Q\362\206\031" +
-      "M\n*\n\004POST\022\034/mlflow/review-queues/delete\032" +
-      "\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\025Delete a review queue\022\326" +
-      "\001\n\025addItemsToReviewQueue\022+.mlflow.review" +
-      "_queues.AddItemsToReviewQueue\0324.mlflow.r" +
-      "eview_queues.AddItemsToReviewQueue.Respo" +
-      "nse\"Z\362\206\031V\n-\n\004POST\022\037/mlflow/review-queues" +
-      "/items/add\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\033Add items to" +
-      " a review queue\022\355\001\n\032removeItemsFromRevie" +
-      "wQueue\0220.mlflow.review_queues.RemoveItem" +
-      "sFromReviewQueue\0329.mlflow.review_queues." +
-      "RemoveItemsFromReviewQueue.Response\"b\362\206\031" +
-      "^\n0\n\004POST\022\"/mlflow/review-queues/items/r" +
-      "emove\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001* Remove items from" +
-      " a review queue\022\317\001\n\024listReviewQueueItems" +
-      "\022*.mlflow.review_queues.ListReviewQueueI" +
-      "tems\0323.mlflow.review_queues.ListReviewQu" +
-      "eueItems.Response\"V\362\206\031R\n-\n\003GET\022 /mlflow/" +
-      "review-queues/items/list\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001" +
-      "*\027List review queue items\022\347\001\n\030setReviewQ" +
-      "ueueItemStatus\022..mlflow.review_queues.Se" +
-      "tReviewQueueItemStatus\0327.mlflow.review_q" +
-      "ueues.SetReviewQueueItemStatus.Response\"" +
-      "b\362\206\031^\n4\n\004POST\022&/mlflow/review-queues/ite" +
-      "ms/set-status\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\034Set revie" +
-      "w queue item statusB\036\n\024org.mlflow.api.pr" +
-      "oto\220\001\001\342?\002\020\001"
+      "\030\360\007\030\001*\036Delete Prompt Optimization Job\022\304\001" +
+      "\n\021createReviewQueue\022\'.mlflow.review_queu" +
+      "es.CreateReviewQueue\0320.mlflow.review_que" +
+      "ues.CreateReviewQueue.Response\"T\362\206\031P\n*\n\004" +
+      "POST\022\034/mlflow/review-queues/create\032\004\010\003\020\000" +
+      "\020\003\030\350\007\030\272\027\030\271\027\030\001*\025Create a review queue\022\345\001\n" +
+      "\024getOrCreateUserQueue\022*.mlflow.review_qu" +
+      "eues.GetOrCreateUserQueue\0323.mlflow.revie" +
+      "w_queues.GetOrCreateUserQueue.Response\"l" +
+      "\362\206\031h\n6\n\004POST\022(/mlflow/review-queues/get-" +
+      "or-create-user\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\271\027\030\001*!Get o" +
+      "r create a user review queue\022\261\001\n\016getRevi" +
+      "ewQueue\022$.mlflow.review_queues.GetReview" +
+      "Queue\032-.mlflow.review_queues.GetReviewQu" +
+      "eue.Response\"J\362\206\031F\n&\n\003GET\022\031/mlflow/revie" +
+      "w-queues/get\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\022Get a revi" +
+      "ew queue\022\323\001\n\024getReviewQueueByName\022*.mlfl" +
+      "ow.review_queues.GetReviewQueueByName\0323." +
+      "mlflow.review_queues.GetReviewQueueByNam" +
+      "e.Response\"Z\362\206\031V\n.\n\003GET\022!/mlflow/review-" +
+      "queues/get-by-name\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\032Get " +
+      "a review queue by name\022\270\001\n\020listReviewQue" +
+      "ues\022&.mlflow.review_queues.ListReviewQue" +
+      "ues\032/.mlflow.review_queues.ListReviewQue" +
+      "ues.Response\"K\362\206\031G\n\'\n\003GET\022\032/mlflow/revie" +
+      "w-queues/list\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\022List revi" +
+      "ew queues\022\301\001\n\021updateReviewQueue\022\'.mlflow" +
+      ".review_queues.UpdateReviewQueue\0320.mlflo" +
+      "w.review_queues.UpdateReviewQueue.Respon" +
+      "se\"Q\362\206\031M\n*\n\004POST\022\034/mlflow/review-queues/" +
+      "update\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\025Update a review " +
+      "queue\022\301\001\n\021deleteReviewQueue\022\'.mlflow.rev" +
+      "iew_queues.DeleteReviewQueue\0320.mlflow.re" +
+      "view_queues.DeleteReviewQueue.Response\"Q" +
+      "\362\206\031M\n*\n\004POST\022\034/mlflow/review-queues/dele" +
+      "te\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\025Delete a review queu" +
+      "e\022\326\001\n\025addItemsToReviewQueue\022+.mlflow.rev" +
+      "iew_queues.AddItemsToReviewQueue\0324.mlflo" +
+      "w.review_queues.AddItemsToReviewQueue.Re" +
+      "sponse\"Z\362\206\031V\n-\n\004POST\022\037/mlflow/review-que" +
+      "ues/items/add\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\033Add items" +
+      " to a review queue\022\355\001\n\032removeItemsFromRe" +
+      "viewQueue\0220.mlflow.review_queues.RemoveI" +
+      "temsFromReviewQueue\0329.mlflow.review_queu" +
+      "es.RemoveItemsFromReviewQueue.Response\"b" +
+      "\362\206\031^\n0\n\004POST\022\"/mlflow/review-queues/item" +
+      "s/remove\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001* Remove items f" +
+      "rom a review queue\022\317\001\n\024listReviewQueueIt" +
+      "ems\022*.mlflow.review_queues.ListReviewQue" +
+      "ueItems\0323.mlflow.review_queues.ListRevie" +
+      "wQueueItems.Response\"V\362\206\031R\n-\n\003GET\022 /mlfl" +
+      "ow/review-queues/items/list\032\004\010\003\020\000\020\003\030\350\007\030\272" +
+      "\027\030\001*\027List review queue items\022\347\001\n\030setRevi" +
+      "ewQueueItemStatus\022..mlflow.review_queues" +
+      ".SetReviewQueueItemStatus\0327.mlflow.revie" +
+      "w_queues.SetReviewQueueItemStatus.Respon" +
+      "se\"b\362\206\031^\n4\n\004POST\022&/mlflow/review-queues/" +
+      "items/set-status\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\034Set re" +
+      "view queue item statusB\036\n\024org.mlflow.api" +
+      ".proto\220\001\001\342?\002\020\001"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,

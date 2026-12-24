@@ -89,8 +89,10 @@ from mlflow.protos.databricks_pb2 import (
     INVALID_PARAMETER_VALUE,
     NOT_IMPLEMENTED,
     PERMISSION_DENIED,
+    RESOURCE_CONFLICT,
     RESOURCE_DOES_NOT_EXIST,
     ErrorCode,
+    rpc,
 )
 from mlflow.protos.issues_pb2 import (
     CreateIssue,
@@ -152,6 +154,7 @@ from mlflow.protos.service_pb2 import (
     ListScorerVersions,
     LogMetric,
     LogParam,
+    MlflowService,
     QueryTraceMetrics,
     RegisterScorer,
     SearchExperiments,
@@ -315,6 +318,8 @@ from mlflow.store.artifact.azure_blob_artifact_repo import AzureBlobArtifactRepo
 from mlflow.store.artifact.local_artifact_repo import LocalArtifactRepository
 from mlflow.store.artifact.s3_artifact_repo import S3ArtifactRepository
 from mlflow.store.entities.paged_list import PagedList
+from mlflow.store.jobs.abstract_store import JobUpdateStatus
+from mlflow.store.jobs.sqlalchemy_store import SqlAlchemyJobStore
 from mlflow.store.model_registry import (
     SEARCH_MODEL_VERSION_MAX_RESULTS_THRESHOLD,
     SEARCH_REGISTERED_MODEL_MAX_RESULTS_DEFAULT,
@@ -9432,6 +9437,7 @@ def test_delete_prompt_optimization_job_success(mock_job_store, mock_tracking_st
         result={"optimized_prompt_uri": "prompts:/optimized/1"},
     )
     mock_job_store.get_job.return_value = mock_job
+    mock_job_store.delete_jobs.return_value = ["job-123"]
     mock_tracking_store.get_run.return_value = mock.MagicMock()  # Run exists
 
     with app.test_client() as c:
@@ -9443,11 +9449,46 @@ def test_delete_prompt_optimization_job_success(mock_job_store, mock_tracking_st
     mock_tracking_store.delete_run.assert_called_once_with("run-456")
 
 
+def test_delete_prompt_optimization_job_conflicts_until_executor_stops(db_uri, mock_tracking_store):
+    method = MlflowService.DESCRIPTOR.methods_by_name["deletePromptOptimizationJob"]
+    assert RESOURCE_CONFLICT in method.GetOptions().Extensions[rpc].error_codes
+
+    store = SqlAlchemyJobStore(db_uri)
+    job = store.create_job("optimize_prompts", '{"run_id": "run-456"}', executor_backend="local")
+    claim = "claim"
+    assert store.claim_executor_job(job.job_id, claim, 60, 60) == JobUpdateStatus.APPLIED
+    assert store.cancel_job(job.job_id).status == JobStatus.CANCELED
+    path = f"/ajax-api/3.0/mlflow/prompt-optimization/jobs/{job.job_id}"
+
+    with (
+        mock.patch("mlflow.server.handlers._get_job_store", return_value=store) as get_job_store,
+        app.test_client() as c,
+    ):
+        response = c.delete(path)
+        assert response.status_code == 409
+        assert response.get_json()["error_code"] == "RESOURCE_CONFLICT"
+        assert store.get_job(job.job_id).status == JobStatus.CANCELED
+        mock_tracking_store.get_run.assert_not_called()
+        mock_tracking_store.delete_run.assert_not_called()
+
+        assert (
+            store.finish_executor_job(job.job_id, claim, JobStatus.CANCELED, stopped=True)
+            == JobUpdateStatus.APPLIED
+        )
+        assert c.delete(path).status_code == 200
+        assert c.delete(path).status_code == 404
+        assert get_job_store.call_count == 3
+
+    mock_tracking_store.get_run.assert_called_once_with("run-456")
+    mock_tracking_store.delete_run.assert_called_once_with("run-456")
+
+
 def test_delete_prompt_optimization_job_without_run_id(mock_job_store, mock_tracking_store):
     mock_job = _create_mock_job(
         params={"experiment_id": "exp-123", "prompt_uri": "prompts:/my-prompt/1"}
     )
     mock_job_store.get_job.return_value = mock_job
+    mock_job_store.delete_jobs.return_value = ["job-123"]
 
     with app.test_client() as c:
         response = c.delete("/ajax-api/3.0/mlflow/prompt-optimization/jobs/job-123")
@@ -9465,6 +9506,7 @@ def test_delete_prompt_optimization_job_skips_run_deletion_when_run_not_found(
         result={"optimized_prompt_uri": "prompts:/optimized/1"},
     )
     mock_job_store.get_job.return_value = mock_job
+    mock_job_store.delete_jobs.return_value = ["job-123"]
     mock_tracking_store.get_run.side_effect = MlflowException("Run not found")
 
     with app.test_client() as c:

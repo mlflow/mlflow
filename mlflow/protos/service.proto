@@ -2829,6 +2829,7 @@ service MlflowService {
       error_codes: [
         INVALID_PARAMETER_VALUE,
         RESOURCE_DOES_NOT_EXIST,
+        RESOURCE_CONFLICT,
         INTERNAL_ERROR
       ]
       visibility: PUBLIC

@@ -1193,6 +1193,20 @@ def register_periodic_tasks(
         # Memory addresses in a message (for example "object at 0x10a2b3c4d") differ each time.
         return f"{type(e).__name__}: {re.sub(r'0x[0-9a-fA-F]+', '0x', str(e))}"
 
+    if get_job_execution_engine() == _EXECUTOR_JOB_EXECUTION_ENGINE and (
+        scheduler_owner is not None or _uses_single_scheduler()
+    ):
+
+        @huey_instance.periodic_task(crontab(minute="*/1"))
+        @guard_periodic_task
+        def mark_stale_executor_jobs():
+            from mlflow.server.handlers import _get_job_store
+
+            store = _get_job_store()
+            for workspace_ctx in _workspace_contexts_for_recovery():
+                with workspace_ctx:
+                    store.mark_stale_executor_jobs(scheduler_owner)
+
     @huey_instance.periodic_task(crontab(minute="*/1"))
     # Prevent concurrent execution if scheduler takes longer than 1 minute.
     @guard_periodic_task

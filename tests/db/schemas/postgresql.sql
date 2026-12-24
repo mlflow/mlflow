@@ -103,6 +103,9 @@ CREATE TABLE jobs (
 	token_hash VARCHAR(64),
 	scoped_permissions JSON,
 	next_attempt_at BIGINT,
+	claim_id VARCHAR(36),
+	hard_timeout_at BIGINT,
+	execution_attempt_id VARCHAR(36),
 	CONSTRAINT jobs_pk PRIMARY KEY (id)
 )
 

@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 from uuid import uuid4
@@ -234,6 +235,26 @@ def test_local_executor_submit_and_wait_succeeds(executor):
     assert executor._processes == {}
 
 
+def test_local_executor_rejects_completion_first_observed_after_deadline(executor):
+    job_id = str(uuid4())
+    executor.submit_job(
+        job_id=job_id,
+        job_name="local_executor_add",
+        fn_fullname="tests.server.jobs.test_local_executor.local_executor_add",
+        params={"x": 1, "y": 2},
+        context=_make_context(job_id),
+    )
+    record = executor._processes[job_id]
+    record.deadline = 0
+    assert record.active_process.wait(timeout=10) == 0
+
+    monitored = executor._wait_for_managed_job(job_id)
+    recovered = executor._bind_recovery(job_id)()
+    assert monitored.result.status == JobStatus.TIMEOUT
+    assert recovered.result == monitored.result
+    recovered.acknowledge()
+
+
 def test_local_executor_job_exception_returns_failed(executor):
     job_id = str(uuid4())
     context = _make_context(job_id)
@@ -398,6 +419,35 @@ def test_local_executor_cancel_kills_descendant_after_job_process_exits(
 
     wait_for_process_exit(child_pid)
     assert result.status == JobStatus.CANCELED
+
+
+def test_local_recovery_does_not_confirm_stop_with_surviving_child(executor, tmp_path):
+    job_id = str(uuid4())
+    child_pid_path = tmp_path / "child.pid"
+    executor.submit_job(
+        job_id=job_id,
+        job_name="local_executor_spawn_child_and_return",
+        fn_fullname=f"{__name__}.local_executor_spawn_child_and_return",
+        params={"sleep_secs": 30, "child_pid_path": str(child_pid_path)},
+        context=_make_context(job_id),
+    )
+    record = executor._processes[job_id]
+    _wait_for_file(child_pid_path)
+    child_pid = int(child_pid_path.read_text())
+    try:
+        assert record.active_process.wait(timeout=_READINESS_TIMEOUT) == 0
+        assert os.getpgid(child_pid) == record.active_process.pid
+        with pytest.raises(MlflowException, match="Could not verify local process group"):
+            executor.recover_jobs([job_id])
+        assert executor._processes[job_id] is record
+        assert record.result is None
+        assert not record.recovery_stopped
+    finally:
+        try:
+            os.kill(child_pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        wait_for_process_exit(child_pid)
 
 
 def test_local_executor_cancel_loses_race_to_completed_job(
@@ -753,9 +803,51 @@ def test_local_executor_recover_jobs_kills_known_processes_before_requeue(execut
     wait_for_process_exit(pid)
     assert [(result.job_id, result.action) for result in results] == [
         (job_id, "requeue"),
-        ("missing-job", "requeue"),
+        ("missing-job", "fail"),
     ]
     assert executor._processes == {}
+
+
+def test_wait_after_requeue_observes_original_process(executor, tmp_path):
+    job_id = str(uuid4())
+    context = _make_context(job_id)
+    submitted = threading.Event()
+    resume_wait = threading.Event()
+
+    def submit_and_wait():
+        executor.submit_job(
+            job_id=job_id,
+            job_name="local_executor_sleep",
+            fn_fullname="tests.server.jobs.test_local_executor.local_executor_sleep",
+            params={"sleep_secs": 60, "pid_path": str(tmp_path / "original.pid")},
+            context=context,
+        )
+        submitted.set()
+        assert resume_wait.wait(10)
+        return executor.wait_for_job(job_id)
+
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="local-original-wait") as pool:
+        original_wait = pool.submit(submit_and_wait)
+        try:
+            assert submitted.wait(10)
+            [recovery] = executor.recover_jobs([job_id])
+            assert recovery.action == "requeue"
+            executor.submit_job(
+                job_id=job_id,
+                job_name="local_executor_add",
+                fn_fullname="tests.server.jobs.test_local_executor.local_executor_add",
+                params={"x": 1, "y": 2},
+                context=context,
+            )
+            replacement = executor._processes[job_id]
+        finally:
+            resume_wait.set()
+        assert original_wait.result(timeout=10).status == JobStatus.CANCELED
+
+    assert executor._processes.get(job_id) is replacement
+    result = executor.wait_for_job(job_id)
+    assert result.status == JobStatus.SUCCEEDED
+    assert json.loads(result.result) == 3
 
 
 def test_local_executor_stop_executor_kills_children_and_is_idempotent(executor, tmp_path: Path):

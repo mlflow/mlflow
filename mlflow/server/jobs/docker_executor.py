@@ -20,9 +20,8 @@ Limits of this mode:
   job writes is capped (see ``job_container._MAX_FILE_BYTES``), but not the number of files, so a
   malicious scorer can fill the host disk (or memory, where the temporary directory is a tmpfs)
   until the job times out;
-- stopping the MLflow server does not stop job containers that are running: the job runner exits
-  without stopping them, and their time limit is enforced from the host. They are removed when the
-  job runner next starts (or with ``docker rm -f $(docker ps -aq --filter label=mlflow.job_id)``).
+- containers can outlive an abrupt runner exit. Recovery without the original runner record
+  cannot verify their identity or host-side finalization; inspect leftovers on the original daemon.
 """
 
 import logging
@@ -31,8 +30,9 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from mlflow.entities._job_status import JobStatus
 from mlflow.exceptions import MlflowException
@@ -42,10 +42,14 @@ from mlflow.server.jobs.executor import (
     JobExecutorConfig,
     JobRecoveryResult,
     JobResult,
+    _guard_managed_launch,
+    _JobLaunchRejected,
+    _managed_submission,
+    _StoppedJob,
+    _UnsubmittedJobError,
 )
 from mlflow.server.jobs.job_container import (
     _CONTAINER_INPUT_DIR,
-    LABEL_JOB_ID,
     DockerJobPlan,
     _container_labels,
     _declared_resource_limits,
@@ -96,12 +100,24 @@ class _DockerJob:
     workdir: tempfile.TemporaryDirectory
     deadline: float
     timeout: float
+    attempt_id: str | None = None
     plan: DockerJobPlan | None = None
     job_name: str | None = None
     memory: int | None = None
     container_id: str | None = None
     cancel_requested: bool = False
     starting: bool = False
+    shutdown_waited_for_start: bool = False
+    launch_requested: bool = False
+    finalizing: bool = False
+    result: JobResult | None = None
+    recovering: bool = False
+    recovery_stopped: bool = False
+
+
+@dataclass(kw_only=True)
+class _UnverifiedDockerStart(JobRecoveryResult):
+    cleanup_host_resources: Callable[[], None]
 
 
 class DockerJobExecutor(AbstractJobExecutor):
@@ -115,6 +131,8 @@ class DockerJobExecutor(AbstractJobExecutor):
         self._client = None
         self._client_lock = threading.Lock()
         self._jobs: dict[str, _DockerJob] = {}
+        # A delayed wait on the submitting thread must not look up a replacement by job ID.
+        self._submission = threading.local()
         self._lock = threading.RLock()
         # Notified when a container start finishes, for ``stop_executor``.
         self._start_finished = threading.Condition(self._lock)
@@ -172,19 +190,25 @@ class DockerJobExecutor(AbstractJobExecutor):
     def stop_executor(self) -> None:
         # A job container cannot be resumed after the runner stops (its inputs and the host-side
         # step that records its result live in this process), so stop them rather than let them
-        # run on unattended. ``wait_for_job`` then raises for these jobs instead of reporting a
-        # result, so the runner leaves them for recovery, which requeues them on the next start.
+        # run unattended. The scheduler records any verified stops before this best-effort
+        # fallback; a new runner cannot verify stops that were not recorded.
         with self._lock:
             self._stopped = True
             # The process may exit right after this returns, so wait for starts in progress: their
-            # containers would otherwise run on unattended until the next start recovers them.
+            # containers could otherwise be left running unattended.
             if not self._start_finished.wait_for(
-                lambda: not any(job.starting for job in self._jobs.values()),
+                # Don't wait twice for starts whose scheduler shutdown budget expired.
+                lambda: (
+                    not any(
+                        job.starting and not job.shutdown_waited_for_start
+                        for job in self._jobs.values()
+                    )
+                ),
                 timeout=_STOP_WAIT_FOR_STARTS_SECONDS,
             ):
                 _logger.warning(
-                    "Docker job containers were still starting after %s seconds; they will be "
-                    "removed when the job runner next starts.",
+                    "Docker job containers were still starting after %s seconds; inspect the "
+                    "Docker daemon for leftover containers.",
                     _STOP_WAIT_FOR_STARTS_SECONDS,
                 )
             jobs = list(self._jobs.items())
@@ -207,26 +231,33 @@ class DockerJobExecutor(AbstractJobExecutor):
         python_env: _PythonEnv | None = None,
         timeout: float | None = None,
     ) -> None:
-        if context.job_id != job_id:
-            raise MlflowException.invalid_parameter_value(
-                f"Job ID mismatch: context.job_id={context.job_id!r} does not match {job_id!r}"
-            )
-        if job_name not in _JOB_PLANNERS:
-            raise MlflowException.invalid_parameter_value(
-                f"The docker job executor does not support job type {job_name!r}."
-            )
-        if python_env is not None:
-            raise MlflowException.invalid_parameter_value(
-                "The docker job executor cannot install a job's Python environment because job "
-                "containers have no network access. Provide an image that already contains the "
-                "job's dependencies."
-            )
-
+        submission = _managed_submission.get()
         effective_timeout = timeout if timeout is not None else self.config.default_timeout
+        try:
+            if context.job_id != job_id:
+                raise MlflowException.invalid_parameter_value(
+                    f"Job ID mismatch: context.job_id={context.job_id!r} does not match {job_id!r}"
+                )
+            if job_name not in _JOB_PLANNERS:
+                raise MlflowException.invalid_parameter_value(
+                    f"The docker job executor does not support job type {job_name!r}."
+                )
+            if python_env is not None:
+                raise MlflowException.invalid_parameter_value(
+                    "The docker job executor cannot install a job's Python environment because job "
+                    "containers have no network access. Provide an image that already contains the "
+                    "job's dependencies."
+                )
+            workdir = tempfile.TemporaryDirectory(prefix="mlflow-docker-job-")
+        except (MlflowException, OSError) as exc:
+            if submission is not None:
+                raise _UnsubmittedJobError from exc
+            raise
         job = _DockerJob(
-            workdir=tempfile.TemporaryDirectory(prefix="mlflow-docker-job-"),
+            workdir=workdir,
             deadline=time.monotonic() + effective_timeout,
             timeout=effective_timeout,
+            attempt_id=submission.attempt_id if submission is not None else None,
         )
         with self._lock:
             if self._stopped:
@@ -238,11 +269,17 @@ class DockerJobExecutor(AbstractJobExecutor):
                     f"Job {job_id!r} is already being managed by DockerJobExecutor."
                 )
             self._jobs[job_id] = job
+        self._submission.job = (job_id, job)
 
         try:
             self._start_container(job_id, job_name, fn_fullname, params, job)
-        except Exception:
-            self._finalize(job_id, job)
+        except Exception as exc:
+            if submission is None or not job.launch_requested:
+                self._finalize(job_id, job)
+            if submission is not None and not job.launch_requested:
+                if isinstance(exc, _JobLaunchRejected):
+                    raise
+                raise _UnsubmittedJobError from exc
             raise
 
     def _start_container(
@@ -266,47 +303,67 @@ class DockerJobExecutor(AbstractJobExecutor):
         job.job_name = job_name
         job.memory = memory
         environment = job_container_environment(job.plan)
+        labels = _container_labels(job_id, job_name, attempt_id=job.attempt_id)
 
-        with self._lock:
-            if self._stopped or self._jobs.get(job_id) is not job or job.cancel_requested:
-                return
-            job.starting = True
-        # Not under the lock: these daemon calls can take a while, and the scheduler's cancel_job
-        # and stop_executor also take it, so a slow or hung daemon would stall scheduling and
-        # shutdown.
+        start = partial(
+            run_job_container,
+            self._get_client(),
+            self._image(),
+            job_id,
+            job_name,
+            input_dir,
+            output_dir,
+            environment,
+            memory,
+            nano_cpus,
+            labels=labels,
+        )
+        self._launch_container(job_id, job, start)
+
+    def _launch_container(self, job_id: str, job: _DockerJob, start: Callable[[], Any]) -> None:
+        reserved = False
         try:
-            container = run_job_container(
-                self._get_client(),
-                self._image(),
-                job_id,
-                job_name,
-                input_dir,
-                output_dir,
-                environment,
-                memory,
-                nano_cpus,
-            )
-        except Exception:
+            # Authorize one dispatch under the live claim. From here recovery must treat the
+            # reservation as potentially live; neither the SQL nor executor lock spans Docker I/O.
+            with _guard_managed_launch(), self._lock:
+                if self._stopped or self._jobs.get(job_id) is not job:
+                    return
+                job.starting = reserved = True
             with self._lock:
-                job.starting = False
-                self._start_finished.notify_all()
-            # docker-py creates the container before starting it and does not remove it if the
-            # start fails, and no container ID was recorded, so find it by its label.
-            self._remove_job_containers(job_id)
-            raise
+                if (
+                    self._stopped
+                    or self._jobs.get(job_id) is not job
+                    or job.cancel_requested
+                    or job.recovering
+                ):
+                    return
+                job.launch_requested = True
+            try:
+                container = start()
+            except Exception:
+                # The daemon may have accepted the request. Cleanup can only target this
+                # attempt and an empty lookup is not proof that the request failed.
+                if job.attempt_id is None:
+                    self._remove_job_containers(job_id)
+                else:
+                    self._remove_job_containers(job_id, attempt_id=job.attempt_id)
+                raise
+            with self._lock:
+                job.container_id = container.id
+        finally:
+            if reserved:
+                with self._lock:
+                    job.starting = False
+                    self._start_finished.notify_all()
         with self._lock:
-            job.container_id = container.id
-            job.starting = False
-            self._start_finished.notify_all()
             # A cancel or shutdown during the start found no container to kill, so kill it now.
-            # wait_for_job then reports the job as canceled or leaves it for recovery. Defensive:
-            # the job runner never finalizes a job before submit_job returns, but a job finalized
-            # meanwhile would leave its container with no one to remove it.
+            # wait_for_job then reports cancellation or leaves it for recovery.
             orphaned = self._jobs.get(job_id) is not job
-            kill = orphaned or self._stopped or job.cancel_requested
+            remove = orphaned or self._stopped
+            kill = remove or job.cancel_requested or job.recovering
         if kill:
             _kill_quietly(container)
-            if orphaned:
+            if remove:
                 _remove_quietly(container)
             _logger.info(
                 "Killed docker job container %s for job %s right after it started: the job was "
@@ -316,24 +373,45 @@ class DockerJobExecutor(AbstractJobExecutor):
             )
             return
         _logger.info(
-            "Started docker job container %s for job %s (%s)", container.short_id, job_id, job_name
+            "Started docker job container %s for job %s (%s)",
+            container.short_id,
+            job_id,
+            job.job_name,
         )
 
     def wait_for_job(self, job_id: str) -> JobResult:
-        with self._lock:
-            job = self._jobs.get(job_id)
+        stopped = self._wait_for_managed_job(job_id)
+        stopped.acknowledge()
+        assert stopped.result is not None
+        return stopped.result
+
+    def _wait_for_managed_job(self, job_id: str) -> _StoppedJob:
+        submitted_id, job = getattr(self._submission, "job", (None, None))
+        if submitted_id == job_id:
+            del self._submission.job
+        else:
+            with self._lock:
+                job = self._jobs.get(job_id)
         if job is None:
             raise MlflowException.invalid_parameter_value(
                 f"Unknown job ID for DockerJobExecutor: {job_id!r}"
             )
-        try:
-            return self._wait(job_id, job)
-        finally:
-            self._finalize(job_id, job)
+        result = self._wait(job_id, job)
+        with self._lock:
+            if job.recovering and job.result is None and job.attempt_id is not None:
+                raise MlflowException(f"Docker job {job_id} is being stopped for recovery")
+            if not job.recovering:
+                job.result = result
+        return _StoppedJob(result, lambda: self._finalize(job_id, job))
 
     def _wait(self, job_id: str, job: _DockerJob) -> JobResult:
+        with self._lock:
+            if job.recovery_stopped:
+                return JobResult(status=JobStatus.CANCELED)
+            if job.result is not None:
+                return job.result
         if job.container_id is None:
-            if job.cancel_requested:
+            if job.cancel_requested or job.recovering:
                 return JobResult(status=JobStatus.CANCELED)
             self._raise_if_stopped(job_id)
             return JobResult(
@@ -353,40 +431,49 @@ class DockerJobExecutor(AbstractJobExecutor):
             remaining = job.deadline - time.monotonic()
             if remaining <= 0:
                 _kill_quietly(container)
+                container.remove(force=True)
                 return timed_out
             outcome = container.wait(timeout=remaining)
         except Exception as e:
-            if container is not None:
-                _kill_quietly(container)
-            if job.cancel_requested:
-                return JobResult(status=JobStatus.CANCELED)
-            if _is_read_timeout(e):
-                return timed_out
             self._raise_if_stopped(job_id)
-            return JobResult(
-                status=JobStatus.FAILED,
-                error_message=f"Lost track of the container for job {job_id!r}: {e}",
+            if container is not None and (job.cancel_requested or _is_read_timeout(e)):
+                _kill_quietly(container)
+                container.remove(force=True)
+                return JobResult(status=JobStatus.CANCELED) if job.cancel_requested else timed_out
+            raise MlflowException(f"Lost track of the container for job {job_id!r}: {e}") from e
+
+        with self._lock:
+            if job.cancel_requested or job.recovering:
+                return JobResult(status=JobStatus.CANCELED)
+            self._raise_if_stopped(job_id)
+            if job.result is not None:
+                return job.result
+            if job.finalizing:
+                raise MlflowException(f"Docker job {job_id} is still finalizing")
+            job.finalizing = True
+
+        try:
+            result = job_result_from_container(
+                container,
+                outcome.get("StatusCode"),
+                Path(job.workdir.name, "output"),
+                job_id,
+                job.plan,
+                job.job_name,
+                job.memory,
             )
-
-        if job.cancel_requested:
-            return JobResult(status=JobStatus.CANCELED)
-        self._raise_if_stopped(job_id)
-
-        return job_result_from_container(
-            container,
-            outcome.get("StatusCode"),
-            Path(job.workdir.name, "output"),
-            job_id,
-            job.plan,
-            job.job_name,
-            job.memory,
-        )
+            with self._lock:
+                job.result = result
+            return result
+        finally:
+            with self._lock:
+                job.finalizing = False
 
     def _raise_if_stopped(self, job_id: str) -> None:
         if self._stopped:
             raise MlflowException(
                 f"The docker job executor stopped while job {job_id!r} was running; the job will "
-                "be recovered on the next start."
+                "need recovery."
             )
 
     def cancel_job(self, job_id: str) -> None:
@@ -403,31 +490,107 @@ class DockerJobExecutor(AbstractJobExecutor):
                 _logger.debug("Could not kill container for job %s", job_id, exc_info=True)
 
     def recover_jobs(self, unfinished_job_ids: list[str]) -> list[JobRecoveryResult]:
-        # A container left by a previous runner cannot be resumed: the host-side step that records
-        # its result lived in that process. Remove any leftover container and requeue the job.
-        client = self._get_client()
+        results = []
         for job_id in unfinished_job_ids:
-            try:
-                leftovers = client.containers.list(
-                    all=True, filters={"label": f"{LABEL_JOB_ID}={job_id}"}
-                )
-            except Exception:
-                _logger.warning(
-                    "Could not list leftover containers for job %s", job_id, exc_info=True
-                )
-                continue
-            for container in leftovers:
-                _kill_quietly(container)
-                _remove_quietly(container)
-        return [JobRecoveryResult(job_id=job_id, action="requeue") for job_id in unfinished_job_ids]
+            result = self._bind_recovery(job_id)()
+            if isinstance(result, _StoppedJob):
+                result.acknowledge()
+                result = JobRecoveryResult(job_id, "requeue")
+            elif isinstance(result, _UnverifiedDockerStart):
+                result = JobRecoveryResult(job_id, "fail", result.error_message)
+            results.append(result)
+        return results
 
-    def _remove_job_containers(self, job_id: str) -> None:
+    def _bind_recovery(
+        self, job_id: str, *, attempt_id: str | None = None, start_deadline: float | None = None
+    ) -> Callable[[], JobRecoveryResult | _StoppedJob]:
+        with self._lock:
+            job = self._jobs.get(job_id)
+
+        def acknowledge():
+            self._finalize(job_id, job)
+
+        def recover() -> JobRecoveryResult | _StoppedJob:
+            with self._lock:
+                if (
+                    start_deadline is not None
+                    and job is not None
+                    and job.attempt_id == attempt_id
+                    and self._jobs.get(job_id) is job
+                    and job.starting
+                ):
+                    job.recovering = True
+                    self._start_finished.wait_for(
+                        lambda: not job.starting,
+                        timeout=max(0, start_deadline - time.monotonic()),
+                    )
+                    job.shutdown_waited_for_start = True
+                if (
+                    job is None
+                    or (attempt_id is not None and job.attempt_id != attempt_id)
+                    or self._jobs.get(job_id) is not job
+                ):
+                    return JobRecoveryResult(
+                        job_id, "fail", "Could not verify that the original Docker runner stopped."
+                    )
+                if job.result is not None or job.recovery_stopped:
+                    return _StoppedJob(job.result, acknowledge)
+                if job.finalizing:
+                    raise MlflowException(f"Docker job {job_id} is still finalizing")
+                if job.starting:
+                    job.recovering = True
+                    raise MlflowException(f"Docker job {job_id} is still starting")
+                if job.container_id is None:
+                    job.recovering = True
+                    if not job.launch_requested:
+                        job.recovery_stopped = True
+                        return _StoppedJob(None, acknowledge)
+                    return _UnverifiedDockerStart(
+                        job_id,
+                        "fail",
+                        "Could not identify the original Docker container.",
+                        cleanup_host_resources=lambda: self._discard_workdir(job_id, job),
+                    )
+                container_id = job.container_id
+
+            # Never resolve by job label here: a timed-out recovery may resume after a retry.
+            from docker.errors import NotFound
+
+            client = self._get_client()
+            try:
+                container = client.containers.get(container_id)
+            except NotFound:
+                container = None
+            # The monitor may have started or finished finalizing during the lookup.
+            with self._lock:
+                if self._jobs.get(job_id) is not job:
+                    return JobRecoveryResult(
+                        job_id, "fail", "Could not verify that the original Docker runner stopped."
+                    )
+                if job.result is not None or job.recovery_stopped:
+                    return _StoppedJob(job.result, acknowledge)
+                if job.finalizing:
+                    raise MlflowException(f"Docker job {job_id} is still finalizing")
+                job.recovering = True
+            if container is not None:
+                _kill_quietly(container)
+                try:
+                    container.remove(force=True)
+                except NotFound:
+                    pass
+            with self._lock:
+                job.recovery_stopped = True
+            return _StoppedJob(None, acknowledge)
+
+        return recover
+
+    def _remove_job_containers(self, job_id: str, *, attempt_id: str | None = None) -> None:
         try:
             client = self._get_client()
         except Exception:
             _logger.debug("Could not list containers for job %s", job_id, exc_info=True)
             return
-        remove_job_containers(client, job_id)
+        remove_job_containers(client, job_id, attempt_id=attempt_id)
 
     def _remove_container(self, job: _DockerJob, kill: bool = False) -> None:
         if job.container_id is None:
@@ -440,9 +603,24 @@ class DockerJobExecutor(AbstractJobExecutor):
             _kill_quietly(container)
         _remove_quietly(container)
 
+    def _bind_stopped_cleanup(self, job_id: str) -> Callable[[], None] | None:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None or (job.result is None and not job.recovery_stopped):
+                return None
+        return lambda: self._finalize(job_id, job)
+
     def _finalize(self, job_id: str, job: _DockerJob) -> None:
         with self._lock:
             if self._jobs.get(job_id) is job:
                 self._jobs.pop(job_id, None)
-        self._remove_container(job)
+        if not job.recovery_stopped:
+            self._remove_container(job)
+        job.workdir.cleanup()
+
+    def _discard_workdir(self, job_id: str, job: _DockerJob) -> None:
+        with self._lock:
+            if self._jobs.get(job_id) is not job:
+                return
+            self._jobs.pop(job_id)
         job.workdir.cleanup()

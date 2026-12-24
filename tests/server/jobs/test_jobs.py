@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+from sqlalchemy import select
 
 import mlflow
 import mlflow.server.jobs
@@ -44,6 +45,7 @@ from mlflow.server.jobs import (
     use_backend_store_for_tracking,
 )
 from mlflow.server.jobs._job_subproc_entry import _main
+from mlflow.server.jobs.lock_manager import JobLockManager
 from mlflow.server.jobs.utils import (
     MLFLOW_ORIGINAL_PARENT_PID_ENV_VAR,
     MLFLOW_SERVER_JOB_FUNCTION_FULLNAME_ENV_VAR,
@@ -66,6 +68,7 @@ from mlflow.store.artifact.artifact_repository_registry import (
     get_artifact_repository,
 )
 from mlflow.store.artifact.mlflow_artifacts_repo import MlflowArtifactsRepository
+from mlflow.store.db.utils import get_current_time_millis_expression
 from mlflow.store.jobs.abstract_store import JobTerminalStateUpdateException, JobUpdateStatus
 from mlflow.store.jobs.sqlalchemy_store import SqlAlchemyJobStore
 from mlflow.store.jobs.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyJobStore
@@ -450,17 +453,20 @@ def test_job_retry_on_transient_error(monkeypatch, tmp_path):
         assert job3.retry_count == 1
 
 
-def test_retry_or_fail_job_clears_transient_fields_on_exhaustion(monkeypatch, tmp_path: Path):
+@pytest.mark.parametrize("managed", [False, True], ids=["legacy", "managed"])
+def test_retry_exhaustion_clears_attempt_fields(monkeypatch, db_uri, managed):
     monkeypatch.setenv("MLFLOW_SERVER_JOB_TRANSIENT_ERROR_MAX_RETRIES", "0")
-    backend_store_uri = f"sqlite:///{tmp_path / 'test.db'}"
-    store = SqlAlchemyJobStore(backend_store_uri)
+    store = SqlAlchemyJobStore(db_uri)
 
-    job = store.create_job("test_job", "{}")
-    store.start_job(job.job_id)
+    job = store.create_job("test_job", "{}", timeout=60)
+    if managed:
+        assert store.claim_executor_job(job.job_id, "claim", 60, 60) == JobUpdateStatus.APPLIED
+        assert JobLockManager(store).acquire_exclusive_lock("key", job.job_id, claim_id="claim")
+    else:
+        assert store.claim_job(job.job_id, 60) == JobUpdateStatus.APPLIED
 
     with store.ManagedSessionMaker(read_only=False) as session:
         session.query(SqlJob).filter(SqlJob.id == job.job_id).update({
-            SqlJob.lease_expires_at: int(time.time() * 1000),
             SqlJob.status_message: "running",
             SqlJob.progress: {"completed": 1, "total": 2},
             SqlJob.progress_updated_at: int(time.time() * 1000),
@@ -475,13 +481,26 @@ def test_retry_or_fail_job_clears_transient_fields_on_exhaustion(monkeypatch, tm
             ],
         })
 
-    retry_count = store.retry_or_fail_job(job.job_id, "retry exhausted")
-    assert retry_count is None
+    if managed:
+        assert (
+            store.finish_executor_job(
+                job.job_id,
+                "claim",
+                JobStatus.FAILED,
+                "retry exhausted",
+                stopped=True,
+                transient=True,
+            )
+            == JobUpdateStatus.APPLIED
+        )
+    else:
+        assert store.retry_or_fail_job(job.job_id, "retry exhausted") is None
 
     updated_job = store.get_job(job.job_id)
     assert updated_job.status == JobStatus.FAILED
     assert updated_job.result == "retry exhausted"
     assert updated_job.error_message == "retry exhausted"
+    assert updated_job.retry_count == 0
     assert updated_job.status_message is None
     assert updated_job.progress is None
     assert updated_job.progress_updated_at is None
@@ -491,6 +510,9 @@ def test_retry_or_fail_job_clears_transient_fields_on_exhaustion(monkeypatch, tm
         assert sql_job.lease_expires_at is None
         assert sql_job.token_hash is None
         assert sql_job.scoped_permissions is None
+        assert sql_job.claim_id is None
+        assert sql_job.hard_timeout_at is None
+        assert session.query(SqlJobLock).filter_by(job_id=job.job_id).one_or_none() is None
 
 
 def test_retry_or_fail_job_rejects_needs_recovery_jobs(monkeypatch, tmp_path: Path):
@@ -631,6 +653,122 @@ def test_claim_job_and_renew_lease(tmp_path: Path):
     renewed_job = store.get_job(job.job_id)
     assert renewed_job.lease_expires_at is not None
     assert renewed_job.lease_expires_at > first_lease_expiration
+
+
+def test_job_lease_uses_database_clock(db_uri, workspaces_enabled):
+    store_cls = WorkspaceAwareSqlAlchemyJobStore if workspaces_enabled else SqlAlchemyJobStore
+    store = store_cls(db_uri)
+    job = store.create_job("test_job", "{}")
+
+    def database_now():
+        with store.ManagedSessionMaker() as session:
+            return session.scalar(select(get_current_time_millis_expression(store.db_type)))
+
+    with mock.patch.object(
+        mlflow.store.jobs.sqlalchemy_store, "get_current_time_millis", return_value=1
+    ) as runner_clock:
+        for update_lease in (store.claim_job, store.renew_job_lease, store.reattach_job):
+            if update_lease == store.reattach_job:
+                assert store.mark_job_needs_recovery(job.job_id) == JobUpdateStatus.APPLIED
+            before = database_now()
+            assert update_lease(job.job_id, lease_duration=30.0) == JobUpdateStatus.APPLIED
+            expires_at = store.get_job(job.job_id).lease_expires_at
+            assert before + 30_000 <= expires_at <= database_now() + 30_000
+        runner_clock.assert_called()
+
+
+def test_status_only_monitor_updates_match_a_reattached_job(db_uri):
+    store = SqlAlchemyJobStore(db_uri)
+    original_monitor = SqlAlchemyJobStore(db_uri)
+    job = store.create_job("test_job", "{}")
+    assert original_monitor.claim_job(job.job_id, 30) == JobUpdateStatus.APPLIED
+    assert store.mark_job_needs_recovery(job.job_id) == JobUpdateStatus.APPLIED
+    assert store.reattach_job(job.job_id, 30) == JobUpdateStatus.APPLIED
+
+    # Characterize the gap: the original monitor can still renew and finalize the new claim.
+    assert original_monitor.renew_job_lease(job.job_id, 30) == JobUpdateStatus.APPLIED
+    original_monitor.report_job_result(job.job_id, JobStatus.SUCCEEDED, result="old monitor")
+    assert store.get_job(job.job_id).result == "old monitor"
+
+
+def test_job_lease_expiry_can_be_reused_on_reattachment(db_uri):
+    store = SqlAlchemyJobStore(db_uri)
+    job = store.create_job("test_job", "{}")
+    with mock.patch.object(
+        mlflow.store.jobs.sqlalchemy_store,
+        "get_current_time_millis_expression",
+        return_value=select(1_000).scalar_subquery(),
+    ) as clock:
+        assert store.claim_job(job.job_id, 30) == JobUpdateStatus.APPLIED
+        original_expiry = store.get_job(job.job_id).lease_expires_at
+        assert store.mark_job_needs_recovery(job.job_id) == JobUpdateStatus.APPLIED
+        assert store.reattach_job(job.job_id, 30) == JobUpdateStatus.APPLIED
+        clock.assert_called()
+
+    assert store.get_job(job.job_id).lease_expires_at == original_expiry == 31_000
+
+
+@pytest.mark.parametrize("stopped_in_time", [True, False])
+def test_canceled_executor_claim_has_fixed_stop_window(db_uri, workspaces_enabled, stopped_in_time):
+    store_cls = WorkspaceAwareSqlAlchemyJobStore if workspaces_enabled else SqlAlchemyJobStore
+    store = store_cls(db_uri)
+    job = store.create_job("test_job", "{}")
+    now = 1_000
+    with mock.patch.object(
+        mlflow.store.jobs.sqlalchemy_store,
+        "get_current_time_millis_expression",
+        side_effect=lambda *args, **kwargs: select(now).scalar_subquery(),
+    ) as clock:
+        assert store.claim_executor_job(job.job_id, "original", 5, 60) == JobUpdateStatus.APPLIED
+        now = 3_000
+        assert store.cancel_job(job.job_id).last_update_time == now
+        for now in (5_000, 7_000):
+            assert store.renew_job_lease(job.job_id, 5, claim_id="original") == (
+                JobUpdateStatus.APPLIED
+            )
+            updated = store.get_job(job.job_id)
+            assert updated.lease_expires_at == 8_000
+            assert updated.last_update_time == 3_000
+            assert store.list_executor_jobs_for_recovery() == []
+
+        if stopped_in_time:
+            assert (
+                store.finish_executor_job(job.job_id, "original", JobStatus.CANCELED, stopped=True)
+                == JobUpdateStatus.APPLIED
+            )
+            assert store.get_job(job.job_id).lease_expires_at is None
+        else:
+            now = 8_000
+            assert store.renew_job_lease(job.job_id, 5, claim_id="original") == (
+                JobUpdateStatus.WRONG_STATE
+            )
+            [(candidate, previous_claim)] = store.list_executor_jobs_for_recovery()
+            assert (candidate.job_id, previous_claim) == (job.job_id, "original")
+            assert store.claim_executor_recovery(job.job_id, "original", "successor", 5) == (
+                JobUpdateStatus.APPLIED
+            )
+        clock.assert_called()
+    assert store.get_job(job.job_id).status == JobStatus.CANCELED
+
+
+def test_lease_renewal_overwrites_the_claim_timestamp(db_uri):
+    store = SqlAlchemyJobStore(db_uri)
+    job = store.create_job("test_job", "{}", timeout=60)
+    target = "mlflow.store.jobs.sqlalchemy_store.get_current_time_millis"
+    claimed_at = job.creation_time + 600_000
+    renewed_at = claimed_at + 70_000
+
+    with mock.patch(target, return_value=claimed_at) as clock:
+        assert store.claim_job(job.job_id, 30) == JobUpdateStatus.APPLIED
+        assert store.get_job(job.job_id).last_update_time == claimed_at
+        clock.assert_called()
+    with mock.patch(target, return_value=renewed_at) as clock:
+        assert store.renew_job_lease(job.job_id, 30) == JobUpdateStatus.APPLIED
+        clock.assert_called()
+
+    renewed_job = store.get_job(job.job_id)
+    assert renewed_job.creation_time == job.creation_time
+    assert renewed_job.last_update_time == renewed_at
 
 
 def test_claim_job_respects_workspace_isolation(tmp_path: Path, workspaces_enabled):
