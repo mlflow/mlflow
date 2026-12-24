@@ -214,8 +214,8 @@ class AgentServer:
                         headers=dict(proxy_response.headers),
                     )
                 else:
-                    # Non-streaming response - read fully then close
-                    content = await proxy_response.aread()
+                    # Preserve raw bytes so Content-Encoding and Content-Length remain valid.
+                    content = b"".join([chunk async for chunk in proxy_response.aiter_raw()])
                     await proxy_response.aclose()
                     return Response(
                         content,
