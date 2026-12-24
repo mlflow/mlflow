@@ -248,8 +248,13 @@ describe('RunArtifactImagePlot', () => {
     expect(URL.createObjectURL).not.toHaveBeenCalled();
   });
 
-  it('renders other images from untyped blob URLs', async () => {
-    jest.mocked(fetchRunArtifactPreferPresigned).mockResolvedValue(new Blob(['image'], { type: 'image/png' }));
+  it.each([
+    ['image/png', 'image/png'],
+    ['image/webp', 'image/webp'],
+    ['text/html; charset=utf-8', 'application/octet-stream'],
+    ['', 'application/octet-stream'],
+  ])('renders a non-SVG image served as "%s" from a blob URL typed "%s"', async (contentType, blobType) => {
+    jest.mocked(fetchRunArtifactPreferPresigned).mockResolvedValue(new Blob(['image'], { type: contentType }));
     const { container } = render(
       <TestProviders>
         <RunArtifactImagePlot runUuid="run" filepath="full.png" compressedFilepath="thumb.png" />
@@ -258,7 +263,10 @@ describe('RunArtifactImagePlot', () => {
     await waitFor(() => expect(container.querySelector('img')).toHaveAttribute('src', 'blob:compressed'));
     await userEvent.click(container.querySelector('img')!);
     await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledTimes(2));
-    expect(jest.mocked(URL.createObjectURL).mock.calls.map(([blob]) => (blob as Blob).type)).toEqual(['', '']);
+    expect(jest.mocked(URL.createObjectURL).mock.calls.map(([blob]) => (blob as Blob).type)).toEqual([
+      blobType,
+      blobType,
+    ]);
   });
 
   it('ignores a stale SVG read after the path changes', async () => {

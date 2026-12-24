@@ -8,6 +8,7 @@ import {
   fetchArtifactPreferPresigned,
   fetchRunArtifactPreferPresigned,
 } from '@mlflow/mlflow/src/experiment-tracking/utils/PresignedArtifactUtils';
+import { getAttachmentBlobType } from '@mlflow/mlflow/src/shared/web-shared/media-rendering-utils';
 import { useState, useEffect, useCallback } from 'react';
 import { Typography } from '@databricks/design-system';
 import { ImagePreviewGroup, Image } from '../../../../../shared/building_blocks/Image';
@@ -226,7 +227,7 @@ export const ArtifactImagePlot = ({
       .then((blob) => {
         if (cancelled) return undefined;
         if (isSvgBlob(blob)) return readSvgAsDataUrl(blob);
-        objectUrl = URL.createObjectURL(new Blob([blob]));
+        objectUrl = URL.createObjectURL(new Blob([blob], { type: getAttachmentBlobType(blob.type) }));
         return objectUrl;
       })
       .then((url) => {
@@ -252,7 +253,7 @@ export const ArtifactImagePlot = ({
       .then((blob) => {
         if (cancelled) return undefined;
         if (isSvgBlob(blob)) return readSvgAsDataUrl(blob);
-        objectUrl = URL.createObjectURL(new Blob([blob]));
+        objectUrl = URL.createObjectURL(new Blob([blob], { type: getAttachmentBlobType(blob.type) }));
         return objectUrl;
       })
       .then((url) => {
