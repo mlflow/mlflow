@@ -175,7 +175,9 @@ def _declared_resource_limits(job_name: str) -> dict[str, str] | None:
     return _load_function(fn_fullname)._job_fn_metadata.resource_limits
 
 
-def _container_labels(job_id: str, job_name: str) -> dict[str, str]:
+def _container_labels(
+    job_id: str, job_name: str, *, attempt_id: str | None = None
+) -> dict[str, str]:
     labels = {}
     if raw := MLFLOW_JOB_EXTRA_LABELS.get():
         try:
@@ -195,6 +197,8 @@ def _container_labels(job_id: str, job_name: str) -> dict[str, str]:
     labels[LABEL_JOB_ID] = job_id
     labels[LABEL_JOB_NAME] = job_name
     labels[LABEL_BACKEND_STORE] = _backend_store_label()
+    if attempt_id is not None:
+        labels[_LABEL_EXECUTION_ATTEMPT] = attempt_id
     return labels
 
 
@@ -342,19 +346,16 @@ def run_job_container(
     memory: int,
     nano_cpus: int,
     *,
-    attempt_id: str | None = None,
+    labels: dict[str, str] | None = None,
 ):
     """Create and start a hardened job container with no network access, and return it."""
     import docker.types
 
-    labels = _container_labels(job_id, job_name)
-    if attempt_id is not None:
-        labels[_LABEL_EXECUTION_ATTEMPT] = attempt_id
     return client.containers.run(
         image,
         command=["python", "-m", _JOB_ENTRY_MODULE],
         detach=True,
-        labels=labels,
+        labels=labels if labels is not None else _container_labels(job_id, job_name),
         network_mode="none",
         mem_limit=memory,
         memswap_limit=memory,

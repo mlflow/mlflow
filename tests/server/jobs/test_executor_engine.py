@@ -21,6 +21,7 @@ from mlflow.environment_variables import (
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import TEMPORARILY_UNAVAILABLE
 from mlflow.server.constants import PERIODIC_TASKS_LEASE_KEY
+from mlflow.server.job_api import cancel_job as cancel_job_api
 from mlflow.server.jobs import _ALLOWED_JOB_NAME_LIST, _SUPPORTED_JOB_FUNCTION_LIST, job, submit_job
 from mlflow.server.jobs import _executor_runner as runner
 from mlflow.server.jobs import docker_executor as de
@@ -1681,12 +1682,17 @@ def test_finish_unsubmitted_job_does_not_retry_invalid_transition(registered_job
     )
 
 
-def test_runner_restart_preserves_healthy_and_legacy_jobs(db_uri, registered_jobs, monkeypatch):
+@pytest.mark.parametrize("legacy_status", [JobStatus.RUNNING, JobStatus.NEEDS_RECOVERY])
+def test_runner_restart_preserves_healthy_and_legacy_jobs(
+    db_uri, registered_jobs, monkeypatch, legacy_status
+):
     store = SqlAlchemyJobStore(db_uri)
     healthy = store.create_job("executor_engine_add", "{}")
-    legacy = store.create_job("executor_engine_add", "{}")
+    legacy = store.create_job("executor_engine_add", "{}", executor_backend="local")
     assert store.claim_executor_job(healthy.job_id, "old", 60, 60) == JobUpdateStatus.APPLIED
     assert store.claim_job(legacy.job_id) == JobUpdateStatus.APPLIED
+    if legacy_status == JobStatus.NEEDS_RECOVERY:
+        assert store.mark_job_needs_recovery(legacy.job_id) == JobUpdateStatus.APPLIED
     executor = _BlockingExecutor()
     stop = threading.Event()
     tick = runner._JobScheduler.tick
@@ -1712,8 +1718,14 @@ def test_runner_restart_preserves_healthy_and_legacy_jobs(db_uri, registered_job
     assert not recovery_thread.is_alive()
     recover.assert_not_called()
     assert store.get_job(healthy.job_id).status == JobStatus.RUNNING
-    assert store.get_job(legacy.job_id).status == JobStatus.RUNNING
+    assert store.get_job(legacy.job_id).status == legacy_status
     assert executor.submitted == []
+
+    with mock.patch("mlflow.server.jobs._get_job_store", return_value=store) as get_job_store:
+        assert cancel_job_api(legacy.job_id).status == JobStatus.CANCELED
+        get_job_store.assert_called_once_with()
+    assert store.get_job(legacy.job_id).status == JobStatus.CANCELED
+    assert store.list_executor_jobs_for_recovery() == []
 
 
 def test_scheduler_marks_in_flight_jobs_for_recovery_on_shutdown(registered_jobs, job_store):
@@ -1786,42 +1798,73 @@ def test_stale_worker_does_not_launch(
     assert client.started == []
 
 
-@pytest.mark.parametrize("planner_fails", [True, False])
+@pytest.mark.parametrize(
+    ("failure", "expected_error"),
+    [
+        ("planner", "Missing traces"),
+        ("unsupported", "does not support job type"),
+        ("labels", "MLFLOW_JOB_EXTRA_LABELS must be a JSON object"),
+        ("ambiguous", None),
+        ("canceled", None),
+    ],
+)
 def test_docker_submission_failure_preserves_stop_guarantees(
-    registered_jobs, db_uri, monkeypatch, planner_fails
+    registered_jobs, db_uri, monkeypatch, failure, expected_error
 ):
     store = SqlAlchemyJobStore(db_uri)
     created = store.create_job("executor_engine_add", '{"x":1,"y":2}', executor_backend="docker")
     executor = de.DockerJobExecutor(JobExecutorConfig())
-    executor._client = FakeClient()
-    planner = (
-        f"{__name__}._planner_error"
-        if planner_fails
-        else "tests.server.jobs.test_docker_executor._fake_planner"
-    )
-    monkeypatch.setitem(de._JOB_PLANNERS, created.job_name, planner)
+    client = FakeClient()
+    client.start_error = RuntimeError("Lost daemon reply")
+    executor._client = client
+    if failure != "unsupported":
+        planner = (
+            f"{__name__}._planner_error"
+            if failure == "planner"
+            else "tests.server.jobs.test_docker_executor._fake_planner"
+        )
+        monkeypatch.setitem(de._JOB_PLANNERS, created.job_name, planner)
+    if failure == "labels":
+        monkeypatch.setenv("MLFLOW_JOB_EXTRA_LABELS", "[]")
     scheduler = runner._JobScheduler(store, executor, 60, {"docker": executor})
     with (
         mock.patch.object(scheduler, "_exclusive_lock_key", return_value="key") as key,
-        mock.patch.object(
-            de, "run_job_container", side_effect=RuntimeError("Lost daemon reply")
-        ) as run,
+        mock.patch.object(client.containers, "run", wraps=client.containers.run) as run,
     ):
         assert scheduler._schedule_pending() == 1
         scheduler.join(timeout=10)
         key.assert_called_once()
     finished = store.get_job(created.job_id)
-    if planner_fails:
+    if expected_error is not None:
         run.assert_not_called()
         assert finished.status == JobStatus.FAILED
-        assert finished.result == "ValueError('Missing traces')"
+        assert expected_error in finished.result
+        assert created.job_id not in executor._jobs
     else:
         run.assert_called_once()
         assert finished.status == JobStatus.NEEDS_RECOVERY
+        record = executor._jobs[created.job_id]
+        workdir = Path(record.workdir.name)
+        assert workdir.is_dir()
+        if failure == "canceled":
+            assert store.cancel_job(created.job_id).status == JobStatus.CANCELED
+        [(job, claim)] = store.list_executor_jobs_for_recovery()
+        scheduler._recover_job(job, None, claim)
+        finished = store.get_job(created.job_id)
+        assert not record.recovery_stopped
+        if failure == "canceled":
+            assert finished.status == JobStatus.CANCELED
+            assert workdir.is_dir()
+        else:
+            assert finished.status == JobStatus.FAILED
+            assert finished.result == "Could not identify the original Docker container."
+            assert not workdir.exists()
+            assert created.job_id not in executor._jobs
+        assert store.delete_jobs(job_ids=[created.job_id]) == []
     contender = store.create_job(created.job_name, "{}")
     assert store.claim_executor_job(contender.job_id, "next", 60, 60) == JobUpdateStatus.APPLIED
     lock = JobLockManager(store).acquire_exclusive_lock("key", contender.job_id, claim_id="next")
-    assert (lock is not None) == planner_fails
+    assert (lock is not None) == (expected_error is not None)
 
 
 @pytest.mark.parametrize("backend", ["local", "docker"])

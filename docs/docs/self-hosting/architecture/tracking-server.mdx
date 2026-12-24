@@ -276,8 +276,14 @@ and archival failure / retry behavior, and [Getting Started with Workspaces](/se
 :::warning
 Run the executor engine on a single server replica. Shared SQL scheduler coordination does not
 make multi-replica executor deployments supported. Before upgrading to a version with live
-executor recovery, let running jobs finish and stop the old job runners. Do not run old and new
-job runners against the same store during the upgrade.
+executor recovery, let running executor jobs finish and resolve any `NEEDS_RECOVERY` jobs on
+the old version. Verify that the original workload has stopped before retrying or canceling a job
+that needs recovery. Stop the old job runners before starting new ones against the same store.
+
+If an old runner crashes before the upgrade, the new runner skips any `RUNNING` or
+`NEEDS_RECOVERY` executor jobs left without a claim. After verifying that the original workload
+has stopped, cancel the leftover job through the jobs API (`PATCH /ajax-api/3.0/jobs/cancel/{job_id}`).
+Canceling the job does not stop the old workload.
 :::
 
 The default Huey engine uses local SQLite-backed queues. To use shared Redis-backed Huey queues,

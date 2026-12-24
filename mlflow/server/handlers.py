@@ -152,6 +152,7 @@ from mlflow.protos.databricks_pb2 import (
     INVALID_STATE,
     NOT_IMPLEMENTED,
     PERMISSION_DENIED,
+    RESOURCE_CONFLICT,
     RESOURCE_DOES_NOT_EXIST,
     ErrorCode,
 )
@@ -9692,7 +9693,11 @@ def _delete_prompt_optimization_job(job_id):
     optimization_job = _build_prompt_optimization_job_from_entity(job_entity)
     run_id = optimization_job.run_id
 
-    job_store.delete_jobs(job_ids=[job_id])
+    if job_id not in job_store.delete_jobs(job_ids=[job_id]):
+        raise MlflowException(
+            f"Job {job_id!r} cannot be deleted in its current state.",
+            error_code=RESOURCE_CONFLICT,
+        )
 
     # Delete the associated MLflow run if it exists.
     # Check if run exists before attempting deletion - user may have

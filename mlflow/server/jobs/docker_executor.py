@@ -115,6 +115,11 @@ class _DockerJob:
     recovery_stopped: bool = False
 
 
+@dataclass(kw_only=True)
+class _UnverifiedDockerStart(JobRecoveryResult):
+    cleanup_host_resources: Callable[[], None]
+
+
 class DockerJobExecutor(AbstractJobExecutor):
     """Runs custom scorer jobs in Docker containers that have no network access.
 
@@ -226,26 +231,25 @@ class DockerJobExecutor(AbstractJobExecutor):
         python_env: _PythonEnv | None = None,
         timeout: float | None = None,
     ) -> None:
-        if context.job_id != job_id:
-            raise MlflowException.invalid_parameter_value(
-                f"Job ID mismatch: context.job_id={context.job_id!r} does not match {job_id!r}"
-            )
-        if job_name not in _JOB_PLANNERS:
-            raise MlflowException.invalid_parameter_value(
-                f"The docker job executor does not support job type {job_name!r}."
-            )
-        if python_env is not None:
-            raise MlflowException.invalid_parameter_value(
-                "The docker job executor cannot install a job's Python environment because job "
-                "containers have no network access. Provide an image that already contains the "
-                "job's dependencies."
-            )
-
         submission = _managed_submission.get()
         effective_timeout = timeout if timeout is not None else self.config.default_timeout
         try:
+            if context.job_id != job_id:
+                raise MlflowException.invalid_parameter_value(
+                    f"Job ID mismatch: context.job_id={context.job_id!r} does not match {job_id!r}"
+                )
+            if job_name not in _JOB_PLANNERS:
+                raise MlflowException.invalid_parameter_value(
+                    f"The docker job executor does not support job type {job_name!r}."
+                )
+            if python_env is not None:
+                raise MlflowException.invalid_parameter_value(
+                    "The docker job executor cannot install a job's Python environment because job "
+                    "containers have no network access. Provide an image that already contains the "
+                    "job's dependencies."
+                )
             workdir = tempfile.TemporaryDirectory(prefix="mlflow-docker-job-")
-        except OSError as exc:
+        except (MlflowException, OSError) as exc:
             if submission is not None:
                 raise _UnsubmittedJobError from exc
             raise
@@ -299,6 +303,7 @@ class DockerJobExecutor(AbstractJobExecutor):
         job.job_name = job_name
         job.memory = memory
         environment = job_container_environment(job.plan)
+        labels = _container_labels(job_id, job_name, attempt_id=job.attempt_id)
 
         start = partial(
             run_job_container,
@@ -311,7 +316,7 @@ class DockerJobExecutor(AbstractJobExecutor):
             environment,
             memory,
             nano_cpus,
-            attempt_id=job.attempt_id,
+            labels=labels,
         )
         self._launch_container(job_id, job, start)
 
@@ -491,6 +496,8 @@ class DockerJobExecutor(AbstractJobExecutor):
             if isinstance(result, _StoppedJob):
                 result.acknowledge()
                 result = JobRecoveryResult(job_id, "requeue")
+            elif isinstance(result, _UnverifiedDockerStart):
+                result = JobRecoveryResult(job_id, "fail", result.error_message)
             results.append(result)
         return results
 
@@ -538,8 +545,11 @@ class DockerJobExecutor(AbstractJobExecutor):
                     if not job.launch_requested:
                         job.recovery_stopped = True
                         return _StoppedJob(None, acknowledge)
-                    return JobRecoveryResult(
-                        job_id, "fail", "Could not identify the original Docker container."
+                    return _UnverifiedDockerStart(
+                        job_id,
+                        "fail",
+                        "Could not identify the original Docker container.",
+                        cleanup_host_resources=lambda: self._discard_workdir(job_id, job),
                     )
                 container_id = job.container_id
 
@@ -606,4 +616,11 @@ class DockerJobExecutor(AbstractJobExecutor):
                 self._jobs.pop(job_id, None)
         if not job.recovery_stopped:
             self._remove_container(job)
+        job.workdir.cleanup()
+
+    def _discard_workdir(self, job_id: str, job: _DockerJob) -> None:
+        with self._lock:
+            if self._jobs.get(job_id) is not job:
+                return
+            self._jobs.pop(job_id)
         job.workdir.cleanup()

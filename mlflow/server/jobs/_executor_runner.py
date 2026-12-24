@@ -36,7 +36,7 @@ from mlflow.environment_variables import (
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import TEMPORARILY_UNAVAILABLE, ErrorCode
 from mlflow.server.constants import BACKEND_STORE_URI_ENV_VAR
-from mlflow.server.jobs.docker_executor import DockerJobExecutor
+from mlflow.server.jobs.docker_executor import DockerJobExecutor, _UnverifiedDockerStart
 from mlflow.server.jobs.executor import (
     _MIN_JOB_LEASE_TTL,
     EXECUTOR_JOB_RUNNER_FATAL_EXIT_CODE,
@@ -1007,12 +1007,14 @@ class _JobScheduler:
                         # without forgetting this waiter.
                         self._release_monitor_capacity(job, old_handle)
             elif result.action == "fail":
-                self._fail_recovery(
+                applied = self._fail_recovery(
                     job_id,
                     claim_id,
                     backend,
                     result.error_message or "Executor could not recover the job",
                 )
+                if applied and isinstance(result, _UnverifiedDockerStart):
+                    result.cleanup_host_resources()
             elif result.action == "reattach":
                 self._adopt_job(job, workspace, executor, claim_id, timed_out=timed_out)
             else:
@@ -1020,7 +1022,7 @@ class _JobScheduler:
                     f"Invalid recovery action for job {job_id}: {result.action!r}"
                 )
 
-    def _fail_recovery(self, job_id: str, claim_id: str, backend: str, reason: str) -> None:
+    def _fail_recovery(self, job_id: str, claim_id: str, backend: str, reason: str) -> bool:
         store = self._job_store
         outcome = store.finish_executor_job(
             job_id, claim_id, JobStatus.FAILED, reason, stopped=False
@@ -1035,6 +1037,7 @@ class _JobScheduler:
                 backend,
                 reason,
             )
+        return outcome == JobUpdateStatus.APPLIED
 
     def _adopt_job(
         self,
