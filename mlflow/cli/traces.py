@@ -156,7 +156,6 @@ def commands():
       info.assessments.*                      # All assessment data
       info.assessments.*.feedback.value       # Just feedback scores
       info.assessments.*.source.source_type   # Assessment sources
-      info.trace_metadata.mlflow.traceInputs  # Original inputs
       info.trace_metadata.mlflow.source.type  # Source type
       info.tags.`mlflow.traceName`            # Trace name (backticks for dots)
       data.spans.*                            # All span data
