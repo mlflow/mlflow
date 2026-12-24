@@ -2582,7 +2582,10 @@ def test_search_traces_with_locations(mock_client):
 def test_search_traces_with_unity_catalog_locations(mock_client):
     mock_client.search_traces.return_value = PagedList([], token=None)
 
-    with pytest.warns(UserWarning, match="without a time range constraint"):
+    with (
+        mock.patch("mlflow.tracking.fluent._get_experiment_id", return_value="456"),
+        pytest.warns(UserWarning, match="without a time range constraint"),
+    ):
         mlflow.search_traces(
             locations=[
                 UnityCatalog(catalog_name="c", schema_name="s"),
@@ -2592,7 +2595,17 @@ def test_search_traces_with_unity_catalog_locations(mock_client):
         )
 
     call_kwargs = mock_client.search_traces.call_args.kwargs
-    assert call_kwargs["locations"] == ["c.s", "c.s.p", "123"]
+    assert call_kwargs["locations"] == ["c.s.456", "c.s.p", "123"]
+
+
+def test_search_traces_with_unity_catalog_location_without_prefix_or_experiment(mock_client):
+    with (
+        mock.patch("mlflow.tracking.fluent._get_experiment_id", return_value=None),
+        pytest.raises(MlflowException, match="no active experiment"),
+    ):
+        mlflow.search_traces(locations=[UnityCatalog(catalog_name="c", schema_name="s")])
+
+    mock_client.search_traces.assert_not_called()
 
 
 @pytest.mark.filterwarnings("ignore::FutureWarning")

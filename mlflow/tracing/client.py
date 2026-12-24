@@ -89,15 +89,33 @@ _logger = logging.getLogger(__name__)
 def _normalize_locations(
     locations: list[str | UnityCatalog] | None,
 ) -> list[str] | None:
-    """Convert ``UnityCatalog`` locations to the ``catalog.schema[.prefix]`` strings stores read."""
+    """
+    Convert ``UnityCatalog`` locations to the ``catalog.schema.prefix`` strings stores read.
+
+    A missing ``table_prefix`` defaults to the active experiment ID, as in ``set_experiment``.
+    """
     if not locations:
         return locations
-    return [
-        uc_location_to_str(loc.catalog_name, loc.schema_name, loc.table_prefix)
-        if isinstance(loc, UnityCatalog)
-        else loc
-        for loc in locations
-    ]
+    normalized = []
+    for loc in locations:
+        if isinstance(loc, UnityCatalog):
+            table_prefix = loc.table_prefix or _get_active_experiment_id_for_uc_location(loc)
+            loc = uc_location_to_str(loc.catalog_name, loc.schema_name, table_prefix)
+        normalized.append(loc)
+    return normalized
+
+
+def _get_active_experiment_id_for_uc_location(location: UnityCatalog) -> str:
+    from mlflow.tracking.fluent import _get_experiment_id
+
+    if experiment_id := _get_experiment_id():
+        return experiment_id
+    raise MlflowException(
+        f"UnityCatalog location '{location.catalog_name}.{location.schema_name}' has no "
+        "table_prefix and there is no active experiment to default it to. Pass table_prefix "
+        "explicitly or call mlflow.set_experiment() first.",
+        error_code=INVALID_PARAMETER_VALUE,
+    )
 
 
 class TracingClient:
