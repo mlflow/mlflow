@@ -255,6 +255,7 @@ def test_model_call_logs_only_generation_kwargs():
         extra_headers={"Authorization": "Bearer header-test-secret"},
     )
     model.model_kwargs = {"token": "hf-test-secret"}
+    model.load_kwargs = {"tokenizer_config": {"token": "mlx-test-secret"}}
     with patch("smolagents.InferenceClientModel.generate", return_value=output) as mock_generate:
         mlflow.smolagents.autolog()
         model([])
@@ -266,10 +267,37 @@ def test_model_call_logs_only_generation_kwargs():
     assert span.span_type == SpanType.CHAT_MODEL
     assert span.attributes["kwargs"] == str({"temperature": 0.5, "max_tokens": 128})
     assert "model_kwargs" not in span.attributes
+    assert "load_kwargs" not in span.attributes
     attributes = str(span.attributes)
     assert "aws-test-secret" not in attributes
     assert "header-test-secret" not in attributes
     assert "hf-test-secret" not in attributes
+    assert "mlx-test-secret" not in attributes
+
+    clear_autolog_state()
+
+
+@pytest.mark.parametrize(
+    "generation_kwargs",
+    [
+        # AmazonBedrockModel
+        {"inferenceConfig": {"maxTokens": 3000, "temperature": 0.2}},
+        # TransformersModel
+        {"do_sample": True, "repetition_penalty": 1.2, "temperature": 0.7, "max_new_tokens": 3},
+    ],
+)
+def test_model_call_logs_provider_specific_generation_kwargs(generation_kwargs):
+    output = ChatMessage(role="assistant", content="hi")
+
+    clear_autolog_state()
+    model = InferenceClientModel(model_id="gpt-3.5-turbo", token="test_id", **generation_kwargs)
+    with patch("smolagents.InferenceClientModel.generate", return_value=output) as mock_generate:
+        mlflow.smolagents.autolog()
+        model([])
+
+    mock_generate.assert_called_once()
+    span = get_traces()[0].data.spans[0]
+    assert span.attributes["kwargs"] == str(generation_kwargs)
 
     clear_autolog_state()
 

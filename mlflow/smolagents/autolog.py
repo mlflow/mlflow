@@ -132,21 +132,24 @@ def _parse_tools(tools):
 
 
 # smolagents models keep the provider API key or HF token in `client_kwargs`, and
-# `TransformersModel` and `VLLMModel` forward `model_kwargs` (which can hold an HF token) to
-# the model loader.
-_CREDENTIAL_ATTRIBUTES = {"api_key", "token", "client_kwargs", "model_kwargs"}
+# `TransformersModel` and `VLLMModel` (`model_kwargs`) and `MLXModel` (`load_kwargs`) forward
+# arguments that can hold an HF token to the model loader.
+_CREDENTIAL_ATTRIBUTES = {"api_key", "token", "client_kwargs", "model_kwargs", "load_kwargs"}
 
 # `Model.kwargs` holds every extra constructor argument and is forwarded to the provider
 # client, which also accepts credentials and headers that way. Only generation parameters
 # are logged from it.
 _GENERATION_KWARGS = {
+    "do_sample",
     "frequency_penalty",
+    "inferenceConfig",
     "max_completion_tokens",
     "max_new_tokens",
     "max_tokens",
     "n",
     "presence_penalty",
     "reasoning_effort",
+    "repetition_penalty",
     "seed",
     "stop",
     "temperature",
