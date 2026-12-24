@@ -394,6 +394,7 @@ def _validate_data_against_type_hint(data: Any, type_hint: type[Any]) -> Any:
     Validate the data against provided type hint.
     The allowed conversions are:
         dictionary data with Pydantic model type hint -> Pydantic model instance
+        int data (excluding bool) with float type hint -> float
 
     Args:
         data: The data to validate
@@ -428,6 +429,15 @@ def _validate_data_against_type_hint(data: Any, type_hint: type[Any]) -> Any:
             data = _parse_data_for_datatype_hint(data=data, type_hint=type_hint)
         if isinstance(data, type_hint):
             return data
+        # JSON clients may serialize whole-number floats as integers (e.g. 1.0 -> 1).
+        # bool is a subclass of int, but should not be treated as a number.
+        if type_hint is float and isinstance(data, int) and not isinstance(data, bool):
+            try:
+                return float(data)
+            except OverflowError as e:
+                raise MlflowException.invalid_parameter_value(
+                    f"Failed to convert int to float: {e}"
+                ) from e
         raise MlflowException.invalid_parameter_value(
             f"Expected type {_type_hint_repr(type_hint)}, but got {type(data).__name__}"
         )
