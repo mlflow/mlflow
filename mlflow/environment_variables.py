@@ -2048,7 +2048,8 @@ MLFLOW_ALLOW_PICKLE_DESERIALIZATION = _BooleanEnvironmentVariable(
 #: models saved in the H5 or SavedModel format, H5 models loaded with Keras earlier than 3.11.3,
 #: and models loaded with Keras 3 earlier than 3.11.0, which can contain ``Lambda`` layer
 #: bytecode; ``mlflow.keras.load_model`` with Keras 3 is not checked), PyTorch Lightning
-#: checkpoints loaded with ``mlflow.pytorch.load_checkpoint`` that need pickle (every checkpoint
+#: checkpoints loaded with ``mlflow.pytorch.load_checkpoint`` that need pickle or name an
+#: ``_instantiator`` function, as checkpoints saved through ``LightningCLI`` can (every checkpoint
 #: is refused with Lightning earlier than 2.6.6 or torch earlier than 2.10), H2O binary models,
 #: which H2O reads with Java deserialization, and all PyFunc models,
 #: because a PyFunc model names the Python module that loads it. Set it to ``false`` to refuse

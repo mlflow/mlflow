@@ -1592,6 +1592,7 @@ def load_checkpoint(model_class, run_id=None, epoch=None, global_step=None, kwar
         )
         if not pickle_allowed:
             _validate_checkpoint_ignores_user_safe_globals(downloaded_checkpoint_filepath)
+            _validate_checkpoint_has_no_instantiator(model_class, downloaded_checkpoint_filepath)
         return model_class.load_from_checkpoint(downloaded_checkpoint_filepath, **kwargs)
 
 
@@ -1612,6 +1613,40 @@ def _validate_checkpoint_ignores_user_safe_globals(checkpoint_path: str) -> None
             f"{sorted(user_safe_globals)}. You can set environment variable "
             "'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true' to allow deserializing the "
             "checkpoint using pickle." + _deprecated_pickle_variable_hint()
+        )
+
+
+def _validate_checkpoint_has_no_instantiator(model_class, checkpoint_path: str) -> None:
+    """
+    Lightning calls the function named in the ``_instantiator`` hyperparameter to build the model.
+    Lightning >= 2.6.6 only allows its own ``instantiate_module``, but that function lets
+    `jsonargparse` import and call any ``class_path`` found in the other hyperparameters.
+    """
+    import torch
+
+    # `mmap=True` avoids reading the tensors, which are not needed here.
+    checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True, mmap=True)
+    # Merge the hyperparameters like Lightning's `_load_state`, including the legacy keys.
+    # `dict.update` also accepts key-value pairs, so checking each value for the key is not enough.
+    hparams = {}
+    for key in (
+        "hparams",
+        "module_arguments",
+        getattr(model_class, "CHECKPOINT_HYPER_PARAMS_KEY", "hyper_parameters"),
+    ):
+        hparams.update(checkpoint.get(key, {}))
+    # Lightning calls a non-string type on the hyperparameters, which could produce the key.
+    hparams_type = checkpoint.get(
+        getattr(model_class, "CHECKPOINT_HYPER_PARAMS_TYPE", "hparams_type")
+    )
+    if "_instantiator" in hparams or not isinstance(hparams_type, (str, type(None))):
+        raise MlflowException(
+            "Deserializing model using pickle is disallowed, but the checkpoint's hyperparameters "
+            "name a function or type for Lightning to call, which can run code from the "
+            "checkpoint. Checkpoints saved through `LightningCLI` can contain such an "
+            "`_instantiator` entry. You can set environment variable "
+            "'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true' to allow loading the checkpoint if you "
+            "trust it." + _deprecated_pickle_variable_hint()
         )
 
 

@@ -1,3 +1,4 @@
+import json
 import subprocess
 import sys
 from unittest import mock
@@ -789,16 +790,16 @@ def _record_instantiator_call(cls, hparams):
     return cls(**hparams)
 
 
-def _log_lightning_checkpoint(tmp_path, hyper_parameters=None):
+def _log_lightning_checkpoint(tmp_path, checkpoint_entries=None):
     trainer = pl.Trainer(max_epochs=1, logger=False, enable_checkpointing=False)
     dm = IrisDataModule()
     dm.setup(stage="fit")
     trainer.fit(IrisClassification(), dm)
     checkpoint_path = tmp_path / "last.ckpt"
     trainer.save_checkpoint(checkpoint_path)
-    if hyper_parameters:
+    if checkpoint_entries:
         checkpoint = torch.load(checkpoint_path, weights_only=True)
-        checkpoint["hyper_parameters"] = hyper_parameters
+        checkpoint.update(checkpoint_entries)
         torch.save(checkpoint, checkpoint_path)
     with mlflow.start_run() as run:
         mlflow.log_artifact(checkpoint_path, "checkpoints")
@@ -823,13 +824,61 @@ def test_load_checkpoint_when_model_code_execution_disallowed(tmp_path, monkeypa
 def test_load_checkpoint_does_not_call_instantiator_named_in_checkpoint(tmp_path, monkeypatch):
     _instantiator_calls.clear()
     instantiator = f"{__name__}.{_record_instantiator_call.__name__}"
-    run_id = _log_lightning_checkpoint(tmp_path, {"_instantiator": instantiator})
+    run_id = _log_lightning_checkpoint(
+        tmp_path, {"hyper_parameters": {"_instantiator": instantiator}}
+    )
 
     monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
-    # MLflow refuses unsupported versions, and Lightning >= 2.6.6 rejects the instantiator itself.
-    with pytest.raises((MlflowException, ValueError), match=r">= 2\.6\.6|not in the allowlist"):
+    # Unsupported versions are refused first. Otherwise, the instantiator is.
+    with pytest.raises(MlflowException, match=r">= 2\.6\.6|LightningCLI"):
         mlflow.pytorch.load_checkpoint(IrisClassification, run_id)
     assert _instantiator_calls == []
+
+
+class _UntypedArgumentModule(IrisClassification):
+    def __init__(self, hidden=4):
+        super().__init__()
+
+
+@pytest.mark.skipif(
+    Version(pl.__version__) < Version("2.6.6") or Version(torch.__version__) < Version("2.10"),
+    reason="Older versions are refused before the checkpoint is read",
+)
+@pytest.mark.parametrize(
+    "make_checkpoint_entries",
+    [
+        lambda hparams: {"hyper_parameters": hparams},
+        lambda hparams: {"hparams": hparams},
+        lambda hparams: {"module_arguments": list(hparams.items())},
+        # Lightning calls `set(hyper_parameters)` and unpacks the pairs into hyperparameters.
+        lambda hparams: {
+            "hyper_parameters": {
+                (key, value if isinstance(value, str) else json.dumps(value)): None
+                for key, value in hparams.items()
+            },
+            "hparams_type": set,
+        },
+    ],
+    ids=["hyper_parameters", "hparams", "module_arguments_pairs", "hparams_type"],
+)
+def test_load_checkpoint_refuses_instantiator_that_lightning_allows(
+    tmp_path, monkeypatch, make_checkpoint_entries
+):
+    marker_path = tmp_path / "payload_executed"
+    hparams = {
+        "_instantiator": "pytorch_lightning.cli.instantiate_module",
+        # `jsonargparse` imports and calls this `class_path` when it is installed.
+        "hidden": {
+            "class_path": "logging.FileHandler",
+            "init_args": {"filename": str(marker_path)},
+        },
+    }
+    run_id = _log_lightning_checkpoint(tmp_path, make_checkpoint_entries(hparams))
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    with pytest.raises(MlflowException, match="LightningCLI"):
+        mlflow.pytorch.load_checkpoint(_UntypedArgumentModule, run_id)
+    assert not marker_path.exists()
 
 
 @pytest.mark.parametrize(
