@@ -20,6 +20,18 @@ def _text_content(content: Any) -> str | None:
     return "".join(c.get("text", "") for c in content if c.get("type") == "text") or None
 
 
+def _build_chat_usage(usage_data: dict[str, Any]) -> chat_schema.ChatUsage:
+    details = usage_data.get("prompt_tokens_details")
+    return chat_schema.ChatUsage(
+        prompt_tokens=usage_data.get("prompt_tokens"),
+        completion_tokens=usage_data.get("completion_tokens"),
+        total_tokens=usage_data.get("total_tokens"),
+        prompt_tokens_details=(
+            chat_schema.PromptTokensDetails(**details) if isinstance(details, dict) else None
+        ),
+    )
+
+
 class MistralAdapter(ProviderAdapter):
     @classmethod
     def model_to_completions(cls, resp, config):
@@ -90,11 +102,7 @@ class MistralAdapter(ProviderAdapter):
                 )
                 for idx, c in enumerate(resp["choices"])
             ],
-            usage=chat_schema.ChatUsage(
-                prompt_tokens=resp["usage"]["prompt_tokens"],
-                completion_tokens=resp["usage"]["completion_tokens"],
-                total_tokens=resp["usage"]["total_tokens"],
-            ),
+            usage=_build_chat_usage(resp["usage"]),
         )
 
     @classmethod
@@ -123,11 +131,7 @@ class MistralAdapter(ProviderAdapter):
         # ```
         usage = None
         if usage_data := resp.get("usage"):
-            usage = chat_schema.ChatUsage(
-                prompt_tokens=usage_data.get("prompt_tokens"),
-                completion_tokens=usage_data.get("completion_tokens"),
-                total_tokens=usage_data.get("total_tokens"),
-            )
+            usage = _build_chat_usage(usage_data)
 
         return chat_schema.StreamResponsePayload(
             id=resp["id"],

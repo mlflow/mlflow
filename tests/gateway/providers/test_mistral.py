@@ -564,3 +564,108 @@ async def test_chat_stream_drops_thinking_content():
         "Hello! How can I help you today?",
         " Bye",
     ]
+
+
+@pytest.mark.parametrize(
+    ("prompt_tokens_details", "expected_cached_tokens"),
+    [
+        ({"cached_tokens": 64}, 64),
+        ({"cached_tokens": 0}, 0),
+        (None, None),
+    ],
+)
+@pytest.mark.asyncio
+async def test_chat_preserves_prompt_tokens_details(prompt_tokens_details, expected_cached_tokens):
+    provider = MistralProvider(EndpointConfig(**chat_config()))
+    usage = {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120}
+    if prompt_tokens_details is not None:
+        usage["prompt_tokens_details"] = prompt_tokens_details
+    resp = {
+        "id": "chatcmpl-cache",
+        "object": "chat.completion",
+        "created": 1677858242,
+        "model": "mistral-large-latest",
+        "usage": usage,
+        "choices": [
+            {
+                "message": {"role": "assistant", "content": "Hello"},
+                "finish_reason": "stop",
+                "index": 0,
+            }
+        ],
+    }
+
+    with mock.patch(TARGET, return_value=MockAsyncResponse(resp)) as mock_post:
+        payload = {
+            "messages": [{"role": "user", "content": "Hi"}],
+            "prompt_cache_key": "cache-key-1",
+        }
+        response = await provider.chat(chat.RequestPayload(**payload))
+
+    assert mock_post.call_args[1]["json"]["prompt_cache_key"] == "cache-key-1"
+
+    if expected_cached_tokens is None:
+        assert response.usage.prompt_tokens_details is None
+        assert "prompt_tokens_details" not in jsonable_encoder(response)["usage"]
+        assert provider._extract_token_usage(response) == {
+            "input_tokens": 100,
+            "output_tokens": 20,
+            "total_tokens": 120,
+        }
+    else:
+        assert response.usage.prompt_tokens_details.cached_tokens == expected_cached_tokens
+        assert (
+            provider._extract_token_usage(response)["cache_read_input_tokens"]
+            == expected_cached_tokens
+        )
+
+
+@pytest.mark.parametrize(
+    ("prompt_tokens_details", "expected_cached_tokens"),
+    [
+        ({"cached_tokens": 32}, 32),
+        ({"cached_tokens": 0}, 0),
+        (None, None),
+    ],
+)
+@pytest.mark.asyncio
+async def test_chat_stream_preserves_prompt_tokens_details(
+    prompt_tokens_details, expected_cached_tokens
+):
+    provider = MistralProvider(EndpointConfig(**chat_config()))
+    usage = {"prompt_tokens": 80, "completion_tokens": 10, "total_tokens": 90}
+    if prompt_tokens_details is not None:
+        usage["prompt_tokens_details"] = prompt_tokens_details
+    final_chunk = {
+        "id": "test-id",
+        "object": "chat.completion.chunk",
+        "created": 1677858242,
+        "model": "mistral-large-latest",
+        "choices": [{"index": 0, "finish_reason": "stop", "delta": {"content": ""}}],
+        "usage": usage,
+    }
+    resp = [f"data: {json.dumps(final_chunk)}\n\n".encode(), b"data: [DONE]\n\n"]
+    mock_client = mock_http_client(MockAsyncStreamingResponse(resp))
+
+    with mock.patch("aiohttp.ClientSession", return_value=mock_client):
+        chunks = [
+            c
+            async for c in provider.chat_stream(
+                chat.RequestPayload(messages=[{"role": "user", "content": "Hi"}])
+            )
+        ]
+
+    if expected_cached_tokens is None:
+        assert chunks[-1].usage.prompt_tokens_details is None
+        assert "prompt_tokens_details" not in jsonable_encoder(chunks[-1])["usage"]
+        assert provider._extract_token_usage(chunks[-1]) == {
+            "input_tokens": 80,
+            "output_tokens": 10,
+            "total_tokens": 90,
+        }
+    else:
+        assert chunks[-1].usage.prompt_tokens_details.cached_tokens == expected_cached_tokens
+        assert (
+            provider._extract_token_usage(chunks[-1])["cache_read_input_tokens"]
+            == expected_cached_tokens
+        )
