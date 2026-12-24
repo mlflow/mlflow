@@ -247,6 +247,37 @@ def test_sensitive_query_param_filter_rewrites_record_message():
     assert "SECRET_CREDENTIAL" not in output
 
 
+def test_repeated_sdk_client_setup_log_filter_installed_on_databricks_sdk_logger():
+    sdk_logger = logging.getLogger("databricks.sdk")
+    assert any(
+        isinstance(f, logging_utils._RepeatedSdkClientSetupLogFilter) for f in sdk_logger.filters
+    )
+
+
+def _sdk_records(filter_, messages, level=logging.INFO):
+    records = [
+        logging.LogRecord("databricks.sdk", level, __file__, 0, msg, None, None) for msg in messages
+    ]
+    return [r.getMessage() for r in records if filter_.filter(r)]
+
+
+def test_repeated_sdk_client_setup_log_filter_keeps_first_and_drops_repeats():
+    filter_ = logging_utils._RepeatedSdkClientSetupLogFilter()
+    profile = "loading DEFAULT profile from ~/.databrickscfg: host, token, auth_type"
+    other_profile = "loading dogfood profile from ~/.databrickscfg: host, token"
+    auth = "Using Databricks CLI authentication"
+    kept = _sdk_records(filter_, [profile, auth] * 5 + [other_profile] * 2)
+    assert kept == [profile, auth, other_profile]
+
+
+def test_repeated_sdk_client_setup_log_filter_keeps_other_messages():
+    filter_ = logging_utils._RepeatedSdkClientSetupLogFilter()
+    other = ["Retrying request", "Some other info line"] * 3
+    assert _sdk_records(filter_, other) == other
+    profile = "loading DEFAULT profile from ~/.databrickscfg: host"
+    assert _sdk_records(filter_, [profile] * 3, level=logging.WARNING) == [profile] * 3
+
+
 def test_sensitive_query_param_filter_installed_on_urllib3_connectionpool():
     urllib3_logger = logging.getLogger("urllib3.connectionpool")
     assert any(isinstance(f, SensitiveQueryParamFilter) for f in urllib3_logger.filters)
