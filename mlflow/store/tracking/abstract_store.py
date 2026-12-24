@@ -1181,7 +1181,7 @@ class AbstractStore(
 
         Args:
             dataset_id: The ID of the dataset to update.
-            tags: Dictionary of tags to update.
+            tags: Dictionary of tags to update. Setting a value to None removes the tag.
 
         Raises:
             MlflowException: If dataset not found or invalid parameters.

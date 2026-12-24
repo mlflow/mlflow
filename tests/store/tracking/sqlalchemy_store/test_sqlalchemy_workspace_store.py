@@ -2334,6 +2334,11 @@ def test_dataset_tag_operations_are_workspace_scoped(workspace_tracking_store):
         updated = workspace_tracking_store.get_dataset(dataset_a.dataset_id)
         assert "initial" not in updated.tags
 
+        workspace_tracking_store.set_dataset_tags(dataset_a.dataset_id, {"key2": "value2"})
+        workspace_tracking_store.set_dataset_tags(dataset_a.dataset_id, {"key2": None})
+        updated = workspace_tracking_store.get_dataset(dataset_a.dataset_id)
+        assert "key2" not in updated.tags
+
     with WorkspaceContext("team-tag-b"):
         workspace_tracking_store.create_experiment("exp-tag-b")
 
@@ -2342,7 +2347,9 @@ def test_dataset_tag_operations_are_workspace_scoped(workspace_tracking_store):
             MlflowException,
             match=f"Could not find evaluation dataset with ID {dataset_a.dataset_id}",
         ) as excinfo:
-            workspace_tracking_store.set_dataset_tags(dataset_a.dataset_id, {"cross": "fail"})
+            workspace_tracking_store.set_dataset_tags(
+                dataset_a.dataset_id, {"cross": "fail", "key1": None}
+            )
         assert excinfo.value.error_code == "RESOURCE_DOES_NOT_EXIST"
 
         # Cross-workspace delete_dataset_tag is a no-op (idempotent, doesn't affect other workspace)

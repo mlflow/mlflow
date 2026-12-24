@@ -1250,7 +1250,8 @@ def test_dataset_update_tags(store):
     update_tags = {
         "environment": "production",
         "team": "ml-ops",
-        "deprecated": None,  # This will be ignored, not delete the tag
+        "deprecated": None,  # Removes the tag
+        "nonexistent": None,  # No-op
     }
     store.set_dataset_tags(created.dataset_id, update_tags)
 
@@ -1258,7 +1259,6 @@ def test_dataset_update_tags(store):
     expected_tags = {
         "environment": "production",  # Updated
         "version": "1.0",  # Preserved
-        "deprecated": "true",  # Preserved (None didn't delete it)
         "team": "ml-ops",  # Added
     }
     assert updated.tags == expected_tags
