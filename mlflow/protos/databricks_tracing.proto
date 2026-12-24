@@ -431,27 +431,20 @@ message UcTablePrefixLocation {
   // the location or linking an experiment to it, set this to use an existing volume instead of
   // the default one. Empty when the location has no attachment volume.
   optional string attachment_volume = 9;
+}
 
-  // Whether to set up an attachment volume when creating the location or linking an experiment
-  // to it. Defaults to true. When false, media stays inline in the trace data. Input only.
-  optional bool enable_attachments = 10;
-
-  // Why the location has no attachment volume when one was requested but couldn't be set up.
-  // Creating the location or linking the experiment still succeeds, and media stays inline in
-  // the trace data until attachments are enabled. Output only.
-  optional AttachmentVolumeSkipReason attachment_volume_skip_reason = 11;
-
-  // Why an attachment volume couldn't be set up for a location.
-  enum AttachmentVolumeSkipReason {
-    ATTACHMENT_VOLUME_SKIP_REASON_UNSPECIFIED = 0;
-    // The caller doesn't have `CREATE VOLUME` on the location's schema.
-    MISSING_CREATE_VOLUME_PERMISSION = 1;
-    // A volume with the default name already exists in the schema, and MLflow didn't create it.
-    DEFAULT_VOLUME_NAME_TAKEN = 2;
-    // The volume passed in `attachment_volume` doesn't exist or isn't a
-    // `<catalog>.<schema>.<volume>` name, or the caller can't read the attachment volume.
-    ATTACHMENT_VOLUME_NOT_ACCESSIBLE = 3;
-  }
+// Why an attachment volume couldn't be set up for a UC table prefix location.
+enum AttachmentVolumeSkipReason {
+  // Default value: no skip reason, because the volume was set up or attachments weren't
+  // requested.
+  ATTACHMENT_VOLUME_SKIP_REASON_UNSPECIFIED = 0;
+  // The caller doesn't have `CREATE VOLUME` on the location's schema.
+  MISSING_CREATE_VOLUME_PERMISSION = 1;
+  // A volume with the default name already exists in the schema, and MLflow didn't create it.
+  DEFAULT_VOLUME_NAME_TAKEN = 2;
+  // The volume passed in `attachment_volume` doesn't exist or isn't a
+  // `<catalog>.<schema>.<volume>` name, or the caller can't read the attachment volume.
+  ATTACHMENT_VOLUME_NOT_ACCESSIBLE = 3;
 }
 
 message MlflowExperimentLocation {
@@ -793,11 +786,20 @@ message CreateLocation {
 
   optional string sql_warehouse_id = 3;
 
+  // Whether to set up an attachment volume for a UC table prefix location. Defaults to true.
+  // When false, media stays inline in the trace data.
+  optional bool enable_attachments = 4;
+
   message Response {
     oneof location {
       UCSchemaLocation uc_schema = 1;
       UcTablePrefixLocation uc_table_prefix = 2;
     }
+
+    // Why the UC table prefix location has no attachment volume when one was requested but
+    // couldn't be set up. Creating the location still succeeds, and media stays inline in the
+    // trace data until attachments are enabled.
+    optional AttachmentVolumeSkipReason attachment_volume_skip_reason = 3;
   }
 }
 
@@ -811,10 +813,19 @@ message LinkTraceLocation {
     UcTablePrefixLocation uc_table_prefix = 3;
   }
 
+  // Whether to set up an attachment volume for the experiment's UC table prefix location.
+  // Defaults to true. When false, media stays inline in the trace data.
+  optional bool enable_attachments = 4;
+
   message Response {
-    // The UC table prefix location the experiment is now linked to, with its attachment volume or
-    // the reason it has none. Empty when linking a UC schema location.
+    // The UC table prefix location the experiment is now linked to, with its attachment volume.
+    // Empty when linking a UC schema location.
     optional UcTablePrefixLocation uc_table_prefix = 1;
+
+    // Why the UC table prefix location has no attachment volume when one was requested but
+    // couldn't be set up. Linking the experiment still succeeds, and media stays inline in the
+    // trace data until attachments are enabled.
+    optional AttachmentVolumeSkipReason attachment_volume_skip_reason = 2;
   }
 }
 
