@@ -2583,7 +2583,7 @@ def test_search_traces_with_unity_catalog_locations(mock_client):
     mock_client.search_traces.return_value = PagedList([], token=None)
 
     with (
-        mock.patch("mlflow.tracking.fluent._get_experiment_id", return_value="456"),
+        mock.patch("mlflow.tracking.fluent._active_experiment_id", "456"),
         pytest.warns(UserWarning, match="without a time range constraint"),
     ):
         mlflow.search_traces(
@@ -2598,14 +2598,31 @@ def test_search_traces_with_unity_catalog_locations(mock_client):
     assert call_kwargs["locations"] == ["c.s.456", "c.s.p", "123"]
 
 
-def test_search_traces_with_unity_catalog_location_without_prefix_or_experiment(mock_client):
+def test_search_traces_with_unity_catalog_location_without_prefix_or_experiment(
+    mock_client, monkeypatch
+):
+    monkeypatch.delenv("MLFLOW_EXPERIMENT_ID", raising=False)
+    # The default experiment must not be used as the table prefix.
     with (
-        mock.patch("mlflow.tracking.fluent._get_experiment_id", return_value=None),
+        mock.patch("mlflow.tracking.fluent._active_experiment_id", None),
+        mock.patch("mlflow.tracking.fluent._get_experiment_id", return_value="0"),
         pytest.raises(MlflowException, match="no active experiment"),
     ):
         mlflow.search_traces(locations=[UnityCatalog(catalog_name="c", schema_name="s")])
 
     mock_client.search_traces.assert_not_called()
+
+
+def test_search_traces_with_unity_catalog_location_uses_experiment_id_env(mock_client, monkeypatch):
+    mock_client.search_traces.return_value = PagedList([], token=None)
+    monkeypatch.setenv("MLFLOW_EXPERIMENT_ID", "789")
+    with (
+        mock.patch("mlflow.tracking.fluent._active_experiment_id", None),
+        pytest.warns(UserWarning, match="without a time range constraint"),
+    ):
+        mlflow.search_traces(locations=[UnityCatalog(catalog_name="c", schema_name="s")])
+
+    assert mock_client.search_traces.call_args.kwargs["locations"] == ["c.s.789"]
 
 
 @pytest.mark.filterwarnings("ignore::FutureWarning")

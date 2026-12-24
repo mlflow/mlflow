@@ -106,9 +106,11 @@ def _normalize_locations(
 
 
 def _get_active_experiment_id_for_uc_location(location: UnityCatalog) -> str:
-    from mlflow.tracking.fluent import _get_experiment_id
+    from mlflow.environment_variables import MLFLOW_EXPERIMENT_ID
+    from mlflow.tracking import fluent
 
-    if experiment_id := _get_experiment_id():
+    # Only an explicitly chosen experiment counts, never the default experiment.
+    if experiment_id := fluent._active_experiment_id or MLFLOW_EXPERIMENT_ID.get():
         return experiment_id
     raise MlflowException(
         f"UnityCatalog location '{location.catalog_name}.{location.schema_name}' has no "
