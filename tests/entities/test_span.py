@@ -1326,6 +1326,24 @@ def test_from_otel_proto_keep_json_string_attributes(value, expected):
     assert (mock.call(value) in dump.call_args_list) == (expected != value)
 
 
+@pytest.mark.parametrize(
+    "query", ["python", ' {"language":"python"} ', '["python"]', '"quoted"', ""]
+)
+def test_otlp_round_trips_json_encoded_retrieval_query_as_text(query):
+    key = "gen_ai.retrieval.query.text"
+    otel_proto = OTelProtoSpan(trace_id=b"\x01" * 16, span_id=b"\x02" * 8)
+    encoded_query = json.dumps(query)
+    otel_proto.attributes.add(key=key).value.string_value = encoded_query
+
+    span = Span.from_otel_proto(otel_proto, keep_json_string_attributes=True)
+    assert span.get_attribute(key) == query
+
+    encoded = span.to_otel_proto(serialize_strings=True)
+    query_attribute = next(attr for attr in encoded.attributes if attr.key == key)
+    assert query_attribute.value.WhichOneof("value") == "string_value"
+    assert query_attribute.value.string_value == encoded_query
+
+
 def test_span_preserves_links_for_v4_traces():
     otel_link = trace_api.Link(
         context=trace_api.SpanContext(

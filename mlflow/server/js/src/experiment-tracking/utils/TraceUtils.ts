@@ -240,220 +240,69 @@ export interface RetrievalContext {
 
 /**
  * All retrieval contexts for a trace (chat assessments API format)
- * Contains retrieval contexts from all top-level retrieval spans
  */
 export interface TraceRetrievalContexts {
   retrieved_documents: Array<RetrievalContext>;
 }
 
 /**
- * Check if a span is a retrieval span
- */
-function isRetrievalSpan(span: ModelTraceSpan): boolean {
-  // V3 format
-  if ('trace_id' in span && 'span_id' in span) {
-    const v3Span = span as ModelTraceSpanV3;
-    let spanType = v3Span.attributes?.['mlflow.spanType'];
-
-    // Handle JSON-encoded string values (e.g., '"RETRIEVER"' -> 'RETRIEVER')
-    if (typeof spanType === 'string' && spanType.startsWith('"') && spanType.endsWith('"')) {
-      try {
-        spanType = JSON.parse(spanType);
-      } catch {
-        // If parsing fails, use as-is
-      }
-    }
-
-    return spanType === 'RETRIEVER';
-  }
-
-  // V2 format
-  const v2Span = span as ModelTraceSpanV2;
-  let spanType = v2Span.span_type;
-
-  // Handle JSON-encoded string values (e.g., '"RETRIEVER"' -> 'RETRIEVER')
-  if (typeof spanType === 'string' && spanType.startsWith('"') && spanType.endsWith('"')) {
-    try {
-      spanType = JSON.parse(spanType);
-    } catch {
-      // If parsing fails, use as-is
-    }
-  }
-
-  return spanType === 'RETRIEVER';
-}
-
-/**
- * Helper to find a span by its ID
- */
-function findSpanById(spans: ModelTraceSpan[], spanId: string): ModelTraceSpan | undefined {
-  return spans.find((s) => {
-    if ('span_id' in s) {
-      return (s as ModelTraceSpanV3).span_id === spanId;
-    }
-    return (s as ModelTraceSpanV2).context.span_id === spanId;
-  });
-}
-
-/**
- * Get top-level retrieval spans from a trace
- * Top-level retrieval spans are retrieval spans that are not children of other retrieval spans
- *
- * For example, given the following spans:
- * - Span A (Chain)
- *   - Span B (Retriever)
- *     - Span C (Retriever)
- *   - Span D (Retriever)
- *     - Span E (LLM)
- *       - Span F (Retriever)
- * Span B and Span D are top-level retrieval spans.
- * Span C and Span F are NOT top-level retrieval spans because they are children of other retrieval spans.
- *
- * Based on mlflow/genai/utils/trace_utils.py::_get_top_level_retrieval_spans
- */
-function getTopLevelRetrievalSpans(trace: ModelTrace): ModelTraceSpan[] {
-  const spans = trace.data?.spans || [];
-  if (spans.length === 0) {
-    return [];
-  }
-
-  // Get all retrieval spans
-  const retrievalSpans = spans.filter(isRetrievalSpan);
-  if (retrievalSpans.length === 0) {
-    return [];
-  }
-
-  // Build a map of retrieval span IDs for quick lookup
-  const retrievalSpanIds = new Set<string>();
-  for (const span of retrievalSpans) {
-    const spanId = 'span_id' in span ? (span as ModelTraceSpanV3).span_id : (span as ModelTraceSpanV2).context.span_id;
-    if (spanId) {
-      retrievalSpanIds.add(spanId);
-    }
-  }
-
-  // Filter to only top-level retrieval spans
-  const topLevelSpans: ModelTraceSpan[] = [];
-
-  for (const span of retrievalSpans) {
-    let isTopLevel = true;
-
-    // Get initial parent ID based on span format
-    let currentParentId: string | null | undefined;
-    if ('trace_id' in span && 'span_id' in span) {
-      currentParentId = (span as ModelTraceSpanV3).parent_span_id;
-    } else {
-      const v2Span = span as ModelTraceSpanV2;
-      currentParentId = v2Span.parent_span_id || v2Span.parent_id;
-    }
-
-    // Check if any ancestor is a retrieval span
-    while (currentParentId) {
-      if (retrievalSpanIds.has(currentParentId)) {
-        isTopLevel = false;
-        break;
-      }
-
-      // Find parent span to continue traversing (inlined to avoid closure issues)
-      let parentSpan: ModelTraceSpan | undefined;
-      for (const s of spans) {
-        const sId = 'span_id' in s ? (s as ModelTraceSpanV3).span_id : (s as ModelTraceSpanV2).context.span_id;
-        if (sId === currentParentId) {
-          parentSpan = s;
-          break;
-        }
-      }
-
-      if (!parentSpan) {
-        break;
-      }
-
-      // Get next parent ID
-      if ('trace_id' in parentSpan && 'span_id' in parentSpan) {
-        currentParentId = (parentSpan as ModelTraceSpanV3).parent_span_id;
-      } else {
-        const v2Parent = parentSpan as ModelTraceSpanV2;
-        currentParentId = v2Parent.parent_span_id || v2Parent.parent_id;
-      }
-    }
-
-    if (isTopLevel) {
-      topLevelSpans.push(span);
-    }
-  }
-
-  return topLevelSpans;
-}
-
-/**
- * Extract retrieval contexts from a trace
- * Returns retrieval contexts from all top-level retrieval spans
+ * Extract context from the outermost retrievers with usable documents.
+ * An explicit empty result also takes precedence over descendant retrievers.
  */
 export function extractRetrievalContext(trace: ModelTrace): TraceRetrievalContexts | null {
-  const topLevelRetrievalSpans = getTopLevelRetrievalSpans(trace);
-  if (topLevelRetrievalSpans.length === 0) {
-    return null;
-  }
+  const parentIdBySpanId = new Map<string, string | null | undefined>();
+  const authoritativeSpanIds = new Set<string>();
+  const retrievalResults: RetrievalContext[] = [];
 
-  // Extract documents from each top-level retrieval span
-  const retrievalResults: Array<RetrievalContext> = [];
+  for (const span of trace.data?.spans ?? []) {
+    const spanId = 'span_id' in span ? span.span_id : span.context.span_id;
+    const parentId = 'span_id' in span ? span.parent_span_id : span.parent_span_id || span.parent_id;
+    parentIdBySpanId.set(spanId, parentId);
 
-  for (const retrievalSpan of topLevelRetrievalSpans) {
-    let retrievedDocuments: Array<RetrievedDocument> = [];
-    let spanId: string = '';
-    let spanName: string = '';
-
-    // V3 format
-    if ('trace_id' in retrievalSpan && 'span_id' in retrievalSpan) {
-      const v3Span = retrievalSpan as ModelTraceSpanV3;
-      spanId = v3Span.span_id || '';
-      spanName = v3Span.name || spanId;
-      let outputs = v3Span.attributes?.['mlflow.spanOutputs'];
-
-      // Handle JSON-encoded outputs (parse if it's a string)
-      if (typeof outputs === 'string') {
-        try {
-          outputs = JSON.parse(outputs);
-        } catch {
-          // If parsing fails, skip this span
-          continue;
-        }
-      }
-
-      // Extract retrieved documents from outputs
-      if (outputs && typeof outputs === 'object' && Array.isArray(outputs)) {
-        retrievedDocuments = outputs.map((item: any) => ({
-          doc_uri: item.doc_uri || item.uri || item.metadata?.doc_uri || '',
-          content: item.content || item.page_content || '',
-        }));
-      }
-    } else {
-      // V2 format
-      const v2Span = retrievalSpan as ModelTraceSpanV2;
-      spanId = v2Span.context?.span_id || '';
-      spanName = v2Span.name || spanId;
-
-      // Extract retrieved documents from outputs
-      if (v2Span.outputs && Array.isArray(v2Span.outputs)) {
-        retrievedDocuments = v2Span.outputs.map((item: any) => ({
-          doc_uri: item.doc_uri || item.uri || '',
-          content: item.content || item.page_content || '',
-        }));
-      }
+    const spanType = 'span_id' in span ? getSpanAttribute(span.attributes, 'mlflow.spanType') : span.span_type;
+    if (spanType !== 'RETRIEVER' && spanType !== '"RETRIEVER"') {
+      continue;
     }
 
-    // Add this span's result
-    if (retrievedDocuments.length > 0) {
-      retrievalResults.push({ span_id: spanId, span_name: spanName, documents: retrievedDocuments });
+    let outputs = 'span_id' in span ? getSpanAttribute(span.attributes, 'mlflow.spanOutputs') : span.outputs;
+    if (typeof outputs === 'string') {
+      try {
+        outputs = JSON.parse(outputs);
+      } catch {
+        continue;
+      }
+    }
+    if (!Array.isArray(outputs)) {
+      continue;
+    }
+
+    const documents: RetrievedDocument[] = [];
+    for (const item of outputs) {
+      const doc_uri = item?.doc_uri || item?.uri || item?.metadata?.doc_uri || '';
+      const content = item?.content || item?.page_content || item?.text || '';
+      if (doc_uri || content) {
+        documents.push({ doc_uri, content });
+      }
+    }
+    if (outputs.length === 0 || documents.length > 0) {
+      authoritativeSpanIds.add(spanId);
+    }
+    if (documents.length > 0) {
+      retrievalResults.push({ span_id: spanId, span_name: span.name || spanId, documents });
     }
   }
 
-  // Return null if we couldn't extract any documents
-  if (retrievalResults.length === 0) {
-    return null;
-  }
-
-  return {
-    retrieved_documents: retrievalResults,
-  };
+  const retrievedDocuments = retrievalResults.filter(({ span_id: spanId }) => {
+    const visitedSpanIds = new Set([spanId]);
+    let parentId = parentIdBySpanId.get(spanId);
+    while (parentId) {
+      if (authoritativeSpanIds.has(parentId) || visitedSpanIds.has(parentId)) {
+        return false;
+      }
+      visitedSpanIds.add(parentId);
+      parentId = parentIdBySpanId.get(parentId);
+    }
+    return true;
+  });
+  return retrievedDocuments.length > 0 ? { retrieved_documents: retrievedDocuments } : null;
 }

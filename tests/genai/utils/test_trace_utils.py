@@ -15,7 +15,7 @@ import mlflow
 from mlflow.entities.assessment import Expectation
 from mlflow.entities.assessment_source import AssessmentSource, AssessmentSourceType
 from mlflow.entities.dataset_record_source import DatasetRecordSource, DatasetRecordSourceType
-from mlflow.entities.span import Span, SpanType
+from mlflow.entities.span import LazySpan, Span, SpanType
 from mlflow.entities.trace import Trace
 from mlflow.entities.trace_data import TraceData
 from mlflow.genai.evaluation.entities import EvalItem
@@ -47,12 +47,18 @@ from mlflow.genai.utils.trace_utils import (
     resolve_expectations_from_session,
 )
 from mlflow.tracing import set_span_chat_tools
-from mlflow.tracing.constant import TraceMetadataKey
+from mlflow.tracing.constant import GenAiSemconvKey, SpanAttributeKey, TraceMetadataKey
+from mlflow.tracing.otel.translation import translate_span_when_storing
 from mlflow.tracing.utils import build_otel_context
 from mlflow.types.chat import ChatTool, FunctionToolDefinition
 from mlflow.types.responses import ResponsesAgentResponse
 
-from tests.tracing.helper import create_test_trace_info, get_traces, purge_traces
+from tests.tracing.helper import (
+    create_otlp_ingested_span,
+    create_test_trace_info,
+    get_traces,
+    purge_traces,
+)
 
 # openai>=3 sends requests through `httpx2` instead of `httpx`.
 if Version(openai.__version__).major >= 3:
@@ -436,6 +442,99 @@ def create_span(
 def test_get_retrieval_context_from_trace(spans, expected_retrieval_context):
     trace = Trace(info=create_test_trace_info(trace_id="tr-123"), data=TraceData(spans=spans))
     assert extract_retrieval_context_from_trace(trace) == expected_retrieval_context
+
+
+@pytest.mark.parametrize("with_text_document", [False, True])
+def test_genai_retrieval_context_skips_document_ids_and_scores(with_text_document):
+    documents = [{"id": "doc-1", "score": 0.95}]
+    if with_text_document:
+        documents.append({"id": "doc-2", "text": "document text"})
+    span = create_otlp_ingested_span({
+        GenAiSemconvKey.OPERATION_NAME: "retrieval",
+        GenAiSemconvKey.RETRIEVAL_DOCUMENTS: documents,
+    })
+    stored = Span.from_dict(translate_span_when_storing(span))
+    trace = Trace(
+        info=create_test_trace_info(trace_id=span.trace_id), data=TraceData(spans=[stored])
+    )
+
+    assert stored.outputs == documents
+    expected = {stored.span_id: [{"content": "document text"}]} if with_text_document else {}
+    assert extract_retrieval_context_from_trace(trace) == expected
+
+
+@pytest.mark.parametrize(
+    ("parent_outputs", "expected_span_id", "expected_context"),
+    [
+        (None, "0000000000000002", [{"content": "child document"}]),
+        ([], "0000000000000001", []),
+        ("[]", "0000000000000001", []),
+        ([{"id": "doc-1"}], "0000000000000002", [{"content": "child document"}]),
+        ([{"text": "parent document"}], "0000000000000001", [{"content": "parent document"}]),
+        (
+            [{"metadata": {"doc_uri": "doc-1"}}],
+            "0000000000000001",
+            [{"content": None, "doc_uri": "doc-1"}],
+        ),
+    ],
+)
+def test_get_retrieval_context_from_nested_stored_retrievers(
+    parent_outputs, expected_span_id, expected_context
+):
+    parent = create_span(
+        span_id=1,
+        parent_id=None,
+        span_type=SpanType.UNKNOWN,
+        inputs="query",
+        outputs=parent_outputs,
+    ).to_dict()
+    parent["attributes"][SpanAttributeKey.REQUEST_ID] = json.dumps("tr-123")
+    parent["attributes"][GenAiSemconvKey.OPERATION_NAME] = json.dumps("retrieval")
+    if parent_outputs is None:
+        parent["attributes"].pop(SpanAttributeKey.OUTPUTS)
+        parent["attributes"][GenAiSemconvKey.RETRIEVAL_DOCUMENTS] = json.dumps([{"id": "doc-1"}])
+    parent_span = LazySpan.from_stored_content(json.dumps(parent))
+    assert parent_span.span_type == SpanType.RETRIEVER
+
+    child = create_span(
+        span_id=2,
+        parent_id=1,
+        span_type=SpanType.RETRIEVER,
+        inputs="query",
+        outputs=[{"page_content": "child document"}],
+    )
+    trace = Trace(
+        info=create_test_trace_info(trace_id="tr-123"), data=TraceData(spans=[parent_span, child])
+    )
+    assert extract_retrieval_context_from_trace(trace) == {expected_span_id: expected_context}
+
+
+@pytest.mark.parametrize(
+    "parent_outputs", [None, [{"id": "doc-1", "score": 0.95}]], ids=["missing", "ids-and-scores"]
+)
+def test_get_empty_retrieval_context_from_child(parent_outputs):
+    parent = create_span(1, None, SpanType.RETRIEVER, "query", parent_outputs)
+    child = create_span(2, 1, SpanType.RETRIEVER, "query", [])
+    trace = Trace(
+        info=create_test_trace_info(trace_id="tr-123"), data=TraceData(spans=[parent, child])
+    )
+
+    assert extract_retrieval_context_from_trace(trace) == {child.span_id: []}
+
+
+@pytest.mark.timeout(5)
+def test_get_retrieval_context_from_trace_with_cyclic_ancestry():
+    spans = [
+        create_span(1, 2, SpanType.RETRIEVER, "query", None),
+        create_span(2, 1, SpanType.CHAIN, "query", None),
+        create_span(3, 1, SpanType.RETRIEVER, "query", [{"text": "cyclic result"}]),
+        create_span(4, None, SpanType.RETRIEVER, "query", [{"text": "valid result"}]),
+    ]
+    trace = Trace(info=create_test_trace_info(trace_id="tr-123"), data=TraceData(spans=spans))
+
+    assert extract_retrieval_context_from_trace(trace) == {
+        "0000000000000004": [{"content": "valid result"}]
+    }
 
 
 @pytest.mark.parametrize(

@@ -1095,6 +1095,66 @@ describe('extractRetrievalContext', () => {
         ],
       });
     });
+
+    describe.each(['V2', 'V3'] as const)('%s retrieval fallback', (version) => {
+      it.each([
+        { name: 'missing output', parentOutputs: undefined, expectedSpan: 'child' },
+        { name: 'document IDs and scores', parentOutputs: [{ id: 'doc-1', score: 0.95 }], expectedSpan: 'child' },
+        { name: 'an explicit empty output', parentOutputs: [], expectedSpan: null },
+        { name: 'usable context', parentOutputs: [{ text: 'parent' }], expectedSpan: 'parent' },
+      ])('selects the expected context when the parent reports $name', ({ parentOutputs, expectedSpan }) => {
+        const makeSpan = (id: string, parentId: string | null, spanType: string, outputs?: unknown) =>
+          version === 'V2'
+            ? ({
+                context: { trace_id: 'trace-123', span_id: id },
+                parent_id: parentId,
+                name: id,
+                span_type: spanType,
+                start_time: 1,
+                end_time: 2,
+                outputs,
+              } satisfies ModelTraceSpanV2)
+            : ({
+                trace_id: 'trace-123',
+                span_id: id,
+                trace_state: '',
+                parent_span_id: parentId,
+                name: id,
+                start_time_unix_nano: '1',
+                end_time_unix_nano: '2',
+                status: { code: 'STATUS_CODE_OK' },
+                attributes: {
+                  'mlflow.spanType': JSON.stringify(spanType),
+                  'mlflow.spanOutputs': JSON.stringify(outputs),
+                },
+              } satisfies ModelTraceSpanV3);
+
+        const trace: ModelTrace = {
+          data: {
+            spans: [
+              makeSpan('child', 'chain', 'RETRIEVER', [{ id: 'doc-2' }, { page_content: 'child' }]),
+              makeSpan('chain', 'parent', 'CHAIN'),
+              makeSpan('parent', null, 'RETRIEVER', parentOutputs),
+            ],
+          },
+          info: {},
+        };
+
+        expect(extractRetrievalContext(trace)).toEqual(
+          expectedSpan === null
+            ? null
+            : {
+                retrieved_documents: [
+                  {
+                    span_id: expectedSpan,
+                    span_name: expectedSpan,
+                    documents: [{ doc_uri: '', content: expectedSpan }],
+                  },
+                ],
+              },
+        );
+      });
+    });
   });
 });
 

@@ -232,6 +232,13 @@ describe('normalizeConversation', () => {
     ]);
   });
 
+  it('should render a Gemini CLI system prompt with the system role', () => {
+    const input = { contents: [{ role: 'system', parts: [{ text: 'Respond concisely.' }] }] };
+    expect(normalizeConversation(input, 'gemini')).toEqual([
+      expect.objectContaining({ role: 'system', content: 'Respond concisely.' }),
+    ]);
+  });
+
   it('should handle gemini output', () => {
     expect(normalizeConversation(MOCK_GEMINI_OUTPUT, 'gemini')).toEqual([
       expect.objectContaining({
