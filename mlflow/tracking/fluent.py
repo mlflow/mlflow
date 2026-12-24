@@ -49,6 +49,7 @@ from mlflow.environment_variables import (
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import (
     INVALID_PARAMETER_VALUE,
+    INVALID_STATE,
     RESOURCE_DOES_NOT_EXIST,
 )
 from mlflow.store.tracking import SEARCH_MAX_RESULTS_DEFAULT, SEARCH_MAX_RESULTS_THRESHOLD
@@ -80,6 +81,7 @@ from mlflow.utils.databricks_utils import (
 from mlflow.utils.file_utils import TempDir
 from mlflow.utils.import_hooks import register_post_import_hook
 from mlflow.utils.mlflow_tags import (
+    MLFLOW_AGENT_ID,
     MLFLOW_DATABRICKS_SGC_RESUME_RUN_JOB_RUN_ID_PREFIX,
     MLFLOW_DATASET_CONTEXT,
     MLFLOW_EXPERIMENT_DATABRICKS_TRACE_DESTINATION_PATH,
@@ -3715,9 +3717,21 @@ def _get_experiment_id() -> str | None:
 
 
 def _get_experiment_id_from_agent_id(agent_id: str) -> str | None:
-    # TODO: Placeholder. Until agents have IDs of their own, an agent ID is the ID of the agent's
-    # experiment. Replace this with a lookup that returns `None` for an unknown agent.
-    return agent_id
+    """
+    Returns the ID of the active experiment tagged with ``agent_id``, or ``None`` if there is none.
+    """
+    # The ID is quoted in the filter string, which has no escape for quotes.
+    if "'" in agent_id:
+        raise MlflowException.invalid_parameter_value(f"Invalid agent ID: {agent_id!r}.")
+    experiments = MlflowClient().search_experiments(
+        filter_string=f"tags.`{MLFLOW_AGENT_ID}` = '{agent_id}'", max_results=2
+    )
+    if len(experiments) > 1:
+        raise MlflowException(
+            f"More than one experiment is linked to the agent with ID {agent_id!r}.",
+            error_code=INVALID_STATE,
+        )
+    return experiments[0].experiment_id if experiments else None
 
 
 def _resolve_experiment_id(experiment_id: str | None, agent_id: str | None) -> str | None:

@@ -8,6 +8,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.tracking._tracking_service.client import TrackingServiceClient
 from mlflow.tracking.fluent import _get_experiment_id
 from mlflow.utils.mlflow_tags import (
+    MLFLOW_AGENT_ID,
     MLFLOW_EXPERIMENT_DATABRICKS_TRACE_DESTINATION_PATH,
     MLFLOW_EXPERIMENT_KIND,
     ExperimentKind,
@@ -85,15 +86,45 @@ def test_set_agent_requires_exactly_one_identifier(kwargs):
 
 
 def test_set_agent_with_agent_id():
-    experiment_id = mlflow.create_experiment("agent")
+    mlflow.create_experiment("other", tags={MLFLOW_AGENT_ID: "other-agent"})
+    experiment_id = mlflow.create_experiment("agent", tags={MLFLOW_AGENT_ID: "agent-1"})
 
-    mlflow.set_agent(agent_id=experiment_id)
+    mlflow.set_agent(agent_id="agent-1")
 
     assert _get_experiment_id() == experiment_id
     assert (
         mlflow.get_experiment(experiment_id).tags[MLFLOW_EXPERIMENT_KIND]
         == ExperimentKind.GENAI_DEVELOPMENT
     )
+
+
+def test_set_agent_with_unknown_agent_id():
+    # An experiment ID is not an agent ID.
+    experiment_id = mlflow.create_experiment("agent")
+
+    with pytest.raises(MlflowException, match=f"Agent with ID '{experiment_id}' does not exist"):
+        mlflow.set_agent(agent_id=experiment_id)
+
+
+def test_set_agent_ignores_deleted_experiment_with_agent_id():
+    experiment_id = mlflow.create_experiment("agent", tags={MLFLOW_AGENT_ID: "agent-1"})
+    mlflow.delete_experiment(experiment_id)
+
+    with pytest.raises(MlflowException, match="Agent with ID 'agent-1' does not exist"):
+        mlflow.set_agent(agent_id="agent-1")
+
+
+def test_set_agent_with_agent_id_on_several_experiments():
+    mlflow.create_experiment("a", tags={MLFLOW_AGENT_ID: "agent-1"})
+    mlflow.create_experiment("b", tags={MLFLOW_AGENT_ID: "agent-1"})
+
+    with pytest.raises(MlflowException, match="More than one experiment"):
+        mlflow.set_agent(agent_id="agent-1")
+
+
+def test_set_agent_rejects_agent_id_with_quote():
+    with pytest.raises(MlflowException, match="Invalid agent ID"):
+        mlflow.set_agent(agent_id="a' OR name = 'b")
 
 
 @pytest.mark.usefixtures("databricks_uri")
