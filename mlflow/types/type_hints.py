@@ -603,7 +603,7 @@ def _convert_data_to_type_hint(data: Any, type_hint: type[Any]) -> Any:
             else:
                 result = data.to_dict(orient="records")
                 if not is_dict_element:
-                    result = _drop_missing_fields_with_default(result, element_type)
+                    return _drop_missing_fields_with_default(_sanitize_data(result), element_type)
         else:
             if len(data.columns) != 1:
                 # TODO: remove the warning and raise Exception once the bug about evaluate
@@ -626,32 +626,45 @@ def _drop_missing_fields_with_default(
     records: list[dict[str, Any]], model: type[pydantic.BaseModel]
 ) -> list[dict[str, Any]]:
     """
-    Drop missing values (None, NaN, NaT, NA) of fields that have a default from records converted
-    from a pandas DataFrame, so that pydantic applies the default. pandas fills in a missing value
-    when a record omits a field. Fields that accept None are left as is, since the missing value
-    may be an explicit None.
+    Convert missing values (None, NaN, NaT, NA) of fields that have a default to None in records
+    converted from a pandas DataFrame, and drop the ones that the model rejects so that pydantic
+    applies the default. pandas fills in a missing value when a record omits a field. A None that
+    the model accepts, through its annotation or a validator, is kept since it may be explicit.
     """
     import pandas as pd
 
-    droppable_keys = set()
+    key_to_field_name = {}
     for name, field in model_fields(model).items():
-        accepts_none = field.annotation is Any or NONE_TYPE in get_args(field.annotation)
-        if field_required(field) or accepts_none:
+        if field_required(field):
             continue
-        droppable_keys.add(name)
+        key_to_field_name[name] = name
         # `alias` is also stored as `validation_alias`
         if isinstance(field.validation_alias, str):
-            droppable_keys.add(field.validation_alias)
+            key_to_field_name[field.validation_alias] = name
 
-    return [
-        {
-            key: value
+    result = []
+    for record in records:
+        missing_keys = {
+            key
             for key, value in record.items()
             # pd.isna returns an array for list-like values
-            if not (key in droppable_keys and pd.api.types.is_scalar(value) and pd.isna(value))
+            if key in key_to_field_name and pd.api.types.is_scalar(value) and pd.isna(value)
         }
-        for record in records
-    ]
+        if missing_keys:
+            record = {k: None if k in missing_keys else v for k, v in record.items()}
+            try:
+                # Pass a copy since a before-validator may mutate its input
+                model_validate(model, record.copy())
+            except pydantic.ValidationError as e:
+                rejected = {error["loc"][0] for error in e.errors() if error["loc"]}
+                # The location is the field name instead of the alias if `loc_by_alias=False`
+                record = {
+                    k: v
+                    for k, v in record.items()
+                    if k not in missing_keys or rejected.isdisjoint({k, key_to_field_name[k]})
+                }
+        result.append(record)
+    return result
 
 
 def _sanitize_data(data: Any) -> Any:

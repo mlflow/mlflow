@@ -2,7 +2,7 @@ import datetime
 import os
 import subprocess
 import sys
-from typing import Any, Dict, List, Optional, Union, get_args
+from typing import Annotated, Any, Dict, List, Optional, Union, get_args
 from unittest import mock
 
 import numpy as np
@@ -503,8 +503,6 @@ def test_maybe_convert_data_for_type_hint(data, type_hint, expected_data):
         (bool, True, False),
         (list[str], pydantic.Field(default_factory=list), ["a"]),
         (datetime.datetime, datetime.datetime(2020, 1, 1), datetime.datetime(2025, 1, 1)),
-        (float, pydantic.Field(default=0.5, alias="value"), 0.1),
-        (float, pydantic.Field(default=0.5, validation_alias="value"), 0.1),
     ],
 )
 def test_dataframe_missing_value_uses_pydantic_field_default(field_type, field, value):
@@ -534,6 +532,82 @@ def test_dataframe_missing_value_is_kept_as_none(field_type, default):
     assert _convert_data_to_type_hint(df, list[model]) == [
         {"content": "a", "value": None},
         {"content": "b", "value": 0.1},
+    ]
+
+
+@pytest.mark.parametrize("alias_kwarg", ["alias", "validation_alias"])
+@pytest.mark.parametrize("loc_by_alias", [True, False])
+def test_dataframe_missing_value_uses_default_of_aliased_field(alias_kwarg, loc_by_alias):
+    class Model(pydantic.BaseModel):
+        model_config = pydantic.ConfigDict(loc_by_alias=loc_by_alias)
+
+        content: str
+        value: float = pydantic.Field(default=0.5, **{alias_kwarg: "aliased"})
+
+    records = [{"content": "a"}, {"content": "b", "aliased": 0.1}]
+
+    assert _convert_data_to_type_hint(pd.DataFrame(records), list[Model]) == records
+
+
+def _none_to_zero(value):
+    return 0.0 if value is None else value
+
+
+class FieldValidatorModel(pydantic.BaseModel):
+    content: str
+    value: float = 0.5
+
+    @pydantic.field_validator("value", mode="before")
+    @classmethod
+    def _validate_value(cls, value):
+        return _none_to_zero(value)
+
+
+class AnnotatedValidatorModel(pydantic.BaseModel):
+    content: str
+    value: Annotated[float, pydantic.BeforeValidator(_none_to_zero)] = 0.5
+
+
+class ModelValidatorModel(pydantic.BaseModel):
+    content: str
+    value: float = 0.5
+
+    @pydantic.model_validator(mode="before")
+    @classmethod
+    def _validate_model(cls, data):
+        return {**data, "value": _none_to_zero(data["value"])}
+
+
+@pytest.mark.parametrize(
+    "model", [FieldValidatorModel, AnnotatedValidatorModel, ModelValidatorModel]
+)
+def test_dataframe_missing_value_is_passed_to_before_validator(model):
+    records = [{"content": "a", "value": None}, {"content": "b", "value": 0.1}]
+
+    data = _convert_data_to_type_hint(pd.DataFrame(records), list[model])
+
+    assert data == records
+    assert [m.value for m in _validate_data_against_type_hint(data, list[model])] == [0.0, 0.1]
+
+
+def test_dataframe_missing_values_drop_only_rejected_fields():
+    class Model(pydantic.BaseModel):
+        rejected: float = 0.5
+        nullable: float | None = 0.5
+        nullable_int: int | None = 1
+        tags: list[str]
+
+    df = pd.DataFrame({
+        "rejected": [None, 0.1],
+        "nullable": [None, 0.2],
+        "nullable_int": pd.array([None, 2], dtype="Int64"),
+        # spark_udf converts lists to numpy arrays
+        "tags": [np.array(["a"]), np.array(["b"])],
+    })
+
+    assert _convert_data_to_type_hint(df, list[Model]) == [
+        {"nullable": None, "nullable_int": None, "tags": ["a"]},
+        {"rejected": 0.1, "nullable": 0.2, "nullable_int": 2, "tags": ["b"]},
     ]
 
 
