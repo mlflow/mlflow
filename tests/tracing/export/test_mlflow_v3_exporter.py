@@ -427,6 +427,7 @@ def test_log_trace_does_not_raise_on_malformed_tracking_uri(monkeypatch):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Flaky on Windows")
+@pytest.mark.timeout(60, method="thread")
 def test_async_bulk_export(monkeypatch):
     monkeypatch.setenv("DATABRICKS_HOST", "dummy-host")
     monkeypatch.setenv("DATABRICKS_TOKEN", "dummy-token")
@@ -471,6 +472,7 @@ def test_async_bulk_export(monkeypatch):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Flaky on Windows")
+@pytest.mark.timeout(60, method="thread")
 def test_async_bulk_export_with_batch_span_processor(monkeypatch):
     monkeypatch.setenv("DATABRICKS_HOST", "dummy-host")
     monkeypatch.setenv("DATABRICKS_TOKEN", "dummy-token")
