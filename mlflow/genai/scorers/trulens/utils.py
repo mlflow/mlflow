@@ -7,6 +7,7 @@ from mlflow.entities.trace import Trace
 from mlflow.genai.scorers.trulens.registry import build_trulens_args
 from mlflow.genai.utils.trace_utils import (
     extract_retrieval_context_from_trace,
+    fill_empty_response,
     parse_inputs_to_str,
     parse_outputs_to_str,
     resolve_expectations_from_trace,
@@ -29,7 +30,7 @@ def map_scorer_inputs_to_trulens_args(
 ) -> dict[str, Any]:
     if trace:
         inputs = resolve_inputs_from_trace(inputs, trace)
-        outputs = resolve_outputs_from_trace(outputs, trace)
+        outputs = fill_empty_response(resolve_outputs_from_trace(outputs, trace), trace)
         expectations = resolve_expectations_from_trace(expectations, trace)
 
     input_str = parse_inputs_to_str(inputs) if inputs is not None else ""
