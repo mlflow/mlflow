@@ -459,6 +459,18 @@ if _HAS_LANGCHAIN_BASE_MESSAGE:
         except (TypeError, ValueError):
             return str(content)
 
+    def _extract_text(content: str | list[str | dict[str, Any]]) -> str:
+        """Join the text in LangChain message content, ignoring non-text blocks such as
+        `tool_use` and `thinking`.
+        """
+        if isinstance(content, str):
+            return content
+        return "".join(
+            block if isinstance(block, str) else block.get("text") or ""
+            for block in content
+            if isinstance(block, str) or block.get("type") == "text"
+        )
+
     def _langchain_message_stream_to_responses_stream(
         chunks: Iterator[BaseMessage],
         aggregator: list[dict[str, Any]] | None = None,
@@ -470,9 +482,9 @@ if _HAS_LANGCHAIN_BASE_MESSAGE:
             message = chunk.model_dump()
             role = message["type"]
             if role == "ai":
-                if message.get("content"):
+                if text := _extract_text(message["content"]):
                     text_output_item = create_text_output_item(
-                        text=message["content"],
+                        text=text,
                         id=message.get("id") or str(uuid4()),
                     )
                     if aggregator is not None:
