@@ -14,6 +14,7 @@ from mlflow.entities import (
     GatewayModelDefinition,
     GatewayResourceType,
     GatewaySecretInfo,
+    RoutingConfig,
     RoutingStrategy,
 )
 from mlflow.entities.gateway_budget_policy import (
@@ -268,6 +269,7 @@ class RestGatewayStoreMixin:
         experiment_id: str | None = None,
         usage_tracking: bool = True,
         exclude_content: bool = False,
+        routing_config: RoutingConfig | None = None,
     ) -> GatewayEndpoint:
         """
         Create a new endpoint with associated model definitions.
@@ -284,6 +286,7 @@ class RestGatewayStoreMixin:
             usage_tracking: Whether to enable usage tracking for this endpoint.
             exclude_content: Whether to exclude request/response content from traces
                             while keeping usage metadata.
+            routing_config: Rule-based routing configuration, for RULE_BASED endpoints.
 
         Returns:
             The created GatewayEndpoint object with associated model mappings.
@@ -300,6 +303,7 @@ class RestGatewayStoreMixin:
                 # Only when requested, so creating endpoints keeps working against servers
                 # whose tracking store doesn't take the parameter.
                 exclude_content=exclude_content or None,
+                routing_config=routing_config.to_proto() if routing_config else None,
             )
         )
         response_proto = self._call_endpoint(CreateGatewayEndpoint, req_body)
@@ -334,6 +338,7 @@ class RestGatewayStoreMixin:
         experiment_id: str | None = None,
         usage_tracking: bool | None = None,
         exclude_content: bool | None = None,
+        routing_config: RoutingConfig | None = None,
     ) -> GatewayEndpoint:
         """
         Update an endpoint's configuration.
@@ -349,6 +354,7 @@ class RestGatewayStoreMixin:
             usage_tracking: Optional flag to enable/disable usage tracking.
             exclude_content: Optional flag to exclude request/response content from
                             traces while keeping usage metadata.
+            routing_config: Optional new rule-based routing configuration.
 
         Returns:
             The updated GatewayEndpoint object.
@@ -366,6 +372,7 @@ class RestGatewayStoreMixin:
                 experiment_id=experiment_id,
                 usage_tracking=usage_tracking,
                 exclude_content=exclude_content,
+                routing_config=routing_config.to_proto() if routing_config else None,
             )
         )
         response_proto = self._call_endpoint(UpdateGatewayEndpoint, req_body)

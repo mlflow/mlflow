@@ -5417,6 +5417,8 @@ message GatewayEndpointModelMapping {
   optional GatewayModelLinkageType linkage_type = 8;
   // Order for fallback attempts (only for FALLBACK linkages, NULL for PRIMARY)
   optional int32 fallback_order = 9;
+  // Routing group of a PRIMARY linkage (only when routing_strategy is RULE_BASED)
+  optional string routing_group = 10;
 }
 
 // Endpoint entity representing an LLM gateway endpoint
@@ -5453,6 +5455,8 @@ message GatewayEndpoint {
   // Calls that guardrails make to other gateway endpoints (gateway:/ judge models,
   // sanitization action endpoints) are traced under those endpoints' own settings.
   optional bool exclude_content = 13;
+  // Rules that pick a routing group per request (populated if routing_strategy is RULE_BASED)
+  optional RoutingConfig routing_config = 14;
 }
 
 // Tag associated with an endpoint
@@ -5637,6 +5641,47 @@ enum RoutingStrategy {
   ROUTING_STRATEGY_UNSPECIFIED = 0 [(enum_value_visibility) = PUBLIC_UNDOCUMENTED];
   // Request-based traffic split: distributes traffic based on weights
   REQUEST_BASED_TRAFFIC_SPLIT = 1;
+  // Rule-based: picks a routing group per request using routing_config rules, then
+  // distributes traffic within the group based on weights
+  RULE_BASED = 2;
+}
+
+// Request attribute that a routing condition evaluates
+enum RoutingAttribute {
+  ROUTING_ATTRIBUTE_UNSPECIFIED = 0 [(enum_value_visibility) = PUBLIC_UNDOCUMENTED];
+  // Approximate prompt size: ceil(text characters / 4) over all request text
+  ESTIMATED_INPUT_TOKENS = 1;
+  // Number of conversation messages, excluding the system prompt
+  MESSAGE_COUNT = 2;
+  // Maximum output tokens requested by the client
+  MAX_OUTPUT_TOKENS = 3;
+  // Whether the request declares at least one tool
+  HAS_TOOLS = 4;
+  // Whether any message has an image content part
+  HAS_IMAGES = 5;
+  // Requested response format: text, json_object or json_schema
+  RESPONSE_FORMAT = 6;
+  // Whether the request asks for a streaming response
+  STREAM = 7;
+  // Text of the most recent user message
+  LAST_USER_MESSAGE = 8;
+}
+
+// Comparison operator of a routing condition
+enum RoutingOperator {
+  ROUTING_OPERATOR_UNSPECIFIED = 0 [(enum_value_visibility) = PUBLIC_UNDOCUMENTED];
+  EQ = 1;
+  NE = 2;
+  GT = 3;
+  GTE = 4;
+  LT = 5;
+  LTE = 6;
+  // Value is one of string_values
+  IN = 7;
+  // Value is none of string_values
+  NOT_IN = 8;
+  // Case-insensitive substring match against any of string_values
+  CONTAINS_ANY = 9;
 }
 
 // Fallback strategy for routing (future-proof for additional strategies)
@@ -5719,6 +5764,40 @@ message FallbackConfig {
   optional int32 max_attempts = 2;
 }
 
+// A single comparison between a request attribute and a value
+message RoutingCondition {
+  // Request attribute to evaluate
+  optional RoutingAttribute attribute = 1;
+  // Comparison operator
+  optional RoutingOperator operator = 2;
+  // Value for numeric comparisons
+  optional double number_value = 3;
+  // Value for boolean comparisons
+  optional bool bool_value = 4;
+  // Value for string equality comparisons
+  optional string string_value = 5;
+  // Values for IN, NOT_IN and CONTAINS_ANY
+  repeated string string_values = 6;
+}
+
+// A rule that routes matching requests to a routing group
+message RoutingRule {
+  // Optional name, recorded on traces when the rule matches
+  optional string name = 1;
+  // Conditions that must all hold for the rule to match
+  repeated RoutingCondition conditions = 2;
+  // Routing group that matching requests are sent to
+  optional string route_to = 3;
+}
+
+// Configuration for rule-based routing
+message RoutingConfig {
+  // Rules evaluated in order; the first matching rule wins
+  repeated RoutingRule rules = 1;
+  // Routing group used when no rule matches
+  optional string default_group = 2;
+}
+
 // Configuration for a model attached to an endpoint
 message GatewayEndpointModelConfig {
   // ID of the model definition
@@ -5729,6 +5808,8 @@ message GatewayEndpointModelConfig {
   optional float weight = 3;
   // Order for fallback attempts (only for FALLBACK linkages, NULL for PRIMARY)
   optional int32 fallback_order = 4;
+  // Routing group of a PRIMARY linkage (only when routing_strategy is RULE_BASED)
+  optional string routing_group = 5;
 }
 
 message CreateGatewayEndpoint {
@@ -5753,6 +5834,8 @@ message CreateGatewayEndpoint {
   // traces while usage metadata (token counts, latency, status) is kept.
   // Can only be true when usage_tracking is true.
   optional bool exclude_content = 8;
+  // Rule-based routing configuration. Required when routing_strategy is RULE_BASED.
+  optional RoutingConfig routing_config = 9;
 
   message Response {
     // The created endpoint with all model mappings
@@ -5795,6 +5878,8 @@ message UpdateGatewayEndpoint {
   // traces while usage metadata (token counts, latency, status) is kept.
   // Can only be true when usage tracking is enabled; disabling usage tracking clears it.
   optional bool exclude_content = 9;
+  // Optional new rule-based routing configuration (replaces the existing one)
+  optional RoutingConfig routing_config = 10;
 
   message Response {
     // The updated endpoint

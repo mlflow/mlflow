@@ -5,12 +5,13 @@ from typing import Any, AsyncIterable
 
 import mlflow
 from mlflow.entities import SpanType
-from mlflow.entities.gateway_endpoint import FallbackStrategy
+from mlflow.entities.gateway_endpoint import FallbackStrategy, RoutingConfig
 from mlflow.exceptions import MlflowException
 from mlflow.gateway.base_models import ConfigModel
 from mlflow.gateway.config import EndpointConfig
 from mlflow.gateway.constants import GatewaySpanAttributeKey
 from mlflow.gateway.exceptions import AIGatewayException
+from mlflow.gateway.rule_based_routing import extract_routing_attributes, select_routing_group
 from mlflow.gateway.schemas import chat, completions, embeddings
 from mlflow.tracing.constant import SpanAttributeKey, TokenUsageKey
 from mlflow.tracing.fluent import start_span_no_context
@@ -832,6 +833,95 @@ class TrafficRouteProvider(BaseProvider):
     ) -> dict[str, Any] | AsyncIterable[Any]:
         prov = self._get_provider()
         return await prov.proxy(path, payload, headers)
+
+
+class RuleBasedRouteProvider(BaseProvider):
+    """
+    A provider that picks a routing group per request from the endpoint's routing rules and
+    forwards the request to that group's provider.
+    """
+
+    DISPLAY_NAME: str = "RuleBasedRoute"
+
+    def __init__(
+        self,
+        group_providers: dict[str, BaseProvider],
+        routing_config: RoutingConfig,
+        enable_tracing: bool = False,
+    ):
+        if routing_config.default_group not in group_providers:
+            raise MlflowException.invalid_parameter_value(
+                f"Default routing group '{routing_config.default_group}' has no usable models."
+            )
+        self._group_providers = group_providers
+        self._routing_config = routing_config
+        self._enable_tracing = enable_tracing
+
+    @property
+    def supports_chat_streaming(self) -> bool:
+        return all(p.supports_chat_streaming for p in self._group_providers.values())
+
+    def _select(self, attributes: dict[Any, Any]) -> BaseProvider:
+        decision = select_routing_group(
+            self._routing_config, attributes, available_groups=self._group_providers
+        )
+        if self._enable_tracing and (span := mlflow.get_current_active_span()):
+            span.set_attributes({
+                GatewaySpanAttributeKey.ROUTING_GROUP: decision.group,
+                GatewaySpanAttributeKey.ROUTING_RULE: decision.rule,
+            })
+        return self._group_providers[decision.group]
+
+    def _select_for_payload(self, payload: Any, **kwargs: Any) -> BaseProvider:
+        if hasattr(payload, "model_dump"):
+            payload = payload.model_dump(exclude_none=True)
+        return self._select(extract_routing_attributes(payload, **kwargs))
+
+    async def chat_stream(
+        self, payload: chat.RequestPayload
+    ) -> AsyncIterable[chat.StreamResponsePayload]:
+        prov = self._select_for_payload(payload)
+        async for i in prov.chat_stream(payload):
+            yield i
+
+    async def chat(self, payload: chat.RequestPayload) -> chat.ResponsePayload:
+        return await self._select_for_payload(payload).chat(payload)
+
+    async def completions_stream(
+        self, payload: completions.RequestPayload
+    ) -> AsyncIterable[completions.StreamResponsePayload]:
+        prov = self._select_for_payload(payload)
+        async for i in prov.completions_stream(payload):
+            yield i
+
+    async def completions(self, payload: completions.RequestPayload) -> completions.ResponsePayload:
+        return await self._select_for_payload(payload).completions(payload)
+
+    async def embeddings(self, payload: embeddings.RequestPayload) -> embeddings.ResponsePayload:
+        return await self._select_for_payload(payload, embeddings=True).embeddings(payload)
+
+    async def passthrough(
+        self,
+        action: PassthroughAction,
+        payload: dict[str, Any],
+        headers: dict[str, str] | None = None,
+    ) -> dict[str, Any] | AsyncIterable[Any]:
+        prov = self._select_for_payload(
+            payload,
+            embeddings=action == PassthroughAction.OPENAI_EMBEDDINGS,
+            stream=True if action == PassthroughAction.GEMINI_STREAM_GENERATE_CONTENT else None,
+        )
+        return await prov.passthrough(action, payload, headers)
+
+    async def proxy(
+        self,
+        path: str,
+        payload: dict[str, Any],
+        headers: dict[str, str] | None = None,
+    ) -> dict[str, Any] | AsyncIterable[Any]:
+        # The raw proxy forwards an opaque body, so no attributes are read and only the
+        # default group can match.
+        return await self._select({}).proxy(path, payload, headers)
 
 
 class FallbackProvider(BaseProvider):

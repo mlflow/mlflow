@@ -27,6 +27,11 @@ from mlflow.entities import (
     GatewayEndpoint,
     GatewayEndpointModelConfig,
     GatewayModelLinkageType,
+    RoutingAttribute,
+    RoutingCondition,
+    RoutingConfig,
+    RoutingOperator,
+    RoutingRule,
     RoutingStrategy,
     SpanStatusCode,
     SpanType,
@@ -56,6 +61,7 @@ from mlflow.gateway.guardrails import _SANITIZE_BYPASS_HEADER, JudgeGuardrail
 from mlflow.gateway.providers.anthropic import AnthropicProvider
 from mlflow.gateway.providers.base import (
     FallbackProvider,
+    RuleBasedRouteProvider,
     TrafficRouteProvider,
 )
 from mlflow.gateway.providers.bedrock import AmazonBedrockProvider
@@ -5344,3 +5350,121 @@ def test_create_provider_rejects_invalid_traffic_weights(weights):
     with pytest.raises(MlflowException, match="finite, non-negative.*positive total") as exc:
         _create_provider(config, EndpointType.LLM_V1_CHAT)
     assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
+
+
+def _create_rule_based_endpoint(store: SqlAlchemyStore, name: str) -> None:
+    secret = store.create_gateway_secret(
+        secret_name=f"{name}-key", secret_value={"api_key": "sk-test"}, provider="openai"
+    )
+    model_ids = {
+        model_name: store.create_gateway_model_definition(
+            name=f"{name}-{model_name}",
+            secret_id=secret.secret_id,
+            provider="openai",
+            model_name=model_name,
+        ).model_definition_id
+        for model_name in ("gpt-mini", "gpt-mini-2", "gpt-frontier", "gpt-fallback")
+    }
+    store.create_gateway_endpoint(
+        name=name,
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_ids["gpt-mini"],
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                routing_group="budget",
+            ),
+            GatewayEndpointModelConfig(
+                model_definition_id=model_ids["gpt-mini-2"],
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                routing_group="budget",
+                weight=0.0,
+            ),
+            GatewayEndpointModelConfig(
+                model_definition_id=model_ids["gpt-frontier"],
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                routing_group="frontier",
+            ),
+            GatewayEndpointModelConfig(
+                model_definition_id=model_ids["gpt-fallback"],
+                linkage_type=GatewayModelLinkageType.FALLBACK,
+                fallback_order=0,
+            ),
+        ],
+        routing_strategy=RoutingStrategy.RULE_BASED,
+        routing_config=RoutingConfig(
+            default_group="budget",
+            rules=[
+                RoutingRule(
+                    name="hard",
+                    route_to="frontier",
+                    conditions=[
+                        RoutingCondition(
+                            RoutingAttribute.LAST_USER_MESSAGE,
+                            RoutingOperator.CONTAINS_ANY,
+                            string_values=["root cause"],
+                        )
+                    ],
+                )
+            ],
+        ),
+        fallback_config=FallbackConfig(strategy=FallbackStrategy.SEQUENTIAL),
+        usage_tracking=False,
+    )
+
+
+def test_create_provider_rule_based(store: SqlAlchemyStore):
+    _create_rule_based_endpoint(store, "rule-based-structure")
+
+    provider, _ = _create_provider_from_endpoint_name(
+        store, "rule-based-structure", EndpointType.LLM_V1_CHAT
+    )
+
+    assert isinstance(provider, FallbackProvider)
+    router, fallback = provider._providers
+    assert isinstance(router, RuleBasedRouteProvider)
+    assert isinstance(fallback, OpenAIProvider)
+    assert fallback.config.model.name == "gpt-fallback"
+    budget = router._group_providers["budget"]
+    frontier = router._group_providers["frontier"]
+    assert isinstance(budget, TrafficRouteProvider)
+    assert len(budget._providers) == 2
+    assert isinstance(frontier, OpenAIProvider)
+    assert frontier.config.model.name == "gpt-frontier"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("content", "expected_model"),
+    [
+        ("What are your opening hours?", "gpt-mini"),
+        ("Find the ROOT CAUSE of this outage", "gpt-frontier"),
+    ],
+)
+async def test_openai_passthrough_chat_rule_based_routing(
+    store: SqlAlchemyStore, content, expected_model
+):
+    _create_rule_based_endpoint(store, "rule-based-passthrough")
+    mock_request = create_mock_request()
+    mock_request.json = AsyncMock(
+        return_value={
+            "model": "rule-based-passthrough",
+            "messages": [{"role": "user", "content": content}],
+        }
+    )
+    upstream_response = {
+        "id": "chatcmpl-1",
+        "object": "chat.completion",
+        "created": 1,
+        "model": expected_model,
+        "choices": [
+            {"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}
+        ],
+    }
+
+    with mock.patch(
+        "mlflow.gateway.providers.openai.send_request", return_value=upstream_response
+    ) as mock_send:
+        await openai_passthrough_chat(mock_request)
+
+    assert mock_send.call_count == 1
+    assert mock_send.call_args[1]["payload"]["model"] == expected_model

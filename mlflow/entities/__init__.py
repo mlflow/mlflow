@@ -41,6 +41,11 @@ from mlflow.entities.gateway_endpoint import (
     GatewayModelDefinition,
     GatewayModelLinkageType,
     GatewayResourceType,
+    RoutingAttribute,
+    RoutingCondition,
+    RoutingConfig,
+    RoutingOperator,
+    RoutingRule,
     RoutingStrategy,
 )
 from mlflow.entities.gateway_guardrail import (
@@ -205,6 +210,11 @@ __all__ = [
     "GatewayResourceType",
     "GatewaySecretInfo",
     "GatewayModelLinkageType",
+    "RoutingAttribute",
+    "RoutingCondition",
+    "RoutingConfig",
+    "RoutingOperator",
+    "RoutingRule",
     "RoutingStrategy",
     "Webhook",
     "WebhookEvent",
