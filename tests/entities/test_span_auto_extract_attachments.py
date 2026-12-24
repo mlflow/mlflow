@@ -480,6 +480,21 @@ def test_extracts_bedrock_document(fmt, content_type):
     assert att.content_bytes == PDF_BYTES
 
 
+def test_extracts_bedrock_document_without_format_as_octet_stream():
+    span = _make_live_span()
+    span.set_inputs({
+        "content": [{"document": {"source": {"bytes": base64.b64encode(PDF_BYTES).decode()}}}]
+    })
+
+    assert span.inputs["content"][0]["document"]["source"]["bytes"].startswith(
+        "mlflow-attachment://"
+    )
+    assert len(span._attachments) == 1
+    att = next(iter(span._attachments.values()))
+    assert att.content_type == "application/octet-stream"
+    assert att.content_bytes == PDF_BYTES
+
+
 def test_bedrock_document_with_invalid_base64():
     span = _make_live_span()
     span.set_inputs({

@@ -70,13 +70,13 @@ export MLFLOW_TRACE_EXTRACT_ATTACHMENTS=false
 
 When using [auto-instrumentation](/genai/tracing/app-instrumentation/automatic), multimodal content is captured automatically. MLflow normalizes provider-specific formats into the standard schema described above, and base64 content is extracted into attachments.
 
-| Framework | Images | Audio | Files | Notes                                                                         |
-| --------- | :----: | :---: | :---: | ----------------------------------------------------------------------------- |
-| OpenAI    |   ✓    |   ✓   |   ✓   | Chat Completions, Responses API (including `input_file`), and Images.generate |
-| Anthropic |   ✓    |   ✗   |   ✓   | Native image blocks normalized to `image_url`                                 |
-| Bedrock   |   ✓    |   ✗   |   ✓   | Image and document content extracted, as base64 or raw `bytes` sent to boto3  |
-| Gemini    |   ✓    |   ✗   |   ✗   | `inline_data` extracted (base64 and Python bytes repr)                        |
-| LangChain |   ✓    |   ✓   |   ✗   | Audio format normalized from LangChain to OpenAI schema                       |
+| Framework | Images | Audio | Files | Notes                                                                                            |
+| --------- | :----: | :---: | :---: | ------------------------------------------------------------------------------------------------ |
+| OpenAI    |   ✓    |   ✓   |   ✓   | Chat Completions, Responses API (including `input_file`), and Images.generate                    |
+| Anthropic |   ✓    |   ✗   |   ✓   | Native image blocks normalized to `image_url`; base64 document blocks extracted into attachments |
+| Bedrock   |   ✓    |   ✗   |   ✓   | Image and document content extracted, as base64 or raw `bytes` sent to boto3                     |
+| Gemini    |   ✓    |   ✗   |   ✗   | `inline_data` extracted (base64 and Python bytes repr)                                           |
+| LangChain |   ✓    |   ✓   |   ✗   | Audio format normalized from LangChain to OpenAI schema                                          |
 
 ### OpenAI — Image (URL)
 

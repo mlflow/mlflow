@@ -1248,7 +1248,7 @@ class LiveSpan(Span):
             source = document.get("source")
             if isinstance(source, dict):
                 data = source.get("bytes")
-                fmt = document.get("format", "pdf")
+                fmt = document.get("format")
                 if isinstance(data, str) and data and not data.startswith("mlflow-attachment://"):
                     content_type = (
                         _BEDROCK_DOCUMENT_CONTENT_TYPES.get(fmt) if isinstance(fmt, str) else None
