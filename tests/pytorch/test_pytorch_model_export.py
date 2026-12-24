@@ -116,6 +116,10 @@ def get_sequential_model():
 
 @pytest.fixture
 def sequential_model(data, scripted_model):
+    # https://github.com/pytorch/pytorch/pull/203621 removed TorchScript in torch 2.16
+    if scripted_model and Version(torch.__version__) >= Version("2.16"):
+        pytest.skip("TorchScript requires torch<2.16")
+
     model = get_sequential_model()
     if scripted_model:
         model = torch.jit.script(model)
