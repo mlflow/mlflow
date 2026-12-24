@@ -552,6 +552,17 @@ class Scorer(BaseModel):
         return self._scorer_version
 
     @property
+    def source(self) -> str | None:
+        """Get the stored source code of a registered custom (``@scorer``) scorer.
+
+        Returns the function body that was registered, as shown in the Databricks UI. Returns
+        ``None`` for scorers that are not registered and for non-code scorers such as LLM judges.
+        """
+        if self._registered_backend is None or self._cached_dump is None:
+            return None
+        return self._cached_dump.get("call_source")
+
+    @property
     def canonical_resource_name(self) -> str | None:
         """Get the canonical backend resource name for this scorer version, if available."""
         return self._canonical_resource_name
