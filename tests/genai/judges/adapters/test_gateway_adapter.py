@@ -1469,7 +1469,6 @@ def test_base_url_api_base_reports_the_chat_endpoint_error(
     )
 
 
-
 @pytest.mark.parametrize(
     ("body", "expected_message"),
     [
@@ -1507,6 +1506,7 @@ def test_error_without_base_url_names_the_url_only_when_the_body_is_empty(
 
     assert exc_info.value.message == expected_message
     assert "secret" not in exc_info.value.message
+
 
 # --- _get_max_context_tokens tests ---
 
