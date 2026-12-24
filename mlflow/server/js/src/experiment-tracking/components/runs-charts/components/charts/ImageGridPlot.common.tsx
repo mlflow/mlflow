@@ -2,11 +2,13 @@ import { ImageIcon, Spinner, Tooltip } from '@databricks/design-system';
 import { useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage } from 'react-intl';
 import { getArtifactBlob, getArtifactLocationUrl } from '@mlflow/mlflow/src/common/utils/ArtifactUtils';
+import { readSvgAsDataUrl } from '@mlflow/mlflow/src/common/utils/SvgUtils';
 import type { ImageEntity } from '@mlflow/mlflow/src/experiment-tracking/types';
 import {
   fetchArtifactPreferPresigned,
   fetchRunArtifactPreferPresigned,
 } from '@mlflow/mlflow/src/experiment-tracking/utils/PresignedArtifactUtils';
+import { getAttachmentBlobType } from '@mlflow/mlflow/src/shared/web-shared/media-rendering-utils';
 import { useState, useEffect, useCallback } from 'react';
 import { Typography } from '@databricks/design-system';
 import { ImagePreviewGroup, Image } from '../../../../../shared/building_blocks/Image';
@@ -193,6 +195,9 @@ export const ImagePlot = ({
   );
 };
 
+// The type comes from the server's `Content-Type`, which can carry a `charset` parameter.
+const isSvgBlob = (blob: Blob) => blob.type.startsWith('image/svg+xml');
+
 /** Fetch the thumbnail immediately and the original only when its preview opens. */
 export const ArtifactImagePlot = ({
   filepath,
@@ -215,13 +220,18 @@ export const ArtifactImagePlot = ({
 
   useEffect(() => {
     let cancelled = false;
-    let url: string | undefined;
+    let objectUrl: string | undefined;
     setCompressedImageUrl(undefined);
     setThumbnailError(false);
     fetchImage(compressedFilepath)
       .then((blob) => {
+        if (cancelled) return undefined;
+        if (isSvgBlob(blob)) return readSvgAsDataUrl(blob);
+        objectUrl = URL.createObjectURL(new Blob([blob], { type: getAttachmentBlobType(blob.type) }));
+        return objectUrl;
+      })
+      .then((url) => {
         if (cancelled) return;
-        url = URL.createObjectURL(blob);
         setCompressedImageUrl(url);
       })
       .catch(() => {
@@ -229,20 +239,25 @@ export const ArtifactImagePlot = ({
       });
     return () => {
       cancelled = true;
-      if (url) URL.revokeObjectURL(url);
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [compressedFilepath, fetchImage]);
 
   useEffect(() => {
     if (!previewRequested || filepath === compressedFilepath) return;
     let cancelled = false;
-    let url: string | undefined;
+    let objectUrl: string | undefined;
     setImageUrl(undefined);
     setPreviewError(false);
     fetchImage(filepath)
       .then((blob) => {
+        if (cancelled) return undefined;
+        if (isSvgBlob(blob)) return readSvgAsDataUrl(blob);
+        objectUrl = URL.createObjectURL(new Blob([blob], { type: getAttachmentBlobType(blob.type) }));
+        return objectUrl;
+      })
+      .then((url) => {
         if (cancelled) return;
-        url = URL.createObjectURL(blob);
         setImageUrl(url);
       })
       .catch(() => {
@@ -250,7 +265,7 @@ export const ArtifactImagePlot = ({
       });
     return () => {
       cancelled = true;
-      if (url) URL.revokeObjectURL(url);
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [compressedFilepath, fetchImage, filepath, previewRequested]);
 
