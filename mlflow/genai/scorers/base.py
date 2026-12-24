@@ -1325,10 +1325,11 @@ class Scorer(BaseModel):
             experiment_id: The ID of the MLflow experiment containing the scorer.
                 If None, uses the currently active experiment.
             sampling_config: Configuration object containing:
+
                 - sample_rate: Fraction of traces to evaluate (0.0 to 1.0). Required.
                 - filter_string: Optional MLflow search_traces compatible filter string,
                   such as ``"tags.environment = 'production'"``. See
-                  :py:class:`ScorerSamplingConfig` for more examples.
+                  :py:class:`~mlflow.genai.scorers.ScorerSamplingConfig` for more examples.
 
         Returns:
             A new Scorer instance with updated sampling configuration.
@@ -1417,10 +1418,11 @@ class Scorer(BaseModel):
             experiment_id: The ID of the MLflow experiment containing the scorer.
                 If None, uses the currently active experiment.
             sampling_config: Configuration object containing:
+
                 - sample_rate: New fraction of traces to evaluate (0.0 to 1.0). Optional.
                 - filter_string: New MLflow search_traces compatible filter string, such as
-                  ``"trace.status = 'ERROR'"``. Optional. See :py:class:`ScorerSamplingConfig`
-                  for more examples.
+                  ``"trace.status = 'ERROR'"``. Optional. See
+                  :py:class:`~mlflow.genai.scorers.ScorerSamplingConfig` for more examples.
 
         Returns:
             A new Scorer instance with updated configuration.
@@ -1445,7 +1447,9 @@ class Scorer(BaseModel):
 
                 # Update to add filtering criteria
                 filtered_scorer = updated_scorer.update(
-                    sampling_config=ScorerSamplingConfig(filter_string="trace.name = 'chat_agent'")
+                    sampling_config=ScorerSamplingConfig(
+                        sample_rate=0.5, filter_string="trace.name = 'chat_agent'"
+                    )
                 )
                 print(f"Added filter: {filtered_scorer.filter_string}")
         """
