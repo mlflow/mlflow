@@ -94,6 +94,7 @@ from mlflow.tracing.utils import parse_trace_id_v4
 from mlflow.tracing.utils.otlp import OTLP_TRACES_PATH, resource_to_otel_proto
 from mlflow.utils.databricks_tracing_utils import (
     assessment_to_proto,
+    attachment_volume_skip_reason_name,
     parse_uc_location,
     trace_from_proto,
     trace_location_to_proto,
@@ -292,6 +293,8 @@ class DatabricksTracingRestStore(RestStore):
             uc_table_prefix=uc_table_prefix_location_setup_to_proto(location),
             sql_warehouse_id=self._resolve_sql_warehouse_id(sql_warehouse_id),
         )
+        if location.enable_attachments is not None:
+            request_proto.enable_attachments = location.enable_attachments
         req_body = message_to_json(request_proto)
         response_proto = self._call_endpoint(
             CreateLocation,
@@ -300,7 +303,11 @@ class DatabricksTracingRestStore(RestStore):
             response_proto=CreateLocation.Response(),
         )
         if response_proto.HasField("uc_table_prefix"):
-            return uc_table_prefix_location_from_proto(response_proto.uc_table_prefix)
+            created = uc_table_prefix_location_from_proto(response_proto.uc_table_prefix)
+            created._attachment_volume_skip_reason = attachment_volume_skip_reason_name(
+                response_proto.attachment_volume_skip_reason
+            )
+            return created
         raise MlflowException("CreateLocation response did not include uc_table_prefix.")
 
     def link_trace_location(
@@ -316,6 +323,8 @@ class DatabricksTracingRestStore(RestStore):
             experiment_id=experiment_id,
             uc_table_prefix=uc_table_prefix_location_setup_to_proto(location),
         )
+        if location.enable_attachments is not None:
+            request_proto.enable_attachments = location.enable_attachments
         req_body = message_to_json(request_proto)
         response_proto = self._call_endpoint(
             LinkTraceLocation,
@@ -325,7 +334,11 @@ class DatabricksTracingRestStore(RestStore):
         )
         _logger.debug(f"Linked experiment {experiment_id} to trace location: {location}")
         if response_proto.HasField("uc_table_prefix"):
-            return uc_table_prefix_location_from_proto(response_proto.uc_table_prefix)
+            linked = uc_table_prefix_location_from_proto(response_proto.uc_table_prefix)
+            linked._attachment_volume_skip_reason = attachment_volume_skip_reason_name(
+                response_proto.attachment_volume_skip_reason
+            )
+            return linked
         return None
 
     def enable_attachments(
