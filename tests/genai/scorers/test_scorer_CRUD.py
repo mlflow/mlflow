@@ -1307,3 +1307,52 @@ def test_register_keeps_changes_made_to_a_scorer_after_registering_it(monkeypatc
 
     stored = json.loads(_get_store().get_scorer(experiment_id, "second")._serialized_scorer)
     assert stored["description"] == "Counts characters"
+
+
+def test_scorer_source_returns_registered_body(monkeypatch):
+    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS", "true")
+    experiment_id = mlflow.create_experiment("test_scorer_source")
+
+    @scorer
+    def has_outputs(outputs) -> bool:
+        return outputs is not None
+
+    assert has_outputs.source is None
+
+    registered = has_outputs.register(experiment_id=experiment_id)
+    assert registered.source == "return outputs is not None"
+
+    @scorer(name="has_outputs")
+    def has_outputs_v2(outputs) -> bool:
+        return bool(outputs)
+
+    has_outputs_v2.register(experiment_id=experiment_id)
+
+    latest = get_scorer(name="has_outputs", experiment_id=experiment_id)
+    assert latest.source == "return bool(outputs)"
+    first = get_scorer(name="has_outputs", experiment_id=experiment_id, version=1)
+    assert first.source == "return outputs is not None"
+    listed = list_scorers(experiment_id=experiment_id)
+    assert [s.source for s in listed] == ["return bool(outputs)"]
+
+
+def test_scorer_source_is_none_for_non_code_scorers():
+    from mlflow.genai.judges import make_judge
+    from mlflow.genai.scorers import Safety
+
+    judge = make_judge(name="tone", instructions="Is {{ outputs }} polite?", model="openai:/gpt-4")
+    for s in [Guidelines(guidelines="Be polite"), judge, Safety()]:
+        assert s.source is None
+        # Simulate a scorer returned by the registry; non-code scorers have no stored code
+        s._set_registration_metadata(backend="tracking", experiment_id="0", sampling_config=None)
+        s.model_dump()  # populates the stored dump, as a registry load does
+        assert s.source is None
+
+
+def test_scorer_source_is_read_only():
+    @scorer
+    def f(outputs) -> bool:
+        return True
+
+    with pytest.raises(AttributeError, match="has no setter"):
+        f.source = "return False"
