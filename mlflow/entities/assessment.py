@@ -119,6 +119,11 @@ class Assessment(_MlflowObject):
         ):
             self.run_id = self.metadata[AssessmentMetadataKey.SOURCE_RUN_ID]
 
+    @property
+    def assessment_name(self) -> str:
+        """Alias of `name`, matching the serialized ``assessment_name`` field."""
+        return self.name
+
     def to_proto(self):
         assessment = ProtoAssessment()
         assessment.assessment_name = self.name
