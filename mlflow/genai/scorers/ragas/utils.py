@@ -9,6 +9,7 @@ from mlflow.genai.scorers.scorer_utils import parse_tool_call_expectations
 from mlflow.genai.utils.trace_utils import (
     extract_retrieval_context_from_trace,
     extract_tools_called_from_trace,
+    fill_empty_response,
     parse_inputs_to_str,
     parse_outputs_to_str,
     resolve_expectations_from_session,
@@ -91,7 +92,7 @@ def _create_single_turn_sample(
 ):
     if trace:
         inputs = resolve_inputs_from_trace(inputs, trace)
-        outputs = resolve_outputs_from_trace(outputs, trace)
+        outputs = fill_empty_response(resolve_outputs_from_trace(outputs, trace), trace)
         expectations = resolve_expectations_from_trace(expectations, trace)
 
     user_input = parse_inputs_to_str(inputs) if inputs is not None else None

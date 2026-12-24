@@ -50,8 +50,7 @@ from mlflow.genai.scorers.base import (
 )
 from mlflow.genai.utils.gateway_utils import gateway_caller
 from mlflow.genai.utils.trace_utils import (
-    is_empty_response_trace,
-    parse_outputs_to_str,
+    fill_empty_response,
     resolve_conversation_from_session,
     resolve_expectations_from_session,
     resolve_expectations_from_trace,
@@ -590,13 +589,8 @@ class InstructionsJudge(Judge):
                 trace,
                 extract_if_none=self._TEMPLATE_VARIABLE_OUTPUTS in self.template_variables,
             )
-            if (
-                outputs is None
-                and self._TEMPLATE_VARIABLE_OUTPUTS in self.template_variables
-                and is_empty_response_trace(trace)
-            ):
-                # Judge the response as empty, since the trace has none for an agent to find.
-                outputs = parse_outputs_to_str(None)
+            if self._TEMPLATE_VARIABLE_OUTPUTS in self.template_variables:
+                outputs = fill_empty_response(outputs, trace)
             expectations = resolve_expectations_from_trace(
                 expectations,
                 trace,

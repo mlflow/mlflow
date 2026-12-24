@@ -195,6 +195,18 @@ def is_empty_response_trace(trace: Trace) -> bool:
     return SpanAttributeKey.OUTPUTS in attributes and attributes[SpanAttributeKey.OUTPUTS] is None
 
 
+def fill_empty_response(outputs: Any | None, trace: Trace) -> Any | None:
+    """
+    Replace missing outputs with an empty response if the trace records that none was produced.
+
+    Scorers then score the row as unanswered. If outputs stayed None, they could fail, score the
+    inputs instead, or ask an LLM to find a response that does not exist.
+    """
+    if outputs is None and is_empty_response_trace(trace):
+        return parse_outputs_to_str(None)
+    return outputs
+
+
 def _get_exception_from_span(span: Span) -> str | None:
     """
     Extract exception information from span events.
