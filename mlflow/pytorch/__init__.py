@@ -1590,8 +1590,8 @@ def load_checkpoint(model_class, run_id=None, epoch=None, global_step=None, kwar
 def _checkpoint_weights_only(model_class, kwargs) -> bool:
     """
     Returns the ``weights_only`` value to pass to ``model_class.load_from_checkpoint`` when
-    pickle deserialization is disallowed, or raises if the checkpoint cannot be loaded with
-    torch's restricted unpickler.
+    pickle deserialization is disallowed, or raises if the checkpoint cannot be loaded without
+    running code that it supplies.
     """
     import torch
 
@@ -1602,18 +1602,40 @@ def _checkpoint_weights_only(model_class, kwargs) -> bool:
             "'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true' to allow deserializing the "
             "checkpoint using pickle." + _deprecated_pickle_variable_hint()
         )
-    # Lightning < 2.6 always loads checkpoints with `weights_only=False` and has no parameter
-    # to change it. `weights_only=True` is not a safe guard before torch 2.10 (see
+    # Lightning < 2.6 always loads checkpoints with `weights_only=False`. Lightning < 2.6.6 calls
+    # any function that the checkpoint names in `hyper_parameters["_instantiator"]`, even with
+    # `weights_only=True` (https://github.com/Lightning-AI/pytorch-lightning/issues/21822).
+    # `weights_only=True` is not a safe guard before torch 2.10 (see
     # `_validate_pt2_archive_is_pickle_free`).
-    if "weights_only" not in inspect.signature(
-        model_class.load_from_checkpoint
-    ).parameters or Version(torch.__version__) < Version("2.10"):
+    lightning_versions = {
+        package: importlib.import_module(package).__version__
+        for cls in inspect.getmro(model_class)
+        if (package := cls.__module__.partition(".")[0]) in ("lightning", "pytorch_lightning")
+    }
+    if Version(torch.__version__) < Version("2.10") or any(
+        Version(version) < Version("2.6.6") for version in lightning_versions.values()
+    ):
+        installed_versions = " and ".join(
+            f"`{package}` {version}"
+            for package, version in {**lightning_versions, "torch": torch.__version__}.items()
+        )
         raise MlflowException(
-            "Deserializing model using pickle is disallowed, and the installed versions of "
-            f"`lightning` and `torch` ({torch.__version__}) cannot load the checkpoint with "
-            "`weights_only=True` safely. Upgrade to `lightning` >= 2.6 and `torch` >= 2.10, or "
-            "set environment variable 'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true' to allow "
-            "deserializing the checkpoint using pickle." + _deprecated_pickle_variable_hint()
+            "Deserializing model using pickle is disallowed, and the installed versions "
+            f"({installed_versions}) cannot load the checkpoint safely. Upgrade to `lightning` "
+            "(or `pytorch_lightning`) >= 2.6.6 and `torch` >= 2.10, or set environment variable "
+            "'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true' to allow deserializing the checkpoint "
+            "using pickle." + _deprecated_pickle_variable_hint()
+        )
+    # An override that only takes `**kwargs` might drop `weights_only` instead of forwarding it.
+    if "weights_only" not in inspect.signature(model_class.load_from_checkpoint).parameters:
+        raise MlflowException(
+            "Deserializing model using pickle is disallowed, but "
+            f"`{model_class.__name__}.load_from_checkpoint` does not declare a `weights_only` "
+            "parameter, so MLflow cannot tell whether it loads the checkpoint safely. Add an "
+            "explicit `weights_only` parameter to the method and forward it to "
+            "`super().load_from_checkpoint`, or set environment variable "
+            "'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true' to allow deserializing the checkpoint "
+            "using pickle." + _deprecated_pickle_variable_hint()
         )
     return True
 

@@ -1219,7 +1219,7 @@ def test_load_checkpoint_rejects_pickle_payload_when_pickle_deserialization_disa
     ("model_class", "kwargs", "torch_version", "match"),
     [
         (_CheckpointLoaderWithWeightsOnly, {"weights_only": False}, None, "weights_only"),
-        (_CheckpointLoaderWithoutWeightsOnly, {}, None, "Upgrade to `lightning` >= 2.6"),
+        (_CheckpointLoaderWithoutWeightsOnly, {}, None, "explicit `weights_only` parameter"),
         (_CheckpointLoaderWithWeightsOnly, {}, "2.9.1", "`torch` >= 2.10"),
     ],
 )

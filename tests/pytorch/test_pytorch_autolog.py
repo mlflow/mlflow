@@ -6,15 +6,18 @@ import numpy as np
 import pytest
 import pytorch_lightning as pl
 import torch
+from packaging.version import Version
 from pytorch_lightning.callbacks import ModelCheckpoint
 from pytorch_lightning.callbacks.early_stopping import EarlyStopping
 
 import mlflow
 import mlflow.pytorch
 from mlflow import MlflowClient
+from mlflow.exceptions import MlflowException
 from mlflow.pytorch._lightning_autolog import _get_optimizer_name
 from mlflow.types.schema import Schema, TensorSpec
 from mlflow.utils.file_utils import TempDir
+from mlflow.utils.mlflow_tags import LATEST_CHECKPOINT_ARTIFACT_TAG_KEY
 
 from tests.pytorch.iris import (
     IrisClassification,
@@ -764,3 +767,88 @@ print(logging.getLevelName(root.level), len(root.handlers))
 """
     stdout = subprocess.check_output([sys.executable, "-c", code], text=True)
     assert stdout.split() == ["WARNING", "0"]
+
+
+class _IrisClassificationWithKwargsOverride(IrisClassification):
+    @classmethod
+    def load_from_checkpoint(cls, checkpoint_path, **kwargs):
+        return super().load_from_checkpoint(checkpoint_path, **kwargs)
+
+
+class _IrisClassificationWithWeightsOnlyOverride(IrisClassification):
+    @classmethod
+    def load_from_checkpoint(cls, checkpoint_path, weights_only=None, **kwargs):
+        return super().load_from_checkpoint(checkpoint_path, weights_only=weights_only, **kwargs)
+
+
+_instantiator_calls = []
+
+
+def _record_instantiator_call(cls, hparams):
+    _instantiator_calls.append(hparams)
+    return cls(**hparams)
+
+
+def _log_lightning_checkpoint(tmp_path, hyper_parameters=None):
+    trainer = pl.Trainer(max_epochs=1, logger=False, enable_checkpointing=False)
+    dm = IrisDataModule()
+    dm.setup(stage="fit")
+    trainer.fit(IrisClassification(), dm)
+    checkpoint_path = tmp_path / "last.ckpt"
+    trainer.save_checkpoint(checkpoint_path)
+    if hyper_parameters:
+        checkpoint = torch.load(checkpoint_path, weights_only=True)
+        checkpoint["hyper_parameters"] = hyper_parameters
+        torch.save(checkpoint, checkpoint_path)
+    with mlflow.start_run() as run:
+        mlflow.log_artifact(checkpoint_path, "checkpoints")
+        mlflow.set_tag(LATEST_CHECKPOINT_ARTIFACT_TAG_KEY, "checkpoints/last.ckpt")
+    return run.info.run_id
+
+
+@pytest.mark.skipif(
+    Version(pl.__version__) < Version("2.6.6") or Version(torch.__version__) < Version("2.10"),
+    reason="Loading checkpoints without pickle requires Lightning >= 2.6.6 and torch >= 2.10",
+)
+@pytest.mark.parametrize(
+    "model_class", [IrisClassification, _IrisClassificationWithWeightsOnlyOverride]
+)
+def test_load_checkpoint_when_model_code_execution_disallowed(tmp_path, monkeypatch, model_class):
+    run_id = _log_lightning_checkpoint(tmp_path)
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    assert isinstance(mlflow.pytorch.load_checkpoint(model_class, run_id), model_class)
+
+
+def test_load_checkpoint_does_not_call_instantiator_named_in_checkpoint(tmp_path, monkeypatch):
+    _instantiator_calls.clear()
+    instantiator = f"{__name__}.{_record_instantiator_call.__name__}"
+    run_id = _log_lightning_checkpoint(tmp_path, {"_instantiator": instantiator})
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    # MLflow refuses unsupported versions, and Lightning >= 2.6.6 rejects the instantiator itself.
+    with pytest.raises((MlflowException, ValueError), match=r">= 2\.6\.6|not in the allowlist"):
+        mlflow.pytorch.load_checkpoint(IrisClassification, run_id)
+    assert _instantiator_calls == []
+
+
+@pytest.mark.parametrize(
+    ("model_class", "lightning_version", "match"),
+    [
+        (IrisClassification, "2.6.5", r"`pytorch_lightning` 2\.6\.5 .*>= 2\.6\.6"),
+        (
+            _IrisClassificationWithKwargsOverride,
+            "2.6.5",
+            r"`pytorch_lightning` 2\.6\.5 .*>= 2\.6\.6",
+        ),
+        (_IrisClassificationWithKwargsOverride, "2.6.6", "explicit `weights_only` parameter"),
+    ],
+)
+def test_load_checkpoint_refusal_message_when_model_code_execution_disallowed(
+    monkeypatch, model_class, lightning_version, match
+):
+    monkeypatch.setattr(pl, "__version__", lightning_version)
+    monkeypatch.setattr(torch, "__version__", "2.10.0")
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    with pytest.raises(MlflowException, match=match):
+        mlflow.pytorch.load_checkpoint(model_class, run_id="unused")
