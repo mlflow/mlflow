@@ -284,6 +284,7 @@ def test_model_call_logs_only_generation_kwargs():
         {"inferenceConfig": {"maxTokens": 3000, "temperature": 0.2}},
         # TransformersModel
         {"do_sample": True, "repetition_penalty": 1.2, "temperature": 0.7, "max_new_tokens": 3},
+        {"num_beams": 2, "max_length": 64},
     ],
 )
 def test_model_call_logs_provider_specific_generation_kwargs(generation_kwargs):
