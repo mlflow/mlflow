@@ -69,7 +69,6 @@ from mlflow.tracing.utils import (
     generate_assessment_id,
     generate_request_id_v2,
 )
-from mlflow.utils import get_results_from_paginated_fn
 from mlflow.utils.file_utils import (
     append_to,
     exists,
@@ -387,6 +386,26 @@ class FileStore(AbstractStore):
     def _get_deleted_experiments(self, full_path=False):
         return list_subdirs(self.trash_folder, full_path)
 
+    def _iter_experiments(self, view_type):
+        self._check_root_dir()
+        experiment_ids = []
+        if view_type in (ViewType.ACTIVE_ONLY, ViewType.ALL):
+            experiment_ids += self._get_active_experiments(full_path=False)
+        if view_type in (ViewType.DELETED_ONLY, ViewType.ALL):
+            experiment_ids += self._get_deleted_experiments(full_path=False)
+
+        for exp_id in experiment_ids:
+            try:
+                # trap and warn known issues, will raise unexpected exceptions to caller
+                exp = self._get_experiment(exp_id, view_type)
+                if exp is not None:
+                    yield exp
+            except MissingConfigException as e:
+                logging.warning(
+                    f"Malformed experiment '{exp_id}'. Detailed error {e}",
+                    exc_info=True,
+                )
+
     def search_experiments(
         self,
         view_type=ViewType.ACTIVE_ONLY,
@@ -408,25 +427,7 @@ class FileStore(AbstractStore):
                 INVALID_PARAMETER_VALUE,
             )
 
-        self._check_root_dir()
-        experiment_ids = []
-        if view_type in (ViewType.ACTIVE_ONLY, ViewType.ALL):
-            experiment_ids += self._get_active_experiments(full_path=False)
-        if view_type in (ViewType.DELETED_ONLY, ViewType.ALL):
-            experiment_ids += self._get_deleted_experiments(full_path=False)
-
-        experiments = []
-        for exp_id in experiment_ids:
-            try:
-                # trap and warn known issues, will raise unexpected exceptions to caller
-                exp = self._get_experiment(exp_id, view_type)
-                if exp is not None:
-                    experiments.append(exp)
-            except MissingConfigException as e:
-                logging.warning(
-                    f"Malformed experiment '{exp_id}'. Detailed error {e}",
-                    exc_info=True,
-                )
+        experiments = list(self._iter_experiments(view_type))
         filtered = SearchExperimentsUtils.filter(experiments, filter_string)
         sorted_experiments = SearchExperimentsUtils.sort(
             filtered, order_by or ["creation_time DESC", "experiment_id ASC"]
@@ -437,20 +438,10 @@ class FileStore(AbstractStore):
         return PagedList(experiments, next_page_token)
 
     def get_experiment_by_name(self, experiment_name):
-        def pagination_wrapper_func(number_to_get, next_page_token):
-            return self.search_experiments(
-                view_type=ViewType.ALL,
-                max_results=number_to_get,
-                filter_string=f"name = '{experiment_name}'",
-                page_token=next_page_token,
-            )
-
-        experiments = get_results_from_paginated_fn(
-            paginated_fn=pagination_wrapper_func,
-            max_results_per_page=SEARCH_MAX_RESULTS_THRESHOLD,
-            max_results=None,
-        )
-        return experiments[0] if len(experiments) > 0 else None
+        for exp in self._iter_experiments(ViewType.ALL):
+            if exp.name == experiment_name:
+                return exp
+        return None
 
     def _create_experiment_with_id(self, name, experiment_id, artifact_uri, tags):
         if not artifact_uri:
