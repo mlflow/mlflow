@@ -821,6 +821,26 @@ def test_load_checkpoint_when_model_code_execution_disallowed(tmp_path, monkeypa
     assert isinstance(mlflow.pytorch.load_checkpoint(model_class, run_id), model_class)
 
 
+@pytest.mark.skipif(
+    Version(pl.__version__) < Version("2.6.6") or Version(torch.__version__) < Version("2.10"),
+    reason="Loading checkpoints without pickle requires Lightning >= 2.6.6 and torch >= 2.10",
+)
+def test_load_checkpoint_migrates_old_checkpoint_when_model_code_execution_disallowed(
+    tmp_path, monkeypatch
+):
+    run_id = _log_lightning_checkpoint(
+        tmp_path,
+        {
+            "pytorch-lightning_version": "1.9.0",
+            "loops": {"predict_loop": {"epoch_loop.state_dict": {}}},
+        },
+    )
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    model = mlflow.pytorch.load_checkpoint(IrisClassification, run_id)
+    assert isinstance(model, IrisClassification)
+
+
 def test_load_checkpoint_does_not_call_instantiator_named_in_checkpoint(tmp_path, monkeypatch):
     _instantiator_calls.clear()
     instantiator = f"{__name__}.{_record_instantiator_call.__name__}"
@@ -838,6 +858,17 @@ def test_load_checkpoint_does_not_call_instantiator_named_in_checkpoint(tmp_path
 class _UntypedArgumentModule(IrisClassification):
     def __init__(self, hidden=4):
         super().__init__()
+
+
+def _make_migrated_checkpoint_entries(hparams):
+    # For checkpoints older than 2.0.0, Lightning strips the `epoch_loop.` prefix from the keys of
+    # this dict in place, which adds `_instantiator` to the hyperparameters.
+    shared = {f"epoch_loop.{key}": value for key, value in hparams.items()}
+    return {
+        "pytorch-lightning_version": "1.9.0",
+        "loops": {"predict_loop": shared},
+        "hyper_parameters": shared,
+    }
 
 
 @pytest.mark.skipif(
@@ -858,8 +889,9 @@ class _UntypedArgumentModule(IrisClassification):
             },
             "hparams_type": set,
         },
+        _make_migrated_checkpoint_entries,
     ],
-    ids=["hyper_parameters", "hparams", "module_arguments_pairs", "hparams_type"],
+    ids=["hyper_parameters", "hparams", "module_arguments_pairs", "hparams_type", "migration"],
 )
 def test_load_checkpoint_refuses_instantiator_that_lightning_allows(
     tmp_path, monkeypatch, make_checkpoint_entries

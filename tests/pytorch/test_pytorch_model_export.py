@@ -1301,11 +1301,22 @@ def test_load_checkpoint_keeps_kwargs_when_pickle_deserialization_allowed(tmp_pa
     assert _CheckpointLoaderWithWeightsOnly.calls == [{"weights_only": None}]
 
 
-def _replace_pt2_sample_inputs_record(pt2_path: Path, payload: object) -> str:
+def _replace_pt2_sample_inputs_record(
+    pt2_path: Path, payload: object, hide_payload: bool = False
+) -> str:
     # `torch.export.load` unpickles the example-inputs record with `weights_only=False`.
     # The record name depends on the torch version (legacy export format vs. PT2 archive).
     buffer = io.BytesIO()
-    torch.save(payload, buffer)
+    if hide_payload:
+        # `torch.load` reads the legacy pickle at the start and ignores the clean zip after it.
+        torch.save(payload, buffer, _use_new_zipfile_serialization=False)
+        clean = io.BytesIO()
+        torch.save({}, clean)
+        with zipfile.ZipFile(clean) as source, zipfile.ZipFile(buffer, "a") as target_archive:
+            for info in source.infolist():
+                target_archive.writestr(info.filename, source.read(info))
+    else:
+        torch.save(payload, buffer)
     with zipfile.ZipFile(pt2_path) as archive:
         records = {info.filename: archive.read(info) for info in archive.infolist()}
     target = next(
@@ -1383,8 +1394,9 @@ class _SafeListedFunctionPayload:
 @pytest.mark.skipif(
     Version(torch.__version__) < Version("2.10"), reason="This test requires torch>=2.10"
 )
+@pytest.mark.parametrize("hide_payload", [False, True])
 def test_load_pt2_model_validation_ignores_ambient_safe_globals(
-    model_path, data, monkeypatch, tmp_path
+    model_path, data, monkeypatch, tmp_path, hide_payload
 ):
     mlflow.pytorch.save_model(
         get_sequential_model(),
@@ -1394,7 +1406,9 @@ def test_load_pt2_model_validation_ignores_ambient_safe_globals(
     )
     marker_path = tmp_path / "payload_executed"
     record = _replace_pt2_sample_inputs_record(
-        Path(model_path) / "data" / "model.pt2", _SafeListedFunctionPayload(marker_path)
+        Path(model_path) / "data" / "model.pt2",
+        _SafeListedFunctionPayload(marker_path),
+        hide_payload=hide_payload,
     )
 
     monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")

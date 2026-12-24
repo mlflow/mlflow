@@ -839,9 +839,14 @@ def _referenced_user_safe_globals(checkpoint) -> set[str]:
     """
     import torch
 
-    # Use the reader that `torch.load` uses. It matches record names case-insensitively, so
-    # `zipfile` could inspect a different record than the one that gets unpickled.
-    data = torch.PyTorchFileReader(checkpoint).get_record("data.pkl")
+    with torch.serialization._open_file_like(checkpoint, "rb") as f:
+        # `torch.load` uses its legacy loader for files that do not start as a zip, even if a zip
+        # is appended to them, so the record read below would not be the one that gets unpickled.
+        if not torch.serialization._is_zipfile(f):
+            raise ValueError("The checkpoint is not in torch's zip format")
+        # Use the reader that `torch.load` uses. It matches record names case-insensitively, so
+        # `zipfile` could inspect a different record than the one that gets unpickled.
+        data = torch.PyTorchFileReader(f).get_record("data.pkl")
     return _pickle_globals(data) & _user_registered_safe_globals(torch)
 
 
@@ -1626,6 +1631,12 @@ def _validate_checkpoint_has_no_instantiator(model_class, checkpoint_path: str) 
 
     # `mmap=True` avoids reading the tensors, which are not needed here.
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True, mmap=True)
+    # Lightning migrates old checkpoints before it reads the hyperparameters. The migration renames
+    # keys in place, which can produce an `_instantiator` key, so check the migrated checkpoint.
+    for package in _lightning_packages(model_class):
+        module = "lightning.pytorch" if package == "lightning" else package
+        migration = importlib.import_module(f"{module}.utilities.migration")
+        checkpoint, _ = migration.migrate_checkpoint(checkpoint)
     # Merge the hyperparameters like Lightning's `_load_state`, including the legacy keys.
     # `dict.update` also accepts key-value pairs, so checking each value for the key is not enough.
     hparams = {}
@@ -1650,6 +1661,11 @@ def _validate_checkpoint_has_no_instantiator(model_class, checkpoint_path: str) 
         )
 
 
+def _lightning_packages(model_class) -> list[str]:
+    packages = (cls.__module__.partition(".")[0] for cls in inspect.getmro(model_class))
+    return list(dict.fromkeys(p for p in packages if p in ("lightning", "pytorch_lightning")))
+
+
 def _checkpoint_weights_only(model_class, kwargs) -> bool:
     """
     Returns the ``weights_only`` value to pass to ``model_class.load_from_checkpoint`` when
@@ -1672,8 +1688,7 @@ def _checkpoint_weights_only(model_class, kwargs) -> bool:
     # `_validate_pt2_archive_is_pickle_free`).
     lightning_versions = {
         package: importlib.import_module(package).__version__
-        for cls in inspect.getmro(model_class)
-        if (package := cls.__module__.partition(".")[0]) in ("lightning", "pytorch_lightning")
+        for package in _lightning_packages(model_class)
     }
     if Version(torch.__version__) < Version("2.10") or any(
         Version(version) < Version("2.6.6") for version in lightning_versions.values()
