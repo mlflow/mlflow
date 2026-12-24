@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from unittest import mock
 from urllib.parse import unquote, urlparse
@@ -2110,10 +2111,111 @@ def test_mlflow_gc_jobs_use_tracking_uri_without_backend_store_uri(
     result = CliRunner().invoke(gc, args, catch_exceptions=False)
 
     assert result.exit_code == 0
-    with pytest.raises(MlflowException, match=r"Run .+ not found"):
-        tracking_store.get_run(run.info.run_id)
+    if use_job_ids:
+        assert tracking_store.get_run(run.info.run_id).info.lifecycle_stage == (
+            LifecycleStage.DELETED
+        )
+    else:
+        with pytest.raises(MlflowException, match=r"Run .+ not found"):
+            tracking_store.get_run(run.info.run_id)
     with pytest.raises(MlflowException, match=r"Job .+ not found"):
         job_store.get_job(job.job_id)
+
+
+@dataclass
+class _GcResources:
+    run_id: str
+    model_id: str
+    experiment_id: str
+    job_ids: list[str]
+
+
+def _seed_deleted_resources_and_jobs(tracking_store, job_store) -> _GcResources:
+    # Backdate everything so that `--older-than 1d` matches it.
+    with mock.patch("time.time", return_value=time.time() - 2 * 24 * 60 * 60):
+        run_id = _create_run_in_store(tracking_store, create_artifacts=False).info.run_id
+        tracking_store.delete_run(run_id)
+        model_id = tracking_store.create_logged_model(experiment_id="0").model_id
+        tracking_store.delete_logged_model(model_id)
+        experiment_id = tracking_store.create_experiment("deleted")
+        tracking_store.delete_experiment(experiment_id)
+        job_ids = [_create_test_job(job_store, name).job_id for name in ("job1", "job2")]
+    return _GcResources(run_id, model_id, experiment_id, job_ids)
+
+
+def _assert_tracking_resources_still_soft_deleted(tracking_store, resources: _GcResources):
+    run = tracking_store.get_run(resources.run_id)
+    assert run.info.lifecycle_stage == LifecycleStage.DELETED
+    assert resources.model_id in tracking_store._get_deleted_logged_models()
+    experiment = tracking_store.get_experiment(resources.experiment_id)
+    assert experiment.lifecycle_stage == LifecycleStage.DELETED
+
+
+@pytest.mark.parametrize("extra_args", [[], ["--older-than", "1d"], ["--jobs"]])
+def test_mlflow_gc_job_ids_only_deletes_named_jobs(sqlite_store_with_jobs, extra_args):
+    tracking_store, job_store, db_uri = sqlite_store_with_jobs
+    resources = _seed_deleted_resources_and_jobs(tracking_store, job_store)
+    job1_id, job2_id = resources.job_ids
+
+    CliRunner().invoke(
+        gc,
+        ["--backend-store-uri", db_uri, "--job-ids", job1_id, *extra_args],
+        catch_exceptions=False,
+    )
+
+    with pytest.raises(MlflowException, match=r"Job .+ not found"):
+        job_store.get_job(job1_id)
+    assert job_store.get_job(job2_id).job_id == job2_id
+    _assert_tracking_resources_still_soft_deleted(tracking_store, resources)
+
+
+def test_mlflow_gc_nonexistent_job_id_deletes_nothing(sqlite_store_with_jobs):
+    tracking_store, job_store, db_uri = sqlite_store_with_jobs
+    resources = _seed_deleted_resources_and_jobs(tracking_store, job_store)
+
+    result = CliRunner().invoke(
+        gc, ["--backend-store-uri", db_uri, "--job-ids", "no-such-job"], catch_exceptions=False
+    )
+
+    assert "permanently deleted" not in result.output
+    for job_id in resources.job_ids:
+        assert job_store.get_job(job_id).job_id == job_id
+    _assert_tracking_resources_still_soft_deleted(tracking_store, resources)
+
+
+def test_mlflow_gc_job_ids_with_run_ids_keeps_tracking_cleanup(sqlite_store_with_jobs):
+    tracking_store, job_store, db_uri = sqlite_store_with_jobs
+    resources = _seed_deleted_resources_and_jobs(tracking_store, job_store)
+    job1_id, job2_id = resources.job_ids
+
+    CliRunner().invoke(
+        gc,
+        ["--backend-store-uri", db_uri, "--job-ids", job1_id, "--run-ids", resources.run_id],
+        catch_exceptions=False,
+    )
+
+    with pytest.raises(MlflowException, match=r"Run .+ not found"):
+        tracking_store.get_run(resources.run_id)
+    with pytest.raises(MlflowException, match=r"Job .+ not found"):
+        job_store.get_job(job1_id)
+    assert job_store.get_job(job2_id).job_id == job2_id
+
+
+def test_mlflow_gc_job_ids_warns_when_backend_has_no_job_store(tmp_path, monkeypatch):
+    monkeypatch.setenv(MLFLOW_ALLOW_FILE_STORE.name, "true")
+    store = FileStore(str(tmp_path / "mlruns"))
+    run = _create_run_in_store(store, create_artifacts=False)
+    store.delete_run(run.info.run_id)
+
+    result = CliRunner().invoke(
+        gc,
+        ["--backend-store-uri", (tmp_path / "mlruns").as_uri(), "--job-ids", "job1"],
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0
+    assert "No jobs were deleted" in result.output
+    assert store.get_run(run.info.run_id).info.lifecycle_stage == LifecycleStage.DELETED
 
 
 def test_mlflow_gc_deletes_jobs_through_job_store_plugin(sqlite_store_with_jobs):
