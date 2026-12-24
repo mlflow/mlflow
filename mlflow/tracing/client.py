@@ -86,16 +86,18 @@ from mlflow.utils.uri import (
 _logger = logging.getLogger(__name__)
 
 
-def _normalize_locations(
-    locations: list[str | UnityCatalog] | None,
-) -> list[str] | None:
+# A union of list types because list is invariant: a `list[str]` variable must still type-check.
+TraceLocationsInput = list[str] | list[UnityCatalog] | list[str | UnityCatalog]
+
+
+def _normalize_locations(locations: TraceLocationsInput | None) -> list[str] | None:
     """
     Convert ``UnityCatalog`` locations to the ``catalog.schema.prefix`` strings stores read.
 
     A missing ``table_prefix`` defaults to the active experiment ID, as in ``set_experiment``.
     """
-    if not locations:
-        return locations
+    if locations is None:
+        return None
     normalized = []
     for loc in locations:
         if isinstance(loc, UnityCatalog):
@@ -350,7 +352,7 @@ class TracingClient:
         run_id: str | None = None,
         include_spans: bool = True,
         model_id: str | None = None,
-        locations: list[str | UnityCatalog] | None = None,
+        locations: TraceLocationsInput | None = None,
     ) -> PagedList[Trace]:
         """
         Return traces that match the given list of search expressions within the experiments.

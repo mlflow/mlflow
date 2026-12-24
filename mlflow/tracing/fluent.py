@@ -26,7 +26,7 @@ from mlflow.environment_variables import MLFLOW_SEARCH_TRACES_MAX_THREADS
 from mlflow.exceptions import MlflowException
 from mlflow.store.tracking import SEARCH_TRACES_DEFAULT_MAX_RESULTS
 from mlflow.tracing import provider
-from mlflow.tracing.client import TracingClient, _normalize_locations
+from mlflow.tracing.client import TraceLocationsInput, TracingClient, _normalize_locations
 from mlflow.tracing.constant import (
     STREAM_CHUNK_EVENT_NAME_FORMAT,
     STREAM_CHUNK_EVENT_VALUE_KEY,
@@ -66,8 +66,6 @@ _logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     import pandas
-
-    from mlflow.entities.trace_location import UnityCatalog
 
 
 _LAST_ACTIVE_TRACE_ID_GLOBAL = None
@@ -1022,7 +1020,7 @@ def search_traces(
     model_id: str | None = None,
     sql_warehouse_id: str | None = None,
     include_spans: bool = True,
-    locations: list[str | UnityCatalog] | None = None,
+    locations: TraceLocationsInput | None = None,
     flush: bool = False,
 ) -> "pandas.DataFrame" | list[Trace]:
     """
@@ -1253,7 +1251,7 @@ def search_sessions(
     run_id: str | None = None,
     model_id: str | None = None,
     include_spans: bool = True,
-    locations: list[str | UnityCatalog] | None = None,
+    locations: TraceLocationsInput | None = None,
 ) -> list[Session]:
     """
     Return complete sessions that match the given search criteria.

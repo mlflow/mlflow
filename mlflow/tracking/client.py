@@ -45,7 +45,6 @@ from mlflow.entities import (
     SpanType,
     Trace,
     TraceArchivalConfig,
-    UnityCatalog,
     ViewType,
     Workspace,
     WorkspaceDeletionMode,
@@ -122,7 +121,7 @@ from mlflow.store.tracking import (
 )
 from mlflow.store.tracking.mcp_server_registry.abstract_mixin import MCPIcon
 from mlflow.store.tracking.rest_store import RestStore
-from mlflow.tracing.client import TracingClient
+from mlflow.tracing.client import TraceLocationsInput, TracingClient
 from mlflow.tracing.constant import TRACE_REQUEST_ID_PREFIX, TraceMetadataKey
 from mlflow.tracing.display import get_display_handler
 from mlflow.tracing.fluent import _flush_pending_async_trace_writes, start_span_no_context
@@ -1504,7 +1503,7 @@ class MlflowClient:
         run_id: str | None = None,
         include_spans: bool = True,
         model_id: str | None = None,
-        locations: list[str | UnityCatalog] | None = None,
+        locations: TraceLocationsInput | None = None,
         flush: bool = False,
     ) -> PagedList[Trace]:
         """
