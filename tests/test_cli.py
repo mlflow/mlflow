@@ -2132,7 +2132,7 @@ class _GcResources:
 
 def _seed_deleted_resources_and_jobs(tracking_store, job_store) -> _GcResources:
     # Backdate everything so that `--older-than 1d` matches it.
-    with mock.patch("time.time", return_value=time.time() - 2 * 24 * 60 * 60):
+    with mock.patch("time.time", return_value=time.time() - 2 * 24 * 60 * 60) as mock_time:
         run_id = _create_run_in_store(tracking_store, create_artifacts=False).info.run_id
         tracking_store.delete_run(run_id)
         model_id = tracking_store.create_logged_model(experiment_id="0").model_id
@@ -2140,6 +2140,7 @@ def _seed_deleted_resources_and_jobs(tracking_store, job_store) -> _GcResources:
         experiment_id = tracking_store.create_experiment("deleted")
         tracking_store.delete_experiment(experiment_id)
         job_ids = [_create_test_job(job_store, name).job_id for name in ("job1", "job2")]
+        mock_time.assert_called()
     return _GcResources(run_id, model_id, experiment_id, job_ids)
 
 
