@@ -33,6 +33,7 @@ from mlflow.tracing.constant import (
 from mlflow.tracing.utils import TraceMetadataKey, add_size_stats_to_trace_metadata
 from mlflow.utils.databricks_tracing_utils import (
     assessment_to_proto,
+    attachment_volume_skip_reason_name,
     get_trace_id_from_assessment_proto,
     inference_table_location_to_proto,
     mlflow_experiment_location_to_proto,
@@ -521,7 +522,7 @@ def test_get_trace_id_from_assessment_proto_uc_table_prefix():
     assert get_trace_id_from_assessment_proto(proto) == "trace:/catalog.schema.prefix/1234"
 
 
-def test_uc_table_prefix_location_setup_to_proto_sends_attachment_choices():
+def test_uc_table_prefix_location_setup_to_proto_sends_chosen_volume():
     location = UnityCatalog(
         "cat", "sch", "pfx", attachment_volume="cat.sch.media", enable_attachments=True
     )
@@ -529,28 +530,17 @@ def test_uc_table_prefix_location_setup_to_proto_sends_attachment_choices():
     proto = uc_table_prefix_location_setup_to_proto(location)
     assert proto.table_prefix == "pfx"
     assert proto.attachment_volume == "cat.sch.media"
-    assert proto.HasField("enable_attachments")
-    assert proto.enable_attachments is True
+    # Whether to set up a volume goes on the create or link request, not on the location.
+    assert "enable_attachments" not in pb.UcTablePrefixLocation.DESCRIPTOR.fields_by_name
 
-    # Other requests, such as a trace's own location, don't carry the choices.
+    # Other requests, such as a trace's own location, don't carry the volume.
     plain = uc_table_prefix_location_to_proto(location)
     assert not plain.HasField("attachment_volume")
-    assert not plain.HasField("enable_attachments")
-
-
-def test_uc_table_prefix_location_setup_to_proto_sends_opt_out():
-    proto = uc_table_prefix_location_setup_to_proto(
-        UnityCatalog("cat", "sch", "pfx", enable_attachments=False)
-    )
-    assert proto.HasField("enable_attachments")
-    assert proto.enable_attachments is False
-    assert not proto.HasField("attachment_volume")
 
 
 def test_uc_table_prefix_location_setup_to_proto_leaves_defaults_to_the_backend():
     proto = uc_table_prefix_location_setup_to_proto(UnityCatalog("cat", "sch", "pfx"))
     assert not proto.HasField("attachment_volume")
-    assert not proto.HasField("enable_attachments")
 
 
 def test_uc_table_prefix_location_from_proto_reads_attachment_volume():
@@ -574,17 +564,14 @@ def test_uc_table_prefix_location_from_proto_reads_attachment_volume():
         "ATTACHMENT_VOLUME_NOT_ACCESSIBLE",
     ],
 )
-def test_uc_table_prefix_location_from_proto_reads_skip_reason(reason):
-    location = uc_table_prefix_location_from_proto(
-        pb.UcTablePrefixLocation(
-            catalog_name="cat",
-            schema_name="sch",
-            table_prefix="pfx",
-            attachment_volume_skip_reason=getattr(pb.UcTablePrefixLocation, reason),
-        )
+def test_attachment_volume_skip_reason_name(reason):
+    assert attachment_volume_skip_reason_name(getattr(pb.AttachmentVolumeSkipReason, reason)) == (
+        reason
     )
-    assert location._attachment_volume_skip_reason == reason
-    assert location.attachment_volume is None
+
+
+def test_attachment_volume_skip_reason_name_unspecified_is_none():
+    assert attachment_volume_skip_reason_name(pb.ATTACHMENT_VOLUME_SKIP_REASON_UNSPECIFIED) is None
 
 
 def test_uc_table_prefix_location_from_proto_without_attachment_fields():

@@ -168,8 +168,8 @@ class UnityCatalog(TraceLocationBase):
     _otel_spans_table_name: str | None = None
     _otel_logs_table_name: str | None = None
     _annotations_table_name: str | None = None
-    # Why the backend didn't set up an attachment volume that was requested, as the name of a
-    # `UcTablePrefixLocation.AttachmentVolumeSkipReason` value.
+    # Why the backend didn't set up an attachment volume that was requested, as the name of an
+    # `AttachmentVolumeSkipReason` value.
     _attachment_volume_skip_reason: str | None = None
 
     def __eq__(self, other: object) -> bool:
