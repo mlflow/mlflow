@@ -625,6 +625,10 @@ class Scorer(BaseModel):
         # Inject the property's value into the repr string
         return f"{base_repr[:-1]}, sample_rate={self.sample_rate}, filter_string={filter_string})"
 
+    def __str__(self) -> str:
+        # pydantic's default __str__ omits sample_rate and filter_string, which live outside fields.
+        return self.__repr__()
+
     def model_dump(self, **kwargs) -> dict[str, Any]:
         """Override model_dump to include source code."""
 

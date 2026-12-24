@@ -24,6 +24,7 @@ from mlflow.genai.judges import make_judge
 from mlflow.genai.judges.utils import CategoricalRating
 from mlflow.genai.scorers import Correctness, Guidelines, RetrievalGroundedness
 from mlflow.genai.scorers.base import (
+    ScorerSamplingConfig,
     SerializedScorer,
     _is_tracking_server_process,
     _job_executor_scorer_context,
@@ -1117,3 +1118,27 @@ def test_evaluate_passes_none_outputs_when_app_returns_none(is_in_databricks):
     )
 
     assert results.metrics["no_output/mean"] == 0.5
+
+
+@scorer
+def _sampled_custom_scorer(outputs):
+    return True
+
+
+@pytest.mark.parametrize(
+    "scorer_obj",
+    [
+        make_judge(name="judge", instructions="Is {{ outputs }} ok?", model="openai:/gpt-4o-mini"),
+        _sampled_custom_scorer,
+    ],
+)
+def test_str_and_repr_show_sampling_config(scorer_obj):
+    scorer_obj._set_registration_metadata(
+        backend="databricks",
+        experiment_id="1",
+        sampling_config=ScorerSamplingConfig(sample_rate=0.5, filter_string="trace.name = 'a'"),
+    )
+    for text in (str(scorer_obj), repr(scorer_obj)):
+        assert "sample_rate=0.5" in text
+        assert "filter_string=" in text
+        assert "trace.name = " in text
