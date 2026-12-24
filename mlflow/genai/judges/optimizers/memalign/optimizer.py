@@ -6,14 +6,17 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
 import mlflow
-from mlflow.entities.assessment import Assessment
+from mlflow.entities.assessment import Assessment, Feedback
+from mlflow.entities.assessment_source import AssessmentSource, AssessmentSourceType
 from mlflow.entities.trace import Trace
 from mlflow.environment_variables import MLFLOW_GENAI_EVAL_MAX_WORKERS
 from mlflow.exceptions import MlflowException
 from mlflow.genai.judges.base import AlignmentOptimizer, Judge, JudgeField
+from mlflow.genai.judges.instructions_judge import InstructionsJudge
 from mlflow.genai.judges.optimizers.dspy_utils import (
     _check_dspy_installed,
     _get_api_base_key,
+    construct_dspy_lm,
     create_dspy_signature,
     trace_to_dspy_example,
 )
@@ -355,21 +358,34 @@ class MemoryAugmentedJudge(Judge):
         relevant_examples = [example for example, _ in retrieved_results]
         retrieved_trace_ids = [trace_id for _, trace_id in retrieved_results]
 
-        # Score through a per-call copy of the base judge: this preserves its invocation flow
-        # (agentic tool-calling for {{ trace }} judges) while keeping the retrieved examples,
-        # which differ per call, off the judge shared by concurrently scored rows. The copy is
-        # shallow because only _instructions is reassigned; nested state is never mutated.
-        scoring_judge = self._base_judge.model_copy()
-        scoring_judge._instructions = self._build_augmented_instructions(
-            guidelines, relevant_examples
-        )
+        instructions = self._build_augmented_instructions(guidelines, relevant_examples)
+        if isinstance(self._base_judge, InstructionsJudge):
+            # Preserve agentic tool-calling for {{ trace }} judges. Only _instructions is
+            # reassigned on the per-call copy, so memory cannot bleed across scored rows.
+            scoring_judge = self._base_judge.model_copy()
+            scoring_judge._instructions = instructions
+            prediction = scoring_judge(**query_kwargs)
+        else:
+            import dspy
 
-        prediction = scoring_judge(
-            inputs=inputs,
-            outputs=outputs,
-            expectations=expectations,
-            trace=trace,
-        )
+            # Other Judges need not accept InstructionsJudge's keywords or use _instructions.
+            # Score their declared fields through an augmented signature instead.
+            signature = self._base_signature.with_instructions(instructions).with_updated_fields(
+                "result", type_=self.feedback_value_type
+            )
+            model = self.model or get_default_model()
+            with dspy.context(lm=construct_dspy_lm(model)):
+                response = dspy.Predict(signature)(**{
+                    name: query_kwargs[name] for name in signature.input_fields
+                })
+            prediction = Feedback(
+                name=self.name,
+                value=response.result,
+                rationale=response.rationale,
+                source=AssessmentSource(
+                    source_type=AssessmentSourceType.LLM_JUDGE, source_id=model
+                ),
+            )
 
         # Reset metadata["guideline"], which the UI renders as a short per-assertion label, to
         # the base criterion so retrieved examples aren't persisted onto every assessment.

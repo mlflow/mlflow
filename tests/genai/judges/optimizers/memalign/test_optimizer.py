@@ -13,6 +13,7 @@ import dspy
 import numpy as np
 import pytest
 from dspy.clients.cache import Cache
+from dspy.utils import DummyLM
 
 import mlflow
 from mlflow.entities.assessment import Assessment, AssessmentSource, Feedback
@@ -33,7 +34,7 @@ from mlflow.genai.judges.optimizers.memalign.prompts import (
     EXAMPLES_SECTION_HEADER,
     GUIDELINES_SECTION_HEADER,
 )
-from mlflow.genai.scorers import get_scorer
+from mlflow.genai.scorers import RelevanceToQuery, Safety, get_scorer
 from mlflow.genai.scorers.base import Scorer, ScorerKind, SerializedScorer
 from mlflow.tracking.fluent import _get_experiment_id
 
@@ -707,6 +708,43 @@ def test_judge_call_delegates_to_base_judge_copy(sample_judge, sample_traces):
         assert "Be concise" in invoked_instructions[0]
         # The shared base judge is left untouched, so context cannot bleed across calls.
         assert "Be concise" not in aligned_judge._base_judge._instructions
+
+
+@pytest.mark.parametrize("scorer_class", [RelevanceToQuery, Safety])
+@pytest.mark.parametrize("use_trace", [False, True])
+def test_aligned_builtin_judge_scores_with_memory(scorer_class, use_trace, sample_traces):
+    judge = scorer_class(name="test_judge", model="openai:/synthetic-model")
+    original_instructions = judge.instructions
+    lm = DummyLM([{"result": "yes", "rationale": "Synthetic judgment"}])
+
+    with mock_apis(guidelines=["Prefer concise answers"]) as mocks:
+        mocks["search"].return_value = MagicMock(indices=[0])
+        aligned = MemAlignOptimizer().align(judge, sample_traces[:1])
+
+        kwargs = {"trace": sample_traces[0]} if use_trace else {"outputs": "Synthetic answer"}
+        if not use_trace and scorer_class is RelevanceToQuery:
+            kwargs["inputs"] = {"question": "Synthetic question"}
+
+        with patch("dspy.LM", return_value=lm) as mock_lm:
+            result = aligned(**kwargs)
+
+    assert isinstance(result, Feedback)
+    assert result.name == judge.name
+    assert result.value == "yes"
+    assert result.rationale == "Synthetic judgment"
+    assert result.source.source_type == AssessmentSourceType.LLM_JUDGE
+    assert result.source.source_id == judge.model
+    assert result.metadata["retrieved_example_trace_ids"] == [sample_traces[0].info.trace_id]
+    mock_lm.assert_called_once_with(model="openai/synthetic-model")
+    assert len(lm.history) == 1
+    messages = lm.history[0]["messages"]
+    assert "Prefer concise answers" in messages[0]["content"]
+    assert "Example Judgements" in messages[0]["content"]
+    assert "output_0" in messages[0]["content"]
+    assert ("output_0" if use_trace else "Synthetic answer") in messages[-1]["content"]
+    assert "[[ ## expectations ## ]]" not in messages[-1]["content"]
+    assert "[[ ## trace ## ]]" not in messages[-1]["content"]
+    assert judge.instructions == original_instructions
 
 
 def test_memory_augmented_judge_extracts_inputs_outputs_from_trace(sample_judge, sample_traces):
