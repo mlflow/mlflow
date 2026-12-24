@@ -1007,6 +1007,50 @@ class Scorer(BaseModel):
         return handle
 
     def run(self, *, inputs=None, outputs=None, expectations=None, trace=None, session=None):
+        """
+        Run the scorer on the given data and return its result.
+
+        Only the arguments the scorer's ``__call__`` accepts are passed to it. When ``trace`` is
+        given and ``inputs`` or ``outputs`` is omitted, it is taken from the trace's root span,
+        the same way :py:func:`mlflow.genai.evaluate` and production monitoring do. Values you
+        pass explicitly take priority.
+
+        Args:
+            inputs: The inputs to score.
+            outputs: The outputs to score.
+            expectations: The expected values, such as ground truth.
+            trace: The trace to score.
+            session: A list of traces for session-level scorers.
+
+        Returns:
+            The scorer's result: an int, float, bool, str, Feedback or list of Feedback.
+
+        Example:
+            .. code-block:: python
+
+                import mlflow
+                from mlflow.genai.scorers import scorer
+
+
+                @scorer
+                def not_empty(outputs) -> bool:
+                    return bool(outputs)
+
+
+                trace = mlflow.get_trace("<trace_id>")
+                not_empty.run(trace=trace)  # Scores the root span's outputs
+        """
+        if trace is not None and (inputs is None or outputs is None):
+            from mlflow.genai.utils.trace_utils import (
+                extract_inputs_from_trace,
+                extract_outputs_from_trace,
+            )
+
+            if inputs is None:
+                inputs = extract_inputs_from_trace(trace)
+            if outputs is None:
+                outputs = extract_outputs_from_trace(trace)
+
         if not _in_scorer_timeout.get():
             if timeout := (DEFAULT_SCORER_TIMEOUT if self.timeout is None else self.timeout):
                 return self._run_with_timeout(

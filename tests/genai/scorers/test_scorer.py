@@ -1036,3 +1036,50 @@ def test_scorer_session_level_rejected_at_registration():
     # gate before any backend call.
     with pytest.raises(MlflowException, match="not a session-level scorer"):
         Correctness(session_level="episode")._check_can_be_registered()
+
+
+def test_scorer_run_fills_outputs_from_trace():
+    @scorer
+    def echo_outputs(outputs):
+        return str(outputs)
+
+    trace = _create_test_trace("agent", {"question": "What is MLflow?"}, "An ML platform.")
+
+    assert echo_outputs.run(trace=trace) == "An ML platform."
+
+
+def test_scorer_run_fills_inputs_and_outputs_from_trace():
+    @scorer
+    def echo(inputs, outputs):
+        return f"{inputs['question']} -> {outputs}"
+
+    trace = _create_test_trace("agent", {"question": "What is MLflow?"}, "An ML platform.")
+
+    assert echo.run(trace=trace) == "What is MLflow? -> An ML platform."
+
+
+def test_scorer_run_explicit_values_take_priority_over_trace():
+    @scorer
+    def echo(inputs, outputs):
+        return f"{inputs} -> {outputs}"
+
+    trace = _create_test_trace("agent", {"question": "What is MLflow?"}, "An ML platform.")
+
+    assert echo.run(inputs="explicit", outputs="x", trace=trace) == "explicit -> x"
+
+
+def test_scorer_run_trace_only_scorer_unchanged_and_missing_outputs_stay_none():
+    @scorer
+    def trace_name(trace):
+        return trace.info.trace_id
+
+    @scorer
+    def outputs_is_none(outputs):
+        return outputs is None
+
+    with mlflow.start_span(name="no_outputs") as span:
+        span.set_inputs({"q": "hi"})
+    trace = mlflow.get_trace(span.trace_id)
+
+    assert trace_name.run(trace=trace) == trace.info.trace_id
+    assert outputs_is_none.run(trace=trace) is True
