@@ -48,6 +48,7 @@ from mlflow.genai.scorers import get_scorer, make_scorer_ensemble
 from mlflow.genai.scorers.base import SCORER_BACKEND_TRACKING, scorer
 from mlflow.genai.scorers.builtin_scorers import (
     ConversationCompleteness,
+    Guidelines,
     RelevanceToQuery,
     RetrievalGroundedness,
     RetrievalRelevance,
@@ -363,6 +364,65 @@ def test_evaluate_passes_none_to_scorers_for_rows_without_outputs(answer):
     }
     assert values == {"answered": True, "none": False, "missing": False}
     assert result.metrics["has_output/mean"] == pytest.approx(1 / 3)
+
+
+def test_evaluate_builtin_judges_score_rows_without_outputs_as_empty_response():
+    def judge_response(model_uri, prompt, assessment_name, **kwargs):
+        value = "yes" if "MLflow is a tool" in str(prompt) else "no"
+        return Feedback(name=assessment_name, value=value)
+
+    data = [
+        {"inputs": {"question": "answered"}, "outputs": "MLflow is a tool for ML"},
+        {"inputs": {"question": "none"}, "outputs": None},
+        {"inputs": {"question": "missing"}},
+    ]
+
+    with (
+        mock.patch(
+            "mlflow.genai.judges.builtin.invoke_judge_model", side_effect=judge_response
+        ) as mock_judge,
+        mock.patch(
+            "mlflow.genai.scorers.builtin_scorers.get_chat_completions_with_structured_output"
+        ) as mock_extract,
+    ):
+        result = mlflow.genai.evaluate(
+            data=data,
+            scorers=[
+                Guidelines(
+                    guidelines="The response must answer the question.", model="openai:/gpt-4"
+                ),
+                RelevanceToQuery(model="openai:/gpt-4"),
+            ],
+        )
+
+    mock_extract.assert_not_called()
+    assert mock_judge.call_count == 6
+    assert result.metrics == {
+        "guidelines/mean": pytest.approx(1 / 3),
+        "relevance_to_query/mean": pytest.approx(1 / 3),
+    }
+
+
+def test_evaluate_instructions_judge_scores_row_without_outputs_as_empty_response():
+    judge = make_judge(
+        name="answers_question",
+        instructions="Does {{ outputs }} answer {{ inputs }}?",
+        feedback_value_type=bool,
+        model="openai:/gpt-4",
+    )
+
+    with mock.patch(
+        "mlflow.genai.judges.instructions_judge.invoke_judge_model",
+        return_value=Feedback(name="answers_question", value=False),
+    ) as mock_judge:
+        result = mlflow.genai.evaluate(
+            data=[{"inputs": {"question": "What is MLflow?"}}], scorers=[judge]
+        )
+
+    mock_judge.assert_called_once()
+    # The judge only gets the trace when it has to search it for the response.
+    assert mock_judge.call_args.kwargs["trace"] is None
+    assert result.metrics == {"answers_question/mean": 0.0}
 
 
 def test_evaluate_with_empty_scorers_logs_expectations(server_config):

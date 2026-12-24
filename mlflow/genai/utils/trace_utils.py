@@ -181,6 +181,20 @@ def resolve_outputs_from_trace(
     return outputs
 
 
+def is_empty_response_trace(trace: Trace) -> bool:
+    """
+    Check whether a trace records that no response was produced, leaving nothing to extract.
+
+    This is the case for the trace that ``mlflow.genai.evaluate`` creates for a dataset row without
+    outputs. A root span that never recorded outputs does not count, because its response may be
+    stored elsewhere, such as in the attributes of an OpenTelemetry span.
+    """
+    if len(trace.data.spans) != 1:
+        return False
+    attributes = trace.data.spans[0].attributes
+    return SpanAttributeKey.OUTPUTS in attributes and attributes[SpanAttributeKey.OUTPUTS] is None
+
+
 def _get_exception_from_span(span: Span) -> str | None:
     """
     Extract exception information from span events.
