@@ -1,6 +1,8 @@
 import asyncio
 import json
 from collections import OrderedDict
+from datetime import date
+from decimal import Decimal
 from typing import Any
 from unittest import mock
 
@@ -639,6 +641,27 @@ def test_parse_inputs_to_str(input_data, expected):
     ],
 )
 def test_parse_outputs_to_str(output_data, expected):
+    assert parse_outputs_to_str(output_data) == expected
+
+
+@pytest.mark.parametrize(
+    ("output_data", "expected"),
+    [
+        (4, "4"),
+        (0, "0"),
+        (3.5, "3.5"),
+        (True, "true"),
+        (False, "false"),
+        ([], "[]"),
+        # Only the first item of a list is used, as for lists of strings or dicts
+        ([3, 4], "3"),
+        # Values that TraceJSONEncoder stringifies must not gain literal quotes
+        (Decimal("1.5"), "1.5"),
+        (date(2026, 1, 2), "2026-01-02"),
+        ([Decimal("1.5")], "1.5"),
+    ],
+)
+def test_parse_outputs_to_str_non_dict_values(output_data, expected):
     assert parse_outputs_to_str(output_data) == expected
 
 
