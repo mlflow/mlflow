@@ -8,6 +8,7 @@ PyTorch (native) format
     Produced for use by generic pyfunc-based deployment tools and batch inference.
 """
 
+import _compat_pickle
 import atexit
 import importlib
 import inspect
@@ -794,6 +795,13 @@ def _pickle_globals(data: bytes) -> set[str]:
         if opcode.name == "GLOBAL":
             module, name = arg.split(" ", 1)
             referenced.add(f"{module}.{name}")
+            # Unpicklers translate Python 2 names, such as `__builtin__.reduce`, before looking
+            # them up.
+            if (module, name) in _compat_pickle.NAME_MAPPING:
+                module, name = _compat_pickle.NAME_MAPPING[module, name]
+            else:
+                module = _compat_pickle.IMPORT_MAPPING.get(module, module)
+            referenced.add(f"{module}.{name}")
         elif opcode.name == "STACK_GLOBAL":
             match pending_strings:
                 case [*_, module, name]:
@@ -819,6 +827,22 @@ def _user_registered_safe_globals(torch) -> set[str]:
             case _:
                 names.add(f"{entry.__module__}.{entry.__qualname__}")
     return names
+
+
+def _referenced_user_safe_globals(checkpoint) -> set[str]:
+    """
+    Returns the globals registered through `torch.serialization.add_safe_globals` that a
+    `torch.save` checkpoint (a path or a binary file object) references. The `weights_only`
+    unpickler honors them, so a crafted checkpoint could invoke their reducers. The pickle
+    stream is inspected statically, so the process-wide registry is never touched. Raises if the
+    checkpoint cannot be inspected, so callers can fail closed.
+    """
+    import torch
+
+    # Use the reader that `torch.load` uses. It matches record names case-insensitively, so
+    # `zipfile` could inspect a different record than the one that gets unpickled.
+    data = torch.PyTorchFileReader(checkpoint).get_record("data.pkl")
+    return _pickle_globals(data) & _user_registered_safe_globals(torch)
 
 
 def _validate_pt2_archive_is_pickle_free(model_path: str) -> None:
@@ -855,25 +879,6 @@ def _validate_pt2_archive_is_pickle_free(model_path: str) -> None:
             "using pickle." + _deprecated_pickle_variable_hint()
         )
 
-    user_safe_globals = _user_registered_safe_globals(torch)
-
-    def _references_user_safe_globals(content: bytes) -> bool:
-        # Globals registered through `torch.serialization.add_safe_globals` are honored by the
-        # `weights_only` unpickler, which would let a crafted record invoke their reducers during
-        # validation. Inspect the pickle streams of the `torch.save` checkpoint statically and
-        # treat any reference to them (or any stream that cannot be inspected) as a violation,
-        # so the process-wide registry is never touched.
-        with zipfile.ZipFile(io.BytesIO(content)) as checkpoint:
-            pickle_members = [
-                n for n in checkpoint.namelist() if n.rsplit("/", 1)[-1] == "data.pkl"
-            ]
-            if not pickle_members:
-                return True
-            return any(
-                _pickle_globals(checkpoint.read(member)) & user_safe_globals
-                for member in pickle_members
-            )
-
     def _is_pickle_free_record(name: str, content: bytes) -> bool:
         if name.rsplit("/", 1)[-1] in _PT2_TEXT_RECORD_NAMES and (
             _PT2_TEXT_RECORD_CONTENT.fullmatch(content.decode("ascii", errors="replace"))
@@ -882,7 +887,7 @@ def _validate_pt2_archive_is_pickle_free(model_path: str) -> None:
         if _parse_json_record(content)[0]:
             return True
         try:
-            if _references_user_safe_globals(content):
+            if _referenced_user_safe_globals(io.BytesIO(content)):
                 return False
             torch.load(io.BytesIO(content), map_location="cpu", weights_only=True)
         except Exception:
@@ -1578,13 +1583,36 @@ def load_checkpoint(model_class, run_id=None, epoch=None, global_step=None, kwar
         checkpoint_model = mlflow.pytorch.load_checkpoint(MyLightningModuleNet, run_id, epoch=2)
     """
     kwargs = dict(kwargs or {})
-    if not _is_pickle_loading_allowed():
+    pickle_allowed = _is_pickle_loading_allowed()
+    if not pickle_allowed:
         kwargs["weights_only"] = _checkpoint_weights_only(model_class, kwargs)
     with TempDir() as tmp_dir:
         downloaded_checkpoint_filepath = download_checkpoint_artifact(
             run_id=run_id, epoch=epoch, global_step=global_step, dst_path=tmp_dir.path()
         )
+        if not pickle_allowed:
+            _validate_checkpoint_ignores_user_safe_globals(downloaded_checkpoint_filepath)
         return model_class.load_from_checkpoint(downloaded_checkpoint_filepath, **kwargs)
+
+
+def _validate_checkpoint_ignores_user_safe_globals(checkpoint_path: str) -> None:
+    try:
+        user_safe_globals = _referenced_user_safe_globals(checkpoint_path)
+    except Exception as e:
+        raise MlflowException(
+            "Deserializing model using pickle is disallowed, and MLflow could not verify that the "
+            "checkpoint is safe to load. You can set environment variable "
+            "'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true' to allow deserializing the "
+            "checkpoint using pickle." + _deprecated_pickle_variable_hint()
+        ) from e
+    if user_safe_globals:
+        raise MlflowException(
+            "Deserializing model using pickle is disallowed, but the checkpoint references "
+            "globals registered through `torch.serialization.add_safe_globals`: "
+            f"{sorted(user_safe_globals)}. You can set environment variable "
+            "'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true' to allow deserializing the "
+            "checkpoint using pickle." + _deprecated_pickle_variable_hint()
+        )
 
 
 def _checkpoint_weights_only(model_class, kwargs) -> bool:

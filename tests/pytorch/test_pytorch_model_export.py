@@ -27,6 +27,7 @@ from mlflow import pyfunc
 from mlflow.exceptions import MlflowException
 from mlflow.models import Model, ModelSignature
 from mlflow.models.utils import _read_example, load_serving_example
+from mlflow.pytorch import _pickle_globals
 from mlflow.pytorch import pickle_module as mlflow_pytorch_pickle_module
 from mlflow.store.artifact.s3_artifact_repo import S3ArtifactRepository
 from mlflow.tracking.artifact_utils import _download_artifact_from_uri
@@ -1183,12 +1184,19 @@ class _CheckpointLoaderWithoutWeightsOnly:
 def _log_checkpoint(tmp_path, checkpoint):
     checkpoint_path = tmp_path / "last.ckpt"
     torch.save(checkpoint, checkpoint_path)
+    return _log_checkpoint_file(checkpoint_path)
+
+
+def _log_checkpoint_file(checkpoint_path):
     with mlflow.start_run() as run:
         mlflow.log_artifact(checkpoint_path, "checkpoints")
         mlflow.set_tag(LATEST_CHECKPOINT_ARTIFACT_TAG_KEY, "checkpoints/last.ckpt")
     return run.info.run_id
 
 
+@pytest.mark.skipif(
+    Version(torch.__version__) < Version("2.10"), reason="This test requires torch>=2.10"
+)
 def test_load_checkpoint_passes_weights_only_when_pickle_deserialization_disallowed(
     tmp_path, monkeypatch
 ):
@@ -1203,6 +1211,9 @@ def test_load_checkpoint_passes_weights_only_when_pickle_deserialization_disallo
     assert _CheckpointLoaderWithWeightsOnly.calls == [{"weights_only": True, "strict": False}]
 
 
+@pytest.mark.skipif(
+    Version(torch.__version__) < Version("2.10"), reason="This test requires torch>=2.10"
+)
 def test_load_checkpoint_rejects_pickle_payload_when_pickle_deserialization_disallowed(
     tmp_path, monkeypatch
 ):
@@ -1215,11 +1226,54 @@ def test_load_checkpoint_rejects_pickle_payload_when_pickle_deserialization_disa
     assert not marker_path.exists()
 
 
+@pytest.mark.skipif(
+    Version(torch.__version__) < Version("2.10"), reason="This test requires torch>=2.10"
+)
+@pytest.mark.parametrize("hide_payload", [False, True])
+def test_load_checkpoint_rejects_user_registered_safe_globals_when_pickle_disallowed(
+    tmp_path, monkeypatch, hide_payload
+):
+    marker_path = tmp_path / "payload_executed"
+    checkpoint_path = tmp_path / "last.ckpt"
+    torch.save({"extra": _SafeListedFunctionPayload(marker_path)}, checkpoint_path)
+    if hide_payload:
+        # torch matches record names case-insensitively and loads `DATA.PKL` from this archive.
+        with zipfile.ZipFile(checkpoint_path) as archive:
+            records = {info.filename: archive.read(info) for info in archive.infolist()}
+        name = next(name for name in records if name.endswith("/data.pkl"))
+        payload = records.pop(name)
+        with zipfile.ZipFile(checkpoint_path, "w") as archive:
+            archive.writestr(name, pickle.dumps({}, protocol=2))
+            archive.writestr(name.replace("data.pkl", "DATA.PKL"), payload)
+            for record_name, content in records.items():
+                archive.writestr(record_name, content)
+    run_id = _log_checkpoint_file(checkpoint_path)
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    with torch.serialization.safe_globals([_create_marker_file]):
+        with pytest.raises(MlflowException, match="_create_marker_file"):
+            mlflow.pytorch.load_checkpoint(_CheckpointLoaderWithWeightsOnly, run_id)
+        assert not marker_path.exists()
+        # The caller's allowlist is left untouched by validation.
+        assert _create_marker_file in torch.serialization.get_safe_globals()
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        (b"c__builtin__\nreduce\n.", "functools.reduce"),
+        (b"ccopy_reg\n_reconstructor\n.", "copyreg._reconstructor"),
+    ],
+)
+def test_pickle_globals_translates_python_2_names(data, expected):
+    assert expected in _pickle_globals(data)
+
+
 @pytest.mark.parametrize(
     ("model_class", "kwargs", "torch_version", "match"),
     [
         (_CheckpointLoaderWithWeightsOnly, {"weights_only": False}, None, "weights_only"),
-        (_CheckpointLoaderWithoutWeightsOnly, {}, None, "explicit `weights_only` parameter"),
+        (_CheckpointLoaderWithoutWeightsOnly, {}, "2.10.0", "explicit `weights_only` parameter"),
         (_CheckpointLoaderWithWeightsOnly, {}, "2.9.1", "`torch` >= 2.10"),
     ],
 )
