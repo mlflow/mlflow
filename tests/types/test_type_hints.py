@@ -396,6 +396,36 @@ def test_python_type_hints_validation(type_hint, example):
     assert _validate_data_against_type_hint(data=example, type_hint=type_hint) == example
 
 
+@pytest.mark.parametrize(
+    ("type_hint", "example", "expected"),
+    [
+        (float, 1, 1.0),
+        (float | None, 1, 1.0),
+        (list[float], [1, 2.5], [1.0, 2.5]),
+        (list[list[float]], [[1, 2.5]], [[1.0, 2.5]]),
+        (dict[str, float], {"a": 1}, {"a": 1.0}),
+    ],
+)
+def test_float_type_hint_converts_int(type_hint, example, expected):
+    result = _validate_data_against_type_hint(data=example, type_hint=type_hint)
+    # Compare reprs because `1 == 1.0`
+    assert repr(result) == repr(expected)
+
+
+@pytest.mark.parametrize(
+    ("type_hint", "example", "match"),
+    [
+        (float, True, r"Expected type float, but got bool"),
+        (float, "1", r"Expected type float, but got str"),
+        pytest.param(float, 10**400, r"int too large to convert to float", id="int-overflow"),
+        (int, 1.0, r"Expected type int, but got float"),
+    ],
+)
+def test_numeric_type_hint_rejects_invalid_data(type_hint, example, match):
+    with pytest.raises(MlflowException, match=match):
+        _validate_data_against_type_hint(data=example, type_hint=type_hint)
+
+
 def test_type_hints_validation_errors():
     with pytest.raises(MlflowException, match=r"Data doesn't match type hint"):
         _validate_data_against_type_hint({"long_field": 1, "str_field": "a"}, CustomModel)
