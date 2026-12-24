@@ -39,6 +39,7 @@ from mlflow.genai.utils.trace_utils import (
     extract_response_from_trace,
     extract_retrieval_context_from_trace,
     extract_tools_called_from_trace,
+    is_empty_response_trace,
     parse_inputs_to_str,
     parse_outputs_to_str,
     parse_tool_call_messages_from_trace,
@@ -1123,6 +1124,27 @@ def test_create_minimal_trace_restores_session_metadata():
     assert trace.info.trace_metadata.get("mlflow.trace.session") == "session_1"
     assert trace.data._get_root_span().inputs == {"question": "test"}
     assert trace.data._get_root_span().outputs == "answer"
+
+
+@pytest.mark.parametrize(("outputs", "expected"), [(None, True), ("", False), ("answer", False)])
+def test_is_empty_response_trace_for_minimal_trace(outputs, expected):
+    eval_item = EvalItem(
+        request_id="req-123", inputs={"question": "test"}, outputs=outputs, expectations={}
+    )
+
+    assert is_empty_response_trace(create_minimal_trace(eval_item)) is expected
+
+
+def test_is_empty_response_trace_false_when_response_may_be_elsewhere():
+    with mlflow.start_span() as unrecorded:
+        unrecorded.set_inputs({"question": "test"})
+    with mlflow.start_span() as parent:
+        parent.set_outputs(None)
+        with mlflow.start_span() as child:
+            child.set_outputs("answer")
+
+    assert not is_empty_response_trace(mlflow.get_trace(unrecorded.trace_id))
+    assert not is_empty_response_trace(mlflow.get_trace(parent.trace_id))
 
 
 def test_create_minimal_trace_without_source():

@@ -180,7 +180,11 @@ class EvalItem:
         """
         if (inputs := row.get(InputDatasetColumn.INPUTS)) is not None:
             inputs = cls._parse_inputs(inputs)
+
+        # Extract outputs column from the dataset. Pandas stores missing outputs as NaN.
         outputs = row.get(InputDatasetColumn.OUTPUTS)
+        if is_none_or_nan(outputs):
+            outputs = None
 
         # Extract trace column from the dataset.
         trace = row.get(InputDatasetColumn.TRACE)
