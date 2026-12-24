@@ -2803,11 +2803,11 @@
         "max_output": 128000
       },
       "pricing": {
-        "input_per_million_tokens": 4.0,
-        "output_per_million_tokens": 20.0,
-        "cache_read_per_million_tokens": 0.2,
-        "cache_write_per_million_tokens": 4.0,
-        "cache_write_1hr_per_million_tokens": 4.0
+        "input_per_million_tokens": 4.00001,
+        "output_per_million_tokens": 19.99998,
+        "cache_read_per_million_tokens": 0.19999,
+        "cache_write_per_million_tokens": 5.00003,
+        "cache_write_1hr_per_million_tokens": 8.00002
       },
       "capabilities": {
         "function_calling": true,
@@ -2816,7 +2816,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-12-23"
+      "last_updated_at": "2026-12-24"
     },
     "system.ai.claude-sonnet-5-6": {
       "mode": "chat",
@@ -2825,11 +2825,11 @@
         "max_output": 128000
       },
       "pricing": {
-        "input_per_million_tokens": 2.0,
-        "output_per_million_tokens": 10.0,
-        "cache_read_per_million_tokens": 0.1,
-        "cache_write_per_million_tokens": 2.0,
-        "cache_write_1hr_per_million_tokens": 2.0
+        "input_per_million_tokens": 1.99997,
+        "output_per_million_tokens": 9.99999,
+        "cache_read_per_million_tokens": 0.10003,
+        "cache_write_per_million_tokens": 2.49998,
+        "cache_write_1hr_per_million_tokens": 4.00001
       },
       "capabilities": {
         "function_calling": true,
@@ -2838,7 +2838,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-12-23"
+      "last_updated_at": "2026-12-24"
     },
     "system.ai.deepseek-v4-flash-0731": {
       "mode": "chat",
@@ -2946,10 +2946,18 @@
         "max_output": 1048576
       },
       "pricing": {
-        "input_per_million_tokens": 1.5,
-        "output_per_million_tokens": 7.5,
-        "cache_read_per_million_tokens": 0.075,
-        "cache_write_per_million_tokens": 1.5
+        "input_per_million_tokens": 1.50002,
+        "output_per_million_tokens": 7.50002,
+        "cache_read_per_million_tokens": 0.07498,
+        "cache_write_per_million_tokens": 1.50002,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 2.69998,
+            "output_per_million_tokens": 13.49998,
+            "cache_write_per_million_tokens": 2.69998,
+            "cache_read_per_million_tokens": 0.13502
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -2958,7 +2966,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-12-23"
+      "last_updated_at": "2026-12-24"
     },
     "system.ai.gpt-6-2-astra": {
       "mode": "chat",
