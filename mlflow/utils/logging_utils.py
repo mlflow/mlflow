@@ -211,7 +211,10 @@ class _RepeatedSdkClientSetupLogFilter(logging.Filter):
     clients per request, so these otherwise flood INFO logs. The first copy of each still prints.
     """
 
-    _PATTERN = re.compile(r"^(loading \S+ profile from |(Using|Configured) .*authentication)")
+    _PATTERN = re.compile(
+        r"^(loading .+ profile from |(Using|Configured) .*[Aa]uthentication"
+        r"|Configured AAD token for )"
+    )
 
     def __init__(self):
         super().__init__()

@@ -270,6 +270,19 @@ def test_repeated_sdk_client_setup_log_filter_keeps_first_and_drops_repeats():
     assert kept == [profile, auth, other_profile]
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Using Databricks Model Serving Authentication",
+        "Configured AAD token for Service Principal (client-id)",
+        "loading my workspace profile from ~/.databrickscfg: host, token",
+    ],
+)
+def test_repeated_sdk_client_setup_log_filter_covers_other_auth_setups(message):
+    filter_ = logging_utils._RepeatedSdkClientSetupLogFilter()
+    assert _sdk_records(filter_, [message] * 5) == [message]
+
+
 def test_repeated_sdk_client_setup_log_filter_keeps_other_messages():
     filter_ = logging_utils._RepeatedSdkClientSetupLogFilter()
     other = ["Retrying request", "Some other info line"] * 3
