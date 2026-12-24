@@ -2693,7 +2693,7 @@ class SearchEvaluationDatasetsUtils(SearchUtils):
             return {"type": "attribute", "key": key}
         else:
             if tokens[0] == "tags":
-                key = tokens[1]
+                key = cls._trim_backticks(cls._strip_quotes(tokens[1]))
                 return {"type": "tag", "key": key}
             else:
                 raise MlflowException.invalid_parameter_value(

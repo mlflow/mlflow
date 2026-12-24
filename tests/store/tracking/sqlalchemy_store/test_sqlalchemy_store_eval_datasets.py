@@ -321,6 +321,16 @@ def test_dataset_search_lowercase_comparators(store, filter_string, expected_nam
     assert [dataset.name for dataset in results] == expected_names
 
 
+@pytest.mark.parametrize("key", ["env", "mlflow.team", "space key", "dash-key"])
+def test_dataset_search_backticked_tag_key(store, key):
+    store.create_dataset(name="dataset-a", tags={key: "a"})
+    store.create_dataset(name="dataset-b", tags={key: "b"})
+
+    results = store.search_datasets(filter_string=f"tags.`{key}` = 'a'")
+
+    assert [dataset.name for dataset in results] == ["dataset-a"]
+
+
 @pytest.mark.parametrize("comparator", ["=", "!=", "LIKE", "ILIKE"])
 @pytest.mark.parametrize("names", ["('dataset-a')", "('dataset-a', 'dataset-b')"])
 def test_dataset_search_name_list_requires_in(store, comparator, names):
