@@ -1,3 +1,4 @@
+import json
 from typing import Any, Callable, Collection
 from unittest.mock import MagicMock, Mock, patch
 
@@ -500,6 +501,43 @@ def test_create_judge_from_dspy_program_with_demos():
     assert "Here are some examples of good assessments:" in result.instructions
     assert "Example 1:" in result.instructions
     assert "inputs: Q1" in result.instructions
+
+
+@pytest.mark.parametrize("field", ["inputs", "outputs", "result", "rationale"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "Hello {{ display_name }}",
+        "Literal {{ inputs }} / {{trace}} / {{ conversation }}",
+        {"message": '{{ user.name }} says "hello"\n{{{ value }}}', "path": r"test\file"},
+    ],
+)
+def test_create_judge_from_dspy_program_preserves_literal_demo_values(field, value):
+    judge = make_judge(
+        name="render_quality",
+        instructions="Check {{ outputs }}" + (" against {{ inputs }}" if field == "inputs" else ""),
+        model="openai:/synthetic-model",
+        feedback_value_type=str,
+    )
+    optimizer = ConcreteDSPyOptimizer(model="openai:/synthetic-model")
+    program = optimizer._get_dspy_program_from_judge(judge)
+    demo = {"inputs": "Question", "outputs": "Answer", "result": "pass", "rationale": "Good"}
+    demo[field] = value
+    program.demos = [dspy.Example(**demo)]
+
+    aligned = optimizer._create_judge_from_dspy_program(program, judge)
+
+    assert aligned.template_variables == judge.template_variables
+    assert judge.instructions in aligned.instructions
+    # Template-looking demo data is represented losslessly as a JSON string literal.
+    prefix = f"{field}: "
+    demo_value = next(
+        line.removeprefix(prefix)
+        for line in aligned.instructions.splitlines()
+        if line.startswith(prefix)
+    )
+    assert json.loads(demo_value) == str(value)
+    assert demo_value in aligned._build_system_message(is_trace_based=False)
 
 
 def test_create_judge_from_dspy_program_preserves_feedback_value_type():
