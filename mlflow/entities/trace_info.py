@@ -209,7 +209,8 @@ class TraceInfo(_MlflowObject):
     @property
     def execution_duration_ms(self) -> int | None:
         """Alias of `execution_duration`, matching the ``execution_duration_ms`` key of
-        :py:meth:`to_dict`."""
+        :py:meth:`to_dict`.
+        """
         return self.execution_duration
 
     @property
