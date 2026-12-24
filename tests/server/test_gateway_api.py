@@ -968,17 +968,19 @@ def test_chat_builds_request_schema_only_for_before_guardrails(
     app = FastAPI()
     app.include_router(gateway_router)
     with (
-        patch("mlflow.server.gateway_api._get_store"),
-        patch("mlflow.server.gateway_api._validate_store"),
-        patch("mlflow.server.gateway_api._check_budget_limit"),
-        patch("mlflow.server.gateway_api.get_endpoint_config", return_value=endpoint_config),
+        patch("mlflow.server.gateway_api._get_store") as mock_get_store,
+        patch("mlflow.server.gateway_api._validate_store") as mock_validate_store,
+        patch("mlflow.server.gateway_api._check_budget_limit") as mock_check_budget,
+        patch(
+            "mlflow.server.gateway_api.get_endpoint_config", return_value=endpoint_config
+        ) as mock_get_config,
         patch(
             "mlflow.server.gateway_api._create_provider_from_endpoint_name",
             return_value=(provider, endpoint_config),
-        ),
+        ) as mock_create_provider,
         patch(
             "mlflow.server.gateway_api.load_guardrails", return_value=[guardrail] if stage else []
-        ),
+        ) as mock_load_guardrails,
         patch.object(
             ChatCompletionRequest, "model_json_schema", return_value=schema
         ) as mock_schema,
@@ -995,6 +997,18 @@ def test_chat_builds_request_schema_only_for_before_guardrails(
 
     assert result.status_code == 200
     assert "Hello" in result.text
+    mock_get_store.assert_called_once()
+    mock_validate_store.assert_called_once()
+    mock_check_budget.assert_called_once()
+    mock_create_provider.assert_called_once()
+    mock_load_guardrails.assert_called_once()
+    # The chat completions route resolves the config while creating the provider.
+    assert mock_get_config.call_count == int(path == "my-endpoint/mlflow/invocations")
+    assert provider.chat.await_count == int(not stream)
+    # Post-LLM guardrails are skipped for streaming responses.
+    assert guardrail.process_response.await_count == int(
+        stage == GuardrailStage.AFTER and not stream
+    )
     assert mock_schema.call_count == expected_builds
     assert guardrail.process_request.await_count == expected_builds
     if expected_builds:
