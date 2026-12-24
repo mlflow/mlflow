@@ -106,6 +106,40 @@ describe('ShowArtifactImageView', () => {
     expect(wrapper.find('img').first().prop('alt')).toBe('second.png');
   });
 
+  test('should ignore a stale SVG read after the path changes', async () => {
+    const readAsDataURL = FileReader.prototype.readAsDataURL;
+    let finishFirstRead: () => Promise<unknown> = () => Promise.resolve();
+    // Hold the first read until `finishFirstRead` is called; later reads run normally.
+    const readSpy = jest.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementationOnce(function (
+      this: FileReader,
+      blob: Blob,
+    ) {
+      finishFirstRead = () =>
+        new Promise((resolve) => {
+          this.addEventListener('loadend', resolve);
+          readAsDataURL.call(this, blob);
+        });
+    });
+    const getArtifact = jest.fn((url: string) =>
+      Promise.resolve(new TextEncoder().encode(url.includes('first.svg') ? '<svg id="1"/>' : '<svg id="2"/>').buffer),
+    );
+    const secondUrl = `data:image/svg+xml;base64,${btoa('<svg id="2"/>')}`;
+
+    wrapper = mountWithIntl(<ShowArtifactImageView {...minimalProps} path="first.svg" getArtifact={getArtifact} />);
+    await waitFor(() => expect(readSpy).toHaveBeenCalledTimes(1));
+    wrapper.setProps({ path: 'second.svg' });
+    await waitFor(() => {
+      wrapper.update();
+      expect(wrapper.find('img').first().prop('src')).toBe(secondUrl);
+    });
+
+    await finishFirstRead();
+    await new Promise((resolve) => setImmediate(resolve));
+    wrapper.update();
+    expect(wrapper.find('img').first().prop('src')).toBe(secondUrl);
+    readSpy.mockRestore();
+  });
+
   test('shows a loading placeholder and a local error for an oversized image', async () => {
     const getArtifact = jest.fn<() => Promise<ArrayBuffer>>().mockRejectedValue(new ArtifactPreviewTooLargeError());
     wrapper = mountWithIntl(<ShowArtifactImageView {...minimalProps} getArtifact={getArtifact} />);
