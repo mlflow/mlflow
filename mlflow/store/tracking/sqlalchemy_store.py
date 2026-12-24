@@ -5291,7 +5291,7 @@ class SqlAlchemyStore(
 
         Args:
             dataset_id: The ID of the dataset to update.
-            tags: Dictionary of tags to update.
+            tags: Dictionary of tags to update. Setting a value to None removes the tag.
 
         Raises:
             MlflowException: If the dataset doesn't exist.
@@ -5327,6 +5327,13 @@ class SqlAlchemyStore(
                             value=str(value),
                         )
                         session.add(new_tag)
+                else:
+                    (
+                        session
+                        .query(SqlEvaluationDatasetTag)
+                        .filter_by(dataset_id=dataset_id, key=key)
+                        .delete()
+                    )
 
     #######################################################################################
     # Below are legacy V2 Tracing APIs. DO NOT USE. Use the V3 APIs instead.
