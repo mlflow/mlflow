@@ -12,7 +12,7 @@ const THIS_FILE = path.basename(__filename);
 const WEB_SHARED_DIR = path.join(SRC_DIR, 'shared', 'web-shared');
 
 const findDefinedTokens = (source: string) =>
-  Array.from(source.matchAll(/['"](--db-[\w-]+)['"]\s*:/g), (match) => match[1]);
+  Array.from(source.matchAll(/(--db-[\w-]+)['"]?\s*:/g), (match) => match[1]);
 
 const findUndefinedTokenUses = (source: string, defined: Set<string>) =>
   Array.from(source.matchAll(/var\(\s*(--db-[\w-]+)\s*\)/g), (match) => match[1]).filter(
@@ -32,10 +32,9 @@ describe('--db-* design token compatibility', () => {
         defined,
       ),
     ).toEqual(['--db-space-8', '--db-text-base']);
-    expect(findDefinedTokens(`{ '--db-space-1': '4px', "--db-btn-height-small": h }`)).toEqual([
-      '--db-space-1',
-      '--db-btn-height-small',
-    ]);
+    expect(
+      findDefinedTokens(`{ '--db-space-1': '4px', "--db-btn-height-small": h } :root { --db-local: 4px; }`),
+    ).toEqual(['--db-space-1', '--db-btn-height-small', '--db-local']);
   });
 
   it('reads the shim tokens from app.tsx', () => {
