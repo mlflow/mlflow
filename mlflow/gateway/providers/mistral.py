@@ -67,6 +67,16 @@ class MistralAdapter(ProviderAdapter):
             ),
         )
 
+    @staticmethod
+    def _prompt_tokens_details(
+        usage: dict[str, Any],
+    ) -> chat_schema.PromptTokensDetails | None:
+        # `prompt_tokens` already includes `cached_tokens`, so don't add them together.
+        # https://docs.mistral.ai/studio-api/conversations/advanced/prompt-caching
+        if details := usage.get("prompt_tokens_details"):
+            return chat_schema.PromptTokensDetails(**details)
+        return None
+
     @classmethod
     def model_to_chat(cls, resp, config):
         # Response example (https://docs.mistral.ai/api/#operation/createChatCompletion)
@@ -94,6 +104,7 @@ class MistralAdapter(ProviderAdapter):
                 prompt_tokens=resp["usage"]["prompt_tokens"],
                 completion_tokens=resp["usage"]["completion_tokens"],
                 total_tokens=resp["usage"]["total_tokens"],
+                prompt_tokens_details=cls._prompt_tokens_details(resp["usage"]),
             ),
         )
 
@@ -127,6 +138,7 @@ class MistralAdapter(ProviderAdapter):
                 prompt_tokens=usage_data.get("prompt_tokens"),
                 completion_tokens=usage_data.get("completion_tokens"),
                 total_tokens=usage_data.get("total_tokens"),
+                prompt_tokens_details=cls._prompt_tokens_details(usage_data),
             )
 
         return chat_schema.StreamResponsePayload(
