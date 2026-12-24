@@ -206,15 +206,14 @@ def _install_sensitive_query_param_filter() -> None:
 
 class _RepeatedSdkClientSetupLogFilter(logging.Filter):
     """
-    Drops repeats of the INFO lines the Databricks SDK logs each time a client is built
-    ("loading <profile> profile from ...", "Using ... authentication"). MLflow builds SDK
-    clients per request, so these otherwise flood INFO logs. The first copy of each still prints.
+    Drops exact repeats of INFO lines from the Databricks SDK logger, such as the profile and
+    auth lines it logs each time a client is built. MLflow builds SDK clients per request, so
+    these otherwise flood INFO logs. The first copy of each message still prints, and WARNING
+    and above always print.
     """
 
-    _PATTERN = re.compile(
-        r"^(loading .+ profile from |(Using|Configured) .*[Aa]uthentication"
-        r"|Configured AAD token for )"
-    )
+    # Bounds memory; once full, new messages are no longer deduplicated.
+    _MAX_SEEN = 1000
 
     def __init__(self):
         super().__init__()
@@ -227,11 +226,10 @@ class _RepeatedSdkClientSetupLogFilter(logging.Filter):
             message = record.getMessage()
         except Exception:
             return True
-        if not self._PATTERN.match(message):
-            return True
         if message in self._seen:
             return False
-        self._seen.add(message)
+        if len(self._seen) < self._MAX_SEEN:
+            self._seen.add(message)
         return True
 
 

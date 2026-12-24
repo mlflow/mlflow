@@ -283,12 +283,18 @@ def test_repeated_sdk_client_setup_log_filter_covers_other_auth_setups(message):
     assert _sdk_records(filter_, [message] * 5) == [message]
 
 
-def test_repeated_sdk_client_setup_log_filter_keeps_other_messages():
+def test_repeated_sdk_client_setup_log_filter_keeps_distinct_messages_and_warnings():
     filter_ = logging_utils._RepeatedSdkClientSetupLogFilter()
-    other = ["Retrying request", "Some other info line"] * 3
-    assert _sdk_records(filter_, other) == other
+    distinct = ["Retrying request", "Some other info line"]
+    assert _sdk_records(filter_, distinct * 3) == distinct
     profile = "loading DEFAULT profile from ~/.databrickscfg: host"
     assert _sdk_records(filter_, [profile] * 3, level=logging.WARNING) == [profile] * 3
+
+
+def test_repeated_sdk_client_setup_log_filter_is_bounded(monkeypatch):
+    monkeypatch.setattr(logging_utils._RepeatedSdkClientSetupLogFilter, "_MAX_SEEN", 2)
+    filter_ = logging_utils._RepeatedSdkClientSetupLogFilter()
+    assert _sdk_records(filter_, ["a", "b", "c", "c", "a"]) == ["a", "b", "c", "c"]
 
 
 def test_sensitive_query_param_filter_installed_on_urllib3_connectionpool():
