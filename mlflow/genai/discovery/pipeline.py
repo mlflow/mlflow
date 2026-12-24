@@ -602,6 +602,9 @@ def _cluster_and_identify(
         model,
         token_counter=token_counter,
     )
+    if not labels:
+        return []
+
     for i, label in enumerate(labels):
         _logger.debug("  [%d] %s", i, label)
 
