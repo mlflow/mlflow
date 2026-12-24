@@ -8955,6 +8955,13 @@
             "cache_write_per_million_tokens": 0.625,
             "cache_read_per_million_tokens": 0.05
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.01,
+            "search_context_size_low": 0.01,
+            "search_context_size_medium": 0.01
+          }
         }
       },
       "capabilities": {
@@ -8964,7 +8971,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-10"
+      "last_updated_at": "2026-12-24"
     },
     "claude_platform/claude-haiku-5-5": {
       "mode": "chat",
@@ -19247,9 +19254,9 @@
         "vision": true,
         "reasoning": true,
         "prompt_caching": false,
-        "response_schema": false
+        "response_schema": true
       },
-      "last_updated_at": "2026-12-23"
+      "last_updated_at": "2026-12-24"
     },
     "global.zai.glm-5.3": {
       "mode": "chat",
@@ -27828,9 +27835,9 @@
         "vision": true,
         "reasoning": true,
         "prompt_caching": false,
-        "response_schema": false
+        "response_schema": true
       },
-      "last_updated_at": "2026-11-06"
+      "last_updated_at": "2026-12-24"
     },
     "us-west-1/amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -31262,9 +31269,9 @@
         "vision": true,
         "reasoning": true,
         "prompt_caching": false,
-        "response_schema": false
+        "response_schema": true
       },
-      "last_updated_at": "2026-12-23"
+      "last_updated_at": "2026-12-24"
     },
     "us.zai.glm-5.3": {
       "mode": "chat",
