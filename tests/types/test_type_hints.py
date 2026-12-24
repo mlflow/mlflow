@@ -2,6 +2,7 @@ import datetime
 import os
 import subprocess
 import sys
+import threading
 from typing import Annotated, Any, Dict, List, Optional, Union, get_args
 from unittest import mock
 
@@ -632,6 +633,46 @@ def test_dataframe_missing_value_uses_default_when_validator_raises_on_none(mode
 
     assert data == records
     assert [m.value for m in _validate_data_against_type_hint(data, list[model])] == ["user", "bot"]
+
+
+@pytest.mark.parametrize(
+    ("field_type", "expected"),
+    [
+        (float, {"tags": ["a"], "options": {}}),
+        (float | None, {"tags": ["a"], "options": {}, "value": None}),
+    ],
+)
+def test_dataframe_missing_value_does_not_leak_validator_mutation(field_type, expected):
+    class Model(pydantic.BaseModel):
+        tags: list[str]
+        options: dict[str, str]
+        value: field_type = 0.5
+
+        @pydantic.model_validator(mode="before")
+        @classmethod
+        def _validate_model(cls, data):
+            data["tags"].append("added")
+            data["options"]["added"] = "added"
+            return data
+
+    complete = {"tags": ["b"], "options": {}, "value": 0.1}
+    df = pd.DataFrame([{"tags": ["a"], "options": {}}, complete])
+
+    assert _convert_data_to_type_hint(df, list[Model]) == [expected, complete]
+
+
+def test_dataframe_missing_value_is_kept_as_none_with_uncopyable_value():
+    class Model(pydantic.BaseModel):
+        lock: Any
+        value: float | None = 0.5
+
+    lock = threading.Lock()
+    df = pd.DataFrame([{"lock": lock, "value": None}, {"lock": lock, "value": 0.1}])
+
+    assert _convert_data_to_type_hint(df, list[Model]) == [
+        {"lock": lock, "value": None},
+        {"lock": lock, "value": 0.1},
+    ]
 
 
 def test_dataframe_missing_values_drop_only_rejected_fields():

@@ -666,8 +666,9 @@ def _drop_missing_fields_with_default(
 
 def _is_valid_record(record: dict[str, Any], model: type[pydantic.BaseModel]) -> bool:
     try:
-        # Pass a copy since a before-validator may mutate its input
-        model_validate(model, record.copy())
+        # A before-validator may mutate its input, so use _sanitize_data to copy nested lists and
+        # dicts. deepcopy would fail on values that can't be copied and reject a valid record.
+        model_validate(model, _sanitize_data(record))
     # pydantic only wraps ValueError and AssertionError, so a validator that doesn't expect None
     # can raise anything, e.g. AttributeError from `value.strip()`
     except Exception:
