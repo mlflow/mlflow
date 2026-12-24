@@ -5,7 +5,7 @@ import asyncio
 import json
 import logging
 import urllib.parse
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from typing import TYPE_CHECKING, Any
 
 import aiohttp
@@ -21,10 +21,12 @@ from mlflow.entities.gateway_guardrail import (
     GuardrailStage,
 )
 from mlflow.exceptions import MlflowException
-from mlflow.gateway.providers.utils import send_request
+from mlflow.gateway.providers.utils import run_tracked_call_in_thread, send_request
 from mlflow.genai.judges.utils import CategoricalRating
 from mlflow.genai.utils.gateway_utils import server_gateway_uri
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, INVALID_STATE
+from mlflow.utils.workspace_context import get_request_workspace
+from mlflow.utils.workspace_utils import WORKSPACE_HEADER_NAME
 
 if TYPE_CHECKING:
     from mlflow.genai.scorers import Scorer
@@ -62,6 +64,17 @@ Issue: {rationale}
 
 Input payload:
 {payload_json}"""
+
+
+@contextmanager
+def _guardrail_span(name: str, span_type: str):
+    with mlflow.start_span(name=name, span_type=span_type) as span:
+        try:
+            yield span
+        except asyncio.CancelledError:
+            # Cancellation bypasses start_span's Exception handler.
+            span.set_status("ERROR")
+            raise
 
 
 class GuardrailViolation(MlflowException):
@@ -202,8 +215,21 @@ class JudgeGuardrail(Guardrail):
             kwargs["inputs"] = inputs
         if outputs is not None:
             kwargs["outputs"] = outputs
+        # A judge on a gateway:/ model calls that endpoint over HTTP, which traces the call
+        # under its own tracing mode (see `_sanitize` for why exclusion isn't propagated).
         with server_gateway_uri(self.gateway_uri):
             return self.scorer(**kwargs)
+
+    async def _invoke_traced_judge(
+        self, inputs: dict[str, Any], outputs: dict[str, Any] | None = None
+    ) -> ScorerResult:
+        with _guardrail_span("judge", SpanType.EVALUATOR) as span:
+            result = await run_tracked_call_in_thread(
+                lambda: self._invoke_judge(inputs=inputs, outputs=outputs)
+            )
+            passed = self._is_passing(result)
+            span.set_outputs({"passed": passed, "rationale": self._get_rationale(result)})
+            return result
 
     def _is_passing(self, result: ScorerResult) -> bool:
         """Determine whether the judge result indicates a pass.
@@ -298,6 +324,10 @@ class JudgeGuardrail(Guardrail):
             )
 
         url = self.action_llm_url
+        # Like a judge on a gateway:/ model, the action endpoint traces this call under its
+        # own tracing mode, so content exclusion on the guarded endpoint does not carry
+        # over. It is not propagated on purpose: any client could send the same marker to
+        # hide its own requests from an endpoint that keeps full traces.
         path = f"gateway/{self.action_endpoint_name}/mlflow/invocations"
         body: dict[str, Any] = {
             "messages": [
@@ -327,14 +357,16 @@ class JudgeGuardrail(Guardrail):
         )
         # Bypass guardrails on the sanitization call to prevent recursive loops.
         headers[_SANITIZE_BYPASS_HEADER] = "1"
+        # Resolve the action endpoint in the guarded request's workspace. Without the header,
+        # the server resolves the name in the default workspace.
+        if ws := get_request_workspace():
+            headers[WORKSPACE_HEADER_NAME] = ws
         if self.host_header:
             headers["Host"] = self.host_header
         server_hostname = self._tls_server_hostname(url)
 
         span_ctx = (
-            mlflow.start_span(name="sanitization", span_type=SpanType.LLM)
-            if usage_tracking
-            else nullcontext()
+            _guardrail_span("sanitization", SpanType.LLM) if usage_tracking else nullcontext()
         )
         with span_ctx as san_span:
             if san_span is not None:
@@ -428,14 +460,9 @@ class JudgeGuardrail(Guardrail):
             result = await asyncio.to_thread(self._invoke_judge, inputs=request)
             return await self._enforce(request, result, auth_headers, payload_schema=payload_schema)
 
-        with mlflow.start_span(
-            name=f"guardrail/{self.name}", span_type=SpanType.GUARDRAIL
-        ) as gspan:
+        with _guardrail_span(f"guardrail/{self.name}", SpanType.GUARDRAIL) as gspan:
             gspan.set_inputs(request)
-            with mlflow.start_span(name="judge", span_type=SpanType.EVALUATOR) as jspan:
-                result = await asyncio.to_thread(self._invoke_judge, inputs=request)
-                passed = self._is_passing(result)
-                jspan.set_outputs({"passed": passed, "rationale": self._get_rationale(result)})
+            result = await self._invoke_traced_judge(request)
             output = await self._enforce(
                 request,
                 result,
@@ -463,16 +490,9 @@ class JudgeGuardrail(Guardrail):
                 response, result, auth_headers, payload_schema=payload_schema
             )
 
-        with mlflow.start_span(
-            name=f"guardrail/{self.name}", span_type=SpanType.GUARDRAIL
-        ) as gspan:
+        with _guardrail_span(f"guardrail/{self.name}", SpanType.GUARDRAIL) as gspan:
             gspan.set_inputs({"request": request, "response": response})
-            with mlflow.start_span(name="judge", span_type=SpanType.EVALUATOR) as jspan:
-                result = await asyncio.to_thread(
-                    self._invoke_judge, inputs=request, outputs=response
-                )
-                passed = self._is_passing(result)
-                jspan.set_outputs({"passed": passed, "rationale": self._get_rationale(result)})
+            result = await self._invoke_traced_judge(request, response)
             output = await self._enforce(
                 response,
                 result,

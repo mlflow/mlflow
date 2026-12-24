@@ -27,7 +27,12 @@ from mlflow.genai.scorers.online.session_checkpointer import (
 )
 from mlflow.genai.scorers.online.trace_loader import OnlineTraceLoader
 from mlflow.store.tracking.abstract_store import AbstractStore
-from mlflow.tracing.constant import AssessmentMetadataKey, TraceMetadataKey
+from mlflow.tracing.constant import (
+    AssessmentMetadataKey,
+    SpansLocation,
+    TraceMetadataKey,
+    TraceTagKey,
+)
 
 if TYPE_CHECKING:
     # Type-only: importing the job container code here would import the server's job package,
@@ -443,7 +448,7 @@ class OnlineSessionScoringProcessor:
             self._log_session_assessments(trace, session.session_id, result.assessments)
 
     def _fetch_session_traces(self, session: CompletedSession) -> list[Trace] | None:
-        """The session's traces, oldest first, or None (with a warning) if there are none."""
+        """The session's traces, oldest first, or None (with a warning) if incomplete."""
         session_filter = f"metadata.`mlflow.trace.session` = '{session.session_id}'"
         combined_filter = f"{EXCLUDE_EVAL_RUN_TRACES_FILTER} AND {session_filter}"
         trace_infos = self._trace_loader.fetch_trace_infos_in_range(
@@ -451,6 +456,7 @@ class OnlineSessionScoringProcessor:
             start_time_ms=session.first_trace_timestamp_ms,
             end_time_ms=session.last_trace_timestamp_ms,
             filter_string=combined_filter,
+            max_traces=None,
         )
 
         if not trace_infos:
@@ -459,8 +465,20 @@ class OnlineSessionScoringProcessor:
 
         trace_ids = [t.trace_id for t in trace_infos]
         full_traces = self._trace_loader.fetch_traces(trace_ids)
-        if not full_traces:
-            _logger.warning(f"Failed to fetch full traces for session {session.session_id}")
+        # Archive reads retain a trace's metadata with empty spans when its payload is gone.
+        full_traces = [
+            t
+            for t in full_traces
+            if not (
+                t.info.tags.get(TraceTagKey.SPANS_LOCATION) == SpansLocation.ARCHIVE_REPO.value
+                and not t.data.spans
+            )
+        ]
+        if len(full_traces) != len(trace_ids):
+            _logger.warning(
+                f"Skipping scoring for session {session.session_id}: "
+                f"loaded {len(full_traces)} of {len(trace_ids)} traces"
+            )
             return None
         full_traces.sort(key=lambda t: t.info.timestamp_ms)
         return full_traces

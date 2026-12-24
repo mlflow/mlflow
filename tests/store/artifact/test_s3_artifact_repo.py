@@ -300,6 +300,44 @@ def test_download_file_artifact_succeeds_when_artifact_root_is_s3_bucket_root(
         assert f.read() == file_a_text
 
 
+def test_download_missing_file_artifact_raises_resource_does_not_exist(s3_artifact_root):
+    repo = S3ArtifactRepository(posixpath.join(s3_artifact_root, "some/path"))
+
+    with pytest.raises(MlflowException, match="Not Found") as exc_info:
+        repo.download_artifacts("missing/model")
+
+    assert exc_info.value.error_code == "RESOURCE_DOES_NOT_EXIST"
+    assert exc_info.value.get_http_status_code() == 404
+
+
+@pytest.mark.parametrize(
+    ("boto_error_code", "expected_error_code"),
+    [
+        ("NoSuchKey", "RESOURCE_DOES_NOT_EXIST"),
+        ("404", "RESOURCE_DOES_NOT_EXIST"),
+        ("AccessDenied", "PERMISSION_DENIED"),
+        ("403", "PERMISSION_DENIED"),
+        ("InvalidAccessKeyId", "UNAUTHENTICATED"),
+        ("SlowDown", "INTERNAL_ERROR"),
+    ],
+)
+def test_download_file_maps_client_error_to_mlflow_error_code(
+    s3_artifact_root, tmp_path, boto_error_code, expected_error_code
+):
+    repo = S3ArtifactRepository(s3_artifact_root)
+    mock_s3 = mock.Mock()
+    mock_s3.download_file.side_effect = botocore.exceptions.ClientError(
+        {"Error": {"Code": boto_error_code, "Message": "Some error"}}, "HeadObject"
+    )
+
+    with mock.patch.object(repo, "_get_s3_client", return_value=mock_s3):
+        with pytest.raises(MlflowException, match="Some error") as exc_info:
+            repo._download_file("a.txt", str(tmp_path / "a.txt"))
+
+    mock_s3.download_file.assert_called_once()
+    assert exc_info.value.error_code == expected_error_code
+
+
 def test_get_s3_file_upload_extra_args():
     os.environ.setdefault(
         "MLFLOW_S3_UPLOAD_EXTRA_ARGS",
@@ -510,6 +548,32 @@ def test_create_multipart_upload_rejects_unsupported_checksums_before_creating_u
         pytest.raises(MlflowException, match="Presigned artifact transfers are unavailable") as exc,
     ):
         repo.create_multipart_upload(str(local_file))
+    assert exc.value.error_code == "NOT_IMPLEMENTED"
+    get_client.assert_not_called()
+
+
+@pytest.mark.parametrize("num_parts", [0, 10_001])
+def test_create_multipart_upload_rejects_out_of_range_num_parts(num_parts):
+    repo = S3ArtifactRepository("s3://bucket/root")
+    with (
+        mock.patch.object(repo, "_get_s3_client") as get_client,
+        pytest.raises(MlflowException, match="num_parts must be between 1 and 10000") as exc,
+    ):
+        repo.create_multipart_upload("local_file", num_parts=num_parts)
+    assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
+    get_client.assert_not_called()
+
+
+def test_create_multipart_upload_reports_unsupported_config_before_num_parts(tmp_path, monkeypatch):
+    monkeypatch.setenv("MLFLOW_S3_UPLOAD_EXTRA_ARGS", json.dumps({"ChecksumAlgorithm": "SHA256"}))
+    local_file = tmp_path / "artifact.bin"
+    local_file.write_bytes(b"data")
+    repo = S3ArtifactRepository("s3://bucket/root")
+    with (
+        mock.patch.object(repo, "_get_s3_client") as get_client,
+        pytest.raises(MlflowException, match="Presigned artifact transfers are unavailable") as exc,
+    ):
+        repo.create_multipart_upload(str(local_file), num_parts=10_001)
     assert exc.value.error_code == "NOT_IMPLEMENTED"
     get_client.assert_not_called()
 

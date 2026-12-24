@@ -49,6 +49,7 @@ interface GenAITracesTableToolbarProps {
 
   // Table metadata
   allColumns: TracesTableColumn[];
+  preserveColumnOrder?: boolean;
   assessmentInfos: AssessmentInfo[];
 
   // Table data
@@ -127,6 +128,7 @@ export const GenAITracesTableToolbar: React.FC<React.PropsWithChildren<GenAITrac
       tableFilterOptions,
       traceActions,
       allColumns,
+      preserveColumnOrder,
       countInfo,
       isMetadataLoading,
       usesV4APIs,
@@ -197,6 +199,7 @@ export const GenAITracesTableToolbar: React.FC<React.PropsWithChildren<GenAITrac
 
           <EvaluationsOverviewColumnSelectorGrouped
             columns={allColumns}
+            preserveColumnOrder={preserveColumnOrder}
             selectedColumns={selectedColumns}
             toggleColumns={toggleColumns}
             setSelectedColumns={setSelectedColumns}

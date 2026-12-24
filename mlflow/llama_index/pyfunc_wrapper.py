@@ -1,11 +1,18 @@
 import asyncio
+import os
 import threading
 import uuid
+import weakref
+from collections.abc import Coroutine
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
+
+import numpy as np
 
 if TYPE_CHECKING:
     from llama_index.core import QueryBundle
 
+from mlflow.exceptions import MlflowException
 from mlflow.models.utils import _convert_llm_input_data
 
 CHAT_ENGINE_NAME = "chat"
@@ -14,6 +21,68 @@ RETRIEVER_ENGINE_NAME = "retriever"
 SUPPORTED_ENGINES = {CHAT_ENGINE_NAME, QUERY_ENGINE_NAME, RETRIEVER_ENGINE_NAME}
 
 _CHAT_MESSAGE_HISTORY_PARAMETER_NAME = "chat_history"
+
+_EVENT_LOOP_LOCK = threading.Lock()
+
+
+def _reset_event_loop_lock() -> None:
+    # A forked child inherits the lock in whatever state the parent had it, so a lock held by
+    # another parent thread at fork time would never be released in the child.
+    global _EVENT_LOOP_LOCK
+    _EVENT_LOOP_LOCK = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):  # Not available on Windows, which can't fork anyway.
+    os.register_at_fork(after_in_child=_reset_event_loop_lock)
+
+
+def _run_event_loop(loop: asyncio.AbstractEventLoop) -> None:
+    try:
+        loop.run_forever()
+    finally:
+        loop.close()
+
+
+# LlamaIndex content block types whose ``path`` or ``url`` field is resolved by reading the file
+# or fetching the URL.
+_RESOURCE_CONTENT_BLOCK_TYPES = {"image", "audio", "video", "document"}
+
+
+def _get_url_scheme(url: str) -> str | None:
+    try:
+        return urlparse(url).scheme
+    except ValueError:
+        return None
+
+
+def _validate_no_content_block_resource_reference(data: Any) -> None:
+    """
+    Refuse LlamaIndex content blocks in prediction input that point at a local file or a remote
+    URL. LlamaIndex resolves a block's ``path`` or ``url`` by reading the file or fetching the URL
+    in the process that runs the model, so input data must carry the content inline instead.
+    ``data:`` URLs are decoded in place and remain accepted.
+    """
+    if isinstance(data, dict):
+        # LlamaIndex selects the content block class by the ``block_type`` discriminator, so a
+        # dict without a resource-bearing block type is never turned into such a block.
+        block_type = data.get("block_type")
+        if isinstance(block_type, str) and block_type in _RESOURCE_CONTENT_BLOCK_TYPES:
+            if data.get("path") is not None:
+                raise MlflowException.invalid_parameter_value(
+                    "Content blocks in the input must not set 'path'. Pass the content inline "
+                    "instead, e.g. as base64-encoded data or a 'data:' URL."
+                )
+            url = data.get("url")
+            if url is not None and _get_url_scheme(str(url)) != "data":
+                raise MlflowException.invalid_parameter_value(
+                    "Content blocks in the input must not set 'url' other than a 'data:' URL. "
+                    "Pass the content inline instead, e.g. as base64-encoded data."
+                )
+        for value in data.values():
+            _validate_no_content_block_resource_reference(value)
+    elif isinstance(data, (list, tuple, np.ndarray)):
+        for item in data:
+            _validate_no_content_block_resource_reference(item)
 
 
 def _convert_llm_input_data_with_unwrapping(data):
@@ -103,6 +172,11 @@ class ChatEngineWrapper(_LlamaIndexModelWrapperBase):
     def engine_type(self):
         return CHAT_ENGINE_NAME
 
+    def predict(self, data, params: dict[str, Any] | None = None) -> list[str] | str:
+        # Params are passed to ``chat`` as keyword arguments, e.g. ``chat_history``.
+        _validate_no_content_block_resource_reference(params)
+        return super().predict(data, params)
+
     def _predict_single(self, *args, **kwargs) -> str:
         return self._llama_model.chat(*args, **kwargs).response
 
@@ -112,6 +186,7 @@ class ChatEngineWrapper(_LlamaIndexModelWrapperBase):
     ) -> dict[str, Any]:
         from llama_index.core.llms import ChatMessage
 
+        _validate_no_content_block_resource_reference(data)
         if chat_message_history := data.get(_CHAT_MESSAGE_HISTORY_PARAMETER_NAME):
             if isinstance(chat_message_history, list):
                 if all(isinstance(message, dict) for message in chat_message_history):
@@ -170,6 +245,11 @@ class RetrieverEngineWrapper(_LlamaIndexModelWrapperBase):
 
 
 class WorkflowWrapper(_LlamaIndexModelWrapperBase):
+    def __init__(self, llama_model, model_config: dict[str, Any] | None = None):
+        super().__init__(llama_model, model_config)
+        self._event_loop: asyncio.AbstractEventLoop | None = None
+        self._event_loop_pid: int | None = None
+
     @property
     def index(self):
         raise NotImplementedError("LlamaIndex Workflow does not have an index")
@@ -199,65 +279,75 @@ class WorkflowWrapper(_LlamaIndexModelWrapperBase):
             return [inputs | params]
         return [x | params for x in inputs]
 
-    async def _run_predictions(self, inputs: list[dict[str, Any]]) -> asyncio.Future:
-        tasks = [self._predict_single(x) for x in inputs]
-        return await asyncio.gather(*tasks)
+    async def _run_predictions(self, inputs: list[dict[str, Any]]) -> list[Any]:
+        # Validate the whole batch first so no workflow run starts when a later input is refused.
+        _validate_no_content_block_resource_reference(inputs)
+        tasks = [asyncio.ensure_future(self._predict_single(x)) for x in inputs]
+        try:
+            return await asyncio.gather(*tasks)
+        except BaseException:
+            # `gather` doesn't cancel the other items when one fails. Cancel them so they don't
+            # keep running on the shared loop after `predict` has raised.
+            for t in tasks:
+                t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
 
     async def _predict_single(self, x: dict[str, Any]) -> Any:
         if not isinstance(x, dict):
             raise ValueError(f"Unsupported input type: {type(x)}. It must be a dictionary.")
-        return await self._llama_model.run(**x)
+        handler = self._llama_model.run(**x)
+        result = asyncio.ensure_future(handler)
+        try:
+            # Shield the handler: cancelling it directly cancels only its result task and leaves
+            # the workflow's steps running on the shared loop after `predict` has returned.
+            return await asyncio.shield(result)
+        except asyncio.CancelledError:
+            if hasattr(handler, "cancel_run"):
+                await handler.cancel_run()
+            else:
+                handler.cancel()
+            await asyncio.gather(result, return_exceptions=True)
+            raise
 
-    def _wait_async_task(self, task: asyncio.Future) -> Any:
+    def _wait_async_task(self, task: Coroutine[Any, Any, Any]) -> Any:
         """
         A utility function to run async tasks in a blocking manner.
 
-        If there is no event loop running already, for example, in a model serving endpoint,
-        we can simply create a new event loop and run the task there. However, in a notebook
-        environment (or pytest with asyncio decoration), there is already an event loop running
-        at the root level and we cannot start a new one.
+        Every call runs on the same long-lived event loop in a background thread. Async clients
+        cached by the workflow (e.g. the ``AsyncOpenAI`` client of a LlamaIndex ``OpenAI`` LLM)
+        bind their connection pools to the loop that first used them, so running each call on a
+        new event loop breaks them on the second call. Running the loop in a separate thread
+        also works when an event loop is already running in the caller thread, e.g. in a
+        notebook, where ``run_until_complete`` cannot be used. ``nest_asyncio`` is not an option
+        because ``nest_asyncio.apply()`` breaks the async OpenAI client.
         """
-        if not self._is_event_loop_running():
-            return asyncio.new_event_loop().run_until_complete(task)
-        else:
-            # NB: The popular way to run async task where an event loop is already running is to
-            # use nest_asyncio. However, nest_asyncio.apply() breaks the async OpenAI client
-            # somehow, which is used for the most of LLM calls in LlamaIndex including Databricks
-            # LLMs. Therefore, we use a hacky workaround that creates a new thread and run the
-            # new event loop there. This may degrade the performance compared to the native
-            # asyncio, but it should be fine because this is only used in the notebook env.
-            results = None
-            exception = None
-
-            def _run():
-                nonlocal results, exception
-
-                try:
-                    loop = asyncio.new_event_loop()
-                    asyncio.set_event_loop(loop)
-                    results = loop.run_until_complete(task)
-                except Exception as e:
-                    exception = e
-                finally:
-                    loop.close()
-
-            thread = threading.Thread(
-                target=_run, name=f"mlflow_llamaindex_async_task_runner_{uuid.uuid4().hex[:8]}"
-            )
-            thread.start()
-            thread.join()
-
-            if exception:
-                raise exception
-
-            return results
-
-    def _is_event_loop_running(self) -> bool:
+        future = asyncio.run_coroutine_threadsafe(task, self._get_event_loop())
         try:
-            loop = asyncio.get_running_loop()
-            return loop is not None
-        except Exception:
-            return False
+            return future.result()
+        except BaseException:
+            # If the wait is interrupted (e.g. KeyboardInterrupt), cancel the coroutine so it
+            # doesn't keep running on the shared loop and stall later calls.
+            future.cancel()
+            raise
+
+    def _get_event_loop(self) -> asyncio.AbstractEventLoop:
+        with _EVENT_LOOP_LOCK:
+            # A forked child inherits the loop object but not the thread running it, so
+            # submitting to it would block forever. Start a new loop in the child instead.
+            if self._event_loop is None or self._event_loop_pid != os.getpid():
+                loop = asyncio.new_event_loop()
+                threading.Thread(
+                    target=_run_event_loop,
+                    args=(loop,),
+                    name=f"mlflow_llamaindex_async_task_runner_{uuid.uuid4().hex[:8]}",
+                    daemon=True,
+                ).start()
+                # Stop the loop and its thread once this wrapper is garbage collected.
+                weakref.finalize(self, loop.call_soon_threadsafe, loop.stop)
+                self._event_loop = loop
+                self._event_loop_pid = os.getpid()
+            return self._event_loop
 
 
 def create_pyfunc_wrapper(

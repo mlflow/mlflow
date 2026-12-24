@@ -1,5 +1,4 @@
-import { isString } from 'lodash';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { ChevronDownIcon, DropdownMenu, Tag, Typography, useDesignSystemTheme } from '@databricks/design-system';
 
@@ -42,6 +41,7 @@ export function ModelTraceExplorerCodeSnippet({
   tokens,
   data,
   searchFilter = '',
+  highlightTitle = true,
   activeMatch = null,
   containsActiveMatch = false,
   initialRenderMode,
@@ -52,6 +52,7 @@ export function ModelTraceExplorerCodeSnippet({
   tokens?: number;
   data: string;
   searchFilter?: string;
+  highlightTitle?: boolean;
   // the current active search match
   activeMatch?: SearchMatch | null;
   // whether the snippet being rendered contains the
@@ -62,8 +63,8 @@ export function ModelTraceExplorerCodeSnippet({
   /** When true, the per-snippet render mode dropdown is hidden (e.g. for aggregated table view). */
   hideRenderModeDropdown?: boolean;
 }): React.ReactElement | null {
-  const parsedData = useMemo(() => JSON.parse(data), [data]);
-  const dataIsString = isString(parsedData);
+  // The body parses the value; choosing its display mode only needs the first JSON token.
+  const dataIsString = /^[\t\n\r ]*"/.test(data);
   const { theme } = useDesignSystemTheme();
   // string data can be rendered in multiple formats
   const [renderMode, setRenderMode] = useState<CodeSnippetRenderMode>(
@@ -104,11 +105,15 @@ export function ModelTraceExplorerCodeSnippet({
               color="secondary"
               withoutMargins
             >
-              <ModelTraceExplorerHighlightedSnippetTitle
-                title={title}
-                searchFilter={searchFilter}
-                isActiveMatch={isTitleMatch}
-              />
+              {highlightTitle ? (
+                <ModelTraceExplorerHighlightedSnippetTitle
+                  title={title}
+                  searchFilter={searchFilter}
+                  isActiveMatch={isTitleMatch}
+                />
+              ) : (
+                title
+              )}
             </Typography.Title>
             <div css={{ display: 'flex', flexDirection: 'row', alignItems: 'center' }}>
               {shouldShowRenderModeDropdown && (

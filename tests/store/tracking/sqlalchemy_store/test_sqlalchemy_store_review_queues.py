@@ -2,6 +2,7 @@ import time
 from unittest import mock
 
 import pytest
+from sqlalchemy import Delete, event
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -10,6 +11,7 @@ from mlflow.genai.label_schemas.label_schemas import InputPassFail
 from mlflow.genai.review_queues import ReviewItemType, ReviewQueueType, ReviewStatus
 from mlflow.protos.databricks_pb2 import (
     INVALID_PARAMETER_VALUE,
+    PERMISSION_DENIED,
     RESOURCE_ALREADY_EXISTS,
     RESOURCE_DOES_NOT_EXIST,
     ErrorCode,
@@ -966,6 +968,82 @@ def test_reopen_rejects_completed_by(store):
     _assert_error_code(exc, INVALID_PARAMETER_VALUE)
 
 
+def test_hydrates_item_assignees_and_removes_stale_assignments(store):
+    exp_id = _create_experiments(store, "item_assignees")
+    queue = store.create_review_queue(exp_id, name="q", queue_type="custom", users=["amy", "bob"])
+    attached = store.add_items_to_review_queue(queue.queue_id, item_ids=["tr-1", "tr-2"])
+    assert all(item.assignees == [] for item in attached)
+
+    assign = store.set_review_queue_item_assignees
+    assert assign(queue.queue_id, item_id="tr-1", assignees=[" Bob ", "amy"]).assignees == [
+        "amy",
+        "bob",
+    ]
+    assert assign(queue.queue_id, item_id="tr-1", assignees=["amy"]).assignees == ["amy"]
+    assert assign(queue.queue_id, item_id="tr-1", assignees=[]).assignees == []
+    assign(queue.queue_id, item_id="tr-1", assignees=["bob", "amy"])
+    items = {item.item_id: item.assignees for item in store.list_review_queue_items(queue.queue_id)}
+    assert items == {"tr-1": ["amy", "bob"], "tr-2": []}
+
+    store.update_review_queue(queue.queue_id, users=["bob", "carl"])
+    items = {item.item_id: item.assignees for item in store.list_review_queue_items(queue.queue_id)}
+    assert items == {"tr-1": ["bob"], "tr-2": []}
+
+    store.remove_items_from_review_queue(queue.queue_id, item_ids=["tr-1"])
+    assert store.add_items_to_review_queue(queue.queue_id, item_ids=["tr-1"])[0].assignees == []
+
+
+@pytest.mark.parametrize(
+    ("queue_type", "item_id", "assignees", "message", "error_code"),
+    [
+        ("custom", "tr-1", ["zoe"], "must belong", INVALID_PARAMETER_VALUE),
+        ("custom", "tr-1", ["a", "b", "c", "d", "e", "f"], "at most 5", INVALID_PARAMETER_VALUE),
+        ("custom", "missing", ["a"], "not attached", RESOURCE_DOES_NOT_EXIST),
+        ("user", "tr-1", [], "Only custom", INVALID_PARAMETER_VALUE),
+    ],
+)
+def test_item_assignee_rejections(store, queue_type, item_id, assignees, message, error_code):
+    exp_id = _create_experiments(store, "item_assignees_invalid")
+    users = ["a", "b", "c", "d", "e", "f"] if queue_type == "custom" else None
+    queue = store.create_review_queue(exp_id, name="q", queue_type=queue_type, users=users)
+    store.add_items_to_review_queue(queue.queue_id, item_ids=["tr-1"])
+    with pytest.raises(MlflowException, match=message) as exc:
+        store.set_review_queue_item_assignees(queue.queue_id, item_id=item_id, assignees=assignees)
+    _assert_error_code(exc, error_code)
+
+
+def test_item_assignee_status_requires_assignment(store):
+    exp_id = _create_experiments(store, "assignee_status")
+    queue = store.create_review_queue(exp_id, name="q", queue_type="custom", users=["amy", "bob"])
+    store.add_items_to_review_queue(queue.queue_id, item_ids=["tr-1"])
+    store.set_review_queue_item_assignees(queue.queue_id, item_id="tr-1", assignees=["amy"])
+
+    with pytest.raises(MlflowException, match="Only an assignee") as exc:
+        store.set_review_queue_item_status(
+            queue.queue_id, item_id="tr-1", status="complete", completed_by="bob", reviewer="bob"
+        )
+    _assert_error_code(exc, PERMISSION_DENIED)
+    assert store.list_review_queue_items(queue.queue_id)[0].status == ReviewStatus.PENDING
+
+    item = store.set_review_queue_item_status(
+        queue.queue_id, item_id="tr-1", status="complete", completed_by="amy", reviewer="Amy"
+    )
+    assert item.status == ReviewStatus.COMPLETE
+    assert item.assignees == ["amy"]
+
+    with pytest.raises(MlflowException, match="Only an assignee") as exc:
+        store.set_review_queue_item_status(
+            queue.queue_id, item_id="tr-1", status="pending", reviewer="bob"
+        )
+    _assert_error_code(exc, PERMISSION_DENIED)
+
+    store.set_review_queue_item_assignees(queue.queue_id, item_id="tr-1", assignees=[])
+    item = store.set_review_queue_item_status(
+        queue.queue_id, item_id="tr-1", status="pending", reviewer="bob"
+    )
+    assert item.status == ReviewStatus.PENDING
+
+
 def test_set_status_on_unattached_trace_raises(store):
     exp_id = _create_experiments(store, "status_unattached")
     queue = store.create_review_queue(exp_id, name="q", queue_type="custom")
@@ -1112,3 +1190,150 @@ def test_delete_traces_by_timestamp_removes_review_queue_items(store):
     store.delete_traces(exp_id, max_timestamp_millis=5000)
 
     assert list(store.list_review_queue_items(queue.queue_id)) == []
+
+
+@pytest.mark.parametrize(
+    ("strategy", "expected"),
+    [("round_robin", ["bob", "cara", "amy"]), ("least_assigned", ["bob", "cara", "bob"])],
+)
+def test_auto_assign_preview_matches_write_and_skips_ineligible_items(store, strategy, expected):
+    exp_id = _create_experiments(store, "auto_assignment")
+    queue = store.create_review_queue(
+        exp_id, name="q", queue_type="custom", users=["amy", "bob", "cara"]
+    )
+    selected = ["tr-3", "tr-2", "tr-1"]
+    store.add_items_to_review_queue(
+        queue.queue_id, item_ids=[*selected, "load-1", "load-2", "done"]
+    )
+    for item_id in ["load-1", "load-2"]:
+        store.set_review_queue_item_assignees(queue.queue_id, item_id=item_id, assignees=["amy"])
+    store.set_review_queue_item_status(
+        queue.queue_id, item_id="done", status="complete", completed_by="bob"
+    )
+    store.set_review_queue_item_assignees(queue.queue_id, item_id="done", assignees=["bob"])
+
+    kwargs = {
+        "strategy": strategy,
+        "assignees_per_item": 1,
+        "item_ids": ["load-1", *selected, "done"],
+    }
+    preview = store.auto_assign_review_queue_items(queue.queue_id, **kwargs, validate_only=True)
+    assert [(item.item_id, item.assignees) for item in preview] == list(
+        zip(selected, [[assignee] for assignee in expected], strict=True)
+    )
+    approved = [{"item_id": item.item_id, "assignees": item.assignees} for item in preview]
+    store.remove_items_from_review_queue(queue.queue_id, item_ids=["tr-3"])
+    with pytest.raises(MlflowException, match="The queue changed") as exc:
+        store.auto_assign_review_queue_items(
+            queue.queue_id, **kwargs, expected_assignments=approved
+        )
+    assert exc.value.get_http_status_code() == 409
+    fresh = exc.value.json_kwargs["items"]
+    assert [item["item_id"] for item in fresh] == ["tr-2", "tr-1"]
+    assert all(
+        not item.assignees
+        for item in store.list_review_queue_items(queue.queue_id)
+        if item.item_id in selected
+    )
+
+    kwargs["item_ids"].remove("tr-3")
+    applied = store.auto_assign_review_queue_items(
+        queue.queue_id, **kwargs, expected_assignments=fresh
+    )
+    assert [{"item_id": item.item_id, "assignees": item.assignees} for item in applied] == fresh
+    assert store.auto_assign_review_queue_items(queue.queue_id, **kwargs) == []
+    assert (
+        store.auto_assign_review_queue_items(
+            queue.queue_id, strategy=strategy, assignees_per_item=1
+        )
+        == []
+    )
+
+
+def test_auto_assign_queue_wide_validates_targets_and_candidates(store):
+    exp_id = _create_experiments(store, "auto_assignment_validation")
+    queue = store.create_review_queue(
+        exp_id, name="q", queue_type="custom", users=["amy", "bob", "cara"]
+    )
+    store.add_items_to_review_queue(queue.queue_id, item_ids=["tr-1", "tr-2"])
+
+    kwargs = {"strategy": "round_robin", "assignees_per_item": 2}
+    with pytest.raises(MlflowException, match="not attached") as exc:
+        store.auto_assign_review_queue_items(queue.queue_id, **kwargs, item_ids=["tr-1", "missing"])
+    _assert_error_code(exc, RESOURCE_DOES_NOT_EXIST)
+    with pytest.raises(MlflowException, match="must belong"):
+        store.auto_assign_review_queue_items(queue.queue_id, **kwargs, candidates=["amy", "zoe"])
+
+    for validate_only in (True, False):
+        with pytest.raises(MlflowException, match="item_ids.*non-empty") as exc:
+            store.auto_assign_review_queue_items(
+                queue.queue_id, **kwargs, item_ids=[], validate_only=validate_only
+            )
+        _assert_error_code(exc, INVALID_PARAMETER_VALUE)
+        with pytest.raises(MlflowException, match="too few eligible reviewers") as exc:
+            store.auto_assign_review_queue_items(
+                queue.queue_id, **kwargs, candidates=[], validate_only=validate_only
+            )
+        _assert_error_code(exc, INVALID_PARAMETER_VALUE)
+
+    assert all(not item.assignees for item in store.list_review_queue_items(queue.queue_id))
+    items = store.auto_assign_review_queue_items(
+        queue.queue_id, **kwargs, candidates=["Bob", "amy"]
+    )
+    assert {item.item_id: item.assignees for item in items} == {
+        "tr-1": ["amy", "bob"],
+        "tr-2": ["amy", "bob"],
+    }
+
+
+def test_bulk_modify_review_queue_item_assignees_is_atomic_and_idempotent(store):
+    exp_id = _create_experiments(store, "bulk_assignment")
+    queue = store.create_review_queue(
+        exp_id, name="q", queue_type="custom", users=["amy", "bob", "cara", "dan", "el", "farah"]
+    )
+    item_ids = ["tr-1", "tr-2"]
+    store.add_items_to_review_queue(queue.queue_id, item_ids=item_ids)
+    store.set_review_queue_item_assignees(
+        queue.queue_id, item_id="tr-2", assignees=["amy", "cara", "dan", "el", "farah"]
+    )
+
+    with pytest.raises(MlflowException, match="at most 5 assignees"):
+        store.modify_review_queue_item_assignees(
+            queue.queue_id, item_ids=item_ids, assignees=["bob"], operation="add"
+        )
+    snapshot = {
+        item.item_id: item.assignees for item in store.list_review_queue_items(queue.queue_id)
+    }
+    assert snapshot == {"tr-1": [], "tr-2": ["amy", "cara", "dan", "el", "farah"]}
+
+    updated = store.modify_review_queue_item_assignees(
+        queue.queue_id, item_ids=item_ids, assignees=["amy"], operation="remove"
+    )
+    assert [item.assignees for item in updated] == [[], ["cara", "dan", "el", "farah"]]
+    for _ in range(2):
+        updated = store.modify_review_queue_item_assignees(
+            queue.queue_id, item_ids=item_ids, assignees=["bob"], operation="add"
+        )
+        assert [item.assignees for item in updated] == [
+            ["bob"],
+            ["bob", "cara", "dan", "el", "farah"],
+        ]
+
+    deletes = []
+
+    def capture_delete(_conn, statement, *_args):
+        if isinstance(statement, Delete):
+            deletes.append(statement)
+
+    event.listen(store.engine, "before_execute", capture_delete)
+    try:
+        store.modify_review_queue_item_assignees(
+            queue.queue_id, item_ids=item_ids, assignees=["bob"], operation="remove"
+        )
+    finally:
+        event.remove(store.engine, "before_execute", capture_delete)
+
+    assert len(deletes) == 1
+    assert {
+        item.item_id: item.assignees for item in store.list_review_queue_items(queue.queue_id)
+    } == {"tr-1": [], "tr-2": ["cara", "dan", "el", "farah"]}

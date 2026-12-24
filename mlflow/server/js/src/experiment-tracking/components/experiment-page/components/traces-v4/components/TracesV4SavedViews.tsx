@@ -26,7 +26,7 @@ import Utils from '@mlflow/mlflow/src/common/utils/Utils';
 import { copyToClipboard } from '@mlflow/mlflow/src/common/utils/copyToClipboard';
 import { getUUID } from '@mlflow/mlflow/src/common/utils/ActionUtils';
 import { textCompressDeflate } from '@mlflow/mlflow/src/common/utils/StringUtils';
-import { useSearchParams } from '@mlflow/mlflow/src/common/utils/RoutingUtils';
+import { useTracesV4SearchParams } from '../hooks/useTracesV4SearchParams';
 import type { ThunkDispatch } from '@mlflow/mlflow/src/redux-types';
 import { deleteExperimentTagApi, setExperimentTagApi } from '@mlflow/mlflow/src/experiment-tracking/actions';
 import { useArrayMemo } from '@databricks/web-shared/model-trace-explorer';
@@ -38,6 +38,7 @@ import {
 } from '@mlflow/mlflow/src/experiment-tracking/components/experiment-page/utils/savedViewEnvelope';
 import { SavedViewsMenu, type SavedViewMenuItem } from '../../saved-views/SavedViewsMenu';
 import {
+  applyV4ViewQuery,
   buildV4ViewQuery,
   captureV4ViewState,
   decodeViewColumns,
@@ -49,14 +50,13 @@ import {
   TRACE_V4_SHARE_URL_PARAM_KEY,
 } from '../utils/tracesV4SavedViewState';
 import { capturedV4StatesMatch } from '../utils/tracesV4DirtyState';
-import { isSupportedFilterClause, useMlflowTraceFilterFields } from '../utils/filterModel';
+import { isSupportedFilterClause, useMlflowTraceFilterFields, validateMetadataFilters } from '../utils/filterModel';
 import {
   getTraceV3SavedViewIdFromTagKey,
   getTraceV3SavedViewTagKey,
   translateV3ViewState,
   type V3SavedViewState,
 } from '../utils/tracesV3ViewCompat';
-import { DEFAULT_TRACES_V4_TIME_LABEL } from '../utils/timeRange';
 
 /**
  * Saved views for the V4 traces tab. Reuses the shared tag-envelope codec and the
@@ -107,6 +107,7 @@ interface UseTracesV4SavedViewsParams {
   setFilterModel: (next: TraceFilterModel) => void;
   /** Candidate assessment names, so restored assessment-filter clauses validate against live fields. */
   assessmentNames?: string[];
+  previewRegexSupported?: boolean;
   /**
    * Live assessment-column visibility by name (localStorage-backed, not URL) — captured into a view on
    * save and diffed for dirty. Defaults to an empty map so a page with no assessments captures nothing.
@@ -139,6 +140,7 @@ export const useTracesV4SavedViews = ({
   resetColumns,
   setFilterModel,
   assessmentNames = [],
+  previewRegexSupported,
   assessmentVisibility = {},
   setAssessmentVisibility,
   customVisibility = {},
@@ -147,7 +149,7 @@ export const useTracesV4SavedViews = ({
 }: UseTracesV4SavedViewsParams) => {
   const dispatch = useDispatch<ThunkDispatch>();
   const intl = useIntl();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useTracesV4SearchParams();
   const { data: experiment, refetch } = useGetExperimentQuery({ experimentId });
 
   // Validate a stored filter model against the live field set: drop clauses whose field/operator no
@@ -157,11 +159,13 @@ export const useTracesV4SavedViews = ({
   // Stabilize the names by content so a fresh `[]`/array identity doesn't churn `filterFields` →
   // `supportedFilters` → the effects that depend on it every render.
   const stableAssessmentNames = useArrayMemo(assessmentNames);
-  const filterFields = useMlflowTraceFilterFields(stableAssessmentNames);
+  const filterFields = useMlflowTraceFilterFields(stableAssessmentNames, undefined, { previewRegexSupported });
   const supportedFilters = useCallback(
     (filters: TraceFilterModel | undefined): TraceFilterModel =>
-      (filters ?? EMPTY_FILTER_MODEL).filter((clause) => isSupportedFilterClause(filterFields, clause)),
-    [filterFields],
+      (filters ?? EMPTY_FILTER_MODEL).filter(
+        (clause) => isSupportedFilterClause(filterFields, clause) && !validateMetadataFilters([clause], intl),
+      ),
+    [filterFields, intl],
   );
 
   // KNOWN LIMITATION (mirrors V3): read-only enforcement is deferred — the traces Apollo query does
@@ -343,7 +347,7 @@ export const useTracesV4SavedViews = ({
   // resolvable columns leaves the user's columns untouched rather than hiding everything.
   const applyView = useCallback(
     (state: CapturedV4ViewState, id: string) => {
-      setSearchParams(new URLSearchParams(buildV4ViewQuery(state, id)));
+      setSearchParams((current) => applyV4ViewQuery(current, new URLSearchParams(buildV4ViewQuery(state, id))));
       const columns = decodeViewColumns(state, TRACE_COLUMN_IDS);
       if (columns) {
         setColumns(columns);
@@ -370,10 +374,9 @@ export const useTracesV4SavedViews = ({
     ],
   );
 
-  // Return to the default state: drop every view param, clear the non-URL surfaces (columns +
-  // popover filters). Time-range label is kept (not dropped) so the default has a window, not empty.
+  // Clear view settings while keeping the current time range.
   const resetToDefaultView = useCallback(() => {
-    setSearchParams(new URLSearchParams({ startTimeLabel: DEFAULT_TRACES_V4_TIME_LABEL }));
+    setSearchParams((current) => applyV4ViewQuery(current, new URLSearchParams()));
     resetColumns();
     setFilterModel(EMPTY_FILTER_MODEL);
   }, [setSearchParams, resetColumns, setFilterModel]);

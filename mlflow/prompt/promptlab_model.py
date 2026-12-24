@@ -17,9 +17,12 @@ class _PromptlabModel:
         self.prompt_template = prompt_template
 
     def predict(self, inputs: pd.DataFrame) -> list[str]:
-        from mlflow.deployments import MlflowDeploymentClient, get_deploy_client
+        from mlflow.deployments import get_deploy_client, get_deployments_target
 
-        client = MlflowDeploymentClient(get_deploy_client())
+        if len(inputs) == 0:
+            return []
+
+        client = get_deploy_client(get_deployments_target())
 
         results = []
         for idx in inputs.index:
@@ -43,9 +46,9 @@ class _PromptlabModel:
         return results
 
     def _construct_query_data(self, prompt):
-        from mlflow.deployments import MlflowDeploymentClient, get_deploy_client
+        from mlflow.deployments import get_deploy_client
 
-        client = MlflowDeploymentClient(get_deploy_client())
+        client = get_deploy_client()
         route_type = client.get_endpoint(self.model_route).endpoint_type
 
         if route_type == "llm/v1/completions":
@@ -59,9 +62,9 @@ class _PromptlabModel:
             )
 
     def _parse_gateway_response(self, response):
-        from mlflow.deployments import MlflowDeploymentClient, get_deploy_client
+        from mlflow.deployments import get_deploy_client
 
-        client = MlflowDeploymentClient(get_deploy_client())
+        client = get_deploy_client()
         route_type = client.get_endpoint(self.model_route).endpoint_type
 
         if route_type == "llm/v1/completions":

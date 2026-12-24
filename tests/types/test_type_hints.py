@@ -428,6 +428,23 @@ def test_type_hints_validation_accepts_numpy_scalars(type_hint, data, expected):
     _assert_no_numpy_scalars(result)
 
 
+def test_numpy_whole_numbers_follow_float_conversion():
+    result = _validate_data_against_type_hint([np.int64(2), np.uint8(3)], list[float])
+    assert result == [2.0, 3.0]
+    assert all(type(value) is float for value in result)
+
+
+@pytest.mark.parametrize("data", [np.bool_(True), np.timedelta64(1, "ns")])
+def test_numpy_non_numeric_values_do_not_convert_to_float(data):
+    with pytest.raises(MlflowException, match="Expected type float"):
+        _validate_data_against_type_hint(data, float)
+
+
+def test_numpy_timedelta_does_not_convert_to_int():
+    with pytest.raises(MlflowException, match="Expected type int"):
+        _validate_data_against_type_hint(np.timedelta64(1, "ns"), int)
+
+
 def test_type_hints_validation_preserves_numpy_float64():
     # np.float64 subclasses float, so it already passes the isinstance check and
     # must keep flowing through unchanged rather than being re-wrapped
@@ -452,6 +469,36 @@ def test_type_hints_validation_rejects_mismatched_numpy_scalars():
     ):
         # np.int64(1) is normalized and passes validation; only "a" is reported
         _validate_data_against_type_hint([np.int64(1), "a"], list[int])
+
+
+@pytest.mark.parametrize(
+    ("type_hint", "example", "expected"),
+    [
+        (float, 1, 1.0),
+        (float | None, 1, 1.0),
+        (list[float], [1, 2.5], [1.0, 2.5]),
+        (list[list[float]], [[1, 2.5]], [[1.0, 2.5]]),
+        (dict[str, float], {"a": 1}, {"a": 1.0}),
+    ],
+)
+def test_float_type_hint_converts_int(type_hint, example, expected):
+    result = _validate_data_against_type_hint(data=example, type_hint=type_hint)
+    # Compare reprs because `1 == 1.0`
+    assert repr(result) == repr(expected)
+
+
+@pytest.mark.parametrize(
+    ("type_hint", "example", "match"),
+    [
+        (float, True, r"Expected type float, but got bool"),
+        (float, "1", r"Expected type float, but got str"),
+        pytest.param(float, 10**400, r"int too large to convert to float", id="int-overflow"),
+        (int, 1.0, r"Expected type int, but got float"),
+    ],
+)
+def test_numeric_type_hint_rejects_invalid_data(type_hint, example, match):
+    with pytest.raises(MlflowException, match=match):
+        _validate_data_against_type_hint(data=example, type_hint=type_hint)
 
 
 def test_type_hints_validation_errors():

@@ -59,15 +59,10 @@ These examples show how to set up LLM judges that automatically evaluate traces 
 
    <img src={require('@site/static/images/genai/eval-monitor/judges-tab.png').default} alt="Judges tab" width="108" style={{ borderRadius: '8px', border: '1px solid #ddd', boxShadow: '0 1px 4px rgba(0,0,0,0.05)' }} />
 
-2. Click **+ New LLM judge**
-
-   <img src={require('@site/static/images/genai/eval-monitor/new-llm-judge-button.png').default} alt="New LLM judge button" width="180" style={{ borderRadius: '8px', border: '1px solid #ddd', boxShadow: '0 1px 4px rgba(0,0,0,0.05)' }} />
-
-3. **Select scope**:
-   - **Traces**: Evaluate individual traces
-   - **Sessions**: Evaluate entire multi-turn conversations
+2. Click **New judge** and choose a template under **Trace templates** or **Session templates**, or choose **Custom judge** to write your own instructions.
+3. A template sets the scope automatically. For **Custom judge**, choose **Traces** to evaluate individual traces or **Sessions** to evaluate entire multi-turn conversations.
 4. **Configure the judge**:
-   - **LLM judge**: Select a built-in judge or create a custom one
+   - **LLM judge**: Review the selected template or choose another one for the current scope
    - **Name**: A unique name for the judge
    - **Instructions**: Define evaluation criteria for the judge
    - **Output type**: Select the type of value the judge will return
@@ -79,7 +74,7 @@ These examples show how to set up LLM judges that automatically evaluate traces 
 
    <img src={require('@site/static/images/genai/eval-monitor/evaluation-settings.png').default} alt="Evaluation settings" width="400" style={{ borderRadius: '8px', border: '1px solid #ddd', boxShadow: '0 1px 4px rgba(0,0,0,0.05)' }} />
 
-6. Click **Save**
+6. Click **Create judge**.
 7. To edit or disable an existing judge, select it in the **Judges** tab.
 
    <img src={require('@site/static/images/genai/eval-monitor/edit-llm-judge-button.png').default} alt="Edit LLM judge button" width="270" style={{ borderRadius: '8px', border: '1px solid #ddd', boxShadow: '0 1px 4px rgba(0,0,0,0.05)' }} />
@@ -226,8 +221,28 @@ The [MLflow Server](/genai/getting-started/connect-environment) uses [AI Gateway
 | **Missing assessments**                        | Verify that the judge is active, the filter matches your traces, the sampling rate is greater than zero, and the traces are less than one hour old |
 | **Unexpected or unsatisfactory judge results** | Edit the judge's instructions or use the [`align()` method](/genai/eval-monitor/scorers/llm-judge/alignment) to optimize them automatically        |
 | **Evaluation errors**                          | Check trace/session assessments in the UI or SDK, or server logs, for details. Failed evaluations are not retried automatically                    |
+| **A judge stopped running after an upgrade**   | See [Judges that set their own endpoint](#judges-that-set-their-own-endpoint)                                                                      |
 
 For further debugging, enable debug logging on the MLflow server by setting the <APILink fn="mlflow.environment_variables.MLFLOW_LOGGING_LEVEL"><code>MLFLOW_LOGGING_LEVEL=DEBUG</code></APILink> environment variable and checking the MLflow server logs.
+
+### Judges that set their own endpoint
+
+Automatic evaluation skips a judge whose options choose where its LLM requests are sent, such as `api_base` or `base_url` in a judge's `inference_params` or in a third-party judge's `kwargs`, and the server logs a warning that names the judge. The MLflow server no longer accepts these options when a judge is registered, but a judge registered with an earlier version of MLflow can still carry them. Its automatic evaluation stays configured but produces no assessments, and starting it, or updating it with a sample rate above zero, fails with an error that names the option.
+
+To run the judge again, register a new version of it without these options, and reach the model through an [AI Gateway endpoint](/genai/governance/ai-gateway/endpoints/create-and-manage) (`gateway:/<endpoint-name>`) instead. Automatic evaluation always runs the latest version of a judge, so the existing configuration picks up the new version:
+
+```python
+from mlflow.genai.judges import make_judge
+
+judge = make_judge(
+    name="answer_quality",
+    instructions="Evaluate whether {{ outputs }} answers {{ inputs }}.",
+    model="gateway:/my-llm-endpoint",
+)
+judge.register(name="answer_quality")  # Same name as the existing judge
+```
+
+To turn the judge off instead, call `get_scorer(name="answer_quality").stop()`, which always works.
 
 ## Next Steps
 

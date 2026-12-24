@@ -8,7 +8,6 @@ from operator import itemgetter
 from typing import Any
 from unittest import mock
 
-import langchain_core
 import pytest
 from langchain_community.document_loaders import TextLoader
 from langchain_community.vectorstores import FAISS
@@ -36,7 +35,6 @@ from langchain_core.runnables.router import RouterRunnable
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from langchain_text_splitters.character import CharacterTextSplitter
-from packaging import version
 
 import mlflow
 from mlflow.entities.span import SpanType
@@ -59,17 +57,10 @@ MODEL_DIR = "model"
 # So the expected output will be the prompt itself.
 TEST_CONTENT = "What is MLflow?"
 # The chain under test ends with StrOutputParser, so its output is the JSON string the mock
-# returns. Logged directly to a database, it is stored as that string. Logged through
-# `mlflow server`, RestStore.log_spans sends the decoded value and the server cannot tell it
-# from a raw JSON string sent by a third-party OTel client, so it is parsed into a list.
-# That gap is tracked separately from https://github.com/mlflow/mlflow/issues/26941.
+# returns. It stays a string whether logged directly to a database or through `mlflow server`.
 _EXPECTED_CHAIN_OUTPUT = json.dumps([{"role": "user", "content": TEST_CONTENT}])
-if IS_TRACING_SDK_ONLY:
-    _EXPECTED_CHAIN_OUTPUT = json.loads(_EXPECTED_CHAIN_OUTPUT)
 
 _SIMPLE_MODEL_CODE_PATH = "tests/langchain/sample_code/simple_runnable.py"
-
-IS_LANGCHAIN_v1 = version.parse(langchain_core.__version__).major >= 1
 
 
 def create_openai_runnable(temperature=0.9):
@@ -213,6 +204,35 @@ def test_chat_model_autolog():
     assert span.get_attribute("invocation_params")["temperature"] == 0.9
     assert span.get_attribute(SpanAttributeKey.MESSAGE_FORMAT) == "langchain"
     assert span.model_name == "gpt-4o-mini"
+
+
+@pytest.mark.parametrize(
+    ("generation_info", "response_metadata", "expected"),
+    [
+        ({"finish_reason": "stop"}, {"finish_reason": "length"}, "stop"),
+        (None, {"finish_reason": "length"}, "length"),
+        ({}, {"finish_reason": "content_filter"}, "content_filter"),
+        ({"finish_reason": None}, {"finish_reason": "tool_calls"}, "tool_calls"),
+        (None, {}, None),
+    ],
+)
+def test_chat_model_autolog_records_finish_reason(generation_info, response_metadata, expected):
+    class StoppedModel(BaseChatModel):
+        @property
+        def _llm_type(self) -> str:
+            return "stopped-model"
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            message = AIMessage(content="", response_metadata=response_metadata)
+            generation = ChatGeneration(message=message, generation_info=generation_info)
+            return ChatResult(generations=[generation])
+
+    mlflow.langchain.autolog()
+    StoppedModel().invoke("hi")
+
+    trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
+    span = next(s for s in trace.data.spans if s.span_type == "CHAT_MODEL")
+    assert span.outputs["choices"][0]["finish_reason"] == expected
 
 
 @pytest.mark.parametrize(
@@ -446,7 +466,6 @@ def test_chat_model_bind_tool_autolog():
     assert span.model_name == "gpt-4o-mini"
 
 
-@pytest.mark.skipif(not IS_LANGCHAIN_v1, reason="create_agent is not supported in langchain v0")
 @skip_when_testing_trace_sdk
 def test_agent_autolog(async_logging_enabled):
     mlflow.langchain.autolog()
@@ -1117,7 +1136,6 @@ def test_langchain_auto_tracing_in_serving_runnable(model_info):
     assert child_span.span_type == "CHAT_MODEL"
 
 
-@pytest.mark.skipif(not IS_LANGCHAIN_v1, reason="create_agent is not supported in langchain v0")
 @skip_when_testing_trace_sdk
 def test_langchain_auto_tracing_in_serving_agent():
     mlflow.langchain.autolog()
@@ -1368,6 +1386,25 @@ async def test_autolog_run_tracer_inline_with_manual_traces_async():
     # Find and verify ChatOpenAI span has model name
     chat_model_span = next(s for s in spans if s.name == "ChatOpenAI")
     assert chat_model_span.model_name == "gpt-3.5-turbo"
+
+
+@pytest.mark.asyncio
+async def test_autolog_run_tracer_inline_sequential_ainvoke(async_logging_enabled):
+    mlflow.langchain.autolog(run_tracer_inline=True)
+    chain = RunnableLambda(lambda x: x + 1) | RunnableLambda(lambda x: x * 2)
+
+    assert await chain.ainvoke(1) == 4
+    assert await chain.ainvoke(2) == 6
+
+    if async_logging_enabled:
+        mlflow.flush_trace_async_logging(terminate=True)
+
+    traces = get_traces()
+    assert len(traces) == 2
+    for trace in traces:
+        spans = trace.data.spans
+        assert [s.name for s in spans] == ["RunnableSequence", "RunnableLambda", "RunnableLambda"]
+        assert spans[0].parent_id is None
 
 
 def test_autolog_secondary_patch_failure_emits_warning(caplog):

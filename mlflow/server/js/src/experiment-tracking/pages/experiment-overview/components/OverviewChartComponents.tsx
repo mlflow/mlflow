@@ -41,23 +41,21 @@ interface OverviewChartHeaderProps {
  * Common header component for overview chart cards with icon, title, and value
  */
 export const OverviewChartHeader: React.FC<OverviewChartHeaderProps> = ({ icon, title, value, subtitle }) => {
-  const { theme } = useDesignSystemTheme();
-
   return (
-    <div css={{ marginBottom: theme.spacing.lg }}>
-      <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.xs }}>
-        <span css={{ color: theme.colors.textSecondary, display: 'flex' }}>{icon}</span>
+    <div css={{ marginBottom: 'var(--db-space-6)' }}>
+      <div css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-1)' }}>
+        <span css={{ color: 'var(--db-text-subtle)', display: 'flex' }}>{icon}</span>
         <Typography.Text bold size="lg">
           {title}
         </Typography.Text>
       </div>
       {value !== undefined && (
-        <Typography.Title level={3} css={{ margin: 0, marginTop: theme.spacing.sm }}>
+        <Typography.Title level={3} css={{ margin: 0, marginTop: 'var(--db-space-2)' }}>
           {value}
           {subtitle && (
             <>
               {' '}
-              <Typography.Text color="secondary" css={{ fontWeight: 'normal' }}>
+              <Typography.Text color="secondary" css={{ fontWeight: 'var(--db-font-weight-normal)' }}>
                 {subtitle}
               </Typography.Text>
             </>
@@ -77,14 +75,12 @@ interface OverviewChartCardProps {
  * Common wrapper for overview chart cards with consistent styling
  */
 const OverviewChartCard: React.FC<OverviewChartCardProps> = ({ children, height = DEFAULT_CHART_HEIGHT }) => {
-  const { theme } = useDesignSystemTheme();
-
   return (
     <div
       css={{
-        border: `1px solid ${theme.colors.border}`,
-        borderRadius: theme.borders.borderRadiusMd,
-        padding: theme.spacing.lg,
+        border: '1px solid var(--db-border-base)',
+        borderRadius: 'var(--db-shape-container-small)',
+        padding: 'var(--db-space-6)',
         height,
         display: 'flex',
         alignItems: 'center',
@@ -106,17 +102,16 @@ interface OverviewChartLoadingStateProps {
 export const OverviewChartLoadingState: React.FC<OverviewChartLoadingStateProps> = ({
   height = DEFAULT_CHART_HEIGHT,
 }) => {
-  const { theme } = useDesignSystemTheme();
   return (
     <div
       css={{
-        border: `1px solid ${theme.colors.border}`,
-        borderRadius: theme.borders.borderRadiusMd,
-        padding: theme.spacing.lg,
+        border: '1px solid var(--db-border-base)',
+        borderRadius: 'var(--db-shape-container-small)',
+        padding: 'var(--db-space-6)',
         height,
         display: 'flex',
         flexDirection: 'column',
-        gap: theme.spacing.md,
+        gap: 'var(--db-space-4)',
       }}
     >
       <TitleSkeleton css={{ width: 120 }} />
@@ -369,7 +364,6 @@ export function ScrollableTooltip({
       navigate(url);
     }
   };
-
   return (
     <div
       // Stop mouse events from bubbling to the Recharts chart container so the tooltip
@@ -380,10 +374,10 @@ export function ScrollableTooltip({
         // 80 hex = 50% opacity
         backgroundColor: `${theme.colors.backgroundPrimary}80`,
         backdropFilter: 'blur(2px)',
-        border: `1px solid ${theme.colors.border}`,
-        borderRadius: theme.borders.borderRadiusMd,
-        fontSize: theme.typography.fontSizeSm,
-        padding: theme.spacing.sm,
+        border: '1px solid var(--db-border-base)',
+        borderRadius: 'var(--db-shape-container-small)',
+        fontSize: 'var(--db-font-size-sm)',
+        padding: 'var(--db-space-2)',
         pointerEvents: 'auto',
         // This is to ensure the tooltip renders on the cursor position, so users can hover
         // over the tooltip and scroll if applicable.
@@ -391,7 +385,9 @@ export function ScrollableTooltip({
         marginRight: -20,
       }}
     >
-      {label && <div css={{ fontWeight: 500, marginBottom: theme.spacing.xs }}>{label}</div>}
+      {label && (
+        <div css={{ fontWeight: 'var(--db-font-weight-semibold)', marginBottom: 'var(--db-space-1)' }}>{label}</div>
+      )}
       <div
         css={{
           maxHeight: DEFAULT_TOOLTIP_MAX_HEIGHT,
@@ -407,15 +403,15 @@ export function ScrollableTooltip({
               css={{
                 display: 'flex',
                 alignItems: 'center',
-                gap: theme.spacing.xs,
-                paddingTop: theme.spacing.xs,
-                paddingBottom: theme.spacing.xs,
+                gap: 'var(--db-space-1)',
+                paddingTop: 'var(--db-space-1)',
+                paddingBottom: 'var(--db-space-1)',
               }}
             >
               <span
                 css={{
-                  width: theme.spacing.sm,
-                  height: theme.spacing.sm,
+                  width: 'var(--db-size-2)',
+                  height: 'var(--db-size-2)',
                   borderRadius: '50%',
                   backgroundColor: entry.color,
                   flexShrink: 0,
@@ -431,9 +427,9 @@ export function ScrollableTooltip({
       {showLink && (
         <div
           css={{
-            borderTop: `1px solid ${theme.colors.border}`,
-            marginTop: theme.spacing.xs,
-            paddingTop: theme.spacing.xs,
+            borderTop: '1px solid var(--db-border-base)',
+            marginTop: 'var(--db-space-1)',
+            paddingTop: 'var(--db-space-1)',
           }}
         >
           <Typography.Link
@@ -443,7 +439,7 @@ export function ScrollableTooltip({
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
-              gap: theme.spacing.xs,
+              gap: 'var(--db-space-1)',
             }}
           >
             {linkConfig?.linkText ?? tooltipLinkText ?? (
@@ -503,14 +499,13 @@ interface ScrollableLegendConfig {
  * <Legend {...scrollableLegendProps} />
  */
 export function useScrollableLegendProps(config?: ScrollableLegendConfig) {
-  const { theme } = useDesignSystemTheme();
   const maxHeight = config?.maxHeight ?? DEFAULT_LEGEND_MAX_HEIGHT;
 
   const formatter = (value: string) => (
     <span
       css={{
-        color: theme.colors.textPrimary,
-        fontSize: theme.typography.fontSizeSm,
+        color: 'var(--db-text-base)',
+        fontSize: 'var(--db-font-size-sm)',
         cursor: 'pointer',
       }}
     >
@@ -522,7 +517,7 @@ export function useScrollableLegendProps(config?: ScrollableLegendConfig) {
     maxHeight,
     overflowY: 'auto',
     overflowX: 'hidden',
-    paddingTop: theme.spacing.xs,
+    paddingTop: 'var(--db-space-1)',
   };
 
   return {
@@ -545,7 +540,6 @@ interface OverviewChartContainerProps extends React.HTMLAttributes<HTMLDivElemen
  * When componentId is provided, tracks user interactions for telemetry.
  */
 export const OverviewChartContainer: React.FC<OverviewChartContainerProps> = ({ children, componentId, ...rest }) => {
-  const { theme } = useDesignSystemTheme();
   const eventContext = useDesignSystemEventComponentCallbacks({
     componentType: DesignSystemEventProviderComponentTypes.Card,
     componentId,
@@ -565,10 +559,10 @@ export const OverviewChartContainer: React.FC<OverviewChartContainerProps> = ({ 
   return (
     <div
       css={{
-        border: `1px solid ${theme.colors.border}`,
-        borderRadius: theme.borders.borderRadiusMd,
-        padding: theme.spacing.lg,
-        backgroundColor: theme.colors.backgroundPrimary,
+        border: '1px solid var(--db-border-base)',
+        borderRadius: 'var(--db-shape-container-small)',
+        padding: 'var(--db-space-6)',
+        backgroundColor: 'var(--db-surface-base)',
       }}
       onClick={onClick}
       {...rest}

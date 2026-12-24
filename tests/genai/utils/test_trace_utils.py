@@ -24,6 +24,7 @@ from mlflow.genai.scorers.base import scorer
 from mlflow.genai.utils.trace_utils import (
     _does_store_support_trace_linking,
     _extract_tool_name_from_span,
+    _get_assessment_values,
     _parse_chunk,
     _should_keep_trace,
     _try_extract_available_tools_with_llm,
@@ -38,6 +39,7 @@ from mlflow.genai.utils.trace_utils import (
     extract_response_from_trace,
     extract_retrieval_context_from_trace,
     extract_tools_called_from_trace,
+    is_empty_response_trace,
     parse_inputs_to_str,
     parse_outputs_to_str,
     parse_tool_call_messages_from_trace,
@@ -1124,6 +1126,27 @@ def test_create_minimal_trace_restores_session_metadata():
     assert trace.data._get_root_span().outputs == "answer"
 
 
+@pytest.mark.parametrize(("outputs", "expected"), [(None, True), ("", False), ("answer", False)])
+def test_is_empty_response_trace_for_minimal_trace(outputs, expected):
+    eval_item = EvalItem(
+        request_id="req-123", inputs={"question": "test"}, outputs=outputs, expectations={}
+    )
+
+    assert is_empty_response_trace(create_minimal_trace(eval_item)) is expected
+
+
+def test_is_empty_response_trace_false_when_response_may_be_elsewhere():
+    with mlflow.start_span() as unrecorded:
+        unrecorded.set_inputs({"question": "test"})
+    with mlflow.start_span() as parent:
+        parent.set_outputs(None)
+        with mlflow.start_span() as child:
+            child.set_outputs("answer")
+
+    assert not is_empty_response_trace(mlflow.get_trace(unrecorded.trace_id))
+    assert not is_empty_response_trace(mlflow.get_trace(parent.trace_id))
+
+
 def test_create_minimal_trace_without_source():
     eval_item = EvalItem(
         request_id="req-123",
@@ -1223,6 +1246,24 @@ def test_parse_tool_call_messages_from_trace_tool_without_outputs():
         "role": "tool",
         "content": "Tool: my_tool\nInputs: {'param': 'value'}",
     }
+
+
+def test_extract_tools_called_from_trace_keeps_falsy_outputs():
+    with mlflow.start_span(name="root") as root_span:
+        with mlflow.start_span(name="is_in_stock", span_type=SpanType.TOOL) as tool_span:
+            tool_span.set_inputs({"item": "apple"})
+            tool_span.set_outputs(False)
+        with mlflow.start_span(name="count_orders", span_type=SpanType.TOOL) as tool_span:
+            tool_span.set_inputs({"user": "bob"})
+            tool_span.set_outputs(0)
+
+    trace = mlflow.get_trace(root_span.trace_id)
+
+    assert [call.outputs for call in extract_tools_called_from_trace(trace)] == [False, 0]
+    assert [m["content"] for m in parse_tool_call_messages_from_trace(trace)] == [
+        "Tool: is_in_stock\nInputs: {'item': 'apple'}\nOutputs: False",
+        "Tool: count_orders\nInputs: {'user': 'bob'}\nOutputs: 0",
+    ]
 
 
 def test_extract_tool_name_from_span_uses_span_name_by_default():
@@ -1781,12 +1822,7 @@ def test_extract_available_tools_llm_fallback_triggered_when_no_tools_found(monk
         )
     ]
 
-    mock_llm_fallback_called = []
-
-    def mock_llm_fallback(trace_arg, model_arg):
-        mock_llm_fallback_called.append({"trace": trace_arg, "model": model_arg})
-        return mock_tools
-
+    mock_llm_fallback = mock.Mock(return_value=mock_tools)
     monkeypatch.setattr(
         "mlflow.genai.utils.trace_utils._try_extract_available_tools_with_llm",
         mock_llm_fallback,
@@ -1794,9 +1830,7 @@ def test_extract_available_tools_llm_fallback_triggered_when_no_tools_found(monk
 
     extracted_tools = extract_available_tools_from_trace(trace, model="openai:/gpt-4")
 
-    assert len(mock_llm_fallback_called) == 1
-    assert mock_llm_fallback_called[0]["trace"] == trace
-    assert mock_llm_fallback_called[0]["model"] == "openai:/gpt-4"
+    mock_llm_fallback.assert_called_once_with(trace, "openai:/gpt-4", inference_params=None)
     assert len(extracted_tools) == 1
     assert extracted_tools[0].model_dump(exclude_none=True) == {
         "type": "function",
@@ -1960,3 +1994,53 @@ def test_evaluate_with_trace_column_preserves_traces():
     remaining_traces = get_traces()
     remaining_trace_ids = {t.info.trace_id for t in remaining_traces}
     assert original_trace_id in remaining_trace_ids
+
+
+@pytest.mark.parametrize(
+    ("assessments", "expected"),
+    [
+        (
+            [
+                {"assessment_name": "a", "feedback": {"value": False}},
+                {"assessment_name": "a", "expectation": {"value": True}},
+            ],
+            {"a/value": False},
+        ),
+        (
+            [
+                {"assessment_name": "a", "expectation": {"value": True}},
+                {"assessment_name": "a", "feedback": {"value": False}},
+            ],
+            {"a/value": False},
+        ),
+        (
+            [
+                {"assessment_name": "a", "expectation": {"value": "first"}},
+                {"assessment_name": "a", "expectation": {"value": "last"}},
+            ],
+            {"a/value": "last"},
+        ),
+    ],
+)
+def test_get_assessment_values_same_name_precedence(assessments, expected):
+    assert _get_assessment_values(assessments, run_id="run") == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        # Lists, dicts and ints are carried as a JSON string in `serialized_value`
+        ["fact 1", "fact 2"],
+        [],
+        {"city": "Paris", "ids": [1, 2]},
+        42,
+        "text",
+        0.5,
+        True,
+    ],
+)
+def test_get_assessment_values_reads_expectation_value(value):
+    expectation = Expectation(name="expected", value=value)
+    assert _get_assessment_values([expectation.to_dictionary()], run_id="run") == {
+        "expected/value": value
+    }

@@ -59,7 +59,7 @@ export const EndpointsUsingKeyDrawer = ({ open, keyName, endpoints, onClose }: E
             <div
               css={{
                 border: `1px solid ${theme.colors.borderDecorative}`,
-                borderRadius: theme.general.borderRadiusBase,
+                borderRadius: theme.borders.borderRadiusMd,
                 overflow: 'hidden',
               }}
             >

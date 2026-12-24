@@ -126,6 +126,17 @@ def duplicated(outputs) -> list[Feedback]:
     ]
 
 
+@scorer(name="split")
+def split_single(outputs) -> float:
+    return outputs["score"]
+
+
+@scorer
+def split(outputs) -> list[Feedback]:
+    # One feedback per retrieved chunk.
+    return [Feedback(name="split", value=v) for v in outputs["chunks"]]
+
+
 def _rows(scores: list[float], passes: list[bool] | None = None) -> list[dict[str, Any]]:
     passes = passes or [s > 0.5 for s in scores]
     return [
@@ -365,6 +376,51 @@ def test_zero_deltas_are_dropped_by_the_signed_rank_test_and_reported():
         stats.wilcoxon(deltas[deltas != 0], method="exact").pvalue
     )
     assert comparison.diff == pytest.approx(deltas.mean())
+
+
+@pytest.mark.parametrize("scale", [1.0, 1e-20, 1e20])
+def test_deltas_of_floating_point_noise_are_ties(scale: float):
+    # mean(0.1, 0.2) is 0.15000000000000002, not 0.15.
+    baseline = np.array([0.15] * 6 + [0.5] * 4) * scale
+    candidate = np.array([(0.1 + 0.2) / 2] * 6 + [0.7] * 4) * scale
+    assert (candidate[:6] != baseline[:6]).all()
+
+    comparison = _compare_paired_values("score", baseline, candidate, value_type="numeric")
+
+    assert comparison.ties == 6
+    assert comparison.n_nonzero == 4
+    assert comparison.p_value == pytest.approx(stats.wilcoxon([0.2] * 4, method="exact").pvalue)
+    assert comparison.diff == pytest.approx(0.08 * scale)
+
+
+def test_t_test_counts_floating_point_noise_as_ties():
+    baseline = np.array([1.0] * 10)
+    candidate = np.array([1.0 + 5e-10] * 6 + [1.0 + 2e-9] * 4)
+
+    comparison = _compare_paired_values("score", baseline, candidate, value_type="numeric")
+
+    assert comparison.ties == 6
+    deltas = np.array([0.0] * 6 + [2e-9] * 4)
+    expected = stats.ttest_1samp(deltas, popmean=0.0).pvalue  # spellchecker: disable-line
+    assert comparison.t_test_p_value == pytest.approx(expected, rel=1e-6)
+    assert comparison.t_test_p_value != pytest.approx(
+        stats.ttest_rel(candidate, baseline).pvalue, rel=1e-2
+    )
+
+
+def test_deltas_of_floating_point_noise_only_are_all_ties():
+    baseline = np.array([0.15, 0.3, 0.45, 0.6, 0.75, 0.9])
+    candidate = baseline * (1 + 1e-15)
+    assert (candidate != baseline).all()
+
+    comparison = _compare_paired_values("score", baseline, candidate, value_type="numeric")
+
+    assert comparison.ties == 6
+    assert comparison.n_nonzero == 0
+    assert comparison.p_value == 1.0
+    assert comparison.t_test_p_value == 1.0
+    assert comparison.diff == 0
+    assert (comparison.ci_low, comparison.ci_high) == (0.0, 0.0)
 
 
 @pytest.mark.parametrize(
@@ -646,6 +702,55 @@ def test_compare_evaluations_averages_same_name_feedbacks_per_trace():
     assert comparison.candidate_mean == pytest.approx(
         client.get_run(candidate_run_id).data.metrics["duplicated/mean"]
     )
+
+
+def test_compare_evaluations_counts_noise_in_per_trace_means_as_ties():
+    baseline_run_id = _evaluate(_rows([0.15] * 6 + [0.5] * 4), scorers=[split_single])
+    # The per-trace mean of 0.1 and 0.2 is 0.15000000000000002, which is 0.15 up to noise.
+    data = [
+        {"inputs": {"question": f"question {i}"}, "outputs": {"chunks": chunks}}
+        for i, chunks in enumerate([[0.1, 0.2]] * 6 + [[0.7]] * 4)
+    ]
+    candidate_run_id = _evaluate(data, scorers=[split])
+
+    result = mlflow.genai.compare_evaluations(candidate_run_id, baseline_run_id, log_results=False)
+
+    comparison = result.scorers["split"]
+    assert comparison.n_paired == 10
+    assert comparison.ties == 6
+    assert comparison.n_nonzero == 4
+    assert comparison.p_value == pytest.approx(2 / 2**4)
+
+
+def test_compare_evaluations_excludes_unrelated_feedback_on_the_same_traces():
+    trace_ids = []
+    for i in range(10):
+        with mlflow.start_span(f"request_{i}") as span:
+            span.set_inputs({"i": i})
+            span.set_outputs({"answer": i})
+        trace_ids.append(span.trace_id)
+    traces = [mlflow.get_trace(trace_id) for trace_id in trace_ids]
+
+    @scorer(name="passes")
+    def baseline_passes(trace) -> bool:
+        return False
+
+    @scorer(name="passes")
+    def candidate_passes(trace) -> bool:
+        return True
+
+    baseline_run_id = _evaluate(traces, scorers=[baseline_passes])
+    candidate_run_id = _evaluate(traces, scorers=[candidate_passes])
+    mlflow.log_feedback(trace_id=trace_ids[0], name="mlflow.trace_analysis", value="Saved analysis")
+
+    result = mlflow.genai.compare_evaluations(candidate_run_id, baseline_run_id, log_results=False)
+
+    assert list(result.scorers) == ["passes"]
+    comparison = result.scorers["passes"]
+    assert comparison.n_paired == 10
+    assert comparison.method == "mcnemar_exact"
+    assert comparison.baseline_mean == 0.0
+    assert comparison.candidate_mean == 1.0
 
 
 def test_compare_evaluations_insufficient_pairs():

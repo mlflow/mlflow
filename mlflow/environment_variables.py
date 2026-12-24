@@ -85,10 +85,12 @@ class _BooleanEnvironmentVariable(_EnvironmentVariable):
             )
             return val.lower() in ["true", "1"]
 
-        if not self.defined:
+        if (val := os.environ.get(self.name)) is None:
             return self.default
 
-        val = os.environ.get(self.name)
+        return self.parse(val)
+
+    def parse(self, val: str) -> bool:
         lowercased = val.lower()
         if lowercased not in ["true", "false", "1", "0"]:
             raise ValueError(
@@ -147,6 +149,20 @@ MLFLOW_ENABLE_ASSISTANT_SANDBOX = _BooleanEnvironmentVariable(
 )
 
 #: **Experimental** — subject to change or removal in a future release.
+#: Enables the tracking server's ``/mcp`` endpoint (``mlflow server --enable-mcp``).
+#: (default: ``False``)
+MLFLOW_SERVER_ENABLE_MCP = _BooleanEnvironmentVariable("MLFLOW_SERVER_ENABLE_MCP", False)
+
+#: Register only read-only tools on the tracking server's HTTP MCP endpoint (default: ``False``).
+MLFLOW_SERVER_MCP_READ_ONLY = _BooleanEnvironmentVariable("MLFLOW_SERVER_MCP_READ_ONLY", False)
+
+#: Additional request header names to forward from HTTP MCP calls to the tracking API,
+#: separated by commas. Authorization and X-MLFLOW-WORKSPACE are forwarded by default.
+MLFLOW_SERVER_MCP_EXTRA_FORWARDED_HEADERS = _EnvironmentVariable(
+    "MLFLOW_SERVER_MCP_EXTRA_FORWARDED_HEADERS", str, ""
+)
+
+#: **Experimental** — subject to change or removal in a future release.
 #: Docker image used for server-side sandboxed execution (e.g. the assistant ``Bash`` sandbox).
 #: The image must have Python and MLflow installed. If the image is not present locally, a
 #: minimal one is built on first use, with the server's Python version and MLflow version. MLflow
@@ -173,6 +189,8 @@ MLFLOW_ASSISTANT_SANDBOX_CLI_IMAGE = _EnvironmentVariable(
 #: only containers left by a *previous* server generation, never one a sibling worker in the
 #: current generation just launched. Not intended to be set by users.
 _MLFLOW_SERVER_BOOT_ID = _EnvironmentVariable("_MLFLOW_SERVER_BOOT_ID", str, None)
+
+_MLFLOW_SERVER_FILE_STORE = _EnvironmentVariable("_MLFLOW_SERVER_FILE_STORE", str, None)
 
 #: Internal. Set by ``mlflow server --app-name basic-auth`` for its worker processes once the
 #: admin user has been bootstrapped in the CLI process, so each worker skips the redundant
@@ -394,6 +412,18 @@ MLFLOW_SQLALCHEMYSTORE_POOLCLASS = _EnvironmentVariable(
     "MLFLOW_SQLALCHEMYSTORE_POOLCLASS", str, None
 )
 
+#: Specifies the maximum time, in seconds, that a trace search in the SQLAlchemy tracking store
+#: may spend in the database before it is cancelled and fails. On PostgreSQL, the limit is applied
+#: to the search transaction with ``SET LOCAL statement_timeout``, so each statement the search
+#: runs is bounded. On MySQL, it is applied to the search query with the ``MAX_EXECUTION_TIME``
+#: optimizer hint. Other databases (SQLite, MSSQL, and MariaDB, which does not support that hint)
+#: ignore it, and their searches stay unbounded. Zero, negative, and non-finite values mean no
+#: limit.
+#: (default: ``None``, no limit)
+MLFLOW_SQLALCHEMYSTORE_SEARCH_TRACES_TIMEOUT_SECONDS = _EnvironmentVariable(
+    "MLFLOW_SQLALCHEMYSTORE_SEARCH_TRACES_TIMEOUT_SECONDS", float, None
+)
+
 #: Specifies the ``timeout_seconds`` for MLflow Model dependency inference operations.
 #: (default: ``120``)
 MLFLOW_REQUIREMENTS_INFERENCE_TIMEOUT = _EnvironmentVariable(
@@ -591,6 +621,16 @@ MLFLOW_AUTH_ADMIN_USERNAME = _EnvironmentVariable("MLFLOW_AUTH_ADMIN_USERNAME", 
 #: longer accepts, it is also used once at startup to replace that password.
 #: (default: ``None``)
 MLFLOW_AUTH_ADMIN_PASSWORD = _EnvironmentVariable("MLFLOW_AUTH_ADMIN_PASSWORD", str, None)
+
+#: Specifies the key that MLflow Authentication encrypts page tokens with when a registered model
+#: or model version search can match rows the caller may not read. It must be 32 random bytes,
+#: base64-encoded (for example, the output of ``openssl rand -base64 32``), and the same on every
+#: server and worker. Without it those searches return the same pages, but every request reads
+#: the listing again from its start.
+#: (default: ``None``)
+MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY = _EnvironmentVariable(
+    "MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY", str, None
+)
 
 #: Specifies and takes precedence for setting the UC OSS basic/bearer auth on http requests.
 #: (default: ``None``)
@@ -836,6 +876,22 @@ MLFLOW_GATEWAY_MAX_DECOMPRESSED_REQUEST_SIZE = _EnvironmentVariable(
     "MLFLOW_GATEWAY_MAX_DECOMPRESSED_REQUEST_SIZE", int, 100 * 1024 * 1024
 )
 
+#: Maximum size in bytes of an OTLP trace-ingest request body (``POST /v1/traces``) after
+#: decompression. Requests whose decompressed body exceeds this limit are rejected with
+#: HTTP 413. This bounds the memory a compressed request can consume, since a small
+#: compressed body can expand by several orders of magnitude.
+#: (default: ``104857600`` — 100 MB)
+MLFLOW_OTLP_MAX_DECOMPRESSED_TRACE_SIZE = _EnvironmentVariable(
+    "MLFLOW_OTLP_MAX_DECOMPRESSED_TRACE_SIZE", int, 100 * 1024 * 1024
+)
+
+#: Maximum number of spans accepted in a single OTLP trace-ingest request (``POST /v1/traces``).
+#: Requests with more spans are rejected with HTTP 413 before any span is converted or stored.
+#: (default: ``10000``)
+MLFLOW_OTLP_MAX_SPANS_PER_REQUEST = _EnvironmentVariable(
+    "MLFLOW_OTLP_MAX_SPANS_PER_REQUEST", int, 10000
+)
+
 #: If True, MLflow fluent logging APIs, e.g., `mlflow.log_metric` will log asynchronously.
 MLFLOW_ENABLE_ASYNC_LOGGING = _BooleanEnvironmentVariable("MLFLOW_ENABLE_ASYNC_LOGGING", False)
 
@@ -1000,7 +1056,7 @@ MLFLOW_GENAI_OPTIMIZE_MAX_WORKERS = _EnvironmentVariable(
 #: Default LLM judge model URI used by built-in judges and scorers (e.g.
 #: ``Guidelines``, ``Safety``) when no ``model`` is passed explicitly. When unset,
 #: MLflow falls back to the Databricks managed judge on Databricks tracking URIs
-#: and ``openai:/gpt-4.1-mini`` otherwise. Set this to point every default judge
+#: and ``openai:/gpt-6-luna`` otherwise. Set this to point every default judge
 #: at a single model URI, e.g. ``openai:/gpt-5-mini``. (default: unset)
 MLFLOW_GENAI_JUDGE_DEFAULT_MODEL = _EnvironmentVariable(
     "MLFLOW_GENAI_JUDGE_DEFAULT_MODEL", str, None
@@ -1143,6 +1199,14 @@ MLFLOW_BOTO_CLIENT_ADDRESSING_STYLE = _EnvironmentVariable(
 #: Specify the timeout in seconds for Databricks endpoint HTTP request retries.
 MLFLOW_DATABRICKS_ENDPOINT_HTTP_RETRY_TIMEOUT = _EnvironmentVariable(
     "MLFLOW_DATABRICKS_ENDPOINT_HTTP_RETRY_TIMEOUT", int, 500
+)
+
+#: Specifies how long, in seconds, registering a model whose weights are in a Unity Catalog volume
+#: (``volume_artifacts_path`` in its metadata) waits for Databricks Model Serving staging to copy
+#: the weights into the model version before it gives up.
+#: (default: ``7200``)
+MLFLOW_DATABRICKS_VOLUME_WEIGHTS_STAGING_TIMEOUT = _EnvironmentVariable(
+    "MLFLOW_DATABRICKS_VOLUME_WEIGHTS_STAGING_TIMEOUT", int, 7200
 )
 
 #: Specifies the number of connection pools to cache in urllib3. This environment variable sets the
@@ -1361,8 +1425,9 @@ MLFLOW_ASYNC_TRACE_LOGGING_MAX_QUEUE_SIZE = _EnvironmentVariable(
 #: Maximum number of spans to export in a single batch. When set to larger than 1, MLflow will
 #: export spans in batches. This must be used together with `MLFLOW_ENABLE_ASYNC_TRACE_LOGGING`
 #: set to true (default).
-#: Note: Currently only Unity Catalog table exporter supports batching. Other exporters will export
-#: spans immediately.
+#: Note: This setting applies when the trace destination is an MLflow experiment and
+#: ``MLFLOW_USE_BATCH_SPAN_PROCESSOR`` is enabled (default), and when it is a Unity Catalog
+#: location.
 #: (default: ``5`` - based on internal benchmarking results)
 MLFLOW_ASYNC_TRACE_LOGGING_MAX_SPAN_BATCH_SIZE = _EnvironmentVariable(
     "MLFLOW_ASYNC_TRACE_LOGGING_MAX_SPAN_BATCH_SIZE", int, 5
@@ -1371,8 +1436,9 @@ MLFLOW_ASYNC_TRACE_LOGGING_MAX_SPAN_BATCH_SIZE = _EnvironmentVariable(
 #: Maximum interval in milliseconds between two batches. When the interval is reached,
 #: MLflow will export the spans in the current batch regardless of the batch size.
 #: This interval only applies when the max batch size is set to larger than 1.
-#: Note: Currently only Unity Catalog table exporter supports batching. Other exporters will export
-#: spans immediately.
+#: Note: This setting applies when the trace destination is an MLflow experiment and
+#: ``MLFLOW_USE_BATCH_SPAN_PROCESSOR`` is enabled (default), and when it is a Unity Catalog
+#: location.
 #: (default: ``5000`` = 5 seconds)
 MLFLOW_ASYNC_TRACE_LOGGING_MAX_INTERVAL_MILLIS = _EnvironmentVariable(
     "MLFLOW_ASYNC_TRACE_LOGGING_MAX_INTERVAL_MILLIS", int, 5000
@@ -1425,11 +1491,6 @@ MLFLOW_SQL_WAREHOUSE_AUTO_START_TIMEOUT_SECONDS = _EnvironmentVariable(
     "MLFLOW_SQL_WAREHOUSE_AUTO_START_TIMEOUT_SECONDS", int, 1200
 )
 
-#: Specifies whether to export spans incrementally as they complete, in addition to
-#: exporting the full trace. When enabled, spans are written to the tracking store
-#: individually via ``log_spans`` as each span finishes. This provides real-time span
-#: visibility for long-running traces but adds extra DB round-trips that may increase
-#: latency under high concurrency. When disabled, spans are batch-written to the database
 #: Specifies the location to send traces to. This can be either an MLflow experiment ID or a
 #: Databricks Unity Catalog (UC) schema (format: `<catalog_name>.<schema_name>`).
 #: (default: ``None`` (an active MLflow experiment will be used))
@@ -1437,9 +1498,9 @@ MLFLOW_TRACING_DESTINATION = _EnvironmentVariable("MLFLOW_TRACING_DESTINATION", 
 
 #: When set to ``True``, use OTel BatchSpanProcessor to export spans in a background thread
 #: instead of inline during on_end. This decouples trace export from request handling under
-#: concurrent load. Takes effect whenever async trace logging is active (i.e. when
-#: ``MLFLOW_ENABLE_ASYNC_TRACE_LOGGING`` is ``True``, which is the default for OSS MLflow
-#: and Databricks non-notebook workloads).
+#: concurrent load. Takes effect when the trace destination is an MLflow experiment and async
+#: trace logging is active (i.e. when ``MLFLOW_ENABLE_ASYNC_TRACE_LOGGING`` is ``True``, which is
+#: the default for OSS MLflow and Databricks non-notebook workloads).
 #: (default: ``True``)
 MLFLOW_USE_BATCH_SPAN_PROCESSOR = _BooleanEnvironmentVariable(
     "MLFLOW_USE_BATCH_SPAN_PROCESSOR", True
@@ -1643,6 +1704,26 @@ _MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS = _BooleanEnvironmentVariable(
     "MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS", False
 )
 
+#: Deployment-provided secret that authenticates inbound issue merge webhooks.
+MLFLOW_ISSUE_MERGE_WEBHOOK_SECRET = _EnvironmentVariable(
+    "MLFLOW_ISSUE_MERGE_WEBHOOK_SECRET", str, None
+)
+
+#: HTTPS repository whose merge events can resolve linked issues on this server.
+MLFLOW_ISSUE_MERGE_WEBHOOK_REPOSITORY = _EnvironmentVariable(
+    "MLFLOW_ISSUE_MERGE_WEBHOOK_REPOSITORY", str, None
+)
+
+#: Experiment where the issue merge webhook can resolve linked issues.
+MLFLOW_ISSUE_MERGE_WEBHOOK_EXPERIMENT_ID = _EnvironmentVariable(
+    "MLFLOW_ISSUE_MERGE_WEBHOOK_EXPERIMENT_ID", int, None
+)
+
+#: Workspace for the issue merge webhook on servers with workspaces enabled.
+MLFLOW_ISSUE_MERGE_WEBHOOK_WORKSPACE = _EnvironmentVariable(
+    "MLFLOW_ISSUE_MERGE_WEBHOOK_WORKSPACE", str, None
+)
+
 
 #: Whether to disable telemetry collection in MLflow. If set to True, no telemetry
 #: data will be collected. (default: ``False``)
@@ -1740,6 +1821,10 @@ MLFLOW_SERVER_JOB_TRANSIENT_ERROR_RETRY_MAX_DELAY = _EnvironmentVariable(
 #: Specifies the path to the YAML config file for MLflow server-owned trace archival.
 #: (default: ``None``)
 MLFLOW_TRACE_ARCHIVAL_CONFIG = _EnvironmentVariable("MLFLOW_TRACE_ARCHIVAL_CONFIG", str, None)
+
+#: Selects a server-side trace store by URI scheme through ``mlflow.trace_stores``.
+#: The implementation receives the full URI. When unset, defaults to the resolved tracking URI.
+MLFLOW_TRACE_STORE_URI = _EnvironmentVariable("MLFLOW_TRACE_STORE_URI", str, None)
 
 #: Enables opt-in SQL daily rollups for trace analytics. When ``true``, the query planner serves
 #: eligible daily aggregate requests from precomputed rollup tables, falling back to the raw path
@@ -1958,8 +2043,14 @@ MLFLOW_ALLOW_PICKLE_DESERIALIZATION = _BooleanEnvironmentVariable(
 #: Specifies whether to allow loading models that run code supplied by the model: pickle or
 #: cloudpickle artifacts, code directories logged with ``code_paths``, models from code, models
 #: on the Python path, Transformers custom code, LlamaIndex settings that name classes to
-#: construct, and all PyFunc models, because a PyFunc model names the Python module that loads
-#: it. Set it to ``false`` to refuse such models. Only set it to ``true`` for models you trust.
+#: construct, John Snow Labs models that start a Spark session with their own JARs and license,
+#: Keras models loaded with ``mlflow.tensorflow.load_model`` or ``load_checkpoint`` (Keras 2
+#: models saved in the H5 or SavedModel format, H5 models loaded with Keras earlier than 3.11.3,
+#: and models loaded with Keras 3 earlier than 3.11.0, which can contain ``Lambda`` layer
+#: bytecode; ``mlflow.keras.load_model`` with Keras 3 is not checked), H2O binary models, which H2O
+#: reads with Java deserialization, and all PyFunc models,
+#: because a PyFunc model names the Python module that loads it. Set it to ``false`` to refuse
+#: such models. Only set it to ``true`` for models you trust.
 #: (default: ``True``)
 MLFLOW_ALLOW_MODEL_CODE_EXECUTION = _BooleanEnvironmentVariable(
     "MLFLOW_ALLOW_MODEL_CODE_EXECUTION", True

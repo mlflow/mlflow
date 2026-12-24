@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
+from threading import Event
 
 import pydantic
 
@@ -18,6 +19,7 @@ from mlflow.environment_variables import (
     MLFLOW_GENAI_DISCOVERY_TRIAGE_SAMPLE_SIZE,
     MLFLOW_GENAI_EVAL_MAX_WORKERS,
 )
+from mlflow.exceptions import MlflowException
 from mlflow.gateway.constants import GatewayCaller
 from mlflow.genai.discovery.clustering import (
     cluster_by_llm,
@@ -71,6 +73,7 @@ from mlflow.genai.discovery.utils import (
 from mlflow.genai.judges.make_judge import make_judge
 from mlflow.genai.scorers.base import Scorer
 from mlflow.genai.utils.llm_utils import _call_llm, _TokenCounter
+from mlflow.protos.databricks_pb2 import PERMISSION_DENIED, ErrorCode
 from mlflow.telemetry.events import DiscoverIssuesEvent
 from mlflow.telemetry.track import record_usage_event
 from mlflow.tracing.constant import AssessmentMetadataKey, TraceMetadataKey
@@ -104,14 +107,21 @@ def _build_annotation_work_items(
 
     When session mappings are provided, groups affected traces by session
     and produces one item per session targeting the session's first trace.
+    A trace that ``trace_to_session`` doesn't map belongs to no session and gets
+    its own item, with no session ID.
     """
     work_items: list[_AnnotationWorkItem] = []
     for issue in issues:
         trace_ids = issue_trace_ids.get(issue.issue_id, [])
+        standalone = trace_ids
         if trace_to_session and session_first_trace:
             by_session: dict[str, list[str]] = {}
+            standalone = []
             for tid in trace_ids:
-                by_session.setdefault(trace_to_session.get(tid, tid), []).append(tid)
+                if session_id := trace_to_session.get(tid):
+                    by_session.setdefault(session_id, []).append(tid)
+                else:
+                    standalone.append(tid)
             for session_id, tids in by_session.items():
                 work_items.append(
                     _AnnotationWorkItem(
@@ -123,16 +133,15 @@ def _build_annotation_work_items(
                         session_id=session_id,
                     )
                 )
-        else:
-            work_items.extend(
-                _AnnotationWorkItem(
-                    issue=issue,
-                    trace_id=tid,
-                    triage_rationale=rationale_map.get(tid, ""),
-                    session_id=None,
-                )
-                for tid in trace_ids
+        work_items.extend(
+            _AnnotationWorkItem(
+                issue=issue,
+                trace_id=tid,
+                triage_rationale=rationale_map.get(tid, ""),
+                session_id=None,
             )
+            for tid in standalone
+        )
     return work_items
 
 
@@ -151,8 +160,9 @@ def _annotate_issue_traces(
     Log an Issue assessment for each issue on affected traces.
 
     When session information is provided, logs one annotation per (issue,
-    session) on the session's first trace. Otherwise annotates each trace
-    individually.
+    session) on the session's first trace. A trace that ``trace_to_session``
+    doesn't map, and every trace when no session information is provided, is
+    annotated individually, with no session ID.
 
     Args:
         issues: Discovered issues to annotate traces for.
@@ -160,7 +170,7 @@ def _annotate_issue_traces(
         rationale_map: Mapping of trace_id to triage rationale text.
         trace_lookup: Mapping of trace_id to Trace objects.
         model: Model URI for the annotation LLM.
-        trace_to_session: Optional mapping of trace_id to session_id.
+        trace_to_session: Optional mapping of trace_id to session_id, for traces in a session.
         session_first_trace: Optional mapping of session_id to first trace_id.
         token_counter: Optional token counter for tracking LLM usage.
     """
@@ -175,8 +185,18 @@ def _annotate_issue_traces(
         return
 
     include_timing = CATEGORY_LATENCY in (categories or [])
+    write_denied = Event()
+
+    def _raise_if_write_denied(error: Exception) -> None:
+        if isinstance(error, MlflowException) and error.error_code == ErrorCode.Name(
+            PERMISSION_DENIED
+        ):
+            write_denied.set()
+            raise error
 
     def _annotate_one(item: _AnnotationWorkItem) -> str | None:
+        if write_denied.is_set():
+            return None
         trace = trace_lookup.get(item.trace_id)
         trace_content = (
             format_trace_content(trace, include_timing=include_timing)
@@ -249,9 +269,12 @@ def _annotate_issue_traces(
                 metadata=metadata,
             )
 
+        if write_denied.is_set():
+            return None
         try:
             _log(evidence)
-        except Exception:
+        except Exception as error:
+            _raise_if_write_denied(error)
             if evidence is None:
                 _logger.debug("Failed to log issue for trace %s", item.trace_id, exc_info=True)
                 return None
@@ -268,9 +291,12 @@ def _annotate_issue_traces(
                 item.trace_id,
                 exc_info=True,
             )
+            if write_denied.is_set():
+                return None
             try:
                 _log(None)
-            except Exception:
+            except Exception as error:
+                _raise_if_write_denied(error)
                 _logger.debug("Failed to log issue for trace %s", item.trace_id, exc_info=True)
                 return None
         return annotation
@@ -290,6 +316,7 @@ def _build_analyses(
     categories_map: dict[str, list[str]],
     scorer_name: str,
     categories: list[str] = DEFAULT_CATEGORIES,
+    run_id: str | None = None,
 ) -> tuple[list[_ConversationAnalysis], dict[str, list[Trace]]]:
     """
     Build per-session analyses from triage results.
@@ -304,6 +331,8 @@ def _build_analyses(
         categories_map: Mapping of trace_id to category tags from structured output.
         scorer_name: Name of the triage scorer, used to look up human feedback.
         categories: Known valid categories to filter against.
+        run_id: The triage run whose feedback to read, alongside human feedback, so an earlier
+            run's judge rationale doesn't describe this run's failures.
 
     Returns:
         A tuple of (analyses, session_groups) where session_groups maps
@@ -321,7 +350,11 @@ def _build_analyses(
         # The whole session, not just its failing turns: conversation-scoped feedback is often
         # recorded on the first turn, which may itself have passed.
         combined_rationale = collect_session_rationales(
-            session_failing, rationale_map, scorer_name, session_traces=session_traces
+            session_failing,
+            rationale_map,
+            scorer_name,
+            session_traces=session_traces,
+            run_id=run_id,
         )
         if not combined_rationale:
             continue
@@ -531,6 +564,30 @@ def _merge_singleton_issues(
     return multi_member + merged
 
 
+def _limit_issues(issues: list[_IdentifiedIssue], max_issues: int) -> list[_IdentifiedIssue]:
+    """
+    Keep at most ``max_issues`` issues, preferring higher severity, then more supporting
+    analyses. Re-splitting and singleton refinement can each produce more issues than the
+    initial clustering's limit, so the limit has to be enforced on the combined result.
+    """
+    if len(issues) <= max_issues:
+        return issues
+    # Stable sort, so ties keep their pipeline order.
+    ranked = sorted(
+        issues,
+        key=lambda issue: (issue.severity, len(issue.example_indices)),
+        reverse=True,
+    )
+    _logger.info(
+        "Identified %d issues, exceeding max_issues=%d; keeping the %d most severe and omitting %d",
+        len(issues),
+        max_issues,
+        max_issues,
+        len(issues) - max_issues,
+    )
+    return ranked[:max_issues]
+
+
 def _cluster_and_identify(
     analyses: list[_ConversationAnalysis],
     model: str,
@@ -588,7 +645,7 @@ def _cluster_and_identify(
     analysis_labels: dict[int, str] = {}
     for label, analysis_idx in zip(labels, label_to_analysis):
         analysis_labels.setdefault(analysis_idx, label)
-    return _merge_singleton_issues(
+    identified = _merge_singleton_issues(
         identified,
         analysis_labels,
         analyses,
@@ -598,6 +655,7 @@ def _cluster_and_identify(
         token_counter=token_counter,
         instructions=instructions,
     )
+    return _limit_issues(identified, max_issues)
 
 
 class _MatchNoLongerValid(Exception):
@@ -850,13 +908,16 @@ def discover_issues(
             and uses these traces as the input to the pipeline.
         scorers: Scorers to run during triage. A trace is considered failing
             if *any* scorer marks it as ``False``. When ``None``, a default
-            conversation-level satisfaction judge is used.
+            satisfaction judge is used: conversation-level for traces in a session, and
+            trace-level for traces without one.
         model: LLM used for all pipeline phases (scoring, labeling, clustering,
             summarization). Defaults to ``"openai:/gpt-5-mini"``.
         max_issues: Maximum distinct issues to identify.
         filter_string: Filter string passed to ``search_traces``.
             Ignored when ``traces`` is provided.
         run_id: Run ID to attach issues to. If not provided, a new run will be created.
+            Triage reads the verdicts this run logged, so reusing a run for several detections
+            lets one read another's verdicts for traces it didn't judge.
         categories: Issue categories to search for.
         instructions: Free-text detection priorities saved on the experiment, applied to the
             stages that decide what to flag and how severe it is. Steers the run; it cannot
@@ -912,9 +973,14 @@ def discover_issues(
             total_cost_usd=0.0,
         )
 
+    in_session = [trace for trace in triage_traces if get_session_id(trace)]
+    without_session = [trace for trace in triage_traces if not get_session_id(trace)]
     use_conversation = False
+    # Each batch of traces with the scorers that judge it and whether they judge whole sessions,
+    # evaluated in turn.
+    triage_batches = None
     if scorers is None:
-        use_conversation = any(get_session_id(trace) for trace in triage_traces)
+        use_conversation = bool(in_session)
         if not use_conversation:
             _logger.debug("No session IDs found, falling back to trace-level scorer")
 
@@ -930,31 +996,42 @@ def discover_issues(
             instructions=instructions,
         )
         scorers = [default_scorer]
+        # A conversation-level judge only sees traces with a session: evaluation groups its
+        # input by session and leaves the rest out, so those traces would never be judged.
+        # They get the trace-level judge, the one a run without sessions uses, under the same
+        # name, so triage reads both judges' verdicts the same way.
+        if use_conversation and without_session:
+            trace_scorer = build_issue_discovery_scorer(
+                categories=categories,
+                model=model,
+                use_conversation=False,
+                latency_stats=latency_stats,
+                instructions=instructions,
+            )
+            triage_batches = [(in_session, scorers, True), (without_session, [trace_scorer], False)]
+    triage_batches = triage_batches or [(triage_traces, scorers, use_conversation)]
 
     scorer_name = scorers[0].name
 
-    test_session = None
-    if use_conversation:
-        session_groups = group_traces_by_session(triage_traces)
-        test_session = next(
-            (traces for traces in session_groups.values() if get_session_id(traces[0])),
-            None,
-        )
-
     update_status_details({"stage": "Verifying configuration..."})
-    verify_scorer(
-        scorers[0], test_session[0] if test_session else triage_traces[0], session=test_session
-    )
+    # Every judge is checked on a sample it will judge before any evaluation runs, so a
+    # misconfigured one fails the run before the others have spent on the whole sample.
+    for batch, batch_scorers, by_session in triage_batches:
+        test_session = next(iter(group_traces_by_session(batch).values())) if by_session else None
+        verify_scorer(
+            batch_scorers[0], test_session[0] if test_session else batch[0], session=test_session
+        )
 
     update_status_details({"stage": "Identifying issues from traces..."})
     # Open for the whole pipeline, not just the triage evaluation: leaving this block terminates
     # the run, and every consumer reads the run to decide whether a detection has finished. The
     # phases below would otherwise file their issues against a run that already read FINISHED.
     with mlflow.start_run(run_id=run_id, tags={MLFLOW_RUN_TYPE: MLFLOW_RUN_TYPE_ISSUE_DETECTION}):
-        triage_eval = mlflow.genai.evaluate(
-            data=triage_traces,
-            scorers=scorers,
-        )
+        # Every batch logs under this run, so the judge cost read below covers all of them.
+        triage_eval, *_ = [
+            mlflow.genai.evaluate(data=batch, scorers=batch_scorers)
+            for batch, batch_scorers, _ in triage_batches
+        ]
 
         # Re-fetch traces with scorer assessments attached.
         scored_traces = triage_traces
@@ -985,7 +1062,10 @@ def discover_issues(
             _logger.debug("Failed to fetch scored traces", exc_info=True)
 
         scorer_names = [s.name for s in scorers]
-        triage = extract_failing_traces(scored_traces, scorer_names)
+        # Only this run's verdicts, and humans': a trace it didn't judge must not pass or fail on
+        # an earlier run's. The scope is the run, so a run reused across detections reads all of
+        # their verdicts.
+        triage = extract_failing_traces(scored_traces, scorer_names, run_id=triage_eval.run_id)
 
         # Cost is judged across the sample, because it is the one category a per-trace judge
         # cannot reach. This is the traced application's spend; the detector's own is owned by
@@ -1024,8 +1104,9 @@ def discover_issues(
             )
         if triage.unclassified_trace_ids:
             _logger.warning(
-                "%d/%d traces were left unclassified because their scorer returned no value, so "
-                "neither pass nor fail was established and they support no conclusion either way",
+                "%d/%d traces were left unclassified because their scorer returned no value or a "
+                "value with no readable pass/fail verdict, so neither pass nor fail was "
+                "established and they support no conclusion either way",
                 len(triage.unclassified_trace_ids),
                 len(triage_traces),
             )
@@ -1052,6 +1133,7 @@ def discover_issues(
             triage.categories_map,
             scorer_name,
             categories=categories,
+            run_id=triage_eval.run_id,
         )
 
         # ---- Phase 3: Cluster & identify ----
@@ -1100,10 +1182,13 @@ def discover_issues(
         offered = {candidate.issue_id for candidate in candidates}
         new_issue_count = sum(1 for issue in issues if issue.issue_id not in offered)
 
-        trace_to_session: dict[str, str] = {}
-        for session_id, traces_in_session in session_groups.items():
-            for trace in traces_in_session:
-                trace_to_session[trace.info.trace_id] = session_id
+        # Only real sessions: grouping keys a trace without one by its own ID, which must not be
+        # written to its issue reference as a session.
+        trace_to_session = {
+            trace.info.trace_id: session_id
+            for trace in scored_traces
+            if (session_id := get_session_id(trace))
+        }
 
         trace_lookup = {trace.info.trace_id: trace for trace in scored_traces}
         session_first_trace: dict[str, str] | None = None

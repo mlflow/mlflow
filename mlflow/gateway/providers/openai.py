@@ -71,6 +71,10 @@ class OpenAIAdapter(OpenAICompatibleAdapter):
 
     @classmethod
     def chat_to_model(cls, payload, config):
+        # NB: `chat.RequestPayload` fills in `n=1` when the client omits `n`. `n=1` is also
+        # OpenAI's default, and some OpenAI models (e.g., `gpt-6.2-sol`) reject any request
+        # that carries `n`, so the default is not forwarded.
+        payload = {k: v for k, v in payload.items() if (k, v) != ("n", 1)}
         return cls._add_model_to_payload_if_necessary(payload, config)
 
     @classmethod
@@ -657,11 +661,8 @@ class OpenAIProvider(BaseProvider):
         supports_streaming = action != PassthroughAction.OPENAI_EMBEDDINGS
 
         if supports_streaming and payload_with_model.get("stream"):
-            if self._enable_tracing and action == PassthroughAction.OPENAI_CHAT:
-                if payload_with_model.get("stream_options") is None:
-                    payload_with_model["stream_options"] = {"include_usage": True}
-                elif "include_usage" not in payload_with_model["stream_options"]:
-                    payload_with_model["stream_options"]["include_usage"] = True
+            if action == PassthroughAction.OPENAI_CHAT:
+                self._set_stream_usage_default(payload_with_model)
 
             stream = send_stream_request(
                 headers=request_headers,

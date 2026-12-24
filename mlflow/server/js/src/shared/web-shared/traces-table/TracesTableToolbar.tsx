@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { Input, type InputRef, SearchIcon, useDesignSystemTheme } from '@databricks/design-system';
+import { useSyncExternalStore } from 'use-sync-external-store/shim';
+import { Input, type InputRef, SearchIcon, Spinner, useDesignSystemTheme } from '@databricks/design-system';
 import { useIntl } from '@databricks/i18n';
 import { TRACES_TOOLBAR_COLLAPSE_QUERY, TRACES_TOOLBAR_CONTAINER_NAME } from './TracesToolbarResponsive';
 
@@ -7,8 +8,17 @@ import { TRACES_TOOLBAR_COLLAPSE_QUERY, TRACES_TOOLBAR_CONTAINER_NAME } from './
 // static componentId values, so a runtime-injected prefix isn't possible).
 const COMPONENT_ID = 'web-shared.traces-table';
 
+export interface TracesTableSearchDraft {
+  get: () => string;
+  subscribe: (onChange: () => void) => () => void;
+}
+
+export const useTracesTableSearchDraftValue = (draft: TracesTableSearchDraft): string =>
+  useSyncExternalStore(draft.subscribe, draft.get);
+
 export interface TracesTableToolbarProps {
-  searchValue: string;
+  searchValue?: string;
+  searchDraft?: TracesTableSearchDraft;
   onSearchChange: (next: string) => void;
   onSearchClear: () => void;
   searchInputRef?: RefObject<InputRef>;
@@ -26,6 +36,8 @@ export interface TracesTableToolbarProps {
   searchMinimumWidth?: number;
   /** Commit the current search (wired to the search `<Input>`'s `onPressEnter`); no-op when omitted. */
   onSearchSubmit?: () => void;
+  /** Shows a spinner while the consumer's search is in flight. */
+  isSearchPending?: boolean;
   /** Controls placed before the search box (e.g. a date-range selector). */
   leftControls?: React.ReactNode;
   /** Controls placed after the search box (e.g. filters, columns, a spacer, and trailing actions). */
@@ -38,7 +50,8 @@ export interface TracesTableToolbarProps {
  * through the two slots. The row has no data dependency, so it paints immediately on first render.
  */
 export const TracesTableToolbar: React.FC<TracesTableToolbarProps> = ({
-  searchValue,
+  searchValue = '',
+  searchDraft,
   onSearchChange,
   onSearchClear,
   searchInputRef,
@@ -48,6 +61,7 @@ export const TracesTableToolbar: React.FC<TracesTableToolbarProps> = ({
   expandSearch,
   searchMinimumWidth = 340,
   onSearchSubmit,
+  isSearchPending,
   leftControls,
   rightControls,
 }: TracesTableToolbarProps) => {
@@ -82,21 +96,21 @@ export const TracesTableToolbar: React.FC<TracesTableToolbarProps> = ({
       defaultMessage: 'Search traces by id, input, or output',
       description: 'Placeholder for the search input on the traces table toolbar',
     });
-  const searchInput = (
-    <Input
-      ref={searchInputRef}
-      componentId={`${COMPONENT_ID}.search`}
-      prefix={<SearchIcon />}
-      allowClear
-      value={searchValue}
-      placeholder={placeholder}
-      aria-label={placeholder}
-      onChange={(e) => onSearchChange(e.target.value)}
-      onClear={onSearchClear}
-      onPressEnter={onSearchSubmit}
-      suffix={searchSuffix}
-      css={{ width: '100%' }}
-    />
+  // `loading={false}` skips Du Bois' interaction hold; the spinner's CSS animation still runs.
+  const searchInputProps: TracesTableSearchInputProps = {
+    searchValue,
+    onSearchChange,
+    onSearchClear,
+    searchInputRef,
+    placeholder,
+    searchSuffix,
+    onSearchSubmit,
+    isSearchPending,
+  };
+  const searchInput = searchDraft ? (
+    <TracesTableDraftSearchInput {...searchInputProps} searchDraft={searchDraft} />
+  ) : (
+    <TracesTableSearchInput {...searchInputProps} />
   );
 
   if (expandSearch) {
@@ -171,3 +185,48 @@ export const TracesTableToolbar: React.FC<TracesTableToolbarProps> = ({
     </div>
   );
 };
+
+interface TracesTableSearchInputProps {
+  searchValue: string;
+  onSearchChange: (next: string) => void;
+  onSearchClear: () => void;
+  searchInputRef?: RefObject<InputRef>;
+  placeholder: string;
+  searchSuffix?: React.ReactNode;
+  onSearchSubmit?: () => void;
+  isSearchPending?: boolean;
+}
+
+const TracesTableSearchInput = ({
+  searchValue,
+  onSearchChange,
+  onSearchClear,
+  searchInputRef,
+  placeholder,
+  searchSuffix,
+  onSearchSubmit,
+  isSearchPending,
+}: TracesTableSearchInputProps) => (
+  <Input
+    ref={searchInputRef}
+    componentId={`${COMPONENT_ID}.search`}
+    prefix={isSearchPending ? <Spinner size="small" loading={false} /> : <SearchIcon />}
+    aria-busy={isSearchPending ? true : undefined}
+    allowClear
+    value={searchValue}
+    placeholder={placeholder}
+    aria-label={placeholder}
+    onChange={(e) => onSearchChange(e.target.value)}
+    onClear={onSearchClear}
+    onPressEnter={onSearchSubmit}
+    suffix={searchSuffix}
+    css={{ width: '100%' }}
+  />
+);
+
+const TracesTableDraftSearchInput = ({
+  searchDraft,
+  ...props
+}: TracesTableSearchInputProps & { searchDraft: TracesTableSearchDraft }) => (
+  <TracesTableSearchInput {...props} searchValue={useTracesTableSearchDraftValue(searchDraft)} />
+);

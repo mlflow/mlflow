@@ -8,14 +8,13 @@ import { MemoryRouter } from '../../../common/utils/RoutingUtils';
 import { cloneDeep, merge } from 'lodash';
 import userEvent from '@testing-library/user-event';
 import { setTagApi } from '../../actions';
+import { MlflowService } from '../../sdk/MlflowService';
+import { ArtifactNode } from '../../utils/ArtifactUtils';
 import type { UseGetRunQueryDataResponse } from './hooks/useGetRunQuery';
 import { useGetRunQuery } from './hooks/useGetRunQuery';
 import { usePromptVersionsForRunQuery } from '../../pages/prompts/hooks/usePromptVersionsForRunQuery';
 import { NOTE_CONTENT_TAG } from '../../utils/NoteUtils';
-import {
-  shouldEnableRunDetailsMetadataBoxOnRunDetailsPage,
-  shouldEnableArtifactsOnRunDetailsPage,
-} from '../../../common/utils/FeatureUtils';
+import { shouldEnableRunDetailsMetadataBoxOnRunDetailsPage } from '../../../common/utils/FeatureUtils';
 import { DesignSystemProvider } from '@databricks/design-system';
 import { EXPERIMENT_PARENT_ID_TAG } from '../experiment-page/utils/experimentPage.common-utils';
 import type { RunInfoEntity } from '../../types';
@@ -31,6 +30,7 @@ jest.mock('../../../common/components/Prompt', () => ({
 }));
 
 jest.mock('../../actions', () => ({
+  ...jest.requireActual<typeof import('../../actions')>('../../actions'),
   setTagApi: jest.fn(() => ({ type: 'setTagApi', payload: Promise.resolve() })),
 }));
 
@@ -41,7 +41,6 @@ jest.mock('./hooks/useGetRunQuery', () => ({
 jest.mock('../../../common/utils/FeatureUtils', () => ({
   ...jest.requireActual<typeof import('../../../common/utils/FeatureUtils')>('../../../common/utils/FeatureUtils'),
   shouldEnableRunDetailsMetadataBoxOnRunDetailsPage: jest.fn(() => false),
-  shouldEnableArtifactsOnRunDetailsPage: jest.fn(() => false),
   shouldEnableGraphQLRunDetailsPage: jest.fn(() => true),
 }));
 
@@ -81,6 +80,9 @@ const testRunInfo = {
 };
 
 const testEntitiesState: Partial<ReduxState['entities']> = {
+  artifactRootUriByRunUuid: {},
+  artifactsByRunUuid: {},
+  modelVersionsByModel: {},
   tagsByRunUuid: {
     [testRunUuid]: {},
   },
@@ -112,6 +114,7 @@ const testEntitiesState: Partial<ReduxState['entities']> = {
 describe('RunViewOverview integration', () => {
   beforeEach(() => {
     jest.mocked(useGetRunQuery).mockReset();
+    jest.spyOn(MlflowService, 'listArtifacts').mockResolvedValue({});
   });
 
   const onRunDataUpdated = jest.fn<() => void>();
@@ -131,6 +134,7 @@ describe('RunViewOverview integration', () => {
     experimentKind?: ExperimentKind;
   } = {}) => {
     const state: DeepPartial<ReduxState> = {
+      apis: new Proxy({}, { get: () => ({ active: false }) }),
       entities: merge(
         cloneDeep(testEntitiesState),
         {
@@ -196,6 +200,21 @@ describe('RunViewOverview integration', () => {
     // Registered models
     expect(container.textContent).toMatch(/Registered models\s*None/);
   });
+
+  test('links an overview artifact to its preview in the artifacts tab', async () => {
+    const root = new ArtifactNode(true, undefined, undefined);
+    root.setChildren([{ path: 'training notes.txt', is_dir: false, file_size: 20 }]);
+    renderComponent({ reduxStoreEntities: { artifactsByRunUuid: { [testRunUuid]: root } } });
+
+    expect(await screen.findByRole('link', { name: 'training notes.txt' })).toHaveAttribute(
+      'href',
+      `/experiments/${testExperimentId}/runs/${testRunUuid}/artifacts?selectedArtifact=${testRunUuid}%3Atraining+notes.txt`,
+    );
+    expect(screen.getByRole('link', { name: 'View all artifacts' })).toHaveAttribute(
+      'href',
+      `/experiments/${testExperimentId}/runs/${testRunUuid}/artifacts`,
+    );
+  });
   test('Render and change run description', async () => {
     renderComponent({
       tags: {
@@ -204,11 +223,12 @@ describe('RunViewOverview integration', () => {
     });
 
     // Non-empty description
-    expect(screen.getByText('existing description')).toBeInTheDocument();
+    expect(await screen.findByText('existing description')).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: 'Edit description' }));
-    await userEvent.clear(screen.getByTestId('text-area'));
-    await userEvent.type(screen.getByTestId('text-area'), 'hello');
+    const textArea = await screen.findByTestId('text-area');
+    await userEvent.clear(textArea);
+    await userEvent.type(textArea, 'hello');
     await userEvent.click(screen.getByTestId('editable-note-save-button'));
 
     expect(setTagApi).toHaveBeenCalledWith('test-run-uuid', NOTE_CONTENT_TAG, 'hello');

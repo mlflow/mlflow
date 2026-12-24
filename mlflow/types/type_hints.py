@@ -394,6 +394,7 @@ def _validate_data_against_type_hint(data: Any, type_hint: type[Any]) -> Any:
     Validate the data against provided type hint.
     The allowed conversions are:
         dictionary data with Pydantic model type hint -> Pydantic model instance
+        int data (excluding bool) with float type hint -> float
         NumPy scalar (e.g. np.int64) -> equivalent Python scalar for builtin type hints
 
     Args:
@@ -429,15 +430,27 @@ def _validate_data_against_type_hint(data: Any, type_hint: type[Any]) -> Any:
             data = _parse_data_for_datatype_hint(data=data, type_hint=type_hint)
         if isinstance(data, type_hint):
             return data
-        # NumPy scalars such as np.int64 or np.float32 are not instances of the builtin
-        # types (unlike np.float64, which subclasses float), so normalize them to the
-        # equivalent Python scalar and re-check before rejecting the input. This keeps
-        # in-process `predict` calls working with data originating from NumPy or pandas.
-        if np := _try_import_numpy():
-            if isinstance(data, (np.number, np.bool_)) and isinstance(
-                converted := data.item(), type_hint
-            ):
+        # Normalize NumPy numbers before applying the same whole-number rule below.
+        # A timedelta in nanoseconds also returns an int from item(), but is not a count.
+        if (
+            (np := _try_import_numpy())
+            and isinstance(data, np.generic)
+            and data.dtype.kind in "biuf"
+        ):
+            converted = data.item()
+            if isinstance(converted, type_hint):
                 return converted
+            if type_hint is float and type(converted) is int:
+                data = converted
+        # JSON clients may serialize whole-number floats as integers (e.g. 1.0 -> 1).
+        # bool is a subclass of int, but should not be treated as a number.
+        if type_hint is float and isinstance(data, int) and not isinstance(data, bool):
+            try:
+                return float(data)
+            except OverflowError as e:
+                raise MlflowException.invalid_parameter_value(
+                    f"Failed to convert int to float: {e}"
+                ) from e
         raise MlflowException.invalid_parameter_value(
             f"Expected type {_type_hint_repr(type_hint)}, but got {type(data).__name__}"
         )

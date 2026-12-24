@@ -1,6 +1,6 @@
 import { Global } from '@emotion/react';
-import { clamp, values, isString } from 'lodash';
-import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { clamp, isString } from 'lodash';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 
 import { useDesignSystemTheme } from '@databricks/design-system';
 import { useResizeObserver } from '@databricks/web-shared/hooks';
@@ -14,12 +14,8 @@ import { useModelTraceExplorerViewState } from './ModelTraceExplorerViewStateCon
 import { useModelTraceSearch } from './hooks/useModelTraceSearch';
 import { ModelTraceExplorerRightPaneTabs, RIGHT_PANE_MIN_WIDTH } from './right-pane/ModelTraceExplorerRightPaneTabs';
 import { TimelineTree } from './timeline-tree/TimelineTree';
-import {
-  DEFAULT_EXPAND_DEPTH,
-  getModelTraceSpanNodeDepth,
-  getTimelineTreeNodesMap,
-  SPAN_INDENT_WIDTH,
-} from './timeline-tree/TimelineTree.utils';
+import { getModelTraceTimelineRange } from './ModelTraceExplorer.utils';
+import { getMaxModelTraceSpanNodeDepth, SPAN_INDENT_WIDTH } from './timeline-tree/TimelineTree.utils';
 import { DEFAULT_WORKFLOW_LAYOUT_CONFIG, EXPANDED_WORKFLOW_LAYOUT_CONFIG } from './graph-view/GraphView.types';
 import { computeWorkflowPathToRoot } from './graph-view/GraphView.utils';
 import { computeWorkflowLayout } from './graph-view/GraphView.workflow';
@@ -263,6 +259,7 @@ export const ModelTraceExplorerDetailView = ({
   const {
     matchData,
     searchFilter,
+    searchQuery,
     setSearchFilter,
     spanFilterState,
     setSpanFilterState,
@@ -285,28 +282,14 @@ export const ModelTraceExplorerDetailView = ({
     }
   };
 
-  useLayoutEffect(() => {
-    const list = values(getTimelineTreeNodesMap(filteredTreeNodes, DEFAULT_EXPAND_DEPTH)).map((node) => node.key);
-    setExpandedKeys(new Set(list));
-  }, [filteredTreeNodes, setExpandedKeys]);
-
   const leftPaneMinWidth = useMemo(() => {
     const minWidthForSpans =
-      Math.max(...filteredTreeNodes.map(getModelTraceSpanNodeDepth)) * SPAN_INDENT_WIDTH +
+      getMaxModelTraceSpanNodeDepth(filteredTreeNodes) * SPAN_INDENT_WIDTH +
       LEFT_PANE_MIN_WIDTH_LARGE_SPACINGS * theme.spacing.lg;
     return Math.max(LEFT_PANE_HEADER_MIN_WIDTH_PX, minWidthForSpans);
   }, [filteredTreeNodes, theme.spacing.lg]);
 
-  const { traceStartTime, traceEndTime } = useMemo(() => {
-    if (!topLevelNodes || topLevelNodes.length === 0) {
-      return { traceStartTime: 0, traceEndTime: 0 };
-    }
-
-    const traceStartTime = Math.min(...topLevelNodes.map((node) => node.start));
-    const traceEndTime = Math.max(...topLevelNodes.map((node) => node.end));
-
-    return { traceStartTime, traceEndTime };
-  }, [topLevelNodes]);
+  const { traceStartTime, traceEndTime } = useMemo(() => getModelTraceTimelineRange(topLevelNodes), [topLevelNodes]);
 
   const graphCanvasContent = (
     <div
@@ -351,7 +334,7 @@ export const ModelTraceExplorerDetailView = ({
         }}
       >
         <ModelTraceExplorerSearchBox
-          searchFilter={searchFilter}
+          searchFilter={searchQuery}
           setSearchFilter={setSearchFilter}
           matchData={matchData}
           handleNextSearchMatch={handleNextSearchMatch}

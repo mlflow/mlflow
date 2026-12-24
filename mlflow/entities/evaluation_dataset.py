@@ -43,6 +43,8 @@ class EvaluationDataset(_MlflowObject, Dataset, PyFuncConvertibleDatasetMixin):
     only metadata is loaded. Records are fetched when to_df() or merge_records() is called.
     """
 
+    _tracking_uri: str | None = None
+
     def __init__(
         self,
         dataset_id: str,
@@ -120,7 +122,7 @@ class EvaluationDataset(_MlflowObject, Dataset, PyFuncConvertibleDatasetMixin):
         """Load experiment IDs from the backend."""
         from mlflow.tracking._tracking_service.utils import _get_store
 
-        tracking_store = _get_store()
+        tracking_store = _get_store(self._tracking_uri)
         self._experiment_ids = tracking_store.get_dataset_experiment_ids(self.dataset_id)
 
     @property
@@ -134,7 +136,7 @@ class EvaluationDataset(_MlflowObject, Dataset, PyFuncConvertibleDatasetMixin):
         if self._records is None:
             from mlflow.tracking._tracking_service.utils import _get_store
 
-            tracking_store = _get_store()
+            tracking_store = _get_store(self._tracking_uri)
             # For lazy loading, we want all records (no pagination)
             self._records, _ = tracking_store._load_dataset_records(
                 self.dataset_id, max_results=None
@@ -232,6 +234,12 @@ class EvaluationDataset(_MlflowObject, Dataset, PyFuncConvertibleDatasetMixin):
         Returns:
             Self for method chaining
 
+        .. note::
+            When the tracking backend is a remote server, large merges are sent in batches of
+            up to 1,000 records, and each batch is committed independently. If a batch fails,
+            records from earlier batches remain in the dataset. Retrying the merge is safe
+            because records are deduplicated by their inputs.
+
         Example:
             .. code-block:: python
 
@@ -272,7 +280,7 @@ class EvaluationDataset(_MlflowObject, Dataset, PyFuncConvertibleDatasetMixin):
 
         self._infer_source_types(record_dicts)
 
-        tracking_store = _get_store()
+        tracking_store = _get_store(self._tracking_uri)
 
         try:
             existing_dataset = tracking_store.get_dataset(self.dataset_id)
@@ -280,8 +288,8 @@ class EvaluationDataset(_MlflowObject, Dataset, PyFuncConvertibleDatasetMixin):
         except Exception as e:
             raise MlflowException.invalid_parameter_value(
                 f"Cannot add records to dataset {self.dataset_id}: Dataset not found. "
-                f"Please verify the dataset exists and check your tracking URI is set correctly "
-                f"(currently set to: {get_tracking_uri()})."
+                f"Please verify the dataset exists at the dataset tracking URI: "
+                f"{self._tracking_uri or get_tracking_uri()}."
             ) from e
 
         self._validate_schema(record_dicts)
@@ -291,8 +299,10 @@ class EvaluationDataset(_MlflowObject, Dataset, PyFuncConvertibleDatasetMixin):
             for record in record_dicts:
                 record["tags"] = {MLFLOW_USER: user_tag, **(record.get("tags") or {})}
 
-        tracking_store.upsert_dataset_records(dataset_id=self.dataset_id, records=record_dicts)
+        # Drop the cached records before the upsert: earlier batches of a remote upsert may be
+        # committed even if it fails partway, and the records are reloaded on next access.
         self._records = None
+        tracking_store.upsert_dataset_records(dataset_id=self.dataset_id, records=record_dicts)
 
         # The upsert updates the digest, schema, and profile in the backend; refresh them so
         # this object's identity matches its records when logged as a run input.
@@ -482,16 +492,17 @@ class EvaluationDataset(_MlflowObject, Dataset, PyFuncConvertibleDatasetMixin):
         """
         from mlflow.tracking._tracking_service.utils import _get_store
 
-        tracking_store = _get_store()
+        tracking_store = _get_store(self._tracking_uri)
         deleted_count = tracking_store.delete_dataset_records(
             dataset_id=self.dataset_id,
             dataset_record_ids=record_ids,
         )
         self._records = None  # Clear cached records
 
-        # The deletion updates the profile in the backend; refresh it so this object's
-        # metadata matches its records when logged as a run input.
+        # The deletion updates the digest and profile in the backend; refresh them so this
+        # object's identity matches its records when logged as a run input.
         updated_dataset = tracking_store.get_dataset(self.dataset_id)
+        self._digest = updated_dataset.digest
         self._profile = updated_dataset.profile
         self.last_update_time = updated_dataset.last_update_time
         self.last_updated_by = updated_dataset.last_updated_by

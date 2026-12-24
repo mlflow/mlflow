@@ -23,7 +23,7 @@ from mlflow.genai.evaluation.utils import (
     standardize_scorer_value,
     validate_tags,
 )
-from mlflow.genai.scorers.base import SCORER_BACKEND_DATABRICKS
+from mlflow.genai.scorers.base import SCORER_BACKEND_DATABRICKS, SCORER_BACKEND_TRACKING
 from mlflow.genai.scorers.builtin_scorers import RelevanceToQuery
 from mlflow.genai.scorers.scorer_utils import get_scorer_definition_digest
 from mlflow.tracing.constant import AssessmentMetadataKey
@@ -83,6 +83,21 @@ def test_add_scorer_metadata_for_registered_scorer():
         ),
         AssessmentMetadataKey.SCORER_RESOURCE_NAME_TYPE: "databricks_scorer_version",
     }
+
+
+def test_add_scorer_metadata_for_tracking_scorer_records_registration_experiment():
+    scorer = RelevanceToQuery(name="registered_scorer")
+    scorer._set_registration_metadata(
+        backend=SCORER_BACKEND_TRACKING,
+        experiment_id="123",
+        sampling_config=None,
+        scorer_version=3,
+    )
+    feedback = Feedback(value=True)
+
+    add_scorer_metadata(scorer, [feedback])
+
+    assert feedback.metadata[AssessmentMetadataKey.SCORER_EXPERIMENT_ID] == "123"
 
 
 def test_add_scorer_metadata_adds_only_the_digest_for_unregistered_scorer():
@@ -701,3 +716,32 @@ def test_standardize_scorer_value_numpy_scalars(value, expected):
     assert feedback.name == "my_scorer"
     assert feedback.value == expected
     assert type(feedback.value) is type(expected)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        float("nan"),
+        np.float64("nan"),
+        Feedback(value=float("nan"), rationale="judge reply was empty"),
+        [Feedback(name="a", value=float("nan"))],
+        float("inf"),
+        float("-inf"),
+        Feedback(value=float("inf"), rationale="ratio with zero denominator"),
+    ],
+)
+def test_standardize_scorer_value_turns_nan_into_error(value):
+    [feedback] = standardize_scorer_value("my_scorer", value)
+    assert feedback.value is None
+    assert feedback.error.error_code == "INVALID_SCORER_VALUE"
+    assert feedback.feedback.error.error_code == "INVALID_SCORER_VALUE"
+
+
+def test_standardize_scorer_value_keeps_existing_error_and_numbers():
+    errored = Feedback(value=float("nan"), error="judge timed out")
+    [feedback] = standardize_scorer_value("my_scorer", errored)
+    assert feedback.error.error_message == "judge timed out"
+
+    [feedback] = standardize_scorer_value("my_scorer", 0.0)
+    assert feedback.value == 0.0
+    assert feedback.error is None

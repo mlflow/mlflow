@@ -440,6 +440,26 @@ def test_read_label_schema_requires_read(monkeypatch, permission, expected):
     assert auth.validate_can_read_label_schema() is expected
 
 
+@pytest.mark.parametrize(
+    ("permission", "owner", "allowed"),
+    [
+        ("MANAGE", "bob", True),
+        ("EDIT", "alice", True),
+        ("EDIT", "bob", False),
+        ("READ", "alice", False),
+    ],
+)
+def test_set_item_assignees_requires_owner_or_manage(monkeypatch, permission, owner, allowed):
+    _setup(monkeypatch, permission=permission, queue_users=["alice"], created_by=owner)
+    for path in (
+        auth.SET_REVIEW_QUEUE_ITEM_ASSIGNEES,
+        auth.AJAX_SET_REVIEW_QUEUE_ITEM_ASSIGNEES,
+        auth.AUTO_ASSIGN_REVIEW_QUEUE_ITEMS,
+        auth.AJAX_AUTO_ASSIGN_REVIEW_QUEUE_ITEMS,
+    ):
+        assert auth.BEFORE_REQUEST_VALIDATORS[path, "POST"]() is allowed
+
+
 def test_review_queue_item_requires_edit_and_membership(monkeypatch):
     # EDIT + assigned -> allowed.
     _setup(monkeypatch, permission="EDIT", queue_users=["alice"], username="alice")

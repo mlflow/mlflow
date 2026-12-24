@@ -50,6 +50,7 @@ from mlflow.genai.scorers.base import (
 )
 from mlflow.genai.utils.gateway_utils import gateway_caller
 from mlflow.genai.utils.trace_utils import (
+    fill_empty_response,
     resolve_conversation_from_session,
     resolve_expectations_from_session,
     resolve_expectations_from_trace,
@@ -588,6 +589,8 @@ class InstructionsJudge(Judge):
                 trace,
                 extract_if_none=self._TEMPLATE_VARIABLE_OUTPUTS in self.template_variables,
             )
+            if self._TEMPLATE_VARIABLE_OUTPUTS in self.template_variables:
+                outputs = fill_empty_response(outputs, trace)
             expectations = resolve_expectations_from_trace(
                 expectations,
                 trace,
@@ -729,8 +732,14 @@ class InstructionsJudge(Judge):
                     ) from None
             else:
                 from mlflow.genai.judges.decisions import _invoke_openai_decisions_judge
+                from mlflow.genai.judges.gemini_decisions import _invoke_gemini_decisions_judge
 
-                feedback = _invoke_openai_decisions_judge(
+                invoke_decisions = (
+                    _invoke_gemini_decisions_judge
+                    if self._model.startswith("gemini:/")
+                    else _invoke_openai_decisions_judge
+                )
+                feedback = invoke_decisions(
                     self._model,
                     instructions=self._instructions,
                     input_text=self._build_user_message(
@@ -816,6 +825,10 @@ class InstructionsJudge(Judge):
             from mlflow.genai.judges.decisions import _decision_question
 
             _decision_question(self._instructions, self._feedback_value_type)
+        if self._model.startswith("gemini:/"):
+            from mlflow.genai.judges.gemini_decisions import _gemini_decision_question
+
+            _gemini_decision_question(self._instructions, self._feedback_value_type)
         if self._generate_rationale_first and not (
             _is_typesafe_model(self._model) or _is_gateway_model(self._model)
         ):
@@ -1056,6 +1069,8 @@ class InstructionsJudge(Judge):
         # deserialization defaults this back to False when the key is absent.
         if self._generate_rationale_first:
             pydantic_data["generate_rationale_first"] = self._generate_rationale_first
+        if self._include_timing_in_conversation:
+            pydantic_data["include_timing_in_conversation"] = self._include_timing_in_conversation
 
         serialized_scorer = SerializedScorer(
             name=self.name,

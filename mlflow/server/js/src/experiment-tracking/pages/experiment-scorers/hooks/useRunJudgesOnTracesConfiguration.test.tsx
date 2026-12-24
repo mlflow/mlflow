@@ -5,18 +5,38 @@ import userEvent from '@testing-library/user-event';
 import { IntlProvider } from 'react-intl';
 import { DesignSystemProvider } from '@databricks/design-system';
 import { QueryClient, QueryClientProvider } from '@mlflow/mlflow/src/common/utils/reactQueryHooks';
-import { useRunJudgesOnTracesConfiguration } from './useRunScorerInTracesViewConfiguration';
+import {
+  useRunJudgesOnTracesConfiguration,
+  useRunJudgesOnTracesConfigurationForExperiment,
+} from './useRunScorerInTracesViewConfiguration';
+import { useExperimentIds } from '../../../components/experiment-page/hooks/useExperimentIds';
+import { useGetScheduledScorers } from './useGetScheduledScorers';
+import { LLM_TEMPLATE } from '../types';
 import type { ScorerEvaluation } from '../useEvaluateTracesAsync';
 
+jest.mock('../../../../gateway/hooks/useEndpointsQuery', () => ({
+  useEndpointsQuery: () => ({ data: [{ endpoint_id: 'endpoint-1', name: 'judge-model' }] }),
+}));
+
+jest.mock('../SampleScorerOutputPanelContainer', () => ({
+  __esModule: true,
+  default: () => <div>Judge preview</div>,
+}));
+
 jest.mock('./useGetScheduledScorers', () => ({
-  useGetScheduledScorers: () => ({
-    data: { scheduledScorers: [{ name: 'tone_judge', type: 'llm' }] },
+  useGetScheduledScorers: jest.fn(() => ({
+    data: {
+      scheduledScorers: [
+        { name: 'tone_judge', type: 'llm' },
+        { name: 'gateway_judge', type: 'llm', model: 'gateway:/review.endpoint' },
+      ],
+    },
     isLoading: false,
-  }),
+  })),
 }));
 
 jest.mock('../../../components/experiment-page/hooks/useExperimentIds', () => ({
-  useExperimentIds: () => ['exp-1'],
+  useExperimentIds: jest.fn(() => ['exp-1']),
 }));
 
 const queryClient = new QueryClient({
@@ -36,7 +56,35 @@ describe('useRunJudgesOnTracesConfiguration', () => {
   let mockEvaluateTraces: jest.Mock;
 
   beforeEach(() => {
+    jest.clearAllMocks();
+    queryClient.setQueryData(['serverInfo'], { features_enabled: { gateway: true } });
     mockEvaluateTraces = jest.fn();
+  });
+
+  it('uses the explicit experiment for hidden and open modals without reading the route', async () => {
+    const ExplicitModal = ({ experimentId }: { experimentId: string }) => {
+      const { showRunJudgesModal, RunJudgesModal } = useRunJudgesOnTracesConfigurationForExperiment(
+        experimentId,
+        mockEvaluateTraces,
+        undefined,
+      );
+      return (
+        <>
+          <button onClick={() => showRunJudgesModal(['trace-1'])}>open explicit</button>
+          {RunJudgesModal}
+        </>
+      );
+    };
+    const user = userEvent.setup();
+    const { rerender } = render(<ExplicitModal experimentId="explicit-experiment" />, { wrapper });
+    expect(useGetScheduledScorers).toHaveBeenLastCalledWith('explicit-experiment', { enabled: false });
+    expect(useExperimentIds).not.toHaveBeenCalled();
+    await user.click(screen.getByText('open explicit'));
+    expect(await screen.findByText('tone_judge')).toBeInTheDocument();
+    expect(useGetScheduledScorers).toHaveBeenLastCalledWith('explicit-experiment', { enabled: true });
+    rerender(<ExplicitModal experimentId="next-experiment" />);
+    expect(useGetScheduledScorers).toHaveBeenLastCalledWith('next-experiment', { enabled: true });
+    expect(useExperimentIds).not.toHaveBeenCalled();
   });
 
   afterEach(() => {
@@ -66,7 +114,7 @@ describe('useRunJudgesOnTracesConfiguration', () => {
     expect(result.current.RunJudgesModal).toBeDefined();
   });
 
-  it('selects a judge when its name is clicked', async () => {
+  it('runs both judge types and keeps the selection when going back from creation', async () => {
     const ModalTestComponent = () => {
       const { showRunJudgesModal, RunJudgesModal } = useRunJudgesOnTracesConfiguration(
         mockEvaluateTraces,
@@ -86,7 +134,58 @@ describe('useRunJudgesOnTracesConfiguration', () => {
     await user.click(screen.getByText('open'));
     await user.click(await screen.findByText('tone_judge'));
 
-    expect(screen.getByRole('checkbox', { name: /tone_judge/ })).toBeChecked();
+    await user.click(screen.getByRole('checkbox', { name: /^Correctness/i }));
+
+    await user.click(screen.getByRole('button', { name: 'Create judge' }));
+    expect(screen.getByRole('dialog', { name: 'Create LLM judge' })).toBeVisible();
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(screen.getByText('Judge preview')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Back to judges' }));
+    expect(screen.getByRole('checkbox', { name: 'tone_judge' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /^Correctness/i })).toBeChecked();
+
+    await user.click(screen.getByRole('button', { name: 'Run judges' }));
+    expect(mockEvaluateTraces).toHaveBeenNthCalledWith(
+      1,
+      { name: 'tone_judge', type: 'llm' },
+      ['trace-1'],
+      'gateway:/judge-model',
+    );
+    expect(mockEvaluateTraces).toHaveBeenNthCalledWith(
+      2,
+      LLM_TEMPLATE.CORRECTNESS,
+      ['trace-1'],
+      'gateway:/judge-model',
+    );
+  });
+
+  it('blocks a selected Gateway judge if disabled server info arrives after the dialog opens', async () => {
+    const { result } = renderHook(() => useRunJudgesOnTracesConfiguration(mockEvaluateTraces, undefined, undefined), {
+      wrapper,
+    });
+    act(() => result.current.showRunJudgesModal(['trace-1']));
+    render(result.current.RunJudgesModal, { wrapper });
+    const user = userEvent.setup();
+    const gatewayJudge = screen.getByRole('checkbox', { name: 'gateway_judge' });
+    await user.click(gatewayJudge);
+    expect(screen.getByRole('button', { name: 'Run judge' })).toBeEnabled();
+
+    act(() => {
+      queryClient.setQueryData(['serverInfo'], { features_enabled: { gateway: false } });
+    });
+
+    expect(await screen.findByText(/AI Gateway is disabled on this server/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Run judge' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: /^Correctness/i })).toBeDisabled();
+
+    await user.click(gatewayJudge);
+    expect(gatewayJudge).toBeDisabled();
+    await user.click(screen.getByRole('checkbox', { name: 'tone_judge' }));
+    await user.click(screen.getByRole('button', { name: 'Run judge' }));
+
+    expect(mockEvaluateTraces).toHaveBeenCalledTimes(1);
+    expect(mockEvaluateTraces).toHaveBeenCalledWith({ name: 'tone_judge', type: 'llm' }, ['trace-1'], undefined);
   });
 
   it('should return null JudgesStatusBanner when there are no evaluations', () => {

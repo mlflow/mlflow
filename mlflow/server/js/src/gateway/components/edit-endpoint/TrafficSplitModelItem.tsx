@@ -40,9 +40,17 @@ export const TrafficSplitModelItem = ({
   const intl = useIntl();
   const domId = useRef(`traffic-split-${Math.random().toString(36).slice(2, 9)}`).current;
   const [isExpanded, setIsExpanded] = useState(!model.provider && !model.modelName);
-  const [localWeightInput, setLocalWeightInput] = useState<string | null>(null);
+  const [localWeightInput, setLocalWeightInput] = useState<{ weight: number; text: string | null }>({
+    weight: model.weight,
+    text: null,
+  });
 
-  const weightInputValue = localWeightInput ?? (model.weight === 0 ? '' : String(model.weight));
+  // A form reset replaces the numeric weight without going through the input handler.
+  if (!Object.is(localWeightInput.weight, model.weight)) {
+    setLocalWeightInput({ weight: model.weight, text: null });
+  }
+
+  const weightInputValue = localWeightInput.text ?? (model.weight === 0 ? '' : String(model.weight));
 
   const { existingSecrets, isLoadingSecrets, authModes, defaultAuthMode, isLoadingProviderConfig } =
     useApiKeyConfiguration({
@@ -93,7 +101,9 @@ export const TrafficSplitModelItem = ({
             />
           </FormUI.Label>
           {!isExpanded && hasModelInfo && (
-            <Typography.Text css={{ fontFamily: 'monospace', color: theme.colors.textSecondary }}>
+            <Typography.Text
+              css={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', color: theme.colors.textSecondary }}
+            >
               {formatProviderName(model.provider)} / {model.modelName}
               <span css={{ marginLeft: theme.spacing.sm, color: theme.colors.actionTertiaryTextDefault }}>
                 ({model.weight}%)
@@ -165,9 +175,10 @@ export const TrafficSplitModelItem = ({
                 max={100}
                 value={weightInputValue}
                 onChange={(e) => {
-                  setLocalWeightInput(e.target.value);
                   const parsed = parseInt(e.target.value, 10);
-                  onWeightChange(index, Number.isNaN(parsed) ? 0 : parsed);
+                  const weight = Number.isNaN(parsed) ? 0 : parsed;
+                  setLocalWeightInput({ weight, text: e.target.value });
+                  onWeightChange(index, weight);
                 }}
                 css={{ width: '100%' }}
               />

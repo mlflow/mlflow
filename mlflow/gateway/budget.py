@@ -5,29 +5,53 @@ firing exceeded-budget webhooks, and creating on_complete callbacks for budget r
 """
 
 import logging
+from contextlib import nullcontext
+from datetime import datetime
+from functools import partial
 
 from fastapi import HTTPException
 
 import mlflow
 from mlflow.entities import SpanType
-from mlflow.entities.gateway_budget_policy import BudgetAction, BudgetTargetScope
+from mlflow.entities.gateway_budget_policy import (
+    BudgetAction,
+    BudgetTargetScope,
+    GatewayBudgetPolicy,
+)
 from mlflow.entities.trace_location import MlflowExperimentLocation
 from mlflow.entities.webhook import WebhookAction, WebhookEntity, WebhookEvent
+from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES
 from mlflow.gateway.budget_tracker import BudgetWindow, get_budget_tracker
 from mlflow.gateway.tracing_utils import (
     _gateway_span_attributes,
     _gateway_span_name,
     _get_model_span_info,
+    _record_gateway_trace_metadata,
+    build_gateway_trace_metadata,
 )
 from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.tracing.constant import CostKey, SpanAttributeKey
 from mlflow.tracing.utils import calculate_cost_by_model_and_token_usage
+from mlflow.utils.workspace_context import ServerWorkspaceContext
 from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
 from mlflow.webhooks.delivery import deliver_webhook
 from mlflow.webhooks.types import BudgetPolicyExceededPayload
 
 _logger = logging.getLogger(__name__)
+
+
+def _sum_trace_cost(
+    store: SqlAlchemyStore, policy: GatewayBudgetPolicy, start: datetime, end: datetime
+) -> float:
+    scope = policy.target_scope
+    return store.sum_gateway_trace_cost(
+        start_time_ms=int(start.timestamp() * 1000),
+        end_time_ms=int(end.timestamp() * 1000),
+        workspace=policy.workspace if scope == BudgetTargetScope.WORKSPACE else None,
+        endpoint_id=policy.target_value if scope == BudgetTargetScope.ENDPOINT else None,
+        username=policy.target_value if scope == BudgetTargetScope.USER else None,
+    )
 
 
 def calculate_existing_cost_for_windows(
@@ -42,38 +66,9 @@ def calculate_existing_cost_for_windows(
         Dict mapping budget_policy_id to historical spend amount.
     """
     result: dict[str, float] = {}
-    if not windows:
-        return result
-
     for window in windows:
         try:
-            start_ms = int(window.window_start.timestamp() * 1000)
-            end_ms = int(window.window_end.timestamp() * 1000)
-            workspace = (
-                window.policy.workspace
-                if window.policy.target_scope == BudgetTargetScope.WORKSPACE
-                else None
-            )
-            # The policy's target_value is interpreted per scope: it filters trace
-            # history by gateway endpoint for ENDPOINT policies and by recorded auth
-            # username for USER policies.
-            endpoint_id = (
-                window.policy.target_value
-                if window.policy.target_scope == BudgetTargetScope.ENDPOINT
-                else None
-            )
-            username = (
-                window.policy.target_value
-                if window.policy.target_scope == BudgetTargetScope.USER
-                else None
-            )
-            spend = store.sum_gateway_trace_cost(
-                start_time_ms=start_ms,
-                end_time_ms=end_ms,
-                workspace=workspace,
-                endpoint_id=endpoint_id,
-                username=username,
-            )
+            spend = window.calculate_spend(partial(_sum_trace_cost, store, window.policy))
             if spend > 0:
                 result[window.policy.budget_policy_id] = spend
         except Exception:
@@ -109,7 +104,7 @@ def maybe_refresh_budget_policies(store: SqlAlchemyStore) -> None:
             policies = store.list_budget_policies_across_workspaces()
             windows = tracker.refresh_policies(policies)
             existing_spend = calculate_existing_cost_for_windows(store, windows)
-            if newly_exceeded := tracker.backfill_spend(existing_spend):
+            if newly_exceeded := tracker.backfill_spend(existing_spend, windows):
                 # The flag is committed by the time we get here, so delivery is
                 # best-effort: if it fails the window stays muted. This is the tradeoff
                 # ``record_cost`` already makes, where the flag flips atomically and
@@ -117,7 +112,8 @@ def maybe_refresh_budget_policies(store: SqlAlchemyStore) -> None:
                 # "already alerted" persisted apart from "currently exceeded", which is
                 # a larger change than this fix.
                 if registry_store := _get_registry_store():
-                    # No request workspace here: the payload falls back to the policy's own.
+                    # The windows come from every workspace, so pass no request workspace:
+                    # each alert is delivered in its policy's own workspace.
                     fire_budget_exceeded_webhooks(newly_exceeded, None, registry_store)
                 else:
                     _logger.debug(
@@ -145,7 +141,11 @@ def _compute_cost_from_child_spans(trace_id: str) -> float:
             if not usage:
                 continue
             model_provider = info.attributes.get(SpanAttributeKey.MODEL_PROVIDER)
-            if cost := calculate_cost_by_model_and_token_usage(model_name, usage, model_provider):
+            region = info.attributes.get(SpanAttributeKey.MODEL_REGION)
+            region_kwargs = {"model_region": region} if region else {}
+            if cost := calculate_cost_by_model_and_token_usage(
+                model_name, usage, model_provider, **region_kwargs
+            ):
                 total += cost.get(CostKey.TOTAL_COST, 0.0)
     return total
 
@@ -163,6 +163,7 @@ def fire_budget_exceeded_webhooks(
         if policy.budget_action != BudgetAction.ALERT:
             continue
 
+        policy_workspace = policy.workspace or DEFAULT_WORKSPACE_NAME
         payload = BudgetPolicyExceededPayload(
             budget_policy_id=policy.budget_policy_id,
             budget_unit=policy.budget_unit.value,
@@ -171,16 +172,26 @@ def fire_budget_exceeded_webhooks(
             duration_unit=policy.duration.unit.value,
             duration_value=policy.duration.value,
             target_scope=policy.target_scope.value,
-            workspace=workspace or (policy.workspace or DEFAULT_WORKSPACE_NAME),
+            workspace=workspace or policy_workspace,
             target_value=policy.target_value,
             window_start=int(window.window_start.timestamp() * 1000),
         )
-        deliver_webhook(event=event, payload=payload, store=registry_store)
+        # Webhooks are looked up in the active request workspace. Without a request workspace
+        # (a policy refresh alerting on windows from every workspace), the active one belongs to
+        # whichever request triggered the refresh, so switch to the policy's own workspace.
+        delivery_context = (
+            ServerWorkspaceContext(policy_workspace)
+            if workspace is None and MLFLOW_ENABLE_WORKSPACES.get()
+            else nullcontext()
+        )
+        with delivery_context:
+            deliver_webhook(event=event, payload=payload, store=registry_store)
 
 
 def _create_budget_error_trace(
     endpoint_config: GatewayEndpointConfig,
     exception: HTTPException,
+    metadata: dict[str, str] | None = None,
 ) -> None:
     """Create an error trace for a budget limit rejection.
 
@@ -196,6 +207,7 @@ def _create_budget_error_trace(
             trace_destination=MlflowExperimentLocation(endpoint_config.experiment_id),
             attributes=_gateway_span_attributes(endpoint_config),
         ) as span:
+            _record_gateway_trace_metadata(metadata or {})
             span.record_exception(exception)
     except Exception:
         _logger.debug("Failed to create budget error trace", exc_info=True)
@@ -206,10 +218,21 @@ def check_budget_limit(
     endpoint_config: GatewayEndpointConfig,
     workspace: str | None = None,
     username: str | None = None,
+    request_headers: dict[str, str] | None = None,
+    metadata: dict[str, str] | None = None,
 ) -> None:
     """Check if any REJECT-capable budget policy is exceeded.
 
     Raises HTTPException(429) with an error trace if the budget limit is exceeded.
+
+    Args:
+        store: The tracking store holding the budget policies.
+        endpoint_config: The endpoint the request is routed to.
+        workspace: The workspace the request was made from.
+        username: The authenticated username the request was made by.
+        request_headers: HTTP request headers, which identify the request's caller.
+        metadata: Trace metadata for the request (e.g. auth user info), recorded on the
+            error trace of a rejected request.
     """
     maybe_refresh_budget_policies(store)
     tracker = get_budget_tracker()
@@ -230,7 +253,8 @@ def check_budget_limit(
             "Request rejected."
         )
         exc = HTTPException(status_code=429, detail=detail)
-        _create_budget_error_trace(endpoint_config, exc)
+        trace_metadata = build_gateway_trace_metadata(endpoint_config, metadata, request_headers)
+        _create_budget_error_trace(endpoint_config, exc, trace_metadata)
         raise exc
 
 

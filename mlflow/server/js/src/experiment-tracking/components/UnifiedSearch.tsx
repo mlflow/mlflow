@@ -11,6 +11,7 @@ import {
   type InputRef,
   SearchIcon,
   SparkleIcon,
+  Spinner,
   Tooltip,
   useDesignSystemTheme,
 } from '@databricks/design-system';
@@ -37,6 +38,8 @@ interface UnifiedSearchProps {
   open: boolean;
   setOpen: (open: boolean) => void;
   isAIMode: boolean;
+  /** Shows a spinner while the caller's search is in flight. */
+  isSearchPending?: boolean;
   placeholder: string;
   ariaLabel: string;
   submitDisabled: boolean;
@@ -63,6 +66,7 @@ export const UnifiedSearch = ({
   open,
   setOpen,
   isAIMode,
+  isSearchPending,
   placeholder,
   ariaLabel,
   submitDisabled,
@@ -167,20 +171,22 @@ export const UnifiedSearch = ({
         height: theme.general.heightSm,
         boxSizing: 'border-box',
         padding: '0 4px',
-        border: `1px solid ${theme.colors.actionDefaultBorderDefault}`,
+        border: `1px solid var(--db-border-base, ${theme.colors.actionDefaultBorderDefault})`,
         borderRadius: theme.borders.borderRadiusMd,
         '&:focus-within': { borderColor: theme.colors.actionDefaultBorderFocus },
       }}
     >
+      {/* `loading={false}` skips Du Bois' interaction hold; the spinner's CSS animation still runs. */}
       <Button
         componentId="mlflow.unified-search.submit"
         type="link"
         size="small"
-        icon={<SearchIcon />}
+        icon={isSearchPending ? <Spinner size="small" loading={false} /> : <SearchIcon />}
+        aria-busy={isSearchPending ? true : undefined}
         disabled={submitDisabled}
         onClick={onSubmit}
         aria-label={intl.formatMessage({ defaultMessage: 'Search', description: 'Submit search' })}
-        css={{ flex: '0 0 24px', width: 24, padding: 0 }}
+        css={{ flex: '0 0 var(--db-size-6, 24px)', width: 'var(--db-size-6, 24px)', padding: 0 }}
       />
       <div
         ref={pillRailRef}
@@ -204,7 +210,7 @@ export const UnifiedSearch = ({
               alignItems: 'center',
               flex: '0 0 auto',
               maxWidth: 200,
-              height: 24,
+              height: 'var(--db-size-6, 24px)',
               boxSizing: 'border-box',
               minWidth: 0,
               overflow: 'hidden',
@@ -227,7 +233,12 @@ export const UnifiedSearch = ({
                   flex: '1 1 0%',
                   minWidth: 0,
                   overflow: 'hidden',
-                  '&&': { height: 22, fontSize: 11, padding: '0 4px', lineHeight: '20px' },
+                  '&&': {
+                    height: 'calc(var(--db-size-5, 20px) * 1.1)',
+                    fontSize: 11,
+                    padding: '0 4px',
+                    lineHeight: 'var(--db-line-height-sm, 16px)',
+                  },
                   '& code': {
                     display: 'block',
                     fontSize: 'inherit',
@@ -253,10 +264,16 @@ export const UnifiedSearch = ({
               )}
               onClick={chip.onRemove}
               css={{
-                flex: '0 0 22px',
+                flex: '0 0 calc(var(--db-size-5, 20px) * 1.1)',
                 zIndex: 1,
                 backgroundColor: theme.colors.backgroundSecondary,
-                '&&': { width: 22, minWidth: 22, height: 22, padding: 0, fontSize: 12 },
+                '&&': {
+                  width: 'calc(var(--db-size-5, 20px) * 1.1)',
+                  minWidth: 'calc(var(--db-size-5, 20px) * 1.1)',
+                  height: 'calc(var(--db-size-5, 20px) * 1.1)',
+                  padding: 0,
+                  fontSize: 12,
+                },
               }}
             />
           </span>
@@ -298,7 +315,7 @@ export const UnifiedSearch = ({
         dropdownMatchSelectWidth={alignDropdownToContainer ? dropdownWidth || true : 560}
         dropdownAlign={alignDropdownToContainer ? { offset: [dropdownOffset, 4] } : undefined}
         dropdownStyle={{
-          boxShadow: theme.general.shadowLow,
+          boxShadow: 'var(--db-elevation-med, 0px 2px 16px 0px rgba(0, 0, 0, 0.08))',
           ...getDarkModePortalStyles(theme),
           zIndex: theme.options.zIndexBase + 20,
           minWidth: 0,
@@ -314,7 +331,8 @@ export const UnifiedSearch = ({
               ]
             : []),
           ...(suggestions.length ? [{ label: suggestionsHeader, options: suggestions.map(optionProps) }] : []),
-          ...(!visibleOptions.length ? [{ value: 'empty', disabled: true, style: { display: 'none' } }] : []),
+          // Keep a trailing option so rc-select can wrap backwards past a group header safely.
+          { value: 'empty', disabled: true, style: { display: 'none' } },
         ]}
         dropdownRender={renderDropdown}
         onSearch={(next) => {

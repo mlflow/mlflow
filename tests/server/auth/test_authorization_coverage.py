@@ -200,10 +200,8 @@ _SECRET_DECRYPTION_CALL_SITES = {
     ("mlflow/store/tracking/sqlalchemy_store.py", "<module>"): (),
     ("mlflow/store/tracking/sqlalchemy_store.py", "_get_decrypted_secret"): (),
     ("mlflow/genai/discovery/job.py", "_fetch_provider_credentials"): (),
-    # ``secret_id`` from the request body.
-    ("mlflow/server/handlers.py", "_invoke_issue_detection_handler"): (
-        "validate_can_invoke_issue_detection",
-    ),
+    # ``secret_id`` from a DetectIssues request. A request never uses the schedule tag's.
+    ("mlflow/server/handlers.py", "_stored_provider_credentials"): ("validate_can_detect_issues",),
     # ``secretId`` from the schedule tag, checked on the routes that store the tag.
     ("mlflow/genai/discovery/scheduler.py", "_provider_credentials"): (
         "validate_can_set_experiment_tag",
@@ -211,6 +209,7 @@ _SECRET_DECRYPTION_CALL_SITES = {
     ),
     # The gateway decrypts the secret a model definition binds, not one the caller names.
     ("mlflow/store/tracking/gateway/config_resolver.py", "<module>"): (),
+    ("mlflow/store/tracking/gateway/config_resolver.py", "_get_decrypted_secret"): (),
     ("mlflow/store/tracking/gateway/config_resolver.py", "get_resource_endpoint_configs"): (
         "validate_can_create_gateway_model_definition",
         "validate_can_update_gateway_model_definition",
@@ -327,10 +326,10 @@ def test_unknown_issue_subpath_fails_closed():
     v = a._find_validator(_Req("/api/3.0/mlflow/issues/i-1/comments", "POST"))
     assert v is not None
     assert v() is False
-    # The invoke route is exempt from that hard-deny: it either has its own validator or is
-    # still tracked in the debt list, never the fail-closed fallback.
-    invoke = "/ajax-api/3.0/mlflow/issues/invoke"
-    assert a._is_known_ungated_route(invoke) or (invoke, "POST") in a.BEFORE_REQUEST_VALIDATORS
+    # The schedule state route is exempt from that hard-deny: it either has its own validator or
+    # is still tracked in the debt list, never the fail-closed fallback.
+    state = "/ajax-api/3.0/mlflow/issues/schedule/state"
+    assert a._is_known_ungated_route(state) or (state, "POST") in a.BEFORE_REQUEST_VALIDATORS
 
 
 def _fastapi_native_routes(basic_auth_app):
@@ -357,7 +356,7 @@ def test_no_ungated_fastapi_native_routes(basic_auth_app):
         and not a._matches_route_suffix(
             a._strip_static_prefix(route.path), a._PUBLIC_ROUTE_SUFFIXES
         )
-        and not any(m in route.path for m in a._KNOWN_UNGATED_FASTAPI_ROUTE_MARKERS)
+        and not a._is_known_ungated_fastapi_route(route.path, method)
     )
     assert not uncovered, (
         "Native FastAPI routes with no authorization validator that are not documented in "
@@ -569,10 +568,11 @@ def test_metric_history_bulk_interval_rest_prefix_is_gated():
 
 
 def test_demo_routes_gating():
-    # generate is authenticated-open; delete hard-deletes the shared demo -> admin-only.
+    # generate writes into the request workspace -> create checks; delete hard-deletes the
+    # shared demo -> admin-only.
     gen = a._find_validator(_Req("/ajax-api/3.0/mlflow/demo/generate", "POST"))
     dele = a._find_validator(_Req("/ajax-api/3.0/mlflow/demo/delete", "POST"))
-    assert gen is a._allow_authenticated
+    assert gen is a.validate_can_generate_demo
     assert dele is a.sender_is_admin
 
 

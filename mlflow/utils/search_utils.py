@@ -44,17 +44,28 @@ if TYPE_CHECKING:
 # MSSQL collation for case-sensitive string comparisons
 _MSSQL_CASE_SENSITIVE_COLLATION = "Japanese_Bushu_Kakusu_100_CS_AS_KS_WS"
 
+# Escapes that `json.dumps` can write but PostgreSQL's jsonb rejects: `\u0000`, and surrogate
+# escapes that aren't part of a high-low pair. `json.dumps` writes lowercase hex.
+_POSTGRES_UNDECODABLE_JSON_ESCAPES = (
+    r"\\u0000"
+    r"|\\ud[89ab][0-9a-f]{2}(?!\\ud[c-f][0-9a-f]{2})"
+    r"|(?<!\\ud[89ab][0-9a-f]{2})\\ud[c-f][0-9a-f]{2}"
+)
+
 
 def _convert_like_pattern_to_regex(pattern: str, flags: int = 0):
     regex = re.escape(pattern)
     regex = regex.replace("%", ".*").replace("_", ".")
 
+    # SQL LIKE wildcards match any character, including newlines, and a pattern must match the
+    # whole string. `re.DOTALL` lets `.` match newlines, and `\Z` (unlike `$`) does not match
+    # before a trailing newline.
     if not pattern.startswith("%"):
-        regex = "^" + regex
+        regex = r"\A" + regex
     if not pattern.endswith("%"):
-        regex = regex + "$"
+        regex = regex + r"\Z"
 
-    return re.compile(regex, flags)
+    return re.compile(regex, flags | re.DOTALL)
 
 
 def _like(string, pattern):
@@ -256,14 +267,14 @@ class SearchUtils:
         }[comparator]
 
     @staticmethod
-    def get_sql_comparison_func(comparator, dialect):
+    def get_sql_comparison_func(comparator, dialect, *, ilike_escape=None):
         import sqlalchemy as sa
 
         def comparison_func(column, value):
             if comparator == "LIKE":
                 return column.like(value)
             elif comparator == "ILIKE":
-                return column.ilike(value)
+                return column.ilike(value, escape=ilike_escape)
             elif comparator == "IN":
                 return column.in_(value)
             elif comparator == "NOT IN":
@@ -360,6 +371,10 @@ class SearchUtils:
                     return expression.in_([sa.func.binary(v) for v in value])
                 elif comparator == "NOT IN":
                     return ~expression.in_([sa.func.binary(v) for v in value])
+                elif comparator == "RLIKE":
+                    # Cast to binary to avoid errors like `Character set 'utf8mb4_0900_ai_ci'
+                    # cannot be used in conjunction with 'binary' in call to regexp_like`.
+                    return sa.cast(expression, sa.LargeBinary).op("REGEXP")(sa.func.binary(value))
                 value = sa.func.binary(value)
             return SearchUtils.get_comparison_func(comparator)(expression, value)
 
@@ -569,6 +584,18 @@ class SearchUtils:
             )
 
     @classmethod
+    def _validate_list_comparator(cls, identifier_type, comparator):
+        # Reject `IN` / `NOT IN` for entity types that don't support it before parsing the
+        # value, so users get an "Invalid comparator" error instead of a value-type error.
+        comparator = comparator.upper()
+        if comparator in ("IN", "NOT IN"):
+            # The `is_*` helpers raise on an unsupported comparator; their return values
+            # are intentionally ignored.
+            cls.is_metric(identifier_type, comparator)
+            cls.is_param(identifier_type, comparator)
+            cls.is_tag(identifier_type, comparator)
+
+    @classmethod
     def _get_comparison(cls, comparison):
         stripped_comparison = [token for token in comparison.tokens if not token.is_whitespace]
         cls._validate_comparison(stripped_comparison)
@@ -591,6 +618,7 @@ class SearchUtils:
 
         comp = cls._get_identifier(stripped_comparison[0].value, cls.VALID_SEARCH_ATTRIBUTE_KEYS)
         comp["comparator"] = stripped_comparison[1].value
+        cls._validate_list_comparator(comp["type"], comp["comparator"])
         comp["value"] = cls._get_value(comp.get("type"), comp.get("key"), stripped_comparison[2])
         return comp
 
@@ -645,7 +673,8 @@ class SearchUtils:
         if key_type == cls._METRIC_IDENTIFIER:
             if comparator not in cls.VALID_METRIC_COMPARATORS:
                 raise MlflowException(
-                    f"Invalid comparator '{comparator}' not one of '{cls.VALID_METRIC_COMPARATORS}",
+                    f"Invalid comparator '{comparator}' not one of "
+                    f"'{cls.VALID_METRIC_COMPARATORS}'",
                     error_code=INVALID_PARAMETER_VALUE,
                 )
             return True
@@ -667,7 +696,7 @@ class SearchUtils:
         if key_type == cls._TAG_IDENTIFIER:
             if comparator not in cls.VALID_TAG_COMPARATORS:
                 raise MlflowException(
-                    f"Invalid comparator '{comparator}' not one of '{cls.VALID_TAG_COMPARATORS}",
+                    f"Invalid comparator '{comparator}' not one of '{cls.VALID_TAG_COMPARATORS}'",
                     error_code=INVALID_PARAMETER_VALUE,
                 )
             return True
@@ -697,7 +726,7 @@ class SearchUtils:
             if comparator not in cls.VALID_NUMERIC_ATTRIBUTE_COMPARATORS:
                 raise MlflowException(
                     f"Invalid comparator '{comparator}' not one of "
-                    f"'{cls.VALID_STRING_ATTRIBUTE_COMPARATORS}",
+                    f"'{cls.VALID_NUMERIC_ATTRIBUTE_COMPARATORS}'",
                     error_code=INVALID_PARAMETER_VALUE,
                 )
             return True
@@ -709,7 +738,7 @@ class SearchUtils:
             if comparator not in cls.VALID_DATASET_COMPARATORS:
                 raise MlflowException(
                     f"Invalid comparator '{comparator}' "
-                    f"not one of '{cls.VALID_DATASET_COMPARATORS}",
+                    f"not one of '{cls.VALID_DATASET_COMPARATORS}'",
                     error_code=INVALID_PARAMETER_VALUE,
                 )
             return True
@@ -1011,7 +1040,7 @@ class SearchUtils:
             )
 
         offset_str = parsed_token.get("offset")
-        if not offset_str:
+        if offset_str is None:
             raise MlflowException(
                 f"Invalid page token, parsed value={parsed_token}",
                 error_code=INVALID_PARAMETER_VALUE,
@@ -1019,7 +1048,7 @@ class SearchUtils:
 
         try:
             offset = int(offset_str)
-        except ValueError:
+        except (ValueError, TypeError, OverflowError):
             raise MlflowException(
                 f"Invalid page token, not stringable {offset_str}",
                 error_code=INVALID_PARAMETER_VALUE,
@@ -1176,6 +1205,7 @@ class SearchExperimentsUtils(SearchUtils):
         left, comparator, right = stripped_comparison
         comp = cls._get_identifier(left.value, cls.VALID_SEARCH_ATTRIBUTE_KEYS)
         comp["comparator"] = comparator.value
+        cls._validate_list_comparator(comp["type"], comp["comparator"])
         comp["value"] = cls._get_value(comp.get("type"), comp.get("key"), right)
         return comp
 
@@ -1456,6 +1486,7 @@ class SearchModelUtils(SearchUtils):
         left, comparator, right = stripped_comparison
         comp = cls._get_model_search_identifier(left.value, cls.VALID_SEARCH_ATTRIBUTE_KEYS)
         comp["comparator"] = comparator.value.upper()
+        cls._validate_list_comparator(comp["type"], comp["comparator"])
         comp["value"] = cls._get_value(comp.get("type"), comp.get("key"), right)
         return comp
 
@@ -1647,6 +1678,7 @@ class SearchModelVersionUtils(SearchUtils):
         left, comparator, right = stripped_comparison
         comp = cls._get_model_version_search_identifier(left.value, cls.VALID_SEARCH_ATTRIBUTE_KEYS)
         comp["comparator"] = comparator.value.upper()
+        cls._validate_list_comparator(comp["type"], comp["comparator"])
         comp["value"] = cls._get_value(comp.get("type"), comp.get("key"), right)
         return comp
 
@@ -1742,7 +1774,10 @@ class SearchTraceUtils(SearchUtils):
     Utility class for searching traces.
     """
 
+    TRACE_PREVIEW_ATTRIBUTES = {"request": "request_preview", "response": "response_preview"}
+
     VALID_SEARCH_ATTRIBUTE_KEYS = {
+        *TRACE_PREVIEW_ATTRIBUTES,
         "request_id",
         "timestamp",
         "timestamp_ms",
@@ -1783,11 +1818,30 @@ class SearchTraceUtils(SearchUtils):
         "end_time",
     }
 
-    VALID_TAG_COMPARATORS = {"!=", "=", "LIKE", "ILIKE", "RLIKE", "IS NULL", "IS NOT NULL"}
+    # IN / NOT IN are accepted only for the tag-backed trace name (`attributes.name`); see
+    # `parse_search_filter_for_search_traces`.
+    VALID_TAG_COMPARATORS = {
+        "!=",
+        "=",
+        "LIKE",
+        "ILIKE",
+        "RLIKE",
+        "IS NULL",
+        "IS NOT NULL",
+        "IN",
+        "NOT IN",
+    }
     VALID_STRING_ATTRIBUTE_COMPARATORS = {"!=", "=", "IN", "NOT IN", "LIKE", "ILIKE", "RLIKE"}
     VALID_SPAN_ATTRIBUTE_COMPARATORS = {"!=", "=", "IN", "NOT IN", "LIKE", "ILIKE", "RLIKE"}
+    # The SQL store matches `span.attributes.<key>` against the serialized span content,
+    # so only pattern-matching comparators are supported.
+    VALID_SPAN_CUSTOM_ATTRIBUTE_COMPARATORS = {"LIKE", "ILIKE", "RLIKE"}
     VALID_METADATA_COMPARATORS = {"!=", "=", "LIKE", "ILIKE", "RLIKE", "IS NULL", "IS NOT NULL"}
     NUMERIC_ASSESSMENT_COMPARATORS = {">", ">=", "<", "<="}
+    _JSON_NUMBER_PATTERN = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
+    # Below this magnitude every integer has its own double. From here on, different integers share
+    # one, so a numeric comparison can no longer tell them apart.
+    _MAX_EXACT_FLOAT_INTEGER = 2**53
     VALID_ASSESSMENT_COMPARATORS = {
         "!=",
         "=",
@@ -1869,6 +1923,15 @@ class SearchTraceUtils(SearchUtils):
         if not filter_string:
             return traces
         parsed = cls.parse_search_filter_for_search_traces(filter_string)
+        if any(
+            clause["type"] == cls._ATTRIBUTE_IDENTIFIER
+            and clause["key"] in cls.TRACE_PREVIEW_ATTRIBUTES.values()
+            and clause["comparator"].upper() == "RLIKE"
+            for clause in parsed
+        ):
+            raise MlflowException.invalid_parameter_value(
+                "RLIKE filters on trace request and response require a SQL-backed tracking store."
+            )
 
         def trace_matches(trace):
             return all(cls._does_trace_match_clause(trace, s) for s in parsed)
@@ -1933,8 +1996,21 @@ class SearchTraceUtils(SearchUtils):
 
     @classmethod
     def parse_search_filter_for_search_traces(cls, filter_string):
-        parsed = cls.parse_search_filter(filter_string)
-        return [cls._replace_key_to_tag_or_metadata(p) for p in parsed]
+        parsed = [
+            cls._replace_key_to_tag_or_metadata(p) for p in cls.parse_search_filter(filter_string)
+        ]
+        for p in parsed:
+            if (
+                p["type"] == cls._TAG_IDENTIFIER
+                and p["comparator"].upper() in ("IN", "NOT IN")
+                and p["key"] != TraceTagKey.TRACE_NAME
+            ):
+                raise MlflowException(
+                    f"Invalid comparator '{p['comparator']}' for tag '{p['key']}'. "
+                    f"Tags support {sorted(cls.VALID_TAG_COMPARATORS - {'IN', 'NOT IN'})}.",
+                    error_code=INVALID_PARAMETER_VALUE,
+                )
+        return parsed
 
     @classmethod
     def _replace_key_to_tag_or_metadata(cls, parsed: dict[str, Any]):
@@ -1955,6 +2031,8 @@ class SearchTraceUtils(SearchUtils):
         elif key in cls.SEARCH_KEY_TO_SPAN:
             parsed["type"] = cls._SPAN_IDENTIFIER
             parsed["key"] = cls.SEARCH_KEY_TO_SPAN[key]
+        elif key in cls.TRACE_PREVIEW_ATTRIBUTES and parsed["type"] == cls._ATTRIBUTE_IDENTIFIER:
+            parsed["key"] = cls.TRACE_PREVIEW_ATTRIBUTES[key]
         elif key in cls.SEARCH_KEY_TO_ATTRIBUTE:
             parsed["key"] = cls.SEARCH_KEY_TO_ATTRIBUTE[key]
         return parsed
@@ -1983,10 +2061,11 @@ class SearchTraceUtils(SearchUtils):
                         "Span attribute name cannot be empty after 'attributes.'",
                         error_code=INVALID_PARAMETER_VALUE,
                     )
-                if comparator not in cls.VALID_SPAN_ATTRIBUTE_COMPARATORS:
+                if comparator not in cls.VALID_SPAN_CUSTOM_ATTRIBUTE_COMPARATORS:
+                    allowed = ", ".join(sorted(cls.VALID_SPAN_CUSTOM_ATTRIBUTE_COMPARATORS))
                     raise MlflowException(
-                        f"span.{key_name} comparator '{comparator}' not one of "
-                        f"'{cls.VALID_SPAN_ATTRIBUTE_COMPARATORS}'",
+                        f"span.{key_name} comparator '{comparator}' is not supported. "
+                        f"Supported comparators for span.attributes.<key>: {allowed}.",
                         error_code=INVALID_PARAMETER_VALUE,
                     )
             elif key_name in cls._SUPPORTED_SPAN_ATTRIBUTES:
@@ -2049,6 +2128,17 @@ class SearchTraceUtils(SearchUtils):
             return True
         return False
 
+    @classmethod
+    def _parse_assessment_number(cls, value: str) -> float | None:
+        """
+        Returns the number that ``value`` spells in JSON, or ``None`` if it isn't a number that
+        assessment values can be compared against numerically.
+        """
+        if not cls._JSON_NUMBER_PATTERN.fullmatch(value):
+            return None
+        number = float(value)
+        return number if abs(number) < cls._MAX_EXACT_FLOAT_INTEGER else None
+
     @staticmethod
     def _get_sql_json_comparison_func(
         comparator: str, dialect: str
@@ -2063,8 +2153,11 @@ class SearchTraceUtils(SearchUtils):
 
         For equality comparisons, we match either the raw JSON primitive value
         (for booleans and numeric values) or the JSON-serialized value (for strings).
+        Pattern comparisons (LIKE, ILIKE, RLIKE) match the decoded string for JSON strings
+        and the raw JSON text for other values.
         """
         import sqlalchemy as sa
+        from sqlalchemy.dialects.postgresql import JSONB
 
         def mysql_json_equality_inequality_comparison(
             column: "ColumnElement", value: str
@@ -2120,10 +2213,47 @@ class SearchTraceUtils(SearchUtils):
             )
             return SearchUtils.get_comparison_func(comparator)(numeric_column, float(value))
 
+        def json_pattern_comparison(column: "ColumnElement", value: str) -> "ClauseElement":
+            # Match pattern comparators against the decoded string for JSON strings, and
+            # against the raw text for other values (e.g. `4` or `true`). The CASE keeps
+            # non-string values, such as `NaN` (invalid JSON), from being parsed. Strings the
+            # database can't decode are also matched against their raw text, so that a single
+            # such value doesn't make every search on the assessment name fail.
+            decodable = sa.func.substring(column, 1, 1) == '"'
+            if dialect == SQLITE:
+                decoded = sa.func.json_extract(column, "$", type_=sa.Text)
+            elif dialect == POSTGRES:
+                decoded = sa.cast(column, JSONB).op("#>>", return_type=sa.Text)(
+                    sa.literal_column("'{}'")
+                )
+                decodable = sa.and_(
+                    decodable,
+                    sa.not_(column.bool_op("~")(_POSTGRES_UNDECODABLE_JSON_ESCAPES)),
+                )
+            elif dialect == MYSQL:
+                decoded = sa.func.json_unquote(column, type_=sa.Text)
+                # `JSON_UNQUOTE` raises on unpaired surrogate escapes, `JSON_VALID` doesn't
+                decodable = sa.and_(decodable, sa.func.json_valid(column) == 1)
+            else:
+                # `JSON_VALUE` returns at most 4000 characters (NULL in lax mode beyond that),
+                # so decode with `OPENJSON`, whose default `value` column is nvarchar(max).
+                # Wrapping in an array avoids depending on whether the server version accepts
+                # a scalar as the JSON document root.
+                elements = sa.func.openjson("[" + column + "]").table_valued(
+                    sa.column("value", sa.Text)
+                )
+                decoded = sa.select(elements.c.value).scalar_subquery()
+            expression = sa.case((decodable, decoded), else_=column)
+            # Explicit string type so the MySQL BINARY and MSSQL collation handling applies
+            expression = sa.type_coerce(expression, sa.Text)
+            return SearchTraceUtils.get_sql_expression_comparison_func(comparator, dialect)(
+                expression, value
+            )
+
         if comparator in SearchTraceUtils.NUMERIC_ASSESSMENT_COMPARATORS:
             return json_numeric_comparison
         elif comparator not in ("=", "!="):
-            return SearchTraceUtils.get_sql_comparison_func(comparator, dialect)
+            return json_pattern_comparison
         elif dialect == MYSQL:
             return mysql_json_equality_inequality_comparison
         else:
@@ -2166,8 +2296,12 @@ class SearchTraceUtils(SearchUtils):
     def _get_value(cls, identifier_type, key, token):
         if identifier_type == cls._TAG_IDENTIFIER:
             if token.ttype in cls.STRING_VALUE_TYPES or isinstance(token, Identifier):
+                if key == TraceTagKey.TRACE_NAME:
+                    return cls._parse_trace_filter_literal(token.value)
                 return cls._strip_quotes(token.value, expect_quoted_value=True)
             elif isinstance(token, Parenthesis):
+                if key == TraceTagKey.TRACE_NAME:
+                    return cls._parse_trace_filter_literal_list(token)
                 return cls._parse_attribute_lists(token)
             raise MlflowException(
                 "Expected a quoted string value for "
@@ -2176,7 +2310,10 @@ class SearchTraceUtils(SearchUtils):
                 error_code=INVALID_PARAMETER_VALUE,
             )
         elif identifier_type == cls._ATTRIBUTE_IDENTIFIER:
+            is_trace_name = cls.SEARCH_KEY_TO_TAG.get(key.lower()) == TraceTagKey.TRACE_NAME
             if token.ttype in cls.STRING_VALUE_TYPES or isinstance(token, Identifier):
+                if is_trace_name or key in cls.TRACE_PREVIEW_ATTRIBUTES:
+                    return cls._parse_trace_filter_literal(token.value)
                 return cls._strip_quotes(token.value, expect_quoted_value=True)
             elif isinstance(token, Parenthesis):
                 if key not in cls.SUPPORT_IN_COMPARISON_ATTRIBUTE_KEYS:
@@ -2185,6 +2322,8 @@ class SearchTraceUtils(SearchUtils):
                         "supports comparison with a list of quoted string values.",
                         error_code=INVALID_PARAMETER_VALUE,
                     )
+                if is_trace_name:
+                    return cls._parse_trace_filter_literal_list(token)
                 return cls._parse_attribute_lists(token)
             elif token.ttype in cls.NUMERIC_VALUE_TYPES:
                 if key not in cls.NUMERIC_ATTRIBUTES:
@@ -2215,8 +2354,12 @@ class SearchTraceUtils(SearchUtils):
                 )
         elif identifier_type == cls._SPAN_IDENTIFIER:
             if token.ttype in cls.STRING_VALUE_TYPES or isinstance(token, Identifier):
+                if key in {"name", "type"}:
+                    return cls._parse_trace_filter_literal(token.value)
                 return cls._strip_quotes(token.value, expect_quoted_value=True)
             elif isinstance(token, Parenthesis):
+                if key in {"name", "type"}:
+                    return cls._parse_trace_filter_literal_list(token)
                 return cls._parse_attribute_lists(token)
             else:
                 raise MlflowException(
@@ -2257,6 +2400,22 @@ class SearchTraceUtils(SearchUtils):
                 f"Expected one of {cls._VALID_IDENTIFIERS}.",
                 error_code=INVALID_PARAMETER_VALUE,
             )
+
+    @classmethod
+    def _parse_trace_filter_literal(cls, literal):
+        value = cls._strip_quotes(literal, expect_quoted_value=True)
+        return value.replace("''", "'") if literal.startswith("'") else value
+
+    @classmethod
+    def _parse_trace_filter_literal_list(cls, token):
+        # Decode SQL strings before passing them to the Python-literal list validator.
+        value = "".join(
+            repr(cls._parse_trace_filter_literal(item.value))
+            if item.ttype in (TokenType.Literal.String.Single, TokenType.Literal.String.Symbol)
+            else item.value
+            for item in token.flatten()
+        )
+        return cls._parse_attribute_lists(Token(token.ttype, value))
 
     @classmethod
     def _parse_attribute_lists(cls, token):
@@ -2352,7 +2511,7 @@ class SearchTraceUtils(SearchUtils):
         comp["value"] = cls._get_value(comp.get("type"), comp.get("key"), stripped_comparison[2])
 
         if comp.get("type") == cls._SPAN_IDENTIFIER:
-            cls.is_span(comp["type"], comp["key"], comp["comparator"])
+            cls.is_span(comp["type"], comp["key"], comp["comparator"].upper())
 
         return comp
 
@@ -2494,6 +2653,7 @@ class SearchEvaluationDatasetsUtils(SearchUtils):
     @classmethod
     def _get_comparison(cls, comparison):
         comp = super()._get_comparison(comparison)
+        comp["comparator"] = comp["comparator"].upper()
         if isinstance(comp["value"], tuple) and comp["comparator"] != "IN":
             raise MlflowException.invalid_parameter_value(
                 "List values for 'name' are only supported with the IN comparator."
@@ -2533,7 +2693,7 @@ class SearchEvaluationDatasetsUtils(SearchUtils):
             return {"type": "attribute", "key": key}
         else:
             if tokens[0] == "tags":
-                key = tokens[1]
+                key = cls._trim_backticks(cls._strip_quotes(tokens[1]))
                 return {"type": "tag", "key": key}
             else:
                 raise MlflowException.invalid_parameter_value(
@@ -2805,6 +2965,10 @@ class SearchLoggedModelsPaginationToken:
         filter_string: str | None,
         order_by: list[dict[str, Any]] | None,
     ) -> None:
+        # `decode` turns an empty filter string or order-by list into None, so normalize the
+        # request the same way; otherwise `""` and `[]` never match their own page token.
+        filter_string = filter_string or None
+        order_by = order_by or None
         if self.experiment_ids != experiment_ids:
             raise MlflowException.invalid_parameter_value(
                 f"Experiment IDs in the page token do not match the requested experiment IDs. "

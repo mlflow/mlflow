@@ -100,8 +100,8 @@ const clearButton = () => screen.getByRole('button', { name: 'close-circle' });
 // eslint-disable-next-line testing-library/no-node-access -- rc-select only exposes the active neighborhood through ARIA.
 const visibleOptions = () => Array.from(document.querySelectorAll('[class*="-select-item-option"][aria-label]'));
 // rc-select reads the legacy keyCode/which properties for option navigation.
-const pressKey = (key: 'ArrowDown' | 'Enter') => {
-  const keyCode = key === 'ArrowDown' ? 40 : 13;
+const pressKey = (key: 'ArrowDown' | 'ArrowUp' | 'Enter') => {
+  const keyCode = { ArrowDown: 40, ArrowUp: 38, Enter: 13 }[key];
   fireEvent.keyDown(searchBox(), { key, code: key, keyCode, which: keyCode });
 };
 const queryText = (text: string) => (_: string, element: Element | null) =>
@@ -456,6 +456,22 @@ describe('feedback and expectation search UI', () => {
 });
 
 describe('editable query keyboard and operator selection', () => {
+  test('selects the only text search suggestion with ArrowUp', async () => {
+    const onSubmit = jest.fn();
+    renderSearch({ onSubmit });
+    await slowlyTypeEachKey(searchBox(), 'porter-no-match');
+
+    pressKey('ArrowUp');
+
+    const [suggestion] = visibleOptions();
+    expect(visibleOptions()).toHaveLength(1);
+    expect(suggestion).toHaveAttribute('aria-label', 'Search text “porter-no-match”');
+    expect(suggestion).toHaveAttribute('class', expect.stringContaining('-select-item-option-active'));
+    pressKey('Enter');
+    // Guard against double submission; the active-option assertion above covers the ArrowUp regression.
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
   test('ArrowDown Enter applies a complete suggested value immediately once', async () => {
     const onApplyFilter = jest.fn();
     const onSubmit = jest.fn();
@@ -559,6 +575,72 @@ describe('editable query keyboard and operator selection', () => {
       operator: FilterOp.NOT_EQUALS,
       value: 'pass',
     });
+  });
+
+  test('applies numeric range queries via keyboard, renders unquoted range pills, and rejects invalid values', async () => {
+    const onApplyFilter = jest.fn();
+    const onSubmit = jest.fn();
+    renderSearch({
+      onApplyFilter,
+      onSubmit,
+      filterModel: [
+        { field: 'assessment', key: 'conciseness', operator: FilterOp.LESS_THAN, value: '0.4' },
+        { field: 'assessment', key: 'conciseness', operator: FilterOp.EQUALS, value: '0.4' },
+      ],
+    });
+
+    expect(screen.getByRole('button', { name: 'Edit filter feedback.conciseness < 0.4' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: "Edit filter feedback.conciseness = '0.4'" })).toBeInTheDocument();
+
+    await slowlyTypeEachKey(searchBox(), 'feedback.conciseness < abc');
+    expect(screen.getByRole('button', { name: 'Search' })).toBeDisabled();
+    pressKey('Enter');
+    expect(onApplyFilter).not.toHaveBeenCalled();
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    fireEvent.change(searchBox(), { target: { value: 'feedback.conciseness >= 0.75' } });
+    pressKey('Enter');
+    expect(onApplyFilter).toHaveBeenCalledTimes(1);
+    expect(onApplyFilter).toHaveBeenCalledWith({
+      field: 'assessment',
+      key: 'conciseness',
+      operator: FilterOp.GREATER_THAN_OR_EQUALS,
+      value: '0.75',
+    });
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  test('caps feedback operator suggestions at five while progressively offering <=', async () => {
+    const user = userEvent.setup();
+    renderSearch();
+    await user.click(searchBox());
+    fireEvent.change(searchBox(), { target: { value: 'feedback.conciseness = 1' } });
+    pressKey('Enter');
+
+    fireEvent.change(searchBox(), { target: { value: 'feedback.conciseness ' } });
+    expect(visibleOptions().length).toBeLessThanOrEqual(5);
+
+    fireEvent.change(searchBox(), { target: { value: 'feedback.conciseness <' } });
+    expect(visibleOptions().length).toBeLessThanOrEqual(5);
+    expect(visibleOptions().map((option) => option.getAttribute('aria-label'))).toEqual(
+      expect.arrayContaining(['feedback.conciseness <', 'feedback.conciseness <=']),
+    );
+  });
+
+  test('suggests observed numeric assessment values for range queries without categorical values', async () => {
+    const user = userEvent.setup();
+    renderSearch({
+      traces: [
+        makeTrace('trace-numeric', { assessments: [makeFeedbackAssessment('conciseness', 0.4)] }),
+        makeTrace('trace-categorical', { assessments: [makeFeedbackAssessment('conciseness', '0.8')] }),
+      ],
+    });
+    await user.click(searchBox());
+    fireEvent.change(searchBox(), { target: { value: 'feedback.conciseness >= ' } });
+
+    const labels = visibleOptions().map((option) => option.getAttribute('aria-label'));
+    expect(labels).toContain('feedback.conciseness >= 0.4');
+    expect(labels).not.toContain('feedback.conciseness >= 0.8');
   });
 });
 

@@ -18,7 +18,7 @@ EXPERIMENT_ID = click.option(
 )
 
 
-def _format_datasets_as_json(datasets) -> dict[str, Any]:
+def _format_datasets_as_json(datasets, next_page_token: str | None) -> dict[str, Any]:
     """Format datasets as a JSON-serializable dictionary."""
     return {
         "datasets": [
@@ -34,7 +34,7 @@ def _format_datasets_as_json(datasets) -> dict[str, Any]:
             }
             for ds in datasets
         ],
-        "next_page_token": datasets.token,
+        "next_page_token": next_page_token,
     }
 
 
@@ -43,8 +43,10 @@ def _format_datasets_as_table(datasets) -> tuple[list[list[str]], list[str]]:
     headers = ["Dataset ID", "Name", "Created", "Last Updated", "Created By"]
     rows = []
     for ds in datasets:
-        created = conv_longdate_to_str(ds.created_time) if ds.created_time else ""
-        updated = conv_longdate_to_str(ds.last_update_time) if ds.last_update_time else ""
+        created = conv_longdate_to_str(ds.created_time) if ds.created_time is not None else ""
+        updated = (
+            conv_longdate_to_str(ds.last_update_time) if ds.last_update_time is not None else ""
+        )
         rows.append([ds.dataset_id, ds.name, created, updated, ds.created_by or ""])
     return rows, headers
 
@@ -127,12 +129,15 @@ def list_datasets(
         page_token=page_token,
     )
 
+    # Local SQL stores return the token as bytes, while REST stores return it as a string
+    token = datasets.token.decode() if isinstance(datasets.token, bytes) else datasets.token
+
     if output == "json":
-        result = _format_datasets_as_json(datasets)
+        result = _format_datasets_as_json(datasets, token)
         click.echo(json.dumps(result, indent=2))
     else:
         rows, headers = _format_datasets_as_table(datasets)
         click.echo(_create_table(rows, headers=headers))
 
-        if datasets.token:
-            click.echo(f"\nNext page token: {datasets.token}")
+        if token:
+            click.echo(f"\nNext page token: {token}")

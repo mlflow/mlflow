@@ -70,7 +70,7 @@ function ColumnName({ spec }: { spec: ColumnSpec | TensorSpec }): React.ReactEle
   const name = 'name' in spec ? spec.name : '-';
 
   return (
-    <Text css={{ marginLeft: 32 }}>
+    <Text>
       {name} {requiredTag}
     </Text>
   );
@@ -173,7 +173,10 @@ const SchemaTableRow = ({ schemaData }: { schemaData?: (ColumnSpec | TensorSpec)
       )}
       {filteredSchemaData?.map((schemaRow, index) => (
         <TableRow key={index}>
-          <TableCell css={{ flex: 2, alignItems: 'center' }}>
+          <TableCell
+            multiline
+            css={{ flex: 2, alignItems: 'center', paddingInlineStart: 32, overflowWrap: 'anywhere' }}
+          >
             <ColumnName spec={schemaRow} />
           </TableCell>
           <TableCell css={{ flex: 3, alignItems: 'center' }}>

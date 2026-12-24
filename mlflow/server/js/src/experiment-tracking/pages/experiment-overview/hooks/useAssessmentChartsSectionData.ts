@@ -8,7 +8,7 @@ import {
   AssessmentDimensionKey,
   TIME_BUCKET_DIMENSION_KEY,
   createAssessmentFilter,
-  INTERNAL_ASSESSMENT_ISSUE_DISCOVERY_JUDGE,
+  isInternalAssessmentName,
 } from '@databricks/web-shared/model-trace-explorer';
 import { useTraceMetricsQuery } from './useTraceMetricsQuery';
 import { useOverviewChartContext } from '../OverviewChartContext';
@@ -43,7 +43,8 @@ export interface UseAssessmentChartsSectionDataResult {
 }
 
 export function useAssessmentChartsSectionData(): UseAssessmentChartsSectionDataResult {
-  const { experimentIds, startTimeMs, endTimeMs, timeIntervalSeconds, timeBuckets } = useOverviewChartContext();
+  const { experimentIds, startTimeMs, timeSeriesStartTimeMs, endTimeMs, timeIntervalSeconds, timeBuckets } =
+    useOverviewChartContext();
   const filters = useMemo(() => [createAssessmentFilter(AssessmentFilterKey.TYPE, AssessmentTypeValue.FEEDBACK)], []);
 
   // Single time-series query for all assessments, grouped by assessment name
@@ -53,7 +54,7 @@ export function useAssessmentChartsSectionData(): UseAssessmentChartsSectionData
     error: timeSeriesError,
   } = useTraceMetricsQuery({
     experimentIds,
-    startTimeMs,
+    startTimeMs: timeSeriesStartTimeMs,
     endTimeMs,
     viewType: MetricViewType.ASSESSMENTS,
     metricName: AssessmentMetricKey.ASSESSMENT_VALUE,
@@ -90,7 +91,7 @@ export function useAssessmentChartsSectionData(): UseAssessmentChartsSectionData
       const name = dp.dimensions?.[AssessmentDimensionKey.ASSESSMENT_NAME];
       const value = dp.dimensions?.[AssessmentDimensionKey.ASSESSMENT_VALUE];
       const count = dp.values?.[AggregationType.COUNT];
-      if (!name || name === INTERNAL_ASSESSMENT_ISSUE_DISCOVERY_JUDGE || value === undefined || count === undefined) {
+      if (!name || isInternalAssessmentName(name) || value === undefined || count === undefined) {
         continue;
       }
       counts.set(name, (counts.get(name) ?? 0) + count);

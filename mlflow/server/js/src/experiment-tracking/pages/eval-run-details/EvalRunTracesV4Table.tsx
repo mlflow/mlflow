@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { type InputRef, useDesignSystemTheme } from '@databricks/design-system';
-import { useIntl } from 'react-intl';
+import { FormattedMessage, useIntl } from 'react-intl';
 import { createTraceV4LongIdentifier, type ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
 import {
   doesTraceSupportV4API,
@@ -23,16 +23,25 @@ import {
 } from '@databricks/web-shared/traces-table';
 import { AssistantAwareDrawer } from '../../../common/components/AssistantAwareDrawer';
 import { AssistantAwareActionBar } from '../../../common/components/AssistantAwareActionBar';
-import { useLocation, useNavigate } from '../../../common/utils/RoutingUtils';
+import { useLocationSelector, useNavigate } from '../../../common/utils/RoutingUtils';
 import { useRegisterSelectedIds } from '../../../assistant';
 import Routes from '../../routes';
+import { useServerInfo } from '../../hooks/useServerInfo';
 import { SELECTED_TRACE_ID_QUERY_PARAM } from '../../constants';
 import { useSlashFocusSearch } from '../experiment-evaluation-datasets-v2/hooks/useSlashFocusSearch';
 import { useDeleteTracesMutation } from '../../components/evaluations/hooks/useDeleteTraces';
 import { useTracesV4Density } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4Density';
+import { useTracesV4ColumnOrder } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4ColumnOrder';
 import { useTracesV4Notifications } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4Notifications';
 import { useTracesV4TraceActions } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4TraceActions';
+import {
+  isCustomTraceColumnId,
+  useTracesV4CustomColumnHeaderActions,
+  useTracesV4CustomColumns,
+} from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4CustomColumns';
+import { useMlflowTraceFilterFields } from '../../components/experiment-page/components/traces-v4/utils/filterModel';
 import { useTracesV4UnifiedSearch } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4UnifiedSearch';
+import { validateMetadataFilters } from '../../components/experiment-page/components/traces-v4/utils/filterModel';
 import {
   getSessionAssessmentNames,
   isAssessmentColumnId,
@@ -54,6 +63,8 @@ import {
   EvalRunAssessmentHeaderToggle,
   hasCollapsibleAssessmentChart,
 } from './EvalRunAssessmentColumnHeader';
+import { useTableHorizontalScrollAnchor } from './useTableHorizontalScrollAnchor';
+import { selectTracesV4PageLocation } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4SearchParams';
 
 export interface EvalRunTracesV4TableProps {
   experimentId: string;
@@ -73,19 +84,6 @@ const PREVIEW_LINE_CLAMP_BY_DENSITY = {
   tall: 6,
 } as const;
 
-/** Moves `activeColumn` to `targetColumn`'s position in `order`. */
-const moveColumn = (order: string[], activeColumn: string, targetColumn: string): string[] => {
-  const next = [...order];
-  const activeIndex = next.indexOf(activeColumn);
-  const targetIndex = next.indexOf(targetColumn);
-  if (activeIndex === -1 || targetIndex === -1) {
-    return next;
-  }
-  next.splice(activeIndex, 1);
-  next.splice(targetIndex, 0, activeColumn);
-  return next;
-};
-
 /** Evaluation-run composition over the shared V4 traces rendering surface. */
 export const EvalRunTracesV4Table = ({
   experimentId,
@@ -97,7 +95,7 @@ export const EvalRunTracesV4Table = ({
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const navigate = useNavigate();
-  const traceLinkLocation = useLocation();
+  const traceLinkLocation = useLocationSelector(selectTracesV4PageLocation);
   const searchInputRef = useRef<InputRef>(null);
   useSlashFocusSearch(searchInputRef);
   const { notify, notificationContainer } = useTracesV4Notifications();
@@ -111,6 +109,11 @@ export const EvalRunTracesV4Table = ({
   const controller = useEvalRunTracesV4Controller({ experimentId, runUuid, seededAssessmentNames });
   const { url, page, columns, assessments, columnSizing, bulk, searchInput, filterModel, flags } = controller;
   const { density, setDensity } = useTracesV4Density(persistenceId);
+  const customColumns = useTracesV4CustomColumns(
+    page.traces,
+    columns.dynamicVisibilityById,
+    columns.setDynamicVisibility,
+  );
   // Edits, judge runs and deletes change the scores, so they reload the header summaries with the rows.
   const { refetch: refetchPage } = page;
   const { refetch: refetchAssessmentSummaries } = assessmentSummaries;
@@ -206,32 +209,29 @@ export const EvalRunTracesV4Table = ({
     [assessmentColumnDefs, areAssessmentChartsCollapsed, toggleAssessmentCharts],
   );
 
-  // Assessments lead the default order so scores are on the first screen. A drag in the column selector
-  // reorders this view until the run changes.
+  const assessmentColumnIds = useMemo(
+    () => assessments.selectorOptions.map(({ id }) => id),
+    [assessments.selectorOptions],
+  );
+  // Assessments lead the default order so scores are on the first screen.
   const defaultColumnOrder = useMemo(
     () =>
       buildEvalRunTableColumnOrder(
         columns.columnOrder,
-        assessments.visibleIds,
+        assessmentColumnIds,
         page.traces,
         // Session-level judges are feedback too, so they sit with the other feedback columns.
         getSessionAssessmentNames(page.traces),
       ),
-    [assessments.visibleIds, columns.columnOrder, page.traces],
+    [assessmentColumnIds, columns.columnOrder, page.traces],
   );
-  const [reorderedColumns, setReorderedColumns] = useState<string[]>();
-  const evalRunColumnOrder = useMemo(
-    () =>
-      reorderedColumns
-        ? [...new Set([...reorderedColumns.filter((id) => defaultColumnOrder.includes(id)), ...defaultColumnOrder])]
-        : defaultColumnOrder,
-    [defaultColumnOrder, reorderedColumns],
+  const columnOrder = useTracesV4ColumnOrder(
+    persistenceId,
+    columns.columnOrder,
+    assessmentColumnIds,
+    defaultColumnOrder,
   );
-  const reorderColumn = useCallback(
-    (activeColumn: string, targetColumn: string) =>
-      setReorderedColumns(moveColumn(evalRunColumnOrder, activeColumn, targetColumn)),
-    [evalRunColumnOrder],
-  );
+  const evalRunColumnOrder = columnOrder.columnOrder;
   const evalRunColumnSizing = useMemo(
     () => ({ ...EVAL_RUN_DEFAULT_COLUMN_SIZING, ...columnSizing.columnSizing }),
     [columnSizing.columnSizing],
@@ -256,18 +256,22 @@ export const EvalRunTracesV4Table = ({
   const resetColumns = useCallback(() => {
     columns.resetToDefaults();
     assessments.reset();
-    setReorderedColumns(undefined);
-  }, [columns, assessments]);
+    customColumns.reset();
+    columnOrder.reset();
+  }, [columns, assessments, customColumns, columnOrder]);
   const handleHideColumn = useCallback(
     (columnId: string) => {
-      if (isAssessmentColumnId(columnId)) {
+      if (isCustomTraceColumnId(columnId)) {
+        customColumns.toggle(columnId);
+      } else if (isAssessmentColumnId(columnId)) {
         assessments.toggle(columnId);
       } else if (isStandardColumnId(columnId)) {
         columns.toggleColumn(columnId);
       }
     },
-    [assessments, columns],
+    [customColumns, assessments, columns],
   );
+  const columnHeaderActions = useTracesV4CustomColumnHeaderActions(customColumns);
 
   const handleTraceSelected = useCallback(
     (trace: ModelTraceInfoV3) =>
@@ -281,7 +285,6 @@ export const EvalRunTracesV4Table = ({
       const searchParams = new URLSearchParams(traceLinkLocation.search);
       searchParams.set('selectedEvaluationId', traceId);
       searchParams.delete('traceId');
-      searchParams.delete('spanId');
       return `${traceLinkLocation.pathname}?${searchParams.toString()}${traceLinkLocation.hash}`;
     },
     [traceLinkLocation],
@@ -354,6 +357,11 @@ export const EvalRunTracesV4Table = ({
     );
   }, [pendingDeleteIds, deleteTracesMutation, experimentId, bulk, refetchTracesAndSummaries, notify, intl]);
 
+  const { data: serverInfo } = useServerInfo();
+  const filterFields = useMlflowTraceFilterFields(assessments.candidateNames, page.traces, {
+    includeScorerRationale: true,
+    previewRegexSupported: serverInfo?.trace_search_regex_supported,
+  });
   const unifiedSearch = useTracesV4UnifiedSearch({
     filterModel,
     setFilterModel: controller.setFilterModel,
@@ -363,6 +371,8 @@ export const EvalRunTracesV4Table = ({
   });
 
   const toolbarSlots = useTracesV4ToolbarSlots({
+    filterFields,
+    validateFilters: (model) => validateMetadataFilters(model, intl),
     filterModel: unifiedSearch.searchFilterModel,
     onFilterChange: unifiedSearch.setSearchFilters,
     hideFilterButton: true,
@@ -371,10 +381,11 @@ export const EvalRunTracesV4Table = ({
     activeFilterCount: controller.activeFilterCount,
     visibleColumns,
     columnOrder: tableColumnOrder,
-    onReorderColumn: reorderColumn,
+    onReorderColumn: columnOrder.reorderColumn,
     onToggleColumn: columns.toggleColumn,
     onResetColumns: resetColumns,
     assessmentColumns: assessments,
+    customColumns,
     sort: url.sort,
     dir: url.dir,
     onSort: url.setSort,
@@ -382,7 +393,7 @@ export const EvalRunTracesV4Table = ({
     onDensityChange: setDensity,
     selectionCount: bulk.selected.size,
     onBulkDelete: openDelete,
-    isRefreshing: page.isFetching && !page.isLoading,
+    isRefreshing: controller.isResultsPending && !page.isLoading,
     experimentId,
     actions,
     selectedTraceInfos,
@@ -393,30 +404,43 @@ export const EvalRunTracesV4Table = ({
 
   const hasRows = page.traces.length > 0;
   const showErrorAlert = Boolean(page.error) && hasRows;
-  const showFirstLoadError = Boolean(page.error) && !hasRows && !page.isFetching;
+  const showFirstLoadError = Boolean(page.error) && !hasRows && !controller.isResultsPending;
   const viewState: TracesTableViewState = showFirstLoadError
     ? 'error'
-    : !page.isFetching && flags.isEmptyPageBeyondFirst
+    : flags.isEmptyPageBeyondFirst
       ? 'no-more-results'
-      : !page.isFetching && flags.hasNoTracesAtAll
+      : flags.hasNoTracesAtAll
         ? 'empty'
-        : !page.isFetching && flags.hasNoSearchResults
+        : flags.hasNoSearchResults
           ? 'no-results'
           : 'ready';
   const getErrorDescription = useMemo(() => makeTracesV4ErrorDescription(intl), [intl]);
-  // The cursor API returns no total, so the footer count shows only when the run fits on one page.
-  const isTotalKnown = !page.hasNext && !page.hasPrev;
+  const isSearchingAssessments = controller.assessmentTracesScanned !== undefined;
+  const sessionsMayBeIncomplete =
+    controller.isGroupedBySession && (page.hasNext || page.hasPrev || isSearchingAssessments);
+  // The cursor API returns no total, so the footer count shows only when the results fit on one page.
+  const isTotalKnown = !isSearchingAssessments && !page.hasNext && !page.hasPrev;
+  const extraColumns = useMemo(
+    () => [...customColumns.columnDefs, ...assessmentColumnDefs],
+    [customColumns.columnDefs, assessmentColumnDefs],
+  );
+  const tableContainerRef = useRef<HTMLDivElement>(null);
+  useTableHorizontalScrollAnchor(
+    tableContainerRef,
+    JSON.stringify([visibleColumns, extraColumns.map(({ id }) => id), tableColumnOrder, controller.isGroupedBySession]),
+  );
 
   const tableViewProps: TracesTableViewProps = {
     viewState,
     traces: page.traces,
     visibleColumns,
-    extraColumns: assessmentColumnDefs,
+    extraColumns,
+    columnHeaderActions,
     columnOrder: tableColumnOrder,
     initialColumnSizing: evalRunColumnSizing,
     onColumnSizingSettled: columnSizing.setColumnSizing,
-    isLoading: page.isFetching,
-    isFetching: page.isFetching,
+    isLoading: controller.isResultsPending && (!isSearchingAssessments || !hasRows),
+    isFetching: controller.isResultsPending,
     skeletonRowCount: url.pageSize,
     onTraceSelected: handleTraceSelected,
     getTraceHref,
@@ -425,7 +449,7 @@ export const EvalRunTracesV4Table = ({
     isAllOnPageSelected: bulk.isAllVisibleChecked,
     isSomeOnPageSelected: bulk.isSomeVisibleChecked,
     onToggleBulkRow: bulk.toggle,
-    onToggleBulkRows: controller.isGroupedBySession && (page.hasNext || page.hasPrev) ? undefined : bulk.toggleMany,
+    onToggleBulkRows: sessionsMayBeIncomplete ? undefined : bulk.toggleMany,
     onToggleBulkAll: bulk.toggleAll,
     sort: url.sort,
     dir: url.dir,
@@ -437,8 +461,8 @@ export const EvalRunTracesV4Table = ({
     onHideColumn: handleHideColumn,
     headerBottomOverlay: assessmentHeaderBottomOverlay,
     isGroupedBySession: controller.isGroupedBySession,
-    sessionsMayBeIncomplete: controller.isGroupedBySession && (page.hasNext || page.hasPrev),
-    onReorderColumn: reorderColumn,
+    sessionsMayBeIncomplete,
+    onReorderColumn: columnOrder.reorderColumn,
     searchValue: searchInput.input,
     onSearchChange: searchInput.setInput,
     onSearchClear: searchInput.clear,
@@ -449,13 +473,24 @@ export const EvalRunTracesV4Table = ({
     searchControl: unifiedSearch.renderSearchControl({
       renderFilterEditor: toolbarSlots.renderFilterEditor,
       traces: page.traces,
+      filterFields,
       inputRef: searchInputRef,
       resetKey: runUuid,
+      isSearchPending: controller.isResultsPending,
     }),
     leftControls: toolbarSlots.sessionViewSwitch,
     rightControls: toolbarSlots.rightControls,
     bannerSlot: (
       <>
+        {controller.assessmentTracesScanned !== undefined && (
+          <div role="status" css={{ padding: theme.spacing.sm }}>
+            <FormattedMessage
+              defaultMessage="Searching assessments. {count, plural, one {# trace checked} other {# traces checked}}."
+              description="Progress while searching an evaluation run by assessment"
+              values={{ count: controller.assessmentTracesScanned }}
+            />
+          </div>
+        )}
         {actions.runJudges?.JudgesStatusBanner}
         {controller.selectedTraceValidation.error ? (
           <EvalRunSelectedTraceErrorAlert onRetry={controller.selectedTraceValidation.refetch} />
@@ -508,6 +543,7 @@ export const EvalRunTracesV4Table = ({
     experimentId,
     traces: page.traces,
     onSelectTrace: url.setTraceId,
+    onSelectSpan: url.setSpanId,
     runJudgeConfiguration: actions.runJudges?.runJudgeConfiguration,
   };
 
@@ -515,6 +551,11 @@ export const EvalRunTracesV4Table = ({
     <TracesV4TableSurface
       providerProps={providerProps}
       tableViewProps={tableViewProps}
+      renderTableView={(tableView) => (
+        <div ref={tableContainerRef} css={{ display: 'contents' }}>
+          {tableView}
+        </div>
+      )}
       drawerProps={drawerProps}
       layoutProps={{
         paddingTop: 0,

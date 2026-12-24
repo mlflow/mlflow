@@ -77,6 +77,7 @@ export {
 export { SIMULATION_GOAL_KEY, SIMULATION_PERSONA_KEY } from './utils/SessionGroupingUtils';
 
 export {
+  createCustomMetadataColumnId,
   getTracesTagKeys,
   getTraceInfoInputs,
   getTraceInfoOutputs,
@@ -100,6 +101,7 @@ export {
   RESPONSE_COLUMN_ID,
   TOKENS_COLUMN_ID,
   TRACE_ID_COLUMN_ID,
+  TRACE_NAME_COLUMN_ID,
   CUSTOM_METADATA_COLUMN_ID,
   SESSION_COLUMN_ID,
   SIMULATION_GOAL_COLUMN_ID,

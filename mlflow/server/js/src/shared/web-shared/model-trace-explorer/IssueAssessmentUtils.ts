@@ -1,4 +1,5 @@
 import type { Assessment, IssueReferenceAssessment } from './ModelTrace.types';
+import { isInternalAssessmentName } from './constants';
 
 /** Versioned evidence written by issue detection onto a trace's issue reference. */
 export const ISSUE_EVIDENCE_METADATA_KEY = 'mlflow.issue.evidence';
@@ -154,6 +155,8 @@ export const getUniqueIssueReferences = (assessments: Assessment[]): TraceIssueR
     (assessment) => getIssueReferenceFromAssessment(assessment) ?? [],
   );
 
-/** Issue references are listed in their own section of the assessments pane, so they don't count as assessments. */
+/** Exclude issue references and internal assessments from badge counts. */
 export const getNonIssueAssessmentCount = (assessments: Assessment[]): number =>
-  assessments.filter((assessment) => !isIssueReferenceAssessment(assessment)).length;
+  assessments.filter(
+    (assessment) => !isIssueReferenceAssessment(assessment) && !isInternalAssessmentName(assessment.assessment_name),
+  ).length;

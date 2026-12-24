@@ -6,7 +6,10 @@ import { FormattedMessage } from '@databricks/i18n';
 
 import type { SearchMatch } from './ModelTrace.types';
 import { CodeSnippetRenderMode } from './ModelTrace.types';
+import { useModelTraceExplorerExpandableContent } from './ModelTraceExplorerContentExpansionContext';
+import { getTextPreview } from './ModelTraceExplorerCodeSnippet.utils';
 import { CollapsibleJsonViewer } from './CollapsibleJsonViewer';
+import { JsonStringExpansionContext } from './JsonStringExpansion';
 import { ModelTraceExplorerHighlightedCodeSnippet } from './ModelTraceExplorerHighlightedCodeSnippet';
 import { GenAIMarkdownRenderer } from '../genai-markdown-renderer/GenAIMarkdownRenderer';
 import { CodeSnippet } from '../snippet/CodeSnippet';
@@ -37,7 +40,6 @@ export function ModelTraceExplorerCodeSnippetBody({
   const containsMatches = Boolean(searchFilter) && !isNil(activeMatch) && data.toLowerCase().includes(searchFilter);
   const { theme } = useDesignSystemTheme();
   const [isContentLong, setIsContentLong] = useState(false);
-  const [expanded, setExpanded] = useState(initialExpanded || containsMatches);
   const snippetRef = useRef<HTMLPreElement>(null);
   // if the data is rendered in text / markdown mode, then
   // we need to parse it so that the newlines are unescaped
@@ -56,14 +58,19 @@ export function ModelTraceExplorerCodeSnippetBody({
 
   const expandable =
     isContentLong ||
-    dataToTruncate.split('\n').length > MAX_LINES_FOR_PREVIEW ||
-    dataToTruncate.length > MAX_CHARS_FOR_PREVIEW;
+    dataToTruncate.length > MAX_CHARS_FOR_PREVIEW ||
+    dataToTruncate.split('\n').length > MAX_LINES_FOR_PREVIEW;
 
-  // Truncate after first 3 lines if not expanded
+  const [expanded, setExpanded] = useModelTraceExplorerExpandableContent(
+    expandable && !containsMatches,
+    initialExpanded || containsMatches,
+  );
+  const jsonStringExpansion = useMemo(() => ({ onExpand: () => setExpanded(true) }), [setExpanded]);
+
+  // Truncate to the preview limits while collapsed.
   const displayedData = useMemo(() => {
     if (expandable && !expanded) {
-      const split = dataToTruncate.split('\n').slice(0, MAX_LINES_FOR_PREVIEW).join('\n');
-      return split.length > MAX_CHARS_FOR_PREVIEW ? split.slice(0, MAX_CHARS_FOR_PREVIEW) : split;
+      return getTextPreview(dataToTruncate, MAX_LINES_FOR_PREVIEW, MAX_CHARS_FOR_PREVIEW);
     }
 
     return dataToTruncate;
@@ -109,7 +116,9 @@ export function ModelTraceExplorerCodeSnippetBody({
             position: 'relative',
           }}
         >
-          <CollapsibleJsonViewer data={data} initialExpanded renderMode={renderMode} />
+          <JsonStringExpansionContext.Provider value={jsonStringExpansion}>
+            <CollapsibleJsonViewer data={data} initialExpanded renderMode={renderMode} />
+          </JsonStringExpansionContext.Provider>
           {expandable && !expanded && (
             <div
               css={{

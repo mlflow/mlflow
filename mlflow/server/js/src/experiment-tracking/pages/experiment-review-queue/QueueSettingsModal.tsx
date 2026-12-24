@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 
 import {
+  Alert,
   ApplyDesignSystemContextOverrides,
   Button,
   ChevronDownIcon,
@@ -186,6 +187,7 @@ export const QueueSettingsModal = ({
     [queue.users, owner],
   );
   const membersChanged = members.size !== originalMembers.size || [...originalMembers].some((m) => !members.has(m));
+  const removesReviewers = [...originalMembers].some((member) => ![...members].some((user) => sameUser(member, user)));
   const originalSchemaIds = useMemo(() => new Set(queue.schema_ids ?? []), [queue.schema_ids]);
   const questionsChanged =
     selectedSchemaIds.size !== originalSchemaIds.size ||
@@ -245,7 +247,20 @@ export const QueueSettingsModal = ({
         )}
         onCancel={onClose}
         footer={
-          <div css={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <div css={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 'var(--db-space-2)' }}>
+            {authAvailable && removesReviewers && (
+              <Alert
+                componentId="mlflow.experiment-review-queue.queue-settings.removing-reviewers"
+                type="warning"
+                closable={false}
+                message={
+                  <FormattedMessage
+                    defaultMessage="Saving will unassign removed reviewers from their items."
+                    description="Queue settings warning before saving a reviewer removal"
+                  />
+                }
+              />
+            )}
             <Button
               componentId={`${CID}.save`}
               type="primary"
@@ -259,7 +274,7 @@ export const QueueSettingsModal = ({
         }
       >
         <ApplyDesignSystemContextOverrides getPopupContainer={() => document.body}>
-          <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md }}>
+          <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-4)' }}>
             <div>
               <FormUI.Label htmlFor={`${CID}.name-input`}>
                 <FormattedMessage defaultMessage="Name" description="Queue settings: name field label" />
@@ -279,7 +294,7 @@ export const QueueSettingsModal = ({
                 <FormUI.Label>
                   <FormattedMessage defaultMessage="Owner" description="Queue settings: owner field label" />
                 </FormUI.Label>
-                <FormUI.Hint css={{ marginBottom: theme.spacing.sm }}>
+                <FormUI.Hint css={{ marginBottom: 'var(--db-space-2)' }}>
                   <FormattedMessage
                     defaultMessage="The owner can manage this queue with experiment EDIT access."
                     description="Queue settings: owner field hint"
@@ -302,7 +317,7 @@ export const QueueSettingsModal = ({
                 <FormUI.Label>
                   <FormattedMessage defaultMessage="Reviewers" description="Queue settings: members field label" />
                 </FormUI.Label>
-                <FormUI.Hint css={{ marginBottom: theme.spacing.sm }}>
+                <FormUI.Hint css={{ marginBottom: 'var(--db-space-2)' }}>
                   <FormattedMessage
                     defaultMessage="Assign reviewers who should answer this queue's questions. They'll find it under “Feedback requested”."
                     description="Queue settings: members field hint"
@@ -315,6 +330,7 @@ export const QueueSettingsModal = ({
                   onToggle={toggleReviewer}
                   triggerValue={reviewersTriggerValue}
                   dropdownZIndex={dropdownZIndex}
+                  dropdownSide="top"
                   isLoading={usersLoading}
                   error={usersError}
                   maxSelected={owner ? MAX_ASSIGNED_USERS - 1 : MAX_ASSIGNED_USERS}
@@ -326,7 +342,7 @@ export const QueueSettingsModal = ({
               <FormUI.Label>
                 <FormattedMessage defaultMessage="Questions" description="Queue settings: questions field label" />
               </FormUI.Label>
-              <FormUI.Hint css={{ marginBottom: theme.spacing.sm }}>
+              <FormUI.Hint css={{ marginBottom: 'var(--db-space-2)' }}>
                 {canEditQuestions ? (
                   <FormattedMessage
                     defaultMessage="Choose which questions reviewers answer for traces in this queue."
@@ -376,18 +392,18 @@ export const QueueSettingsModal = ({
                   display: 'grid',
                   gridTemplateRows: selectedSchemas.length > 0 ? '1fr' : '0fr',
                   transition: 'grid-template-rows 200ms ease-out',
-                  marginTop: selectedSchemas.length > 0 ? theme.spacing.sm : 0,
+                  marginTop: selectedSchemas.length > 0 ? 'var(--db-space-2)' : 0,
                 }}
               >
                 <div css={{ overflow: 'hidden' }}>
-                  <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}>
+                  <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-1)' }}>
                     <FormUI.Label>
                       <FormattedMessage
                         defaultMessage="Question preview"
                         description="Queue settings: question preview section label"
                       />
                     </FormUI.Label>
-                    <FormUI.Hint css={{ marginBottom: theme.spacing.xs }}>
+                    <FormUI.Hint css={{ marginBottom: 'var(--db-space-1)' }}>
                       <FormattedMessage
                         defaultMessage="Preview how the questions will appear for the human reviewer."
                         description="Queue settings: question preview section hint"
@@ -397,7 +413,7 @@ export const QueueSettingsModal = ({
                       css={{
                         display: 'flex',
                         flexDirection: 'column',
-                        gap: theme.spacing.sm,
+                        gap: 'var(--db-space-2)',
                         // Fixed height (~4 collapsed rows) so the modal doesn't resize;
                         // more questions or an expanded preview scroll within this section.
                         height: 200,
@@ -413,10 +429,10 @@ export const QueueSettingsModal = ({
                             css={{
                               display: 'flex',
                               flexDirection: 'column',
-                              gap: theme.spacing.xs,
-                              padding: theme.spacing.sm,
-                              border: `1px solid ${theme.colors.border}`,
-                              borderRadius: theme.borders.borderRadiusMd,
+                              gap: 'var(--db-space-1)',
+                              padding: 'var(--db-space-2)',
+                              border: '1px solid var(--db-border-base)',
+                              borderRadius: 'var(--db-shape-container-small)',
                             }}
                           >
                             <div
@@ -429,7 +445,12 @@ export const QueueSettingsModal = ({
                                   togglePreview(schema.schema_id);
                                 }
                               }}
-                              css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.xs, cursor: 'pointer' }}
+                              css={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 'var(--db-space-1)',
+                                cursor: 'pointer',
+                              }}
                             >
                               {open ? <ChevronDownIcon /> : <ChevronRightIcon />}
                               <Typography.Text bold>{schema.name}</Typography.Text>

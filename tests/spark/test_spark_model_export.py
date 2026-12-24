@@ -1,3 +1,4 @@
+import importlib.metadata
 import inspect
 import json
 import logging
@@ -60,13 +61,6 @@ PYSPARK_VERSION = Version(pyspark.__version__)
 def spark_custom_env(tmp_path):
     conda_env = os.path.join(tmp_path, "conda_env.yml")
     additional_pip_deps = ["/opt/mlflow", f"pyspark=={PYSPARK_VERSION}", "pytest"]
-    if PYSPARK_VERSION < Version("3.4"):
-        additional_pip_deps.extend([
-            # Versions of PySpark < 3.4 are incompatible with pandas >= 2
-            "pandas<2",
-            # pandas<2.0 is incompatible with numpy>=2.0
-            "numpy<2.0",
-        ])
     _mlflow_conda_env(conda_env, additional_pip_deps=additional_pip_deps)
     return conda_env
 
@@ -96,23 +90,6 @@ def _get_spark_session_with_retry(max_tries=3):
 # does not create its own SparkContext.
 @pytest.fixture(scope="module")
 def spark():
-    if Version(pyspark.__version__) < Version("3.1"):
-        # A workaround for this issue:
-        # https://stackoverflow.com/questions/62109276/errorjava-lang-unsupportedoperationexception-for-pyspark-pandas-udf-documenta
-        spark_home = (
-            os.environ.get("SPARK_HOME")
-            if "SPARK_HOME" in os.environ
-            else os.path.dirname(pyspark.__file__)
-        )
-        conf_dir = os.path.join(spark_home, "conf")
-        os.makedirs(conf_dir, exist_ok=True)
-        with open(os.path.join(conf_dir, "spark-defaults.conf"), "w") as f:
-            conf = """
-spark.driver.extraJavaOptions="-Dio.netty.tryReflectionSetAccessible=true"
-spark.executor.extraJavaOptions="-Dio.netty.tryReflectionSetAccessible=true"
-"""
-            f.write(conf)
-
     with _get_spark_session_with_retry() as spark:
         yield spark
 
@@ -746,11 +723,19 @@ def test_sparkml_model_log_without_specified_conda_env_uses_default_env_with_exp
     _assert_pip_requirements(model_info.model_uri, mlflow.spark.get_default_pip_requirements())
 
 
+def _patch_pyspark_version(pyspark_version):
+    real_version = importlib.metadata.version
+    return mock.patch(
+        "importlib.metadata.version",
+        side_effect=lambda name: pyspark_version if name == "pyspark" else real_version(name),
+    )
+
+
 def test_pyspark_version_is_logged_without_dev_suffix(spark_model_iris):
     expected_mlflow_version = _mlflow_major_version_string()
     unsuffixed_version = "2.4.0"
     for dev_suffix in [".dev0", ".dev", ".dev1", "dev.a", ".devb"]:
-        with mock.patch("importlib_metadata.version", return_value=unsuffixed_version + dev_suffix):
+        with _patch_pyspark_version(unsuffixed_version + dev_suffix):
             with mlflow.start_run():
                 model_info = mlflow.spark.log_model(spark_model_iris.model, artifact_path="model")
             _assert_pip_requirements(
@@ -758,7 +743,7 @@ def test_pyspark_version_is_logged_without_dev_suffix(spark_model_iris):
             )
 
     for unaffected_version in ["2.0", "2.3.4", "2"]:
-        with mock.patch("importlib_metadata.version", return_value=unaffected_version):
+        with _patch_pyspark_version(unaffected_version):
             pip_deps = _get_pip_deps(mlflow.spark.get_default_conda_env())
             assert any(x == f"pyspark=={unaffected_version}" for x in pip_deps)
 

@@ -15,6 +15,7 @@ from opentelemetry.trace import NoOpTracer
 from pydantic import BaseModel, Field
 
 import mlflow
+from mlflow.entities.assessment import ExpectationValue
 from mlflow.entities.assessment_source import AssessmentSourceType
 from mlflow.entities.span import Span, SpanType
 from mlflow.entities.trace import Trace
@@ -180,6 +181,32 @@ def resolve_outputs_from_trace(
     return outputs
 
 
+def is_empty_response_trace(trace: Trace) -> bool:
+    """
+    Check whether a trace records that no response was produced, leaving nothing to extract.
+
+    This is the case for the trace that ``mlflow.genai.evaluate`` creates for a dataset row without
+    outputs. A root span that never recorded outputs does not count, because its response may be
+    stored elsewhere, such as in the attributes of an OpenTelemetry span.
+    """
+    if len(trace.data.spans) != 1:
+        return False
+    attributes = trace.data.spans[0].attributes
+    return SpanAttributeKey.OUTPUTS in attributes and attributes[SpanAttributeKey.OUTPUTS] is None
+
+
+def fill_empty_response(outputs: Any | None, trace: Trace) -> Any | None:
+    """
+    Replace missing outputs with an empty response if the trace records that none was produced.
+
+    Scorers then score the row as unanswered. If outputs stayed None, they could fail, score the
+    inputs instead, or ask an LLM to find a response that does not exist.
+    """
+    if outputs is None and is_empty_response_trace(trace):
+        return parse_outputs_to_str(None)
+    return outputs
+
+
 def _get_exception_from_span(span: Span) -> str | None:
     """
     Extract exception information from span events.
@@ -257,7 +284,7 @@ def extract_tools_called_from_trace(trace: Trace) -> list["FunctionCall"]:
         tool_info = FunctionCall(
             name=_extract_tool_name_from_span(tool_span),
             arguments=tool_span.inputs or None,
-            outputs=tool_span.outputs or None,
+            outputs=tool_span.outputs,
             exception=_get_exception_from_span(tool_span),
         )
         tools_called.append(tool_info)
@@ -962,8 +989,6 @@ def clean_up_extra_traces(
                 f"Found {len(extra_trace_ids)} extra traces generated during evaluation run. "
                 "Deleting them."
             )
-            # Import MlflowClient locally to avoid issues with tracing-only SDK
-            from mlflow.tracking.client import MlflowClient
 
             MlflowClient().delete_traces(experiment_id=experiment_id, trace_ids=extra_trace_ids)
             for trace_id in extra_trace_ids:
@@ -1049,11 +1074,12 @@ def construct_eval_result_df(
         trace_id_column = df.pop("trace_id")
         return pd.concat([trace_id_column, assessments, df], axis=1)
     except Exception as e:
-        _logger.debug(f"Failed to construct eval result DataFrame: {e}", exc_info=True)
+        _logger.warning(f"Failed to construct eval result DataFrame: {e}", exc_info=True)
 
 
 def _get_assessment_values(assessments: list[dict[str, Any]], run_id: str) -> dict[str, Any]:
     result = {}
+    feedback_names = set()
     for a in assessments:
         if (
             # Exclude feedbacks from other evaluation runs
@@ -1063,6 +1089,7 @@ def _get_assessment_values(assessments: list[dict[str, Any]], run_id: str) -> di
             continue
         name = a["assessment_name"]
         if feedback := a.get("feedback"):
+            feedback_names.add(name)
             result[f"{name}/value"] = feedback.get("value")
             # Carry the rationale and any scorer error so downstream consumers (e.g.
             # EvaluationResult.passed/reason) can surface them. Emitted only when
@@ -1072,7 +1099,10 @@ def _get_assessment_values(assessments: list[dict[str, Any]], run_id: str) -> di
             if (error := feedback.get("error")) and (msg := error.get("error_message")):
                 result[f"{name}/error_message"] = msg
         elif expectation := a.get("expectation"):
-            result[f"{name}/value"] = expectation.get("value")
+            # Feedback takes precedence over a same-name expectation. Otherwise keep
+            # last-wins, matching the expectations passed to scorers.
+            if name not in feedback_names:
+                result[f"{name}/value"] = ExpectationValue.from_dictionary(expectation).value
 
     return result
 
@@ -1159,7 +1189,11 @@ class ExtractedToolsFromTrace(BaseModel):
     model_config = {"extra": "forbid"}
 
 
-def extract_available_tools_from_trace(trace: Trace, model: str | None = None) -> list["ChatTool"]:
+def extract_available_tools_from_trace(
+    trace: Trace,
+    model: str | None = None,
+    inference_params: dict[str, Any] | None = None,
+) -> list["ChatTool"]:
     """
     Extract available tools from a trace by checking all LLM spans.
 
@@ -1177,6 +1211,7 @@ def extract_available_tools_from_trace(trace: Trace, model: str | None = None) -
         trace: MLflow trace object
         model: Optional model URI to use for LLM-based fallback extraction
                (e.g., "openai:/gpt-4"). If None, uses a default model.
+        inference_params: Optional inference parameters for the LLM fallback.
 
     Returns:
         List of unique ChatTool objects, or an empty list if no valid tools are found.
@@ -1205,7 +1240,7 @@ def extract_available_tools_from_trace(trace: Trace, model: str | None = None) -
         return all_tools
 
     # Stage 2: LLM fallback when programmatic extraction yields no results
-    return _try_extract_available_tools_with_llm(trace, model)
+    return _try_extract_available_tools_with_llm(trace, model, inference_params=inference_params)
 
 
 def _get_tool_signature(tool: "ChatTool") -> str:
@@ -1277,7 +1312,9 @@ def _parse_tools_to_chat_tool(tools_data: list[dict[str, Any]]) -> list["ChatToo
 
 
 def _try_extract_available_tools_with_llm(
-    trace: Trace, model: str | None = None
+    trace: Trace,
+    model: str | None = None,
+    inference_params: dict[str, Any] | None = None,
 ) -> list["ChatTool"]:
     """
     Attempt to extract available tools from trace using LLM with structured output.
@@ -1289,6 +1326,7 @@ def _try_extract_available_tools_with_llm(
         trace: MLflow trace object to analyze
         model: Optional model URI to use for extraction (e.g., "openai:/gpt-4").
                If None, uses a default model.
+        inference_params: Optional inference parameters to pass to the extraction model.
 
     Returns:
         List of ChatTool objects extracted by the LLM, or empty list if extraction fails.
@@ -1336,6 +1374,7 @@ def _try_extract_available_tools_with_llm(
             messages=messages,
             output_schema=ExtractedToolsFromTrace,
             trace=trace,
+            inference_params=inference_params,
         )
 
         return result.tools

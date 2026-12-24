@@ -143,7 +143,7 @@ def test_secret_auth_config_proto_round_trip():
     secret = GatewaySecretInfo(
         secret_id="auth-config-proto",
         secret_name="config_key",
-        masked_values={"api_key": "key-...onfig"},
+        masked_values={"api_key": "key-...12345"},
         created_at=1234567890000,
         last_updated_at=1234567891000,
         provider="anthropic",
