@@ -975,7 +975,7 @@ async def invocations(endpoint_name: str, request: Request):
                     payload.model_dump(),
                     auth_headers=auth_headers,
                     usage_tracking=endpoint_config.usage_tracking,
-                    payload_schema=ChatCompletionRequest.model_json_schema(),
+                    payload_model=ChatCompletionRequest,
                 )
                 async for chunk in provider.chat_stream(chat.RequestPayload(**request_dict)):
                     yield chunk
@@ -1009,7 +1009,7 @@ async def invocations(endpoint_name: str, request: Request):
                     payload.model_dump(),
                     auth_headers=auth_headers,
                     usage_tracking=endpoint_config.usage_tracking,
-                    payload_schema=ChatCompletionRequest.model_json_schema(),
+                    payload_model=ChatCompletionRequest,
                 )
                 modified_payload = chat.RequestPayload(**request_dict)
                 response = await provider.chat(modified_payload)
@@ -1135,7 +1135,7 @@ async def chat_completions(request: Request):
                 payload.model_dump(),
                 auth_headers=auth_headers,
                 usage_tracking=endpoint_config.usage_tracking,
-                payload_schema=ChatCompletionRequest.model_json_schema(),
+                payload_model=ChatCompletionRequest,
             )
             async for chunk in provider.chat_stream(chat.RequestPayload(**request_dict)):
                 yield chunk
@@ -1169,7 +1169,7 @@ async def chat_completions(request: Request):
                 payload.model_dump(),
                 auth_headers=auth_headers,
                 usage_tracking=endpoint_config.usage_tracking,
-                payload_schema=ChatCompletionRequest.model_json_schema(),
+                payload_model=ChatCompletionRequest,
             )
             modified_payload = chat.RequestPayload(**request_dict)
             response = await provider.chat(modified_payload)
