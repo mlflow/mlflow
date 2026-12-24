@@ -731,7 +731,7 @@ class GatewayAdapter(BaseJudgeAdapter):
                     # With a custom base_url, a wrong URL path is a likely cause, and the
                     # response body often does not show which URL was called. An empty body
                     # says nothing at all, so name the URL and status then too.
-                    if (base_url or not e.message.strip()) and e.endpoint:
+                    if (base_url or not str(e.message or "").strip()) and e.endpoint:
                         message += (
                             f" (request to {redact_url(e.endpoint)} returned HTTP {e.status_code}"
                         )

@@ -1478,6 +1478,11 @@ def test_base_url_api_base_reports_the_chat_endpoint_error(
             "Failed to invoke judge model:  (request to "
             "http://host/gateway/mlflow/v1/chat/completions returned HTTP 404)",
         ),
+        (
+            {"error": {"message": None}},
+            "Failed to invoke judge model: None (request to "
+            "http://host/gateway/mlflow/v1/chat/completions returned HTTP 404)",
+        ),
         ("404 page not found", "Failed to invoke judge model: 404 page not found"),
     ],
 )
