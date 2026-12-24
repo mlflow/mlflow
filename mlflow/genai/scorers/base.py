@@ -134,7 +134,20 @@ class ScorerStatus(Enum):
 
 @dataclass
 class ScorerSamplingConfig:
-    """Configuration for registered scorer sampling."""
+    """Configuration for registered scorer sampling.
+
+    Args:
+        sample_rate: Fraction of traces to evaluate, from 0.0 to 1.0.
+        filter_string: Optional filter that selects which traces the scorer evaluates. It uses
+            the same syntax as :py:func:`mlflow.search_traces`, for example:
+
+            - ``"trace.name = 'chat_agent'"``
+            - ``"tags.environment = 'production'"``
+            - ``"trace.status = 'ERROR'"``
+            - ``"trace.name = 'chat_agent' AND tags.environment = 'production'"``
+
+            See https://mlflow.org/docs/latest/genai/tracing/search-traces/ for the full syntax.
+    """
 
     sample_rate: float | None = None
     filter_string: str | None = None
@@ -1313,7 +1326,9 @@ class Scorer(BaseModel):
                 If None, uses the currently active experiment.
             sampling_config: Configuration object containing:
                 - sample_rate: Fraction of traces to evaluate (0.0 to 1.0). Required.
-                - filter_string: Optional MLflow search_traces compatible filter string.
+                - filter_string: Optional MLflow search_traces compatible filter string,
+                  such as ``"tags.environment = 'production'"``. See
+                  :py:class:`ScorerSamplingConfig` for more examples.
 
         Returns:
             A new Scorer instance with updated sampling configuration.
@@ -1333,7 +1348,7 @@ class Scorer(BaseModel):
                 # Start scorer with filter to only evaluate specific traces
                 filtered_scorer = scorer.start(
                     sampling_config=ScorerSamplingConfig(
-                        sample_rate=1.0, filter_string="YOUR_FILTER_STRING"
+                        sample_rate=1.0, filter_string="tags.environment = 'production'"
                     )
                 )
         """
@@ -1403,7 +1418,9 @@ class Scorer(BaseModel):
                 If None, uses the currently active experiment.
             sampling_config: Configuration object containing:
                 - sample_rate: New fraction of traces to evaluate (0.0 to 1.0). Optional.
-                - filter_string: New MLflow search_traces compatible filter string. Optional.
+                - filter_string: New MLflow search_traces compatible filter string, such as
+                  ``"trace.status = 'ERROR'"``. Optional. See :py:class:`ScorerSamplingConfig`
+                  for more examples.
 
         Returns:
             A new Scorer instance with updated configuration.
@@ -1428,7 +1445,7 @@ class Scorer(BaseModel):
 
                 # Update to add filtering criteria
                 filtered_scorer = updated_scorer.update(
-                    sampling_config=ScorerSamplingConfig(filter_string="YOUR_FILTER_STRING")
+                    sampling_config=ScorerSamplingConfig(filter_string="trace.name = 'chat_agent'")
                 )
                 print(f"Added filter: {filtered_scorer.filter_string}")
         """
