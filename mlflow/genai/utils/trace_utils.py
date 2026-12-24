@@ -748,9 +748,9 @@ def parse_outputs_to_str(value: Any) -> str:
 
     value = _to_dict(value)
     if _is_chat_choices(value.get(_CHOICES_KEY)):
-        content = value[_CHOICES_KEY][0][_MESSAGE_KEY][_CONTENT_KEY]
+        content = _extract_chat_content(value[_CHOICES_KEY][0][_MESSAGE_KEY][_CONTENT_KEY])
     elif _is_chat_messages(value.get(_MESSAGES_KEY)):
-        content = value[_MESSAGES_KEY][-1][_CONTENT_KEY]
+        content = _extract_chat_content(value[_MESSAGES_KEY][-1][_CONTENT_KEY])
     elif _is_responses_api_output(value.get(_OUTPUT_KEY)):
         content = _extract_responses_api_content(value[_OUTPUT_KEY])
     else:
@@ -790,6 +790,27 @@ def _extract_responses_api_content(output: list[dict[str, Any]]) -> str:
     return json.dumps(output)
 
 
+def _extract_chat_content(content: Any) -> str | None:
+    """
+    Extract text from chat message content, which is a string or a list of content blocks.
+    Returns None if there is no text or a text block is malformed.
+    """
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return None
+    # LangChain messages can mix plain strings with content blocks
+    text_parts = [
+        part if isinstance(part, str) else part.get("text")
+        for part in content
+        if isinstance(part, str)
+        or (isinstance(part, dict) and part.get("type") in ("text", "output_text"))
+    ]
+    if text_parts and all(isinstance(text, str) for text in text_parts):
+        return "".join(text_parts)
+    return None
+
+
 def _is_chat_choices(maybe_choices: Any) -> bool:
     if (
         not maybe_choices
@@ -807,7 +828,7 @@ def _is_chat_messages(maybe_messages: Any) -> bool:
         maybe_messages
         and len(maybe_messages) > 0
         and isinstance(maybe_messages[-1], dict)
-        and isinstance(maybe_messages[-1].get(_CONTENT_KEY), str)
+        and _extract_chat_content(maybe_messages[-1].get(_CONTENT_KEY)) is not None
     )
 
 

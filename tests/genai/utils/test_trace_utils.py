@@ -746,39 +746,57 @@ def test_parse_outputs_to_str_responses_api_fallback(content):
             },
             id="bedrock-converse",
         ),
-        pytest.param(
-            {
-                "choices": [
-                    {
-                        "message": {
-                            "role": "assistant",
-                            "content": [
-                                {"type": "text", "text": "First part."},
-                                {"type": "text", "text": "Second part."},
-                            ],
-                        }
-                    }
-                ]
-            },
-            id="chat-completions-content-blocks",
-        ),
-        pytest.param(
-            {
-                "messages": [
-                    {
-                        "role": "assistant",
-                        "content": [
-                            {"type": "text", "text": "First part."},
-                            {"type": "text", "text": "Second part."},
-                        ],
-                    }
-                ]
-            },
-            id="messages-content-blocks",
-        ),
     ],
 )
 def test_parse_outputs_to_str_preserves_multipart_fallback(output):
+    assert json.loads(parse_outputs_to_str(output)) == output
+
+
+def _chat_output(output_format, content):
+    message = {"role": "assistant", "content": content}
+    if output_format == "choices":
+        return {"choices": [{"message": message}]}
+    return {"messages": [{"role": "user", "content": "User message"}, message]}
+
+
+@pytest.mark.parametrize("output_format", ["choices", "messages"])
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        ([{"type": "text", "text": "Answer"}], "Answer"),
+        (
+            [{"type": "text", "text": "First part. "}, {"type": "text", "text": "Second part."}],
+            "First part. Second part.",
+        ),
+        (
+            [
+                {"type": "thinking", "thinking": "Let me think"},
+                {"type": "text", "text": "Answer"},
+                {"type": "tool_use", "id": "1", "name": "search", "input": {}},
+            ],
+            "Answer",
+        ),
+        # LangChain messages can mix plain strings with content blocks
+        (["First part. ", {"type": "text", "text": "Second part."}], "First part. Second part."),
+    ],
+)
+def test_parse_outputs_to_str_chat_content_blocks(output_format, content, expected):
+    assert parse_outputs_to_str(_chat_output(output_format, content)) == expected
+
+
+@pytest.mark.parametrize("output_format", ["choices", "messages"])
+@pytest.mark.parametrize(
+    "content",
+    [
+        None,
+        [],
+        [{"type": "image_url", "image_url": {"url": "https://example.com/image.png"}}],
+        [{"type": "text"}],
+        [{"type": "text", "text": "Valid text"}, {"type": "text", "text": 42}],
+    ],
+)
+def test_parse_outputs_to_str_chat_content_blocks_fallback(output_format, content):
+    output = _chat_output(output_format, content)
     assert json.loads(parse_outputs_to_str(output)) == output
 
 
