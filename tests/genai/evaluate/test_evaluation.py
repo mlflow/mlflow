@@ -343,6 +343,28 @@ def test_evaluate_with_static_dataset(server_config):
     assert run.inputs.dataset_inputs[0].dataset.source_type == "code"
 
 
+@pytest.mark.parametrize("answer", ["MLflow is a tool for ML", 1.5])
+def test_evaluate_passes_none_to_scorers_for_rows_without_outputs(answer):
+    @scorer
+    def has_output(outputs):
+        return outputs is not None
+
+    data = [
+        {"inputs": {"question": "answered"}, "outputs": answer},
+        {"inputs": {"question": "none"}, "outputs": None},
+        {"inputs": {"question": "missing"}},
+    ]
+
+    result = mlflow.genai.evaluate(data=data, scorers=[has_output])
+
+    values = {
+        request["question"]: value
+        for request, value in zip(result.result_df["request"], result.result_df["has_output/value"])
+    }
+    assert values == {"answered": True, "none": False, "missing": False}
+    assert result.metrics["has_output/mean"] == pytest.approx(1 / 3)
+
+
 def test_evaluate_with_empty_scorers_logs_expectations(server_config):
     """Regression test for #23746.
 
