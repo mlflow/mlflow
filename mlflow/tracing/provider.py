@@ -696,6 +696,23 @@ def _get_span_processor():
     )
 
 
+def _exports_only_to_otlp() -> bool:
+    """
+    Whether the current tracer provider sends spans to an OTLP endpoint and to no MLflow
+    destination. Nothing stores trace attachments then, so a span keeps its media inline.
+    """
+    # Inline imports to avoid circular dependency:
+    # provider -> base_mlflow -> fluent -> entities
+    from mlflow.tracing.processor.base_mlflow import BaseMlflowSpanProcessor
+    from mlflow.tracing.processor.otel import OtelSpanProcessor
+
+    active_span_processor = getattr(provider.get(), "_active_span_processor", None)
+    processors = getattr(active_span_processor, "_span_processors", None) or ()
+    return any(isinstance(p, OtelSpanProcessor) for p in processors) and not any(
+        isinstance(p, BaseMlflowSpanProcessor) for p in processors
+    )
+
+
 def _get_trace_exporter():
     """
     Get the exporter instance from the MLflow span processor in the current tracer provider.
