@@ -1,9 +1,11 @@
 import contextvars
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import nullcontext
 from unittest.mock import patch
 
 import pytest
+from databricks.sdk.errors import TooManyRequests
 
 import mlflow.genai.judges.adapters.rate_limit_retry_adapters  # noqa: F401
 from mlflow.genai.evaluation.entities import EvalItem
@@ -27,7 +29,11 @@ from mlflow.genai.judges.adapters.litellm_adapter import (
 )
 from mlflow.genai.judges.adapters.rate_limit_retry_adapters import RateLimitRetryAdapter
 from mlflow.genai.scorers.base import scorer
-from mlflow.utils.rest_utils import disable_429_retry, is_429_retry_disabled
+from mlflow.utils.rest_utils import (
+    _retry_databricks_sdk_call_with_exponential_backoff,
+    disable_429_retry,
+    is_429_retry_disabled,
+)
 
 
 class FakeClock:
@@ -230,6 +236,32 @@ class _FakeResponseError(Exception):
 )
 def test_is_rate_limit_error(exc, expected):
     assert is_rate_limit_error(exc) == expected
+
+
+@pytest.mark.parametrize(("status", "expected"), [(429, True), (400, False), (500, False)])
+@pytest.mark.parametrize("depth", [1, 3])
+def test_is_rate_limit_error_explicit_causes(status, expected, depth):
+    exc = _FakeStatusCodeError(status)
+    for _ in range(depth):
+        wrapped = RuntimeError("Invocation failed")
+        wrapped.__cause__ = exc
+        exc = wrapped
+    assert is_rate_limit_error(exc) is expected
+
+
+@pytest.mark.parametrize("rate_limited", [False, True])
+def test_is_rate_limit_error_cyclic_causes(rate_limited):
+    outer = RuntimeError("Invocation failed")
+    inner = _FakeStatusCodeError(429) if rate_limited else RuntimeError("Other failure")
+    outer.__cause__ = inner
+    inner.__cause__ = outer
+    assert is_rate_limit_error(outer) is rate_limited
+
+
+def test_is_rate_limit_error_ignores_incidental_context():
+    exc = ValueError("Invalid input")
+    exc.__context__ = _FakeStatusCodeError(429)
+    assert not is_rate_limit_error(exc)
 
 
 # ── AIMD tests ──
@@ -581,3 +613,40 @@ def test_fresh_context_copy_per_submit_propagates_value():
         observed = [f.result() for f in as_completed(futures)]
     # A fresh copy per submit both carries the value and tolerates concurrency.
     assert observed == ["SET", "SET", "SET"]
+
+
+@pytest.mark.parametrize("evaluation", [False, True])
+@pytest.mark.parametrize("databricks_tracking", [False, True])
+def test_gateway_retry_context_preserves_sdk_adapter_activation(evaluation, databricks_tracking):
+    attempts = []
+
+    def sdk_request():
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise TooManyRequests("Temporarily unavailable")
+        return "ok"
+
+    tracking_uri = "databricks" if databricks_tracking else "http://localhost:5000"
+    with (
+        patch("mlflow.tracking.get_tracking_uri", return_value=tracking_uri),
+        patch("mlflow.utils.rest_utils._time_sleep"),
+        eval_retry_context() if evaluation else nullcontext(),
+    ):
+
+        def request_with_retries():
+            return _retry_databricks_sdk_call_with_exponential_backoff(
+                call_func=sdk_request,
+                retry_codes=[429],
+                retry_timeout_seconds=10,
+                backoff_factor=1,
+                backoff_jitter=0,
+                max_retries=2,
+            )
+
+        if evaluation and databricks_tracking:
+            with pytest.raises(TooManyRequests, match="Temporarily unavailable"):
+                request_with_retries()
+            assert len(attempts) == 1
+        else:
+            assert request_with_retries() == "ok"
+            assert len(attempts) == 2

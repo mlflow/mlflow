@@ -45,9 +45,8 @@ def eval_retry_context():
             )
 
     _logger.debug(f"eval_retry_context: disabling retries for {[a.name for a in active_adapters]}")
-    # Adapters are disjoint (each targets a separate provider), so activation order
-    # does not matter — the ExitStack unwinds them in reverse order, but there are
-    # no shared resources between adapters that could be affected by ordering.
+    # Retry contexts restore their own tokens, so adapters sharing a retry flag
+    # can safely nest and unwind in reverse order.
     with contextlib.ExitStack() as stack:
         for adapter in active_adapters:
             stack.enter_context(adapter.disable_internal_retries())
@@ -55,24 +54,31 @@ def eval_retry_context():
 
 
 def is_rate_limit_error(exc: BaseException) -> bool:
-    # 1. Known exception types from popular LLM libraries
-    type_name = type(exc).__name__
-    if type_name == "RateLimitError":
-        return True
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        # 1. Known exception types from popular LLM libraries
+        type_name = type(exc).__name__
+        if type_name == "RateLimitError":
+            return True
 
-    # 2. Check .response.status_code or .status_code (httpx / requests style)
-    status = getattr(exc, "status_code", None)
-    if status is None:
-        resp = getattr(exc, "response", None)
-        if resp is not None:
-            status = getattr(resp, "status_code", None)
-    if status == 429:
-        return True
+        # 2. Check .response.status_code or .status_code (httpx / requests style)
+        status = getattr(exc, "status_code", None)
+        if status is None:
+            resp = getattr(exc, "response", None)
+            if resp is not None:
+                status = getattr(resp, "status_code", None)
+        if status == 429:
+            return True
 
-    # 3. Fallback: string matching
-    exc_str = str(exc).lower()
-    if _HTTP_429_PATTERN.search(exc_str) or "rate limit" in exc_str:
-        return True
+        # 3. Fallback: string matching
+        exc_str = str(exc).lower()
+        if _HTTP_429_PATTERN.search(exc_str) or "rate limit" in exc_str:
+            return True
+
+        # Adapters wrap HTTP errors with explicit causes; unrelated handled errors
+        # in __context__ must not turn a non-retryable failure into a retry.
+        exc = exc.__cause__
 
     return False
 
@@ -245,6 +251,9 @@ def call_with_retry(
     max_retries: int,
     sleep: Callable[[float], None] = time.sleep,
 ) -> object:
+    # Lazy import avoids the evaluation -> judges import cycle.
+    from mlflow.genai.judges.adapters.utils import _get_gateway_rate_limit_error
+
     last_exc = None
     for attempt in range(max_retries + 1):
         rate_limiter.acquire()
@@ -255,6 +264,9 @@ def call_with_retry(
                 raise
             last_exc = e
             rate_limiter.report_throttle()
+            gateway_error = _get_gateway_rate_limit_error(e)
+            if gateway_error is not None and gateway_error.rate_limit_retries_exhausted:
+                raise
             if attempt < max_retries:
                 delay = min(2**attempt, 60)
                 _logger.info(
