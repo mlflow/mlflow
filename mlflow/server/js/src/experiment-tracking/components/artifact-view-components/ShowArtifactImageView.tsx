@@ -13,6 +13,18 @@ import { ImagePreviewGroup, Image } from '../../../shared/building_blocks/Image'
 import type { LoggedModelArtifactViewerProps } from './ArtifactViewComponents.types';
 import { fetchArtifactUnified } from './utils/fetchArtifactUnified';
 
+// SVG artifacts are shown from a `data:` URL rather than a blob URL. `<img>` needs an
+// `image/svg+xml` type to render SVG, and a blob URL of that type opened directly (e.g. "Open
+// image in new tab") is a document in the MLflow origin that runs the SVG's script. A `data:`
+// URL document gets an opaque origin instead.
+const readAsDataUrl = (blob: Blob) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+
 type Props = {
   runUuid: string;
   path: string;
@@ -49,10 +61,16 @@ const ShowArtifactImageView = ({
       getArtifact,
     )
       .then((result: any) => {
-        if (cancelled) return;
-        const options = path.toLowerCase().endsWith('.svg') ? { type: 'image/svg+xml' } : undefined;
-        objectUrl = URL.createObjectURL(new Blob([new Uint8Array(result)], options));
-        setImageUrl(objectUrl);
+        if (cancelled) return undefined;
+        if (path.toLowerCase().endsWith('.svg')) {
+          return readAsDataUrl(new Blob([new Uint8Array(result)], { type: 'image/svg+xml' }));
+        }
+        objectUrl = URL.createObjectURL(new Blob([new Uint8Array(result)]));
+        return objectUrl;
+      })
+      .then((url) => {
+        if (cancelled || !url) return;
+        setImageUrl(url);
         setIsLoading(false);
       })
       .catch((error: Error) => {
