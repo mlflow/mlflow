@@ -33,6 +33,7 @@ from mlflow.tracking.artifact_utils import _download_artifact_from_uri
 from mlflow.types.schema import DataType, Schema, TensorSpec
 from mlflow.utils.environment import _mlflow_conda_env
 from mlflow.utils.file_utils import TempDir
+from mlflow.utils.mlflow_tags import LATEST_CHECKPOINT_ARTIFACT_TAG_KEY
 from mlflow.utils.model_utils import _get_flavor_configuration
 
 from tests.helper_functions import (
@@ -1162,6 +1163,88 @@ class _FileCreatingPayload:
 
     def __reduce__(self):
         return (open, (str(self.marker_path), "w"))
+
+
+class _CheckpointLoaderWithWeightsOnly:
+    calls = []
+
+    @classmethod
+    def load_from_checkpoint(cls, checkpoint_path, map_location=None, weights_only=None, **kwargs):
+        cls.calls.append({"weights_only": weights_only, **kwargs})
+        return torch.load(checkpoint_path, map_location=map_location, weights_only=weights_only)
+
+
+class _CheckpointLoaderWithoutWeightsOnly:
+    @classmethod
+    def load_from_checkpoint(cls, checkpoint_path, map_location=None, **kwargs):
+        return torch.load(checkpoint_path, map_location=map_location, weights_only=False)
+
+
+def _log_checkpoint(tmp_path, checkpoint):
+    checkpoint_path = tmp_path / "last.ckpt"
+    torch.save(checkpoint, checkpoint_path)
+    with mlflow.start_run() as run:
+        mlflow.log_artifact(checkpoint_path, "checkpoints")
+        mlflow.set_tag(LATEST_CHECKPOINT_ARTIFACT_TAG_KEY, "checkpoints/last.ckpt")
+    return run.info.run_id
+
+
+def test_load_checkpoint_passes_weights_only_when_pickle_deserialization_disallowed(
+    tmp_path, monkeypatch
+):
+    run_id = _log_checkpoint(tmp_path, {"state_dict": {"weight": torch.zeros(2)}, "epoch": 0})
+    _CheckpointLoaderWithWeightsOnly.calls = []
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    checkpoint = mlflow.pytorch.load_checkpoint(
+        _CheckpointLoaderWithWeightsOnly, run_id, kwargs={"strict": False}
+    )
+    assert checkpoint["epoch"] == 0
+    assert _CheckpointLoaderWithWeightsOnly.calls == [{"weights_only": True, "strict": False}]
+
+
+def test_load_checkpoint_rejects_pickle_payload_when_pickle_deserialization_disallowed(
+    tmp_path, monkeypatch
+):
+    marker_path = tmp_path / "payload_executed"
+    run_id = _log_checkpoint(tmp_path, {"extra": _FileCreatingPayload(marker_path)})
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    with pytest.raises(pickle.UnpicklingError, match="Weights only load failed"):
+        mlflow.pytorch.load_checkpoint(_CheckpointLoaderWithWeightsOnly, run_id)
+    assert not marker_path.exists()
+
+
+@pytest.mark.parametrize(
+    ("model_class", "kwargs", "torch_version", "match"),
+    [
+        (_CheckpointLoaderWithWeightsOnly, {"weights_only": False}, None, "weights_only"),
+        (_CheckpointLoaderWithoutWeightsOnly, {}, None, "Upgrade to `lightning` >= 2.6"),
+        (_CheckpointLoaderWithWeightsOnly, {}, "2.9.1", "`torch` >= 2.10"),
+    ],
+)
+def test_load_checkpoint_refuses_unsafe_load_when_pickle_deserialization_disallowed(
+    tmp_path, monkeypatch, model_class, kwargs, torch_version, match
+):
+    marker_path = tmp_path / "payload_executed"
+    run_id = _log_checkpoint(tmp_path, {"extra": _FileCreatingPayload(marker_path)})
+    if torch_version:
+        monkeypatch.setattr(torch, "__version__", torch_version)
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    with pytest.raises(MlflowException, match=match) as exc_info:
+        mlflow.pytorch.load_checkpoint(model_class, run_id, kwargs=kwargs)
+    assert "MLFLOW_ALLOW_MODEL_CODE_EXECUTION" in str(exc_info.value)
+    assert not marker_path.exists()
+
+
+def test_load_checkpoint_keeps_kwargs_when_pickle_deserialization_allowed(tmp_path):
+    run_id = _log_checkpoint(tmp_path, {"state_dict": {"weight": torch.zeros(2)}})
+    _CheckpointLoaderWithWeightsOnly.calls = []
+
+    mlflow.pytorch.load_checkpoint(_CheckpointLoaderWithWeightsOnly, run_id)
+    mlflow.pytorch.load_checkpoint(_CheckpointLoaderWithoutWeightsOnly, run_id)
+    assert _CheckpointLoaderWithWeightsOnly.calls == [{"weights_only": None}]
 
 
 def _replace_pt2_sample_inputs_record(pt2_path: Path, payload: object) -> str:

@@ -10,6 +10,7 @@ PyTorch (native) format
 
 import atexit
 import importlib
+import inspect
 import io
 import itertools
 import json
@@ -1576,11 +1577,45 @@ def load_checkpoint(model_class, run_id=None, epoch=None, global_step=None, kwar
         # load history checkpoint model logged in second epoch
         checkpoint_model = mlflow.pytorch.load_checkpoint(MyLightningModuleNet, run_id, epoch=2)
     """
+    kwargs = dict(kwargs or {})
+    if not _is_pickle_loading_allowed():
+        kwargs["weights_only"] = _checkpoint_weights_only(model_class, kwargs)
     with TempDir() as tmp_dir:
         downloaded_checkpoint_filepath = download_checkpoint_artifact(
             run_id=run_id, epoch=epoch, global_step=global_step, dst_path=tmp_dir.path()
         )
-        return model_class.load_from_checkpoint(downloaded_checkpoint_filepath, **(kwargs or {}))
+        return model_class.load_from_checkpoint(downloaded_checkpoint_filepath, **kwargs)
+
+
+def _checkpoint_weights_only(model_class, kwargs) -> bool:
+    """
+    Returns the ``weights_only`` value to pass to ``model_class.load_from_checkpoint`` when
+    pickle deserialization is disallowed, or raises if the checkpoint cannot be loaded with
+    torch's restricted unpickler.
+    """
+    import torch
+
+    if kwargs.get("weights_only", True) is not True:
+        raise MlflowException(
+            "Deserializing model using pickle is disallowed, but `load_checkpoint` was called "
+            "with `weights_only` other than True. You can set environment variable "
+            "'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true' to allow deserializing the "
+            "checkpoint using pickle." + _deprecated_pickle_variable_hint()
+        )
+    # Lightning < 2.6 always loads checkpoints with `weights_only=False` and has no parameter
+    # to change it. `weights_only=True` is not a safe guard before torch 2.10 (see
+    # `_validate_pt2_archive_is_pickle_free`).
+    if "weights_only" not in inspect.signature(
+        model_class.load_from_checkpoint
+    ).parameters or Version(torch.__version__) < Version("2.10"):
+        raise MlflowException(
+            "Deserializing model using pickle is disallowed, and the installed versions of "
+            f"`lightning` and `torch` ({torch.__version__}) cannot load the checkpoint with "
+            "`weights_only=True` safely. Upgrade to `lightning` >= 2.6 and `torch` >= 2.10, or "
+            "set environment variable 'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true' to allow "
+            "deserializing the checkpoint using pickle." + _deprecated_pickle_variable_hint()
+        )
+    return True
 
 
 __all__ = [
