@@ -231,7 +231,7 @@ export const ArtifactImagePlot = ({
         return objectUrl;
       })
       .then((url) => {
-        if (cancelled || !url) return;
+        if (cancelled) return;
         setCompressedImageUrl(url);
       })
       .catch(() => {
@@ -257,7 +257,7 @@ export const ArtifactImagePlot = ({
         return objectUrl;
       })
       .then((url) => {
-        if (cancelled || !url) return;
+        if (cancelled) return;
         setImageUrl(url);
       })
       .catch(() => {

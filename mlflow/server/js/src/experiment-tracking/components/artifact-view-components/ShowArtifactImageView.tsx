@@ -58,7 +58,7 @@ const ShowArtifactImageView = ({
         return objectUrl;
       })
       .then((url) => {
-        if (cancelled || !url) return;
+        if (cancelled) return;
         setImageUrl(url);
         setIsLoading(false);
       })
