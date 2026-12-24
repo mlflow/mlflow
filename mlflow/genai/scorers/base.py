@@ -68,6 +68,9 @@ _in_scorer_call: ContextVar[bool] = ContextVar("mlflow_scorer_call_context", def
 # doesn't spawn another timeout thread.
 _in_scorer_timeout: ContextVar[bool] = ContextVar("mlflow_scorer_timeout", default=False)
 
+# Default for `Scorer.run` arguments, so an omitted value can be told apart from an explicit None.
+_UNSET = object()
+
 # Serialization version for tracking changes to the serialization format
 _SERIALIZATION_VERSION = 1
 
@@ -1006,14 +1009,14 @@ class Scorer(BaseModel):
         object.__setattr__(handle, "_cached_dump", asdict(serialized))
         return handle
 
-    def run(self, *, inputs=None, outputs=None, expectations=None, trace=None, session=None):
+    def run(self, *, inputs=_UNSET, outputs=_UNSET, expectations=None, trace=None, session=None):
         """
         Run the scorer on the given data and return its result.
 
         Only the arguments the scorer's ``__call__`` accepts are passed to it. When ``trace`` is
         given and ``inputs`` or ``outputs`` is omitted, it is taken from the trace's root span,
         the same way :py:func:`mlflow.genai.evaluate` and production monitoring do. Values you
-        pass explicitly take priority.
+        pass explicitly, including ``None``, take priority.
 
         Args:
             inputs: The inputs to score.
@@ -1040,16 +1043,16 @@ class Scorer(BaseModel):
                 trace = mlflow.get_trace("<trace_id>")
                 not_empty.run(trace=trace)  # Scores the root span's outputs
         """
-        if trace is not None and (inputs is None or outputs is None):
-            from mlflow.genai.utils.trace_utils import (
-                extract_inputs_from_trace,
-                extract_outputs_from_trace,
-            )
+        from mlflow.genai.utils.trace_utils import (
+            resolve_inputs_from_trace,
+            resolve_outputs_from_trace,
+        )
 
-            if inputs is None:
-                inputs = extract_inputs_from_trace(trace)
-            if outputs is None:
-                outputs = extract_outputs_from_trace(trace)
+        # Fill only omitted arguments: an explicit None (e.g. an app that returned nothing) stays.
+        if inputs is _UNSET:
+            inputs = resolve_inputs_from_trace(None, trace)
+        if outputs is _UNSET:
+            outputs = resolve_outputs_from_trace(None, trace)
 
         if not _in_scorer_timeout.get():
             if timeout := (DEFAULT_SCORER_TIMEOUT if self.timeout is None else self.timeout):

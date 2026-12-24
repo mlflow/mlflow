@@ -1083,3 +1083,37 @@ def test_scorer_run_trace_only_scorer_unchanged_and_missing_outputs_stay_none():
 
     assert trace_name.run(trace=trace) == trace.info.trace_id
     assert outputs_is_none.run(trace=trace) is True
+
+
+def test_scorer_run_keeps_explicit_none_and_tolerates_non_trace_values():
+    @scorer
+    def echo(inputs, outputs):
+        return f"{inputs} -> {outputs}"
+
+    trace = _create_test_trace("agent", {"question": "What is MLflow?"}, "An ML platform.")
+
+    assert echo.run(inputs=None, outputs=None, trace=trace) == "None -> None"
+    # Scorers such as the TruLens agent-trace ones accept a JSON string trace.
+    assert echo.run(trace=trace.to_json()) == "None -> None"
+
+
+def test_evaluate_passes_none_outputs_when_app_returns_none(is_in_databricks):
+    @mlflow.trace
+    def agent(q):
+        return "draft answer for " + q
+
+    def predict_fn(q):
+        answer = agent(q)
+        return None if q == "refuse" else answer
+
+    @scorer
+    def no_output(outputs) -> bool:
+        return outputs is None
+
+    results = mlflow.genai.evaluate(
+        data=[{"inputs": {"q": "ok"}}, {"inputs": {"q": "refuse"}}],
+        predict_fn=predict_fn,
+        scorers=[no_output],
+    )
+
+    assert results.metrics["no_output/mean"] == 0.5
