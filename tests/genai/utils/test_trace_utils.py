@@ -415,6 +415,45 @@ def create_span(
             ],
             {"0000000000000001": []},
         ),
+        # one retrieval step - Haystack outputs
+        (
+            [
+                create_span(
+                    span_id=1,
+                    parent_id=None,
+                    inputs="What is the capital of France?",
+                    outputs={"documents": [{"id": "1", "content": "doc 1", "score": 1.8}]},
+                    span_type=SpanType.RETRIEVER,
+                ),
+            ],
+            {"0000000000000001": [{"content": "doc 1"}]},
+        ),
+        # one retrieval step - DSPy outputs
+        (
+            [
+                create_span(
+                    span_id=1,
+                    parent_id=None,
+                    inputs="What is the capital of France?",
+                    outputs={"passages": ["doc 1", "doc 2"]},
+                    span_type=SpanType.RETRIEVER,
+                ),
+            ],
+            {"0000000000000001": [{"content": "doc 1"}, {"content": "doc 2"}]},
+        ),
+        # one retrieval step - wrapped empty outputs
+        (
+            [
+                create_span(
+                    span_id=1,
+                    parent_id=None,
+                    inputs="What is the capital of France?",
+                    outputs={"documents": []},
+                    span_type=SpanType.RETRIEVER,
+                ),
+            ],
+            {"0000000000000001": []},
+        ),
         # no retrieval steps
         (
             [

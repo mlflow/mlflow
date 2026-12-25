@@ -896,7 +896,8 @@ def extract_retrieval_context_from_trace(trace: Trace | None) -> dict[str, list[
         try:
             outputs = retrieval_span.outputs
             outputs = json.loads(outputs) if isinstance(outputs, str) else outputs
-            contexts = [_parse_chunk(chunk) for chunk in outputs or []]
+            chunks = _unwrap_retriever_outputs(outputs)
+            contexts = [_parse_chunk(chunk) for chunk in chunks or []]
             retrieved[retrieval_span.span_id] = [c for c in contexts if c is not None]
         except Exception as e:
             _logger.debug(
@@ -965,6 +966,21 @@ def _should_warn_for_retriever_document_key_set(key_set: frozenset[str]) -> bool
             _WARNED_RETRIEVER_DOCUMENT_KEY_SETS.popitem(last=False)
 
         return True
+
+
+def _unwrap_retriever_outputs(outputs: Any) -> Any:
+    """
+    Unwrap the document list from the dict outputs that some autologging integrations record:
+    - Haystack: {"documents": [{"content": "...", ...}]}
+    - DSPy: {"passages": ["...", ...]}
+    """
+    match outputs:
+        case {"documents": list(documents)}:
+            return documents
+        case {"passages": list(passages)}:
+            return [{"content": p} if isinstance(p, str) else p for p in passages]
+        case _:
+            return outputs
 
 
 def _parse_chunk(chunk: Any) -> dict[str, Any] | None:
