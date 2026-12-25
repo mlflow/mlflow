@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 
 from mlflow.exceptions import MlflowException
+from mlflow.utils.annotations import experimental
 
 _VOLUMES_PATH_PREFIX = "/Volumes/"
 
@@ -22,6 +23,14 @@ def _volume_full_name(volume_path: str) -> str | None:
     return ".".join(parts[:3])
 
 
+def _check_volume_file_path(path: str, name: str) -> None:
+    if _volume_full_name(path) is None:
+        raise MlflowException.invalid_parameter_value(
+            f"{name} must be the path of a file in a Unity Catalog Volume, such as "
+            f"/Volumes/<catalog>/<schema>/<volume>/<file>. Got: {path!r}"
+        )
+
+
 class Attachment:
     """
     Represents a binary attachment (image, audio, PDF, etc.) that can be logged
@@ -30,12 +39,16 @@ class Attachment:
     When an Attachment is set as a span input/output value, it is automatically:
     1. Replaced with a reference URI in the span data
     2. Uploaded as a separate artifact file alongside the trace data
+
+    An attachment created with :py:meth:`from_uc_volume` points at a file that's already in a
+    Unity Catalog Volume instead, so nothing is uploaded.
     """
 
     def __init__(self, *, content_type: str, content_bytes: bytes):
         self._id = str(uuid.uuid4())
         self._content_type = content_type
         self._content_bytes = content_bytes
+        self._volume_path: str | None = None
 
     @classmethod
     def from_file(cls, path: str | Path, content_type: str | None = None) -> "Attachment":
@@ -44,6 +57,47 @@ class Attachment:
             guessed, _ = mimetypes.guess_type(str(path))
             content_type = guessed or "application/octet-stream"
         return cls(content_type=content_type, content_bytes=path.read_bytes())
+
+    @classmethod
+    @experimental(version="3.20.0")
+    def from_uc_volume(cls, path: str, content_type: str | None = None) -> "Attachment":
+        """
+        Reference a file that's already in a Unity Catalog Volume, without reading or uploading
+        it.
+
+        Set the result as a span input or output like any other attachment. The span stores a
+        reference to the file, and whoever reads the trace loads the file from the Volume with
+        their own Unity Catalog permissions. MLflow doesn't check that the file exists when the
+        span is logged, and never changes or deletes it.
+
+        These references are for traces stored in Unity Catalog. On other traces, the reference
+        is still written, with a warning, but readers of the trace may not be able to load the
+        file.
+
+        Args:
+            path: The file's path in the Volume, such as
+                ``/Volumes/main/claims/photos/claim_123.png``.
+            content_type: The file's MIME type. If not set, it's guessed from the file extension,
+                or ``application/octet-stream`` if the extension isn't known.
+
+        .. code-block:: python
+            :caption: Example
+
+            import mlflow
+            from mlflow.tracing.attachments import Attachment
+
+            with mlflow.start_span(name="review_claim") as span:
+                photo = Attachment.from_uc_volume("/Volumes/main/claims/photos/claim_123.png")
+                span.set_inputs({"photo": photo})
+        """
+        _check_volume_file_path(path, "path")
+        if content_type is None:
+            guessed, _ = mimetypes.guess_type(path)
+            content_type = guessed or "application/octet-stream"
+        # The file isn't read, so there are no bytes to hold.
+        attachment = cls(content_type=content_type, content_bytes=b"")
+        attachment._volume_path = path
+        return attachment
 
     @property
     def id(self) -> str:
@@ -55,7 +109,13 @@ class Attachment:
 
     @property
     def content_bytes(self) -> bytes:
+        """The attachment's bytes, or ``b""`` for one created with :py:meth:`from_uc_volume`."""
         return self._content_bytes
+
+    @property
+    def volume_path(self) -> str | None:
+        """The Volume file this attachment points at, if made with :py:meth:`from_uc_volume`."""
+        return self._volume_path
 
     def ref(self, trace_id: str, *, volume_path: str | None = None) -> str:
         """
@@ -68,17 +128,13 @@ class Attachment:
                 as ``/Volumes/main/agents/media/photo.png``. Readers fetch the file from this path
                 instead of the trace's artifact location.
         """
-        params = {
-            "content_type": self._content_type,
-            "trace_id": trace_id,
-            "size": str(len(self._content_bytes)),
-        }
+        params = {"content_type": self._content_type, "trace_id": trace_id}
+        # A referenced Volume file isn't read, so its size isn't known.
+        if self._volume_path is None:
+            params["size"] = str(len(self._content_bytes))
+        volume_path = volume_path or self._volume_path
         if volume_path is not None:
-            if _volume_full_name(volume_path) is None:
-                raise MlflowException.invalid_parameter_value(
-                    "volume_path must be the path of a file in a Unity Catalog Volume, such as "
-                    f"/Volumes/<catalog>/<schema>/<volume>/<file>. Got: {volume_path!r}"
-                )
+            _check_volume_file_path(volume_path, "volume_path")
             params["volume_path"] = volume_path
         return f"mlflow-attachment://{self._id}?{urlencode(params)}"
 
