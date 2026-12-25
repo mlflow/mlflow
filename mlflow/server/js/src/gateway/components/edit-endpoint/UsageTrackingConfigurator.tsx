@@ -6,7 +6,7 @@ import {
   Typography,
   useDesignSystemTheme,
 } from '@databricks/design-system';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FormattedMessage, useIntl } from 'react-intl';
 import type { UsageTrackingMode } from '../../utils/gatewayUtils';
 
@@ -22,6 +22,12 @@ export const UsageTrackingConfigurator = ({ mode, onChange, disabled, compact }:
   const intl = useIntl();
   const [advancedOpen, setAdvancedOpen] = useState(mode === 'metadata_only');
   const enabled = mode !== 'off';
+
+  useEffect(() => {
+    if (mode === 'metadata_only') {
+      setAdvancedOpen(true);
+    }
+  }, [mode]);
 
   return (
     <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
@@ -73,7 +79,7 @@ export const UsageTrackingConfigurator = ({ mode, onChange, disabled, compact }:
               />
               <Typography.Text color="secondary" css={{ fontSize: theme.typography.fontSizeSm }}>
                 <FormattedMessage
-                  defaultMessage="Keep usage metadata, but exclude prompts, messages, and model responses from traces. Changes apply to future requests only."
+                  defaultMessage="Keep usage metadata, but exclude prompts, messages, and model responses from traces. Saved changes may take up to the configured gateway cache lifetime to affect requests. Existing traces are not modified."
                   description="Description of the message content redaction setting"
                 />
               </Typography.Text>

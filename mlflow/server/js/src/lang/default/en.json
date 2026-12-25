@@ -911,10 +911,6 @@
     "defaultMessage": "View Examples",
     "description": "Experiment page > new run modal > prompt examples button"
   },
-  "14SO8A": {
-    "defaultMessage": "Keep usage metadata, but exclude prompts, messages, and model responses from traces. Changes apply to future requests only.",
-    "description": "Description of the message content redaction setting"
-  },
   "16BvfJ": {
     "defaultMessage": "{timeSince, plural, =1 {1 year} other {# years}} ago",
     "description": "Text for time in years since given date for MLflow views"
@@ -7199,10 +7195,6 @@
     "defaultMessage": "Evaluation",
     "description": "Run type filter value"
   },
-  "KlfKtx": {
-    "defaultMessage": "Controls whether requests to this endpoint are logged as traces, and whether those traces include prompts, messages, and model responses or only usage metadata such as token consumption, latency, and status. Changes apply to requests made afterwards; existing traces are not modified.",
-    "description": "Tooltip explaining the usage tracking modes"
-  },
   "KmZ5PI": {
     "defaultMessage": "Turn {turnNumber}",
     "description": "Sequential turn number for a trace within an expanded session"
@@ -9682,6 +9674,10 @@
   "SUtPqy": {
     "defaultMessage": "Choose any of the following options to set up tracing",
     "description": "Headline for the agent CTA card in the traces empty state"
+  },
+  "SVLHCf": {
+    "defaultMessage": "Keep usage metadata, but exclude prompts, messages, and model responses from traces. Saved changes may take up to the configured gateway cache lifetime to affect requests. Existing traces are not modified.",
+    "description": "Description of the message content redaction setting"
   },
   "SVNXvf": {
     "defaultMessage": "Create LLM judge",
@@ -19190,6 +19186,10 @@
   "vmiE+n": {
     "defaultMessage": "Add description",
     "description": "Run page > Overview > Description section > Add description button"
+  },
+  "voHs6O": {
+    "defaultMessage": "Controls whether requests to this endpoint are logged as traces, and whether those traces include prompts, messages, and model responses or only usage metadata such as token consumption, latency, and status. Saved changes may take up to the configured gateway cache lifetime to affect requests. Existing traces are not modified.",
+    "description": "Tooltip explaining the usage tracking modes"
   },
   "vqPD44": {
     "defaultMessage": "Checking for traces outside this time range",

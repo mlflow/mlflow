@@ -585,7 +585,7 @@ export const EditEndpointFormRenderer = ({
                         componentId="mlflow.gateway.edit-endpoint.usage-tracking-info"
                         content={intl.formatMessage({
                           defaultMessage:
-                            'Controls whether requests to this endpoint are logged as traces, and whether those traces include prompts, messages, and model responses or only usage metadata such as token consumption, latency, and status. Changes apply to requests made afterwards; existing traces are not modified.',
+                            'Controls whether requests to this endpoint are logged as traces, and whether those traces include prompts, messages, and model responses or only usage metadata such as token consumption, latency, and status. Saved changes may take up to the configured gateway cache lifetime to affect requests. Existing traces are not modified.',
                           description: 'Tooltip explaining the usage tracking modes',
                         })}
                       />

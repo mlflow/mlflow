@@ -61,4 +61,23 @@ describe('UsageTrackingConfigurator', () => {
     await userEvent.click(redaction);
     expect(onChange).not.toHaveBeenCalled();
   });
+
+  test.each(['off', 'full'] as const)('expands saved redaction when tracking mode changes from %s', async (mode) => {
+    const onChange = jest.fn();
+    const { rerender } = renderWithDesignSystem(<UsageTrackingConfigurator mode={mode} onChange={onChange} />);
+
+    expect(screen.queryByRole('switch', { name: 'Redact message content' })).not.toBeInTheDocument();
+    rerender(<UsageTrackingConfigurator mode="metadata_only" onChange={onChange} />);
+
+    const advanced = screen.getByRole('button', { name: 'Advanced settings' });
+    expect(advanced).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('switch', { name: 'Redact message content' })).toBeChecked();
+    expect(onChange).not.toHaveBeenCalled();
+
+    await userEvent.click(advanced);
+    rerender(<UsageTrackingConfigurator mode="metadata_only" onChange={onChange} disabled />);
+    expect(advanced).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('switch', { name: 'Redact message content' })).not.toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+  });
 });
