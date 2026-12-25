@@ -148,6 +148,12 @@ Scheduled runs call an AI Gateway endpoint as the user who chose it for the sche
 
 Choosing an endpoint for a schedule shares it with the experiment's editors. Anyone with `EDIT` on the experiment can change the detection settings and trace filters, and log the traces that scheduled runs analyze, so they decide what is sent to the endpoint each time the schedule runs. They cannot point the schedule at a different endpoint, turn it back on, or make it run more often without `USE` on the endpoint.
 
+### Get notified when a run ends
+
+To hear what a run found without opening the Issues tab, create a [webhook](/self-hosting/webhooks) subscribed to the `issue_detection_run.completed` event. MLflow sends one message when a scheduled, UI, or API run finishes or fails. Successful runs that find no traces still send `COMPLETED` with `trace_count: 0`. Canceled runs send no event. Each message lists the issues the run filed and the open issues it found again. Open issues have status `pending` and severity `low`, `medium`, or `high`; rejected and resolved issues stay out of `updated_issues`.
+
+Each listed issue carries its ID, title, severity, categories, and a `short_summary` from its description. The summary collapses whitespace and contains at most 300 characters, including `...` when truncated. It cuts at a word boundary, or within a single word that exceeds the limit. Full descriptions, root causes, and raw traces stay out of the payload. The payload also records the outcome (`COMPLETED` or `FAILED`), trigger, trace counts, scheduled window, model, and cost. Failed runs carry a generic failure notice; detailed errors stay on the detection run because they can contain trace data.
+
 ## Customize detection criteria
 
 Click the **Issue detection settings** gear icon on the Issues tab to configure detection for the experiment:
