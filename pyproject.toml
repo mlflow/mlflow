@@ -263,8 +263,6 @@ required-version = ">=0.13.6"
 constraint-dependencies = [
   # pandas 3 is incompatible with the pyspark<4.1 used by tests and documentation.
   "pandas<3",
-  # Keep the scikit-learn 1.7 test baseline.
-  "scikit-learn<1.8",
   # pyspark 4.1.0 causes issues with documentation build
   "pyspark<4.1.0",
   # setuptools 82.0.0 removed pkg_resources, breaking packages that depend on it (e.g., sphinx)
