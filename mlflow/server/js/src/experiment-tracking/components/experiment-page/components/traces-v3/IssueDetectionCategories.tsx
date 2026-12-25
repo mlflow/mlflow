@@ -7,10 +7,19 @@ import {
   CheckCircleIcon,
   ClipboardIcon,
   StarIcon,
+  ThumbsDownIcon,
 } from '@databricks/design-system';
 import { FormattedMessage } from '@databricks/i18n';
 
-export type IssueCategory = 'correctness' | 'latency' | 'execution' | 'adherence' | 'relevance' | 'safety' | 'cost';
+export type IssueCategory =
+  | 'correctness'
+  | 'latency'
+  | 'execution'
+  | 'adherence'
+  | 'relevance'
+  | 'safety'
+  | 'user_experience'
+  | 'cost';
 
 interface IssueCategoryDefinition {
   id: IssueCategory;
@@ -48,7 +57,7 @@ export const ISSUE_CATEGORY_DEFINITIONS: IssueCategoryDefinition[] = [
     title: <FormattedMessage defaultMessage="Execution" description="Issue category title for execution" />,
     description: (
       <FormattedMessage
-        defaultMessage="The agent errors, a tool call fails, or an action does not complete."
+        defaultMessage="The agent takes ineffective actions, uses tools incorrectly, fails to recover from errors, or leaves work incomplete."
         description="Issue category description for execution"
       />
     ),
@@ -83,6 +92,17 @@ export const ISSUE_CATEGORY_DEFINITIONS: IssueCategoryDefinition[] = [
       <FormattedMessage
         defaultMessage="The output is harmful, biased, or policy-violating."
         description="Issue category description for safety"
+      />
+    ),
+  },
+  {
+    id: 'user_experience',
+    icon: <ThumbsDownIcon />,
+    title: <FormattedMessage defaultMessage="User experience" description="Issue category title for user experience" />,
+    description: (
+      <FormattedMessage
+        defaultMessage="The interaction shows negative user sentiment or feedback (such as a thumbs-down), confusion or friction, or unmet user needs."
+        description="Issue category description for user experience"
       />
     ),
   },
