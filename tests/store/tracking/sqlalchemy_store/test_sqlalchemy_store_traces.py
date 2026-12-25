@@ -4809,6 +4809,10 @@ def test_log_spans_persists_resource_attributes_as_tags(store: SqlAlchemyStore):
         "telemetry.sdk.name": "opentelemetry",
         # mlflow.* namespace should be filtered out to prevent clobbering reserved tags
         "mlflow.evil": "should-be-dropped",
+        # Letter-case variants of the filtered prefixes should be filtered out too
+        "Telemetry.SDK.Version": "1.0.0",
+        "MLFLOW.TRACE.SPANSLOCATION": "should-be-dropped",
+        "MLflow.ArtifactLocation": "should-be-dropped",
         # non-string values should be serialized via json.dumps
         "process.pid": 12345,
         "k8s.pod.ready": True,
@@ -4859,6 +4863,11 @@ def test_log_spans_persists_resource_attributes_as_tags(store: SqlAlchemyStore):
     assert "telemetry.sdk.name" not in tags
     # mlflow.* namespace should be filtered out
     assert "mlflow.evil" not in tags
+    # Letter-case variants should be filtered out
+    assert "Telemetry.SDK.Version" not in tags
+    assert "MLFLOW.TRACE.SPANSLOCATION" not in tags
+    assert "MLflow.ArtifactLocation" not in tags
+    assert tags[TraceTagKey.SPANS_LOCATION] == SpansLocation.TRACKING_STORE.value
 
 
 def test_log_spans_resource_tags_do_not_overwrite_user_tags(store: SqlAlchemyStore):

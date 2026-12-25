@@ -5942,6 +5942,8 @@ def test_delete_trace_tag_v3_handler(mock_get_request_message, mock_tracking_sto
         MLFLOW_ARTIFACT_LOCATION,
         TraceTagKey.SPANS_LOCATION,
         TraceTagKey.ARCHIVE_LOCATION,
+        MLFLOW_ARTIFACT_LOCATION.upper(),
+        TraceTagKey.SPANS_LOCATION.upper(),
     ],
 )
 def test_delete_trace_tag_v2_handler_rejects_immutable_tags(
@@ -5967,6 +5969,8 @@ def test_delete_trace_tag_v2_handler_rejects_immutable_tags(
         MLFLOW_ARTIFACT_LOCATION,
         TraceTagKey.SPANS_LOCATION,
         TraceTagKey.ARCHIVE_LOCATION,
+        MLFLOW_ARTIFACT_LOCATION.upper(),
+        TraceTagKey.SPANS_LOCATION.upper(),
     ],
 )
 def test_delete_trace_tag_v3_handler_rejects_immutable_tags(
@@ -5986,32 +5990,34 @@ def test_delete_trace_tag_v3_handler_rejects_immutable_tags(
     mock_tracking_store.delete_trace_tag.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "tag_key", [TraceTagKey.ARCHIVAL_FAILURE, TraceTagKey.ARCHIVAL_FAILURE.upper()]
+)
 def test_delete_trace_tag_v2_handler_allows_clearing_archival_failure(
-    mock_get_request_message, mock_tracking_store
+    mock_get_request_message, mock_tracking_store, tag_key
 ):
-    request_msg = DeleteTraceTag(key=TraceTagKey.ARCHIVAL_FAILURE)
+    request_msg = DeleteTraceTag(key=tag_key)
     mock_get_request_message.return_value = request_msg
 
     response = _delete_trace_tag(request_id="tr-123v2")
 
     assert response.status_code == 200
-    mock_tracking_store.delete_trace_tag.assert_called_once_with(
-        "tr-123v2", TraceTagKey.ARCHIVAL_FAILURE
-    )
+    mock_tracking_store.delete_trace_tag.assert_called_once_with("tr-123v2", tag_key)
 
 
+@pytest.mark.parametrize(
+    "tag_key", [TraceTagKey.ARCHIVAL_FAILURE, TraceTagKey.ARCHIVAL_FAILURE.upper()]
+)
 def test_delete_trace_tag_v3_handler_allows_clearing_archival_failure(
-    mock_get_request_message, mock_tracking_store
+    mock_get_request_message, mock_tracking_store, tag_key
 ):
-    request_msg = DeleteTraceTagV3(key=TraceTagKey.ARCHIVAL_FAILURE)
+    request_msg = DeleteTraceTagV3(key=tag_key)
     mock_get_request_message.return_value = request_msg
 
     response = _delete_trace_tag_v3(trace_id="tr-v3-456")
 
     assert response.status_code == 200
-    mock_tracking_store.delete_trace_tag.assert_called_once_with(
-        "tr-v3-456", TraceTagKey.ARCHIVAL_FAILURE
-    )
+    mock_tracking_store.delete_trace_tag.assert_called_once_with("tr-v3-456", tag_key)
 
 
 def test_set_trace_tag_v2_handler(mock_get_request_message, mock_tracking_store):
@@ -6073,6 +6079,9 @@ def test_set_trace_tag_v3_handler(mock_get_request_message, mock_tracking_store)
         TraceTagKey.SPANS_LOCATION,
         TraceTagKey.ARCHIVE_LOCATION,
         TraceTagKey.ARCHIVAL_FAILURE,
+        MLFLOW_ARTIFACT_LOCATION.upper(),
+        "Mlflow.ArtifactLocation",
+        TraceTagKey.ARCHIVAL_FAILURE.upper(),
     ],
 )
 def test_set_trace_tag_v2_handler_rejects_immutable_tags(
@@ -6097,6 +6106,9 @@ def test_set_trace_tag_v2_handler_rejects_immutable_tags(
         TraceTagKey.SPANS_LOCATION,
         TraceTagKey.ARCHIVE_LOCATION,
         TraceTagKey.ARCHIVAL_FAILURE,
+        MLFLOW_ARTIFACT_LOCATION.upper(),
+        "Mlflow.ArtifactLocation",
+        TraceTagKey.ARCHIVAL_FAILURE.upper(),
     ],
 )
 def test_set_trace_tag_v3_handler_rejects_immutable_tags(
@@ -6124,7 +6136,9 @@ def test_deprecated_end_trace_v2_handler_drops_immutable_tags(
             TraceTag(key=TraceTagKey.SPANS_LOCATION, value="archive_repo"),
             TraceTag(key=TraceTagKey.ARCHIVE_LOCATION, value="file:///tmp/archive"),
             TraceTag(key=TraceTagKey.ARCHIVAL_FAILURE, value="failed"),
+            TraceTag(key=MLFLOW_ARTIFACT_LOCATION.upper(), value="file:///tmp/other"),
             TraceTag(key="user_tag", value="v"),
+            TraceTag(key="User.Tag", value="v"),
         ],
     )
     mock_tracking_store.deprecated_end_trace_v2.return_value = TraceInfoV2(
@@ -6138,7 +6152,10 @@ def test_deprecated_end_trace_v2_handler_drops_immutable_tags(
     response = _deprecated_end_trace_v2(request_id="tr-123")
 
     assert response.status_code == 200
-    assert mock_tracking_store.deprecated_end_trace_v2.call_args.kwargs["tags"] == {"user_tag": "v"}
+    assert mock_tracking_store.deprecated_end_trace_v2.call_args.kwargs["tags"] == {
+        "user_tag": "v",
+        "User.Tag": "v",
+    }
 
 
 def test_start_trace_v3_handler_drops_immutable_tags(mock_get_request_message, mock_tracking_store):
@@ -6152,7 +6169,9 @@ def test_start_trace_v3_handler_drops_immutable_tags(mock_get_request_message, m
             TraceTagKey.SPANS_LOCATION: "archive_repo",
             TraceTagKey.ARCHIVE_LOCATION: "file:///tmp/archive",
             TraceTagKey.ARCHIVAL_FAILURE: "failed",
+            MLFLOW_ARTIFACT_LOCATION.upper(): "file:///tmp/other",
             "user_tag": "v",
+            "User.Tag": "v",
         },
     )
     mock_get_request_message.return_value = StartTraceV3(
@@ -6163,7 +6182,10 @@ def test_start_trace_v3_handler_drops_immutable_tags(mock_get_request_message, m
     response = _start_trace_v3()
 
     assert response.status_code == 200
-    assert mock_tracking_store.start_trace.call_args.args[0].tags == {"user_tag": "v"}
+    assert mock_tracking_store.start_trace.call_args.args[0].tags == {
+        "user_tag": "v",
+        "User.Tag": "v",
+    }
 
 
 def test_deprecated_start_trace_v2_handler_drops_immutable_tags(
@@ -6177,7 +6199,9 @@ def test_deprecated_start_trace_v2_handler_drops_immutable_tags(
             TraceTag(key=TraceTagKey.SPANS_LOCATION, value="archive_repo"),
             TraceTag(key=TraceTagKey.ARCHIVE_LOCATION, value="file:///tmp/archive"),
             TraceTag(key=TraceTagKey.ARCHIVAL_FAILURE, value="failed"),
+            TraceTag(key=MLFLOW_ARTIFACT_LOCATION.upper(), value="file:///tmp/other"),
             TraceTag(key="user_tag", value="v"),
+            TraceTag(key="User.Tag", value="v"),
         ],
     )
     mock_tracking_store.deprecated_start_trace_v2.return_value = TraceInfoV2(
@@ -6192,7 +6216,8 @@ def test_deprecated_start_trace_v2_handler_drops_immutable_tags(
 
     assert response.status_code == 200
     assert mock_tracking_store.deprecated_start_trace_v2.call_args.kwargs["tags"] == {
-        "user_tag": "v"
+        "user_tag": "v",
+        "User.Tag": "v",
     }
 
 

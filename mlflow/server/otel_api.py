@@ -33,7 +33,7 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 from mlflow.entities.span import Span
 from mlflow.environment_variables import MLFLOW_OTLP_MAX_SPANS_PER_REQUEST
 from mlflow.exceptions import MlflowException
-from mlflow.server.handlers import _HANDLER_BLOCKED_TRACE_TAGS, _get_tracking_store
+from mlflow.server.handlers import _get_tracking_store, _is_blocked_trace_tag
 from mlflow.server.otlp_metrics import (
     INGESTION_ERRORS,
     REQUEST_DURATION,
@@ -213,10 +213,14 @@ def _parse_otlp_spans(
                             )
                         # Root span "mlflow.traceTag.<key>" attributes become trace tags,
                         # so drop the system-managed ones like the trace handlers do.
-                        for key in _HANDLER_BLOCKED_TRACE_TAGS:
-                            mlflow_span._span._attributes.pop(
-                                SpanAttributeKey.TRACE_TAG_PREFIX + key, None
-                            )
+                        prefix = SpanAttributeKey.TRACE_TAG_PREFIX
+                        attributes = mlflow_span._span._attributes
+                        for attr_key in [
+                            k
+                            for k in attributes
+                            if k.startswith(prefix) and _is_blocked_trace_tag(k[len(prefix) :])
+                        ]:
+                            attributes.pop(attr_key)
 
                     all_spans.append(mlflow_span)
                 except Exception:
