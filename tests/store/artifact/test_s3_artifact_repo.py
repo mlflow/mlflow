@@ -789,6 +789,49 @@ def test_upload_archived_trace_data_bytes_uses_in_memory_s3_upload():
     assert call_kwargs["Fileobj"].read() == b"protobuf-bytes"
 
 
+def test_upload_archived_trace_data_file_streams_from_disk(tmp_path):
+    repo = S3ArtifactRepository("s3://test-bucket/some/path")
+    archive_file = tmp_path / TRACE_ARCHIVAL_FILENAME
+    archive_file.write_bytes(b"protobuf-bytes")
+    uploads = []
+
+    def upload_fileobj(*, Fileobj, Bucket, Key, ExtraArgs):
+        uploads.append((Fileobj.name, Fileobj.read(), Bucket, Key, ExtraArgs["ContentType"]))
+
+    mock_s3 = mock.Mock(upload_fileobj=upload_fileobj)
+    with mock.patch.object(repo, "_get_s3_client", return_value=mock_s3) as mock_get_client:
+        repo._upload_archived_trace_data_file(archive_file)
+
+    mock_get_client.assert_called_once()
+    assert uploads == [
+        (
+            str(archive_file),
+            b"protobuf-bytes",
+            "test-bucket",
+            f"some/path/{TRACE_ARCHIVAL_FILENAME}",
+            "application/octet-stream",
+        )
+    ]
+
+
+def test_upload_archived_trace_data_file_honors_subclass_bytes_override(tmp_path):
+    class PrefixingRepository(S3ArtifactRepository):
+        def upload_archived_trace_data_bytes(self, data):
+            super().upload_archived_trace_data_bytes(b"ENC" + data)
+
+    repo = PrefixingRepository("s3://test-bucket/some/path")
+    archive_file = tmp_path / TRACE_ARCHIVAL_FILENAME
+    archive_file.write_bytes(b"protobuf-bytes")
+    mock_s3 = mock.Mock()
+
+    with mock.patch.object(repo, "_get_s3_client", return_value=mock_s3) as mock_get_client:
+        repo._upload_archived_trace_data_file(archive_file)
+
+    mock_get_client.assert_called_once()
+    mock_s3.upload_fileobj.assert_called_once()
+    assert mock_s3.upload_fileobj.call_args.kwargs["Fileobj"].read() == b"ENCprotobuf-bytes"
+
+
 def test_archived_trace_data_round_trip():
     repo = S3ArtifactRepository("s3://test-bucket/some/path")
     trace_data = TraceData(spans=[_make_span()])
