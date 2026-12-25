@@ -742,9 +742,21 @@ def parse_outputs_to_str(value: Any) -> str:
     if isinstance(value, str):
         return value
 
-    # PyFuncModel.predict wraps the output in a list
-    if isinstance(value, list) and len(value) > 0:
-        return parse_outputs_to_str(value[0])
+    if isinstance(value, list):
+        match value:
+            # PyFuncModel.predict wraps a single output in a list
+            case [item]:
+                return parse_outputs_to_str(item)
+            case [_, _, *_]:
+                items = _to_dict(value)
+                # A list of chat messages is one conversation, so judge its last message, as for
+                # {"messages": [...]}. Other lists, including assistant-only messages such as
+                # n > 1 choices, are separate outputs that must all be judged.
+                has_roles = all(isinstance(m, dict) and "role" in m for m in items)
+                is_conversation = has_roles and any(m["role"] != "assistant" for m in items)
+                if is_conversation and _is_chat_messages(items):
+                    return _extract_chat_content(items[-1][_CONTENT_KEY])
+                return "\n".join(parse_outputs_to_str(item) for item in value)
 
     value = _to_dict(value)
 

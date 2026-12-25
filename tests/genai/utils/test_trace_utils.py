@@ -550,6 +550,46 @@ def test_parse_inputs_to_str(input_data, expected):
         ),
         # List of strings
         (["Response content"], "Response content"),
+        (
+            ["Sure, here are the details.", "Email john@example.com"],
+            "Sure, here are the details.\nEmail john@example.com",
+        ),
+        (
+            [
+                {"choices": [{"message": {"role": "assistant", "content": "First answer"}}]},
+                {"key": "value"},
+            ],
+            'First answer\n{"key": "value"}',
+        ),
+        # List of chat messages
+        (
+            [
+                {"role": "user", "content": "What is MLflow?"},
+                {"role": "assistant", "content": "MLflow is an ML platform."},
+            ],
+            "MLflow is an ML platform.",
+        ),
+        (
+            [
+                {"role": "user", "content": "What is MLflow?"},
+                {"role": "assistant", "content": [{"type": "text", "text": "An ML platform."}]},
+            ],
+            "An ML platform.",
+        ),
+        # Assistant-only messages, such as n > 1 choices, are separate outputs
+        (
+            [
+                {"role": "assistant", "content": "First reply"},
+                {"role": "assistant", "content": "Second reply"},
+            ],
+            '{"role": "assistant", "content": "First reply"}\n'
+            '{"role": "assistant", "content": "Second reply"}',
+        ),
+        # List of dicts that aren't chat messages
+        (
+            [{"content": "doc 1"}, {"content": "doc 2"}],
+            '{"content": "doc 1"}\n{"content": "doc 2"}',
+        ),
         # ChatAgent response with multiple messages
         (
             [
@@ -653,8 +693,7 @@ def test_parse_outputs_to_str(output_data, expected):
         (True, "true"),
         (False, "false"),
         ([], "[]"),
-        # Only the first item of a list is used, as for lists of strings or dicts
-        ([3, 4], "3"),
+        ([3, 4], "3\n4"),
         # Values that TraceJSONEncoder stringifies must not gain literal quotes
         (Decimal("1.5"), "1.5"),
         (date(2026, 1, 2), "2026-01-02"),
