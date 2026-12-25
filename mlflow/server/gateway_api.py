@@ -1051,22 +1051,35 @@ async def invocations(endpoint_name: str, request: Request):
         )
 
         @_cancel_on_disconnect(request)
-        async def _embeddings(payload: embeddings.RequestPayload) -> embeddings.ResponsePayload:
-            return await provider.embeddings(payload)
+        async def _guarded_embeddings(
+            payload: embeddings.RequestPayload,
+        ) -> embeddings.ResponsePayload:
+            request_dict = await run_pre_llm_guardrails(
+                guardrails,
+                payload.model_dump(),
+                auth_headers=auth_headers,
+                usage_tracking=endpoint_config.usage_tracking,
+            )
+            # Post-LLM guardrails are skipped for embeddings: responses are float vectors
+            # that content judges cannot meaningfully evaluate.
+            return await provider.embeddings(embeddings.RequestPayload(**request_dict))
 
-        return await maybe_traced_gateway_call(
-            _embeddings,
-            endpoint_config,
-            user_metadata,
-            request_headers=headers,
-            request_type=GatewayRequestType.UNIFIED_EMBEDDINGS,
-            on_complete=make_budget_on_complete(
-                store,
-                workspace,
-                endpoint_id=endpoint_config.endpoint_id,
-                username=_get_request_username(request),
-            ),
-        )(payload)
+        try:
+            return await maybe_traced_gateway_call(
+                _guarded_embeddings,
+                endpoint_config,
+                user_metadata,
+                request_headers=headers,
+                request_type=GatewayRequestType.UNIFIED_EMBEDDINGS,
+                on_complete=make_budget_on_complete(
+                    store,
+                    workspace,
+                    endpoint_id=endpoint_config.endpoint_id,
+                    username=_get_request_username(request),
+                ),
+            )(payload)
+        except GuardrailViolation as e:
+            raise HTTPException(status_code=400, detail=str(e))
 
     else:
         raise HTTPException(
