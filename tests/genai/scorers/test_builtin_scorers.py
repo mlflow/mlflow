@@ -2905,6 +2905,14 @@ def test_regex_match_get_input_fields():
             ],
             ["email"],
         ),
+        # `role` is not a chat role here
+        (
+            [
+                {"role": "editor", "content": "Contact alice@example.com"},
+                {"role": "reader", "content": "OK"},
+            ],
+            ["email"],
+        ),
     ],
 )
 def test_pii_detection_flags_pii(outputs, expected_pii):
