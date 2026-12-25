@@ -13061,3 +13061,85 @@ def test_log_spans_retries_on_deadlock(store: SqlAlchemyStore):
 
     assert calls["n"] == 2
     assert store.get_trace_info(trace_id).trace_id == trace_id
+
+
+def test_log_spans_links_genai_semconv_prompts(store: SqlAlchemyStore) -> None:
+    experiment_id = store.create_experiment("test_semconv_prompts")
+    long_name = "customer-support-agent-system-prompt"
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    store.start_trace(
+        TraceInfo(
+            trace_id=trace_id,
+            trace_location=trace_location.TraceLocation.from_experiment_id(experiment_id),
+            request_time=1234,
+            execution_duration=100,
+            state=TraceState.IN_PROGRESS,
+            tags={TraceTagKey.LINKED_PROMPTS: json.dumps([{"name": "sdk-prompt", "version": "1"}])},
+        )
+    )
+    spans = [
+        create_test_span(
+            trace_id,
+            span_id=1,
+            attributes={"gen_ai.prompt.name": "greeting", "gen_ai.prompt.version": "2"},
+        ),
+        create_test_span(
+            trace_id,
+            span_id=2,
+            parent_id=1,
+            attributes={"gen_ai.prompt.name": "greeting", "gen_ai.prompt.version": 2},
+        ),
+        # Not an MLflow prompt version, so it isn't linked.
+        create_test_span(
+            trace_id,
+            span_id=3,
+            parent_id=1,
+            attributes={"gen_ai.prompt.name": "external", "gen_ai.prompt.version": "v3"},
+        ),
+        # `str.isdigit` accepts superscripts, which `int` rejects.
+        create_test_span(
+            trace_id,
+            span_id=4,
+            parent_id=1,
+            attributes={"gen_ai.prompt.name": "external", "gen_ai.prompt.version": "²"},
+        ),
+        # Too long for an entity association id, so it's linked by the tag only.
+        create_test_span(
+            trace_id,
+            span_id=5,
+            parent_id=1,
+            attributes={"gen_ai.prompt.name": long_name, "gen_ai.prompt.version": "1"},
+        ),
+    ]
+    store.log_spans(experiment_id, spans)
+
+    tag = store.get_trace_info(trace_id).tags[TraceTagKey.LINKED_PROMPTS]
+    assert json.loads(tag) == [
+        {"name": "sdk-prompt", "version": "1"},
+        {"name": "greeting", "version": "2"},
+        {"name": long_name, "version": "1"},
+    ]
+    traces, _ = store.search_traces([experiment_id], filter_string='prompt = "greeting/2"')
+    assert [t.trace_id for t in traces] == [trace_id]
+    traces, _ = store.search_traces([experiment_id], filter_string=f'prompt = "{long_name}/1"')
+    assert traces == []
+    traces, _ = store.search_traces([experiment_id], filter_string='prompt = "external/v3"')
+    assert traces == []
+
+    # Logging the spans again doesn't duplicate the link.
+    store.log_spans(experiment_id, spans[:1])
+    assert store.get_trace_info(trace_id).tags[TraceTagKey.LINKED_PROMPTS] == tag
+
+
+def test_log_spans_skips_semconv_prompt_link_for_dropped_trace(store: SqlAlchemyStore) -> None:
+    experiment_id = store.create_experiment("test_semconv_prompts_dropped")
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    span = create_test_span(
+        trace_id, attributes={"gen_ai.prompt.name": "greeting", "gen_ai.prompt.version": "2"}
+    )
+    # With no create attempts, the new trace is dropped and its spans aren't stored.
+    with mock.patch("mlflow.store.tracing.sqlalchemy_store._LOG_SPANS_MAX_TRACE_CREATE_RETRIES", 0):
+        store.log_spans(experiment_id, [span])
+
+    traces, _ = store.search_traces([experiment_id], filter_string='prompt = "greeting/2"')
+    assert traces == []

@@ -437,3 +437,5 @@ class GenAiSemconvKey:
     TOOL_CALL_ARGUMENTS = "gen_ai.tool.call.arguments"
     TOOL_CALL_RESULT = "gen_ai.tool.call.result"
     AGENT_NAME = "gen_ai.agent.name"
+    PROMPT_NAME = "gen_ai.prompt.name"
+    PROMPT_VERSION = "gen_ai.prompt.version"
