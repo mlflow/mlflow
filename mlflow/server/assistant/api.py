@@ -998,15 +998,18 @@ async def update_config(request: ConfigUpdateRequest, http_request: Request) -> 
                     full_access=perm_data.get("full_access", False),
                 )
             selected = provider_data.get("selected", False)
-            if selected:
-                config.set_provider(name, model, permissions, base_url=base_url)
-            else:
-                config.update_provider(
-                    name,
-                    model=model,
-                    permissions=permissions,
-                    base_url=base_url,
-                )
+            try:
+                if selected:
+                    config.set_provider(name, model, permissions, base_url=base_url)
+                else:
+                    config.update_provider(
+                        name,
+                        model=model,
+                        permissions=permissions,
+                        base_url=base_url,
+                    )
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e)) from e
 
     # Update projects
     if request.projects:

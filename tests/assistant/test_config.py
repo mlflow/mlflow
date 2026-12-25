@@ -92,3 +92,40 @@ def test_update_provider_preserves_permissions():
     config.update_provider(ollama, permissions=new_perms)
 
     assert config.providers[ollama].permissions.allow_edit_files is False
+
+
+def test_provider_base_url_rejects_private_ip_literals():
+    config = AssistantConfig()
+    for name, url in [
+        ("imds", "http://169.254.169.254"),
+        ("loopback", "http://127.0.0.1"),
+        ("rfc1918", "http://10.0.0.1:8080"),
+        ("rfc1918", "http://192.168.1.1"),
+        ("loopback-v6", "http://[::1]"),
+    ]:
+        with pytest.raises(ValueError, match="not a public IP address"):
+            config.set_provider(name, "model", base_url=url)
+    ollama = OllamaProvider.OLLAMA_PROVIDER_NAME
+    config.set_provider(ollama, "llama3.2")
+    with pytest.raises(ValueError, match="not a public IP address"):
+        config.update_provider(ollama, base_url="http://169.254.169.254")
+
+
+def test_provider_base_url_rejects_non_http_schemes_and_missing_host():
+    config = AssistantConfig()
+    for url in ("ftp://example.com", "http://", "https://", "http://:8080"):
+        with pytest.raises(ValueError):
+            config.set_provider("bad", "model", base_url=url)
+
+
+def test_provider_base_url_accepts_public_url_and_hostnames():
+    config = AssistantConfig()
+    for name, url in [
+        ("public-https", "https://api.example.com/v1"),
+        ("public-hostname", "http://newhost:11434"),
+        ("localhost-ollama", "http://localhost:11434"),
+    ]:
+        config.set_provider(name, "model", base_url=url)
+        assert config.providers[name].base_url == url
+    config.set_provider("unset", "model")
+    assert config.providers["unset"].base_url is None

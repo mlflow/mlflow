@@ -1,9 +1,13 @@
 import contextvars
 import hashlib
+import ipaddress
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field
+
+from mlflow.utils.validation import _is_ip_literal_like, _is_public_ip
 
 MLFLOW_ASSISTANT_HOME = Path.home() / ".mlflow" / "assistant"
 CONFIG_PATH = MLFLOW_ASSISTANT_HOME / "config.json"
@@ -25,6 +29,46 @@ def set_config_user(username: str | None) -> None:
 
 def get_config_user() -> str | None:
     return _config_user.get()
+
+
+def _validate_base_url(base_url: str | None) -> None:
+    """Reject a provider ``base_url`` whose target the Assistant must not fetch.
+
+    The Assistant connects to ``base_url`` server-side (model listing, chat streaming).
+    A non-public IP literal (loopback, link-local, RFC 1918, ...) lets a caller who can
+    configure a provider read or scan internal services reachable from the server host
+    (SSRF, e.g. the instance metadata service at 169.254.169.254). Hostnames are
+    intentionally allowed: they are resolved at connect time, where an address allowlist
+    would also block legitimate local providers such as Ollama on ``localhost``.
+    shortcut: hostnames that resolve to private addresses at connect time are not blocked;
+    upgrade path is a connect-time DNS allowlist (like mlflow.gateway.ssrf) with an
+    exemption for local providers, or blocking at the fetch point in each provider.
+    """
+    if base_url is None:
+        return
+    try:
+        parsed = urlparse(base_url)
+    except ValueError as e:
+        raise ValueError(f"Invalid provider base URL {base_url!r}: {e}") from e
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(
+            f"Provider base URL {base_url!r} must use the http or https scheme"
+        )
+    if not parsed.hostname:
+        raise ValueError(f"Provider base URL {base_url!r} must include a hostname")
+    hostname = parsed.hostname
+    if _is_ip_literal_like(hostname):
+        try:
+            ip = ipaddress.ip_address(hostname)
+        except ValueError as e:
+            raise ValueError(
+                f"Provider base URL host {hostname!r} is not a canonical IP address literal"
+            ) from e
+        if not _is_public_ip(ip):
+            raise ValueError(
+                f"Provider base URL {base_url!r} targets {ip}, which is not a public "
+                "IP address"
+            )
 
 
 def _user_config_path(username: str) -> Path:
@@ -200,7 +244,12 @@ class AssistantConfig(BaseModel):
             model: The model to use.
             permissions: Permission settings (None = keep existing/use defaults).
             base_url: Optional base URL for the provider (e.g., Ollama server URL).
+
+        Raises:
+            ValueError: if ``base_url`` targets a non-public IP address (SSRF guard).
         """
+        if base_url is not None:
+            _validate_base_url(base_url)
         # Update or create the provider
         if provider_name in self.providers:
             self.providers[provider_name].model = model
@@ -227,6 +276,19 @@ class AssistantConfig(BaseModel):
         permissions: PermissionsConfig | None = None,
         base_url: str | None = None,
     ) -> None:
+        """Update an existing provider configuration, creating it if absent.
+
+        Args:
+            provider_name: The provider name (e.g., "claude_code").
+            model: The model to use.
+            permissions: Permission settings (None = keep existing/use defaults).
+            base_url: Optional base URL for the provider (e.g., Ollama server URL).
+
+        Raises:
+            ValueError: if ``base_url`` targets a non-public IP address (SSRF guard).
+        """
+        if base_url is not None:
+            _validate_base_url(base_url)
         if provider_name not in self.providers:
             self.providers[provider_name] = ProviderConfig(
                 model=model or "default",
