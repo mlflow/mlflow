@@ -20,7 +20,7 @@ import {
 } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from '@databricks/i18n';
 import { Catalog, MessageProcessor, type A2uiClientAction, type A2uiMessage } from '@a2ui/web_core/v0_9';
-import { BASIC_FUNCTIONS } from '@a2ui/web_core/v0_9/basic_catalog';
+import { CUSTOM_VIEW_FUNCTIONS } from '../../custom-view/catalogFunctions';
 import { A2uiSurface, Column, Row } from '@a2ui/react/v0_9';
 
 import type { Feedback, ModelTrace } from '../ModelTrace.types';
@@ -173,7 +173,7 @@ export const ModelTraceExplorerCustomView = ({
           FeedbackInputText,
           FeedbackSubmit,
         ],
-        BASIC_FUNCTIONS,
+        CUSTOM_VIEW_FUNCTIONS,
       ),
     [],
   );

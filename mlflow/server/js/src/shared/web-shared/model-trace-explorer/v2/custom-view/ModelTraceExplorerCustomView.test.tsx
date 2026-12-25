@@ -99,6 +99,26 @@ const v3RootSpanFieldView = makeView('v3-root-span-field', {
   ],
 });
 
+const openUrlView = makeView('open-url', {
+  template: [
+    {
+      version: 'v0.9',
+      updateComponents: {
+        surfaceId: 'main',
+        components: [
+          { id: 'root', component: 'Column', children: ['link', 'after'] },
+          {
+            id: 'link',
+            component: 'Text',
+            text: { call: 'openUrl', returnType: 'void', args: { url: 'https://example.com' } },
+          },
+          { id: 'after', component: 'Text', text: 'after link' },
+        ],
+      },
+    },
+  ],
+});
+
 const traceFormFeedbackView = makeView('trace-form', {
   template: [
     {
@@ -353,5 +373,14 @@ describe('ModelTraceExplorerCustomView in a read-only host', () => {
     renderStandaloneCustomViewRenderer(v3RootSpanFieldView, MOCK_V3_TRACE);
 
     expect(await screen.findByText(/document-qa-chain-input/)).toBeInTheDocument();
+  });
+
+  it('does not let a saved template call openUrl', async () => {
+    const openSpy = jest.spyOn(window, 'open').mockImplementation(() => null);
+    renderStandaloneCustomViewRenderer(openUrlView, MOCK_TRACE);
+
+    expect(await screen.findByText('after link')).toBeInTheDocument();
+    expect(openSpy).not.toHaveBeenCalled();
+    openSpy.mockRestore();
   });
 });
