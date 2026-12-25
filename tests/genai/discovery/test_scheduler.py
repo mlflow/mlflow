@@ -719,6 +719,31 @@ def test_a_gateway_occurrence_is_run_as_the_owner_recorded_for_its_endpoint(
     assert submit_job.call_args.kwargs["params"]["username"] == expected_username
 
 
+def test_an_occurrence_naming_the_gateway_provider_is_run_as_the_endpoint_owner(store, dispatch):
+    schedule = DetectionSchedule(
+        cadence=DetectionCadence.HOURLY, model=ScheduleModel(endpoint_name="prod-gateway")
+    )
+    stored = json.loads(schedule.to_json())
+    stored["model"] = {"provider": "Gateway", "model": "prod-gateway"}
+    owner = DetectionScheduleOwner(username="alice", endpoint_name="prod-gateway")
+    _experiment_with(
+        store,
+        "with-gateway-provider",
+        **_schedule_tags(schedule)
+        | {
+            MLFLOW_ISSUE_DETECTION_SCHEDULE: json.dumps(stored),
+            MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER: owner.to_json(),
+        },
+    )
+    dispatch(ONE_PM_MS)
+
+    submit_job = dispatch(ONE_PM_MS + HOUR_MS)
+    kwargs = submit_job.call_args.kwargs
+    assert kwargs["params"]["model"] == "gateway:/prod-gateway"
+    assert kwargs["params"]["username"] == "alice"
+    assert kwargs["extra_envs"] == {}
+
+
 def test_an_occurrence_on_a_provider_called_directly_is_run_as_nobody(store, dispatch):
     # It never goes through the gateway, so a leftover owner is not handed to the job.
     _experiment_with(

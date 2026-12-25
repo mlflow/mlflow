@@ -437,6 +437,16 @@ def _parse_model_identifier(value: object) -> str:
     return stripped
 
 
+def _parse_endpoint_name(value: object) -> str:
+    """
+    One stored AI Gateway endpoint name, or ``""`` when it is not usable.
+
+    Leading slashes are dropped because a run resolves ``gateway:/<name>`` without them, so the
+    name read here must be the endpoint the run calls.
+    """
+    return _parse_model_identifier(value).lstrip("/")
+
+
 def _parse_model(entry: object) -> ScheduleModel | None:
     """
     Parse the model half of the schedule envelope.
@@ -446,16 +456,22 @@ def _parse_model(entry: object) -> ScheduleModel | None:
     """
     if not isinstance(entry, dict):
         return None
-    if endpoint_name := _parse_model_identifier(entry.get("endpointName")):
+    if endpoint_name := _parse_endpoint_name(entry.get("endpointName")):
         return ScheduleModel(endpoint_name=endpoint_name)
     provider = _parse_model_identifier(entry.get("provider"))
-    model = _parse_model_identifier(entry.get("model"))
+    # ``to_model_uri`` lower-cases the provider into the URI scheme, so this pair would call the
+    # AI Gateway endpoint ``model``. Read it as that endpoint, so that everything deciding who
+    # may save a schedule on an endpoint and whom its runs call it as sees the one it calls.
+    is_gateway = provider.lower() == "gateway"
+    model = (_parse_endpoint_name if is_gateway else _parse_model_identifier)(entry.get("model"))
     if not provider or not model:
         _logger.warning(
             "Ignoring an unusable model selection on an issue-detection schedule; the scheduled "
             "run will use this server's default detection model"
         )
         return None
+    if is_gateway:
+        return ScheduleModel(endpoint_name=model)
     # A secret id is a stored reference, not a name spliced into a URI, so it is checked for
     # usability but not length-bounded the way an identifier is.
     secret_id = entry.get("secretId")
@@ -595,10 +611,12 @@ def parse_detection_schedule_owner(raw_value: str | None) -> DetectionScheduleOw
     if (parsed := _parse_envelope(raw_value)) is None:
         return None
     username = parsed.get("username")
-    endpoint_name = parsed.get("endpointName")
+    # Normalized like the schedule's own endpoint name, so an owner recorded as ``/judge`` before
+    # schedules dropped leading slashes still matches the ``judge`` endpoint its runs call.
+    endpoint_name = _parse_endpoint_name(parsed.get("endpointName"))
     if not (isinstance(username, str) and username):
         return None
-    if not (isinstance(endpoint_name, str) and endpoint_name):
+    if not endpoint_name:
         return None
     return DetectionScheduleOwner(username=username, endpoint_name=endpoint_name)
 
