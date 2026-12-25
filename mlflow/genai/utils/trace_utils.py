@@ -971,11 +971,12 @@ def _should_warn_for_retriever_document_key_set(key_set: frozenset[str]) -> bool
 def _unwrap_retriever_outputs(outputs: Any) -> Any:
     """
     Unwrap the document list from the dict outputs that some autologging integrations record:
-    - Haystack: {"documents": [{"content": "...", ...}]}
+    - Haystack: {"documents": [{"content": "...", ...}]}, or "context_documents" for
+      SentenceWindowRetriever
     - DSPy: {"passages": ["...", ...]}
     """
     match outputs:
-        case {"documents": list(documents)}:
+        case {"documents": list(documents)} | {"context_documents": list(documents)}:
             return documents
         case {"passages": list(passages)}:
             return [{"content": p} if isinstance(p, str) else p for p in passages]
