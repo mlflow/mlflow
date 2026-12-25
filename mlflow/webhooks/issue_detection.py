@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import Iterable, Mapping
+from concurrent.futures import Future
 
 from mlflow.entities.issue import Issue, IssueSeverity, IssueStatus
 from mlflow.entities.run import Run
@@ -144,7 +145,7 @@ def deliver_issue_detection_run_completed_webhook(
     store: AbstractStore | None = None,
     *,
     wait: bool = False,
-) -> None:
+) -> list[Future[None]] | None:
     """
     Fire ``issue_detection_run.completed``.
 
@@ -154,7 +155,7 @@ def deliver_issue_detection_run_completed_webhook(
         wait: Block until the deliveries finish, for callers in a process that exits right after.
     """
     if store is None and (store := get_webhook_store()) is None:
-        return
-    deliver_webhook(
+        return None
+    return deliver_webhook(
         event=ISSUE_DETECTION_RUN_COMPLETED_EVENT, payload=payload, store=store, wait=wait
     )

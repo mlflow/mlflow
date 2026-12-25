@@ -820,9 +820,13 @@ def test_an_unowned_gateway_schedule_fails_its_run_and_says_to_save_it_again(
     occurrence.discover.assert_not_called()
     occurrence.client.create_run.assert_called_once()
     deliver.assert_called_once()
-    error = occurrence.client.set_tag.call_args_list[-1].args
-    assert error[:2] == ("run-scheduled", MLFLOW_ISSUE_DETECTION_ERROR)
-    assert "AI Gateway endpoint 'judge'" in error[2]
+    errors = [
+        call.args[2]
+        for call in occurrence.client.set_tag.call_args_list
+        if call.args[:2] == ("run-scheduled", MLFLOW_ISSUE_DETECTION_ERROR)
+    ]
+    assert len(errors) == 1
+    assert "AI Gateway endpoint 'judge'" in errors[0]
     occurrence.client.set_terminated.assert_called_once_with(
         "run-scheduled", RunStatus.to_string(RunStatus.FAILED)
     )

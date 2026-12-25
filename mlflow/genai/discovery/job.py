@@ -1,13 +1,16 @@
 import json
 import logging
 import os
+import threading
 from collections.abc import Callable
+from concurrent.futures import Future
 from typing import Any
 
 import mlflow
 from mlflow.client import MlflowClient
 from mlflow.entities._job import Job
 from mlflow.entities._job_status import JobStatus
+from mlflow.entities.run import Run
 from mlflow.entities.run_status import RunStatus
 from mlflow.entities.run_tag import RunTag
 from mlflow.entities.view_type import ViewType
@@ -51,6 +54,7 @@ from mlflow.utils.mlflow_tags import (
 )
 from mlflow.utils.providers import _CORE_PROVIDER_ENV_VARS, provider_credential_env_vars
 from mlflow.utils.validation import MAX_TAG_VAL_LENGTH, _validate_gateway_region_keys
+from mlflow.utils.workspace_context import ServerWorkspaceContext, get_request_workspace
 from mlflow.webhooks.issue_detection import (
     deliver_issue_detection_run_completed_webhook,
     issue_detection_run_completed_payload,
@@ -60,6 +64,9 @@ _logger = logging.getLogger(__name__)
 
 _COMPLETED_ISSUES_KEY = "issue_detection_completed_issues"
 _COMPLETED_ISSUES_TAG = "mlflow.issueDetection.completedIssues"
+_COMPLETED_WEBHOOK_TAG = "mlflow.issueDetection.completionWebhookDispatched"
+_notification_lock = threading.Lock()
+_pending_completion_notifications: dict[tuple[str, str | None, str], list[Future[None]] | None] = {}
 
 # Variables beyond ``_CORE_PROVIDER_ENV_VARS`` that LiteLLM, or the SDK it calls, reads a
 # provider's credential or account from. A job that runs on a stored secret has these removed, so
@@ -305,6 +312,33 @@ def _read_completed_issue_details(tags: dict[str, str]) -> dict[str, Any] | None
         return None
 
 
+def _complete_notification(
+    client: MlflowClient, run_id: str, key: tuple[str, str | None, str]
+) -> bool:
+    with _notification_lock:
+        futures = _pending_completion_notifications.get(key)
+        if futures is None or any(not future.done() for future in futures):
+            return False
+        if any(future.cancelled() or future.exception() is not None for future in futures):
+            del _pending_completion_notifications[key]
+            return False
+        try:
+            with ServerWorkspaceContext(key[1]):
+                client.set_tag(run_id, _COMPLETED_WEBHOOK_TAG, "true")
+        except Exception:
+            # Retain completed futures so retrying the receipt does not repeat delivery.
+            _logger.warning("Could not record webhook dispatch for run %s", run_id, exc_info=True)
+            return False
+        del _pending_completion_notifications[key]
+        return True
+
+
+def _run_needs_completion_notification(run: Run) -> bool:
+    return run.info.status in ("FINISHED", "FAILED") and (
+        run.data.tags.get(_COMPLETED_WEBHOOK_TAG) != "true"
+    )
+
+
 def _notify_run_completed(
     client: MlflowClient,
     run_id: str,
@@ -312,7 +346,7 @@ def _notify_run_completed(
     *,
     wait: bool = True,
     issue_details: dict[str, Any] | None = None,
-) -> None:
+) -> bool:
     """
     Fire ``issue_detection_run.completed`` for a detection run that has just ended.
 
@@ -325,12 +359,27 @@ def _notify_run_completed(
         result: What the run found, when it analyzed traces.
         wait: Block until delivery finishes. Request handlers and server runners enqueue delivery.
         issue_details: Issue summaries saved by the worker before it stopped.
+
+    Returns:
+        Whether no notification remains pending. A dispatch receipt records completed delivery
+        attempts, including their configured retries, rather than successful HTTP responses.
     """
     # The runner delivers after the subprocess has stopped, outside its cancel/timeout budget.
     if not _uses_backend_store() or os.environ.get(MLFLOW_SERVER_JOB_ID_ENV_VAR):
-        return
+        return False
+    key = (os.environ[BACKEND_STORE_URI_ENV_VAR], get_request_workspace(), run_id)
+    with _notification_lock:
+        pending = key in _pending_completion_notifications
+        if not pending:
+            _pending_completion_notifications[key] = None
+    if pending:
+        return _complete_notification(client, run_id, key)
     try:
         run = client.get_run(run_id)
+        if run.data.tags.get(_COMPLETED_WEBHOOK_TAG) == "true":
+            with _notification_lock:
+                del _pending_completion_notifications[key]
+            return True
         payload = issue_detection_run_completed_payload(
             run,
             experiment_name=_experiment_name(client, run.info.experiment_id),
@@ -338,18 +387,34 @@ def _notify_run_completed(
             new_issue_ids=result.new_issue_ids if result else [],
         )
         if payload is None:
-            return
+            with _notification_lock:
+                del _pending_completion_notifications[key]
+            return True
         issue_details = _read_completed_issue_details(run.data.tags) or issue_details
         if issue_details and payload["outcome"] == "COMPLETED":
-            for key in ("new_issues", "updated_issues"):
-                payload[key] = issue_details[key]
-        deliver_issue_detection_run_completed_webhook(payload, wait=wait)
+            for field in ("new_issues", "updated_issues"):
+                payload[field] = issue_details[field]
+        futures = deliver_issue_detection_run_completed_webhook(payload, wait=wait)
+        if futures is None:
+            with _notification_lock:
+                del _pending_completion_notifications[key]
+            return False
+        with _notification_lock:
+            _pending_completion_notifications[key] = futures
+        if wait or all(future.done() for future in futures):
+            return _complete_notification(client, run_id, key)
+        for future in futures:
+            future.add_done_callback(lambda _: _complete_notification(client, run_id, key))
+        return False
     except Exception:
+        with _notification_lock:
+            _pending_completion_notifications.pop(key, None)
         _logger.warning(
             "Could not send the issue_detection_run.completed webhook for run %s",
             run_id,
             exc_info=True,
         )
+        return False
 
 
 def _detect_issues_into_run(
@@ -440,7 +505,7 @@ def _record_failure(
     error: BaseException,
     *,
     wait_for_webhooks: bool = True,
-) -> None:
+) -> bool:
     """
     Finish a detection run as FAILED, with why, and announce it.
 
@@ -458,7 +523,7 @@ def _record_failure(
     except Exception:
         _logger.warning("Could not record why detection run %s failed", run_id, exc_info=True)
     client.set_terminated(run_id, RunStatus.to_string(RunStatus.FAILED))
-    _notify_run_completed(client, run_id, wait=wait_for_webhooks)
+    return _notify_run_completed(client, run_id, wait=wait_for_webhooks)
 
 
 def _identify_to_gateway(username: str | None) -> None:
@@ -784,38 +849,47 @@ def detection_job_needs_reconciliation(job: Job) -> bool:
     run_ids = _runs_of_job(client, job)
     # A scheduled worker may have been interrupted before it created its run.
     return not run_ids or any(
-        client.get_run(run_id).info.status in ("RUNNING", "SCHEDULED") for run_id in run_ids
+        run.info.status in ("RUNNING", "SCHEDULED") or _run_needs_completion_notification(run)
+        for run in (client.get_run(run_id) for run_id in run_ids)
     )
 
 
-def finalize_detection_job(job: Job, *, only_active: bool = False) -> None:
+def finalize_detection_job(job: Job, *, only_active: bool = False) -> bool:
     """Reconcile a terminal job after worker shutdown and deliver its completion event."""
     if job.job_name not in _ISSUE_DETECTION_JOB_NAMES or not JobStatus.is_finalized(job.status):
-        return
+        return True
     if not _uses_backend_store():
-        return
+        return True
     try:
         client = MlflowClient(tracking_uri=os.environ[BACKEND_STORE_URI_ENV_VAR])
+        complete = True
         for run_id in _runs_of_job(client, job):
-            active = client.get_run(run_id).info.status in ("RUNNING", "SCHEDULED")
-            if only_active and not active:
+            run = client.get_run(run_id)
+            active = run.info.status in ("RUNNING", "SCHEDULED")
+            if only_active and not active and not _run_needs_completion_notification(run):
                 continue
             if active:
                 if job.status == JobStatus.CANCELED:
                     client.set_terminated(run_id, RunStatus.to_string(RunStatus.KILLED))
                     continue
                 else:
-                    _record_failure(
+                    notified = _record_failure(
                         client,
                         run_id,
                         RuntimeError("Issue detection worker did not complete"),
                         wait_for_webhooks=False,
                     )
+                    complete = notified and complete
                     continue
             details = job.status_details if isinstance(job.status_details, dict) else {}
             if issue_details := details.get(_COMPLETED_ISSUES_KEY):
-                _notify_run_completed(client, run_id, wait=False, issue_details=issue_details)
+                notified = _notify_run_completed(
+                    client, run_id, wait=False, issue_details=issue_details
+                )
             else:
-                _notify_run_completed(client, run_id, wait=False)
+                notified = _notify_run_completed(client, run_id, wait=False)
+            complete = notified and complete
+        return complete
     except Exception:
         _logger.warning("Could not finalize the detection run of job %s", job.job_id, exc_info=True)
+        return False

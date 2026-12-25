@@ -322,7 +322,7 @@ def deliver_webhook(
     payload: WebhookPayload,
     store: AbstractStore,
     wait: bool = False,
-) -> None:
+) -> list[Future[None]] | None:
     """
     Send ``payload`` to every active webhook subscribed to ``event``.
 
@@ -333,20 +333,26 @@ def deliver_webhook(
         wait: Block until every delivery, retries included, has finished. Delivery is otherwise
             fire-and-forget, which loses deliveries still queued when a short-lived process such
             as a server job exits.
+
+    Returns:
+        Futures for the delivery attempts, or None if they could not be queued. A completed
+        future includes logged HTTP failures after retries; it does not imply HTTP success.
     """
     # Exit early if the store is a FileStore since it does not support webhook APIs
     if isinstance(store, FileStore):
-        return
+        return []
 
     try:
         futures = _deliver_webhook_impl(event=event, payload=payload, store=store)
         if wait and futures:
             wait_for_futures(futures)
+        return futures
     except Exception as e:
         _logger.error(
             f"Failed to deliver webhook for event {event}: {e}",
             exc_info=True,
         )
+        return None
 
 
 def test_webhook(webhook: Webhook, event: WebhookEvent | None = None) -> WebhookTestResult:

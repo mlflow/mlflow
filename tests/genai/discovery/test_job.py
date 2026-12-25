@@ -1,6 +1,7 @@
 import json
 import os
 import threading
+from concurrent.futures import Future
 from unittest import mock
 
 import pytest
@@ -15,6 +16,8 @@ from mlflow.genai.discovery.entities import DiscoverIssuesResult, _TriageResult
 from mlflow.genai.discovery.job import (
     _detect_issues_into_run,
     _fetch_provider_credentials,
+    _notify_run_completed,
+    detection_job_needs_reconciliation,
     end_cancelled_detection_run,
     finalize_detection_job,
     invoke_issue_detection_job,
@@ -837,10 +840,11 @@ def test_a_finished_run_is_announced_after_its_counts_are_recorded():
 
     _invoke(mock_client)
 
-    calls = [call[0] for call in mock_client.mock_calls]
-    assert calls.index("get_run") > max(
-        index for index, name in enumerate(calls) if name in ("set_tag", "set_terminated")
-    )
+    calls = mock_client.mock_calls
+    read = calls.index(mock.call.get_run("run-123"))
+    assert calls.index(mock.call.set_tag("run-123", "total_cost_usd", mock.ANY)) < read
+    assert calls.index(mock.call.set_tag("run-123", "total_traces_analyzed", mock.ANY)) < read
+    assert calls.index(mock.call.set_terminated("run-123", "FINISHED")) < read
 
 
 @pytest.mark.usefixtures("build_payload")
@@ -1026,7 +1030,10 @@ def test_cancelling_a_job_whose_run_already_ended_leaves_the_run_alone(status):
         end_cancelled_detection_run(_job(run_id="run-123", experiment_id="exp-1"))
 
     mock_client.set_terminated.assert_not_called()
-    notify.assert_not_called()
+    if status == "KILLED":
+        notify.assert_not_called()
+    else:
+        notify.assert_called_once_with(mock_client, "run-123", wait=False)
 
 
 @pytest.mark.usefixtures("backend_store")
@@ -1494,6 +1501,151 @@ def test_canceled_recovery_job_is_reconciled_only_after_backend_shutdown(
             # A later tick or restart leaves the terminal run alone.
             reconcile()
             deliver.assert_not_called()
+
+
+@pytest.mark.parametrize("workspaces_enabled", [False, True])
+@pytest.mark.parametrize("receipt_write_fails", [False, True])
+def test_pending_delivery_and_receipt_retries_do_not_repeat_notifications(
+    db_uri, monkeypatch, workspaces_enabled, receipt_write_fails
+):
+    monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, db_uri)
+    monkeypatch.setenv("MLFLOW_ENABLE_WORKSPACES", str(workspaces_enabled).lower())
+    workspace = DEFAULT_WORKSPACE_NAME if workspaces_enabled else None
+    future = Future()
+    with (
+        mock.patch("mlflow.server.handlers._get_model_registry_store"),
+        mock.patch(
+            "mlflow.webhooks.delivery._deliver_webhook_impl", return_value=[future]
+        ) as deliver,
+    ):
+        with ServerWorkspaceContext(workspace):
+            client = MlflowClient(tracking_uri=db_uri)
+            experiment_id = client.create_experiment("notification-receipt")
+            run_id = client.create_run(experiment_id).info.run_id
+            client.set_terminated(run_id, "FINISHED")
+            job = _job(run_id=run_id, experiment_id=experiment_id)
+
+            assert not _notify_run_completed(client, run_id, wait=False)
+            assert not finalize_detection_job(job, only_active=True)
+            assert detection_job_needs_reconciliation(job)
+            assert "mlflow.issueDetection.completionWebhookDispatched" not in (
+                client.get_run(run_id).data.tags
+            )
+            deliver.assert_called_once()
+
+        with mock.patch.object(client, "set_tag", wraps=client.set_tag) as write_receipt:
+            if receipt_write_fails:
+                write_receipt.side_effect = RuntimeError("receipt store unavailable")
+            # Delivery callbacks run outside the runner's workspace context.
+            worker = threading.Thread(
+                target=future.set_result, args=(None,), name="webhook-test-completion"
+            )
+            worker.start()
+            worker.join(timeout=10)
+            assert not worker.is_alive()
+            write_receipt.assert_called_once()
+
+        with ServerWorkspaceContext(workspace):
+            assert detection_job_needs_reconciliation(job) == receipt_write_fails
+            assert finalize_detection_job(job, only_active=True)
+            assert not detection_job_needs_reconciliation(job)
+            assert (
+                client.get_run(run_id).data.tags[
+                    "mlflow.issueDetection.completionWebhookDispatched"
+                ]
+                == "true"
+            )
+            deliver.assert_called_once()
+
+
+def test_failed_notification_queueing_remains_recoverable(db_uri, monkeypatch):
+    monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, db_uri)
+    client = MlflowClient(tracking_uri=db_uri)
+    experiment_id = client.create_experiment("notification-queue-retry")
+    run_id = client.create_run(experiment_id).info.run_id
+    client.set_terminated(run_id, "FAILED")
+    job = _job(run_id=run_id, experiment_id=experiment_id)
+    with (
+        mock.patch("mlflow.server.handlers._get_model_registry_store"),
+        mock.patch(
+            "mlflow.webhooks.delivery._deliver_webhook_impl",
+            side_effect=[RuntimeError("delivery queue unavailable"), []],
+        ) as deliver,
+    ):
+        assert not finalize_detection_job(job, only_active=True)
+        assert detection_job_needs_reconciliation(job)
+        assert finalize_detection_job(job, only_active=True)
+        assert not detection_job_needs_reconciliation(job)
+        assert deliver.call_count == 2
+    assert client.get_run(run_id).info.status == "FAILED"
+
+
+@pytest.mark.parametrize("workspaces_enabled", [False, True])
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("run_status", ["FINISHED", "FAILED"])
+def test_canceled_recovery_announces_terminal_runs_once(
+    db_uri, monkeypatch, workspaces_enabled, restart, run_status
+):
+    monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, db_uri)
+    monkeypatch.setenv("MLFLOW_ENABLE_WORKSPACES", str(workspaces_enabled).lower())
+    workspace = DEFAULT_WORKSPACE_NAME if workspaces_enabled else None
+    store_class = WorkspaceAwareSqlAlchemyJobStore if workspaces_enabled else SqlAlchemyJobStore
+    store = store_class(db_uri)
+    with ServerWorkspaceContext(workspace):
+        client = MlflowClient(tracking_uri=db_uri)
+        experiment_id = client.create_experiment("terminal-cancellation-recovery")
+        run_id = client.create_run(experiment_id).info.run_id
+        submitted = store.create_job(
+            "invoke_issue_detection", json.dumps({"experiment_id": experiment_id, "run_id": run_id})
+        )
+        monkeypatch.setitem(
+            _job_name_to_fn_fullname_map,
+            submitted.job_name,
+            "mlflow.genai.discovery.job.invoke_issue_detection_job",
+        )
+        executor = mock.Mock()
+        executor.wait_for_job.side_effect = RuntimeError("monitoring lost")
+        executor.recover_jobs.return_value = [JobRecoveryResult(submitted.job_id, "requeue")]
+        scheduler = _JobScheduler(store, executor, lease_duration=None)
+        with (
+            mock.patch("mlflow.server.jobs._get_job_store", return_value=store),
+            mock.patch("mlflow.server.handlers._get_job_store", return_value=store),
+            mock.patch(
+                "mlflow.genai.discovery.job.deliver_issue_detection_run_completed_webhook",
+                return_value=[],
+            ) as deliver,
+        ):
+            assert scheduler.tick() == 1
+            scheduler.join(timeout=10)
+            assert store.get_job(submitted.job_id).status == JobStatus.NEEDS_RECOVERY
+            cancel_job(submitted.job_id)
+            with monkeypatch.context() as worker:
+                worker.setenv("_MLFLOW_SERVER_JOB_ID", submitted.job_id)
+                client.set_terminated(run_id, run_status)
+                _notify_run_completed(client, run_id)
+            deliver.assert_not_called()
+            monkeypatch.setenv("_MLFLOW_SERVER_UP_TIME", str(submitted.creation_time + 1))
+            if restart:
+                scheduler = _JobScheduler(store, executor, lease_duration=None)
+                _recover_orphaned_executor_jobs(store, executor, scheduler=scheduler)
+
+            scheduler.tick()
+
+            deliver.assert_called_once()
+            assert deliver.call_args.args[0]["run_id"] == run_id
+            assert deliver.call_args.args[0]["outcome"] == (
+                "COMPLETED" if run_status == "FINISHED" else "FAILED"
+            )
+            run = client.get_run(run_id)
+            assert run.info.status == run_status
+            assert run.data.tags["mlflow.issueDetection.completionWebhookDispatched"] == "true"
+            assert store.get_job(submitted.job_id).status == JobStatus.CANCELED
+
+            scheduler.tick()
+            scheduler = _JobScheduler(store, executor, lease_duration=None)
+            _recover_orphaned_executor_jobs(store, executor, scheduler=scheduler)
+            scheduler.tick()
+            deliver.assert_called_once()
 
 
 @pytest.mark.parametrize("workspaces_enabled", [False, True])
