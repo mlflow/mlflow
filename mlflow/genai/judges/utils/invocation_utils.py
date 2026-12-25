@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 from typing import TYPE_CHECKING, Any
@@ -20,6 +21,10 @@ from mlflow.genai.judges.adapters.databricks_managed_judge_adapter import (
 )
 from mlflow.genai.judges.adapters.utils import get_adapter
 from mlflow.genai.judges.constants import _DATABRICKS_DEFAULT_JUDGE_MODEL
+from mlflow.genai.judges.context import (
+    _append_additional_judge_instructions,
+    _get_additional_judge_instructions,
+)
 from mlflow.genai.judges.utils.parsing_utils import _strip_markdown_code_blocks
 from mlflow.telemetry.events import InvokeCustomJudgeModelEvent
 from mlflow.telemetry.track import record_usage_event
@@ -81,6 +86,20 @@ def invoke_judge_model(
     Raises:
         MlflowException: If the model cannot be invoked or dependencies are missing.
     """
+    if additional := _get_additional_judge_instructions():
+        if isinstance(prompt, str):
+            prompt = _append_additional_judge_instructions(prompt)
+        else:
+            from mlflow.types.llm import ChatMessage
+
+            # Prompt objects can belong to a cached judge shared across scored rows.
+            prompt = list(prompt)
+            if prompt and prompt[0].role == "system":
+                prompt[0] = copy.copy(prompt[0])
+                prompt[0].content = _append_additional_judge_instructions(prompt[0].content or "")
+            else:
+                prompt.insert(0, ChatMessage(role="system", content=additional))
+
     adapter = get_adapter(model_uri=model_uri, prompt=prompt)
 
     input_params = AdapterInvocationInput(

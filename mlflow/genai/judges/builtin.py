@@ -11,6 +11,7 @@ from mlflow.genai.judges.constants import (
     _RESULT_FIELD_DESCRIPTION,
     USE_CASE_BUILTIN_JUDGE,
 )
+from mlflow.genai.judges.context import _get_additional_judge_instructions
 from mlflow.genai.judges.model_api import ModelAPI, _parse_model_api, _select_model_api_mode
 from mlflow.genai.judges.prompts.relevance_to_query import RELEVANCE_TO_QUERY_ASSESSMENT_NAME
 from mlflow.genai.judges.structured_judge import _invoke_structured_builtin_judge
@@ -160,7 +161,7 @@ def is_context_relevant(
     #     since the existing databricks judge is called `relevance_to_query`
     assessment_name = name or RELEVANCE_TO_QUERY_ASSESSMENT_NAME
 
-    if model == "databricks":
+    if model == "databricks" and not _get_additional_judge_instructions():
         _warn_if_inference_params_ignored(inference_params)
         from databricks.agents.evals.judges import relevance_to_query
 
@@ -259,7 +260,7 @@ def is_context_sufficient(
     model = model or get_default_model()
     assessment_name = name or CONTEXT_SUFFICIENCY_FEEDBACK_NAME
 
-    if model == "databricks":
+    if model == "databricks" and not _get_additional_judge_instructions():
         _warn_if_inference_params_ignored(inference_params)
         from databricks.agents.evals.judges import context_sufficiency
 
@@ -378,7 +379,7 @@ def is_correct(
     model = model or get_default_model()
     assessment_name = name or CORRECTNESS_FEEDBACK_NAME
 
-    if model == "databricks":
+    if model == "databricks" and not _get_additional_judge_instructions():
         _warn_if_inference_params_ignored(inference_params)
         from databricks.agents.evals.judges import correctness
 
@@ -489,7 +490,7 @@ def is_grounded(
     model = model or get_default_model()
     assessment_name = name or GROUNDEDNESS_FEEDBACK_NAME
 
-    if model == "databricks":
+    if model == "databricks" and not _get_additional_judge_instructions():
         _warn_if_inference_params_ignored(inference_params)
         from databricks.agents.evals.judges import groundedness
 
@@ -853,7 +854,7 @@ def is_safe(
     model = model or get_default_model()
     assessment_name = name or SAFETY_ASSESSMENT_NAME
 
-    if model == "databricks":
+    if model == "databricks" and not _get_additional_judge_instructions():
         _warn_if_inference_params_ignored(inference_params)
         from databricks.agents.evals.judges import safety
 
@@ -945,7 +946,7 @@ def meets_guidelines(
     model = model or get_default_model()
     _select_model_api_mode(model, _parse_model_api(model_api))
 
-    if model == "databricks":
+    if model == "databricks" and not _get_additional_judge_instructions():
         _warn_if_inference_params_ignored(inference_params)
         from databricks.agents.evals.judges import guidelines as guidelines_judge
 

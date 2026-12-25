@@ -1,4 +1,5 @@
 import copy
+import inspect
 import logging
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
@@ -6,14 +7,18 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
 import mlflow
-from mlflow.entities.assessment import Assessment
+from mlflow.entities.assessment import Assessment, Feedback
+from mlflow.entities.assessment_source import AssessmentSource, AssessmentSourceType
 from mlflow.entities.trace import Trace
 from mlflow.environment_variables import MLFLOW_GENAI_EVAL_MAX_WORKERS
 from mlflow.exceptions import MlflowException
 from mlflow.genai.judges.base import AlignmentOptimizer, Judge, JudgeField
+from mlflow.genai.judges.context import _additional_judge_instructions
+from mlflow.genai.judges.instructions_judge import InstructionsJudge
 from mlflow.genai.judges.optimizers.dspy_utils import (
     _check_dspy_installed,
     _get_api_base_key,
+    construct_dspy_lm,
     create_dspy_signature,
     trace_to_dspy_example,
 )
@@ -37,6 +42,17 @@ from mlflow.genai.scorers.base import (
     ScorerKind,
     SerializedScorer,
 )
+from mlflow.genai.scorers.builtin_scorers import (
+    BuiltInScorer,
+    Correctness,
+    Equivalence,
+    ExpectationsGuidelines,
+    Guidelines,
+    RelevanceToQuery,
+    Safety,
+    _validate_required_fields,
+    resolve_scorer_fields,
+)
 from mlflow.genai.utils.trace_utils import (
     resolve_expectations_from_trace,
     resolve_inputs_from_trace,
@@ -58,6 +74,16 @@ _CONFIG_FIELDS = (
     "embedding_model",
     "embedding_dim",
     "retrieval_fields",
+)
+
+# Other built-ins support optional fields or discover missing inputs through trace tools.
+_BUILTIN_SCORERS_WITH_REQUIRED_FIELDS = (
+    Correctness,
+    Equivalence,
+    ExpectationsGuidelines,
+    Guidelines,
+    RelevanceToQuery,
+    Safety,
 )
 
 # Databricks embedding endpoints have stricter input size limits than other providers.
@@ -329,10 +355,27 @@ class MemoryAugmentedJudge(Judge):
         outputs: Any = None,
         expectations: dict[str, Any] | None = None,
         trace: Trace | None = None,
-    ) -> Assessment:
+    ) -> Assessment | list[Assessment]:
         self._lazy_init()
 
-        if trace is not None:
+        is_builtin = isinstance(self._base_judge, BuiltInScorer)
+        if isinstance(self._base_judge, _BUILTIN_SCORERS_WITH_REQUIRED_FIELDS):
+            fields = resolve_scorer_fields(
+                trace,
+                self._base_judge,
+                inputs,
+                outputs,
+                expectations,
+                model=self.model,
+                extract_expectations=True,
+            )
+            _validate_required_fields(
+                fields, self._base_judge, f"{type(self._base_judge).__name__} scorer"
+            )
+            inputs = fields.inputs
+            outputs = fields.outputs
+            expectations = fields.expectations
+        elif trace is not None:
             inputs = resolve_inputs_from_trace(inputs, trace)
             outputs = resolve_outputs_from_trace(outputs, trace)
             expectations = resolve_expectations_from_trace(expectations, trace)
@@ -355,30 +398,55 @@ class MemoryAugmentedJudge(Judge):
         relevant_examples = [example for example, _ in retrieved_results]
         retrieved_trace_ids = [trace_id for _, trace_id in retrieved_results]
 
-        # Score through a per-call copy of the base judge: this preserves its invocation flow
-        # (agentic tool-calling for {{ trace }} judges) while keeping the retrieved examples,
-        # which differ per call, off the judge shared by concurrently scored rows. The copy is
-        # shallow because only _instructions is reassigned; nested state is never mutated.
-        scoring_judge = self._base_judge.model_copy()
-        scoring_judge._instructions = self._build_augmented_instructions(
-            guidelines, relevant_examples
+        instructions = self._build_augmented_instructions(
+            guidelines, relevant_examples, include_base_instructions=not is_builtin
         )
+        if isinstance(self._base_judge, InstructionsJudge):
+            # Preserve agentic tool-calling for {{ trace }} judges. Only _instructions is
+            # reassigned on the per-call copy, so memory cannot bleed across scored rows.
+            scoring_judge = self._base_judge.model_copy()
+            scoring_judge._instructions = instructions
+            prediction = scoring_judge(**query_kwargs)
+        elif is_builtin:
+            scoring_judge = self._base_judge.model_copy()
+            parameters = inspect.signature(scoring_judge.__call__).parameters
+            # Let the scorer render its criterion, select its API, and retain span assessments.
+            with _additional_judge_instructions(instructions):
+                prediction = scoring_judge(**{
+                    name: value for name, value in query_kwargs.items() if name in parameters
+                })
+        else:
+            import dspy
 
-        prediction = scoring_judge(
-            inputs=inputs,
-            outputs=outputs,
-            expectations=expectations,
-            trace=trace,
-        )
+            # Other Judges need not accept InstructionsJudge's keywords or use _instructions.
+            # Score their declared fields through an augmented signature instead.
+            signature = self._base_signature.with_instructions(instructions).with_updated_fields(
+                "result", type_=self.feedback_value_type
+            )
+            model = getattr(self._base_judge, "model", None) or get_default_model()
+            with dspy.context(lm=construct_dspy_lm(model)):
+                response = dspy.Predict(signature)(**{
+                    name: query_kwargs[name] for name in signature.input_fields
+                })
+            prediction = Feedback(
+                name=self.name,
+                value=response.result,
+                rationale=response.rationale,
+                source=AssessmentSource(
+                    source_type=AssessmentSourceType.LLM_JUDGE, source_id=model
+                ),
+            )
 
         # Reset metadata["guideline"], which the UI renders as a short per-assertion label, to
         # the base criterion so retrieved examples aren't persisted onto every assessment.
-        metadata = {**(prediction.metadata or {})}
-        if "guideline" in metadata:
-            metadata["guideline"] = self._base_judge.instructions
-        if retrieved_trace_ids:
-            metadata["retrieved_example_trace_ids"] = retrieved_trace_ids
-        prediction.metadata = metadata
+        assessments = prediction if isinstance(prediction, list) else [prediction]
+        for assessment in assessments:
+            metadata = {**(assessment.metadata or {})}
+            if isinstance(self._base_judge, InstructionsJudge) and "guideline" in metadata:
+                metadata["guideline"] = self._base_judge.instructions
+            if retrieved_trace_ids:
+                metadata["retrieved_example_trace_ids"] = retrieved_trace_ids
+            assessment.metadata = metadata
 
         return prediction
 
@@ -386,13 +454,15 @@ class MemoryAugmentedJudge(Judge):
         self,
         guidelines: list[str],
         examples: list["dspy.Example"],
+        *,
+        include_base_instructions: bool = True,
     ) -> str:
         """Build instructions augmented with MemAlign guidelines and retrieved examples.
 
         Section order (examples, then guidelines) and header wording match the DSPy
         signature this replaced, whose fields were prepended in that order.
         """
-        parts = [self._base_judge.instructions]
+        parts = [self._base_judge.instructions] if include_base_instructions else []
 
         if examples:
             parts.append(f"\n\nExample Judgements ({len(examples)}):")
@@ -442,8 +512,8 @@ class MemoryAugmentedJudge(Judge):
         return [g.guideline_text for g in self._semantic_memory]
 
     @property
-    def model(self) -> str:
-        return self._base_judge.model
+    def model(self) -> str | None:
+        return getattr(self._base_judge, "model", None)
 
     @property
     def feedback_value_type(self) -> Any:
