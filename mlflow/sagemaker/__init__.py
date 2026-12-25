@@ -1152,6 +1152,8 @@ def run_local(name, model_uri, flavor=None, config=None):
         _validate_deployment_flavor(model_config, flavor)
     _logger.info("Using the %s flavor for local serving!", flavor)
 
+    if config is None:
+        config = {}
     image = config.get("image", DEFAULT_IMAGE_NAME)
     port = int(config.get("port", 5000))
 
