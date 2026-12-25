@@ -43,6 +43,10 @@ from mlflow.server.otlp_metrics import (
 from mlflow.telemetry.events import TraceSource, TracesReceivedByServerEvent
 from mlflow.telemetry.track import _record_event
 from mlflow.tracing.constant import SpanAttributeKey
+from mlflow.tracing.otel.evaluation import (
+    EVALUATION_RESULT_EVENT,
+    feedback_from_evaluation_event,
+)
 from mlflow.tracing.utils import dump_span_attribute_value
 from mlflow.tracing.utils.otlp import (
     MLFLOW_EXPERIMENT_ID_HEADER,
@@ -106,6 +110,35 @@ def _convert_otlp_json_ids_to_base64(body: bytes) -> bytes:
                                 "ascii"
                             )
     return json.dumps(data).encode("utf-8")
+
+
+def log_evaluation_assessments(store, spans: Sequence[Span]) -> None:
+    """Log ``gen_ai.evaluation.result`` span events as feedback on the evaluated span."""
+    feedbacks_by_trace = {}
+    for span in spans:
+        for event in span.events:
+            if event.name == EVALUATION_RESULT_EVENT and (
+                feedback := feedback_from_evaluation_event(
+                    event.attributes,
+                    span.trace_id,
+                    span.span_id,
+                    # A deterministic fallback time keeps the retry dedup below working.
+                    event.timestamp or span.start_time_ns,
+                )
+            ):
+                feedbacks_by_trace.setdefault(span.trace_id, []).append(feedback)
+
+    for trace_id, feedbacks in feedbacks_by_trace.items():
+        # OTLP exporters retry failed exports, so skip results that a previous attempt logged.
+        # shortcut: two concurrent retries of one export can still both log, upgrade to a
+        # uniqueness constraint if that shows up in practice.
+        existing = {
+            (a.name, a.span_id, a.create_time_ms, a.source.source_id)
+            for a in store.get_trace_info(trace_id).assessments
+        }
+        for f in feedbacks:
+            if (f.name, f.span_id, f.create_time_ms, f.source.source_id) not in existing:
+                store.create_assessment(f)
 
 
 # Create FastAPI router for OTel endpoints
@@ -330,6 +363,11 @@ async def export_traces(
                 SPANS_INGESTED.labels(protocol=_PROTOCOL_LABEL).inc(span_count)
             if SPANS_PER_REQUEST is not None:
                 SPANS_PER_REQUEST.observe(span_count)
+
+            try:
+                await asyncio.to_thread(log_evaluation_assessments, store, all_spans)
+            except Exception:
+                _logger.exception("Failed to log OpenTelemetry evaluation results as assessments")
 
             if x_mlflow_run_id and completed_trace_ids:
                 try:
