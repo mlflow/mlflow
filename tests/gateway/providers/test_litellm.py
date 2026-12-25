@@ -1,6 +1,10 @@
 import asyncio
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
+import httpx
 import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
@@ -8,7 +12,11 @@ from pydantic import ValidationError
 from mlflow.exceptions import MlflowException
 from mlflow.gateway.config import EndpointConfig, LiteLLMConfig
 from mlflow.gateway.providers.base import PassthroughAction
-from mlflow.gateway.providers.litellm import LiteLLMAdapter, LiteLLMProvider
+from mlflow.gateway.providers.litellm import (
+    LiteLLMAdapter,
+    LiteLLMProvider,
+    _guard_sap_clients,
+)
 from mlflow.gateway.schemas import chat, embeddings
 from mlflow.gateway.ssrf import upstream_ssrf_protection
 from mlflow.utils.validation import (
@@ -1177,6 +1185,321 @@ async def test_embeddings_block_private_api_base_when_upstream_protection_is_on(
             await provider.embeddings(embeddings.RequestPayload(input="hello"))
 
     mock_embedding.assert_not_called()
+
+
+def sap_chat_config(auth_url, ai_api_url):
+    service_key = {
+        "clientid": "client-id",
+        "clientsecret": "client-secret",
+        "url": auth_url,
+        "serviceurls": {"AI_API_URL": ai_api_url},
+    }
+    return {
+        "name": "chat",
+        "endpoint_type": "llm/v1/chat",
+        "model": {
+            "provider": "litellm",
+            "name": "gpt-4o-mini",
+            "config": {
+                "litellm_provider": "sap",
+                "litellm_auth_config": {"api_key": json.dumps(service_key)},
+            },
+        },
+    }
+
+
+def _resolve_by_host(private_host):
+    return mock.AsyncMock(
+        side_effect=lambda hostname: _addrinfo(
+            "10.0.0.1" if hostname == private_host else "8.8.8.8"
+        )
+    )
+
+
+@pytest.mark.parametrize("private_host", ["auth.example.com", "api.example.com"])
+@pytest.mark.asyncio
+async def test_sap_chat_blocks_private_service_key_url_when_upstream_protection_is_on(
+    protected_request, private_host
+):
+    config = sap_chat_config("https://auth.example.com", "https://api.example.com/v2")
+    with (
+        mock.patch("litellm.acompletion") as mock_completion,
+        mock.patch(
+            "mlflow.gateway.ssrf._getaddrinfo", _resolve_by_host(private_host)
+        ) as mock_resolve,
+    ):
+        provider = LiteLLMProvider(EndpointConfig(**config))
+        payload = {"messages": [{"role": "user", "content": TEST_MESSAGE}]}
+        with pytest.raises(HTTPException, match=f"{private_host!r} resolves to 10.0.0.1") as exc:
+            await provider.chat(chat.RequestPayload(**payload))
+
+    assert exc.value.status_code == 502
+    mock_resolve.assert_awaited_with(private_host)
+    mock_completion.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_sap_chat_reaches_public_service_key_urls_when_upstream_protection_is_on(
+    protected_request,
+):
+    config = sap_chat_config("https://auth.example.com", "https://api.example.com/v2")
+    with (
+        mock.patch(
+            "litellm.acompletion", return_value=mock_litellm_chat_response()
+        ) as mock_completion,
+        mock.patch("mlflow.gateway.ssrf._getaddrinfo", _resolve_by_host(None)) as mock_resolve,
+    ):
+        provider = LiteLLMProvider(EndpointConfig(**config))
+        payload = {"messages": [{"role": "user", "content": TEST_MESSAGE}]}
+        await provider.chat(chat.RequestPayload(**payload))
+
+    assert [c.args for c in mock_resolve.await_args_list] == [
+        ("auth.example.com",),
+        ("api.example.com",),
+    ]
+    assert mock_completion.call_args[1]["model"] == "sap/gpt-4o-mini"
+
+
+@pytest.fixture
+def sap_server():
+    """Fake SAP AI Core whose AI API returns ``server.deployment_url`` as the completion host."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self._redirect():
+                return
+            if self.path == "/v2/lm/deployments":
+                deployment = {
+                    "scenarioId": "orchestration",
+                    "configurationId": "config",
+                    "deploymentUrl": self.server.deployment_url,
+                    "createdAt": "2026-01-01",
+                }
+                self._reply({"resources": [deployment]})
+            else:
+                self._reply({"executableId": "orchestration"})
+
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            if self._redirect():
+                return
+            if self.path == "/oauth/token":
+                self._reply({"access_token": "token", "expires_in": 3600})
+                return
+            self.server.completions.append(self.path)
+            stream = json.loads(body)["config"].get("stream", {}).get("enabled", False)
+            message = {"role": "assistant", "content": "hi"}
+            result = {
+                "id": "id",
+                "object": "chat.completion.chunk" if stream else "chat.completion",
+                "created": 1,
+                "model": "gpt-4o-mini",
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta" if stream else "message": message,
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+            }
+            self._reply({"request_id": "id", "final_result": result}, stream)
+
+        def _redirect(self):
+            self.server.requests.append(self.path)
+            if location := self.server.redirects.get(self.path):
+                self.send_response(307)
+                self.send_header("Location", location)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            return location is not None
+
+        def _reply(self, content, stream=False):
+            data = json.dumps(content).encode()
+            if stream:
+                data = b"data: " + data + b"\n\ndata: [DONE]\n\n"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream" if stream else "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        server.completions = []
+        server.requests = []
+        server.redirects = {}
+        thread = threading.Thread(name="fake-sap", target=server.serve_forever, daemon=True)
+        thread.start()
+        yield server
+        server.shutdown()
+        thread.join()
+
+
+_SAP_MESSAGES = [{"role": "user", "content": TEST_MESSAGE}]
+_GEMINI_CONTENTS = [{"role": "user", "parts": [{"text": TEST_MESSAGE}]}]
+_GEMINI_ACTIONS = {
+    PassthroughAction.GEMINI_GENERATE_CONTENT,
+    PassthroughAction.GEMINI_STREAM_GENERATE_CONTENT,
+}
+
+
+@pytest.fixture
+def allow_http(monkeypatch):
+    monkeypatch.setenv("MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES", "http,https")
+
+
+@pytest.fixture
+def hostnames_are_public():
+    """Treat `localhost` as public, so that only the IP literal `127.0.0.1` is refused."""
+    with (
+        mock.patch("mlflow.gateway.ssrf._getaddrinfo", _resolve_by_host(None)) as mock_resolve,
+        mock.patch(
+            "mlflow.gateway.ssrf._getaddrinfo_sync", return_value=_addrinfo("8.8.8.8")
+        ) as mock_resolve_sync,
+    ):
+        yield
+    mock_resolve.assert_any_await("localhost")
+    mock_resolve_sync.assert_any_call("localhost")
+
+
+async def _call_sap(provider, action, stream):
+    if action is None:
+        payload = chat.RequestPayload(messages=_SAP_MESSAGES, stream=stream)
+        result = provider.chat_stream(payload) if stream else await provider.chat(payload)
+    else:
+        payload = {
+            PassthroughAction.OPENAI_CHAT: {"messages": _SAP_MESSAGES},
+            PassthroughAction.OPENAI_RESPONSES: {"input": TEST_MESSAGE},
+            PassthroughAction.ANTHROPIC_MESSAGES: {"messages": _SAP_MESSAGES, "max_tokens": 10},
+            PassthroughAction.GEMINI_GENERATE_CONTENT: {"contents": _GEMINI_CONTENTS},
+            PassthroughAction.GEMINI_STREAM_GENERATE_CONTENT: {"contents": _GEMINI_CONTENTS},
+        }[action]
+        if action not in _GEMINI_ACTIONS:
+            payload["stream"] = stream
+        result = await provider.passthrough(action, payload)
+    if stream:
+        async for _ in result:
+            pass
+
+
+@pytest.mark.parametrize(
+    ("action", "stream"),
+    [
+        (None, False),
+        (None, True),
+        (PassthroughAction.OPENAI_CHAT, False),
+        (PassthroughAction.OPENAI_CHAT, True),
+        (PassthroughAction.OPENAI_RESPONSES, False),
+        (PassthroughAction.OPENAI_RESPONSES, True),
+        (PassthroughAction.ANTHROPIC_MESSAGES, False),
+        (PassthroughAction.ANTHROPIC_MESSAGES, True),
+        (PassthroughAction.GEMINI_GENERATE_CONTENT, False),
+        (PassthroughAction.GEMINI_STREAM_GENERATE_CONTENT, True),
+    ],
+)
+@pytest.mark.asyncio
+async def test_sap_checks_deployment_url_returned_by_ai_api(
+    protected_request, allow_http, hostnames_are_public, sap_server, action, stream
+):
+    port = sap_server.server_port
+    base_url = f"http://localhost:{port}"
+    provider = LiteLLMProvider(EndpointConfig(**sap_chat_config(base_url, f"{base_url}/v2")))
+    sap_server.deployment_url = f"http://127.0.0.1:{port}/deployment"
+    with pytest.raises(HTTPException, match="not a public IP address") as exc:
+        await _call_sap(provider, action, stream)
+    assert exc.value.status_code == 502
+    assert sap_server.completions == []
+
+    sap_server.deployment_url = f"{base_url}/deployment"
+    await _call_sap(provider, action, stream)
+    assert sap_server.completions == ["/deployment/v2/completion"]
+
+
+@pytest.mark.parametrize(
+    ("action", "stream"),
+    [
+        (None, False),
+        (None, True),
+        (PassthroughAction.GEMINI_GENERATE_CONTENT, False),
+        (PassthroughAction.GEMINI_STREAM_GENERATE_CONTENT, True),
+    ],
+)
+@pytest.mark.asyncio
+async def test_sap_refuses_http_deployment_url_by_default(
+    protected_request, hostnames_are_public, sap_server, action, stream
+):
+    base_url = f"http://localhost:{sap_server.server_port}"
+    provider = LiteLLMProvider(EndpointConfig(**sap_chat_config(base_url, f"{base_url}/v2")))
+    sap_server.deployment_url = f"{base_url}/deployment"
+
+    with pytest.raises(HTTPException, match="MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES") as exc:
+        await _call_sap(provider, action, stream)
+
+    assert exc.value.status_code == 502
+    assert sap_server.requests[0] == "/oauth/token"
+    assert sap_server.completions == []
+
+
+@pytest.mark.asyncio
+async def test_sap_checks_deployment_url_scheme_when_private_ips_allowed(
+    protected_request, sap_server, monkeypatch
+):
+    monkeypatch.setenv("MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS", "true")
+    base_url = f"http://127.0.0.1:{sap_server.server_port}"
+    provider = LiteLLMProvider(EndpointConfig(**sap_chat_config(base_url, f"{base_url}/v2")))
+    sap_server.deployment_url = f"{base_url}/deployment"
+
+    with pytest.raises(HTTPException, match="MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES"):
+        await _call_sap(provider, None, stream=False)
+    assert sap_server.completions == []
+
+    monkeypatch.setenv("MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES", "http,https")
+    await _call_sap(provider, None, stream=False)
+    assert sap_server.completions == ["/deployment/v2/completion"]
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize(
+    "path", ["/oauth/token", "/v2/lm/deployments", "/deployment/v2/completion"]
+)
+@pytest.mark.asyncio
+async def test_sap_refuses_redirect_to_private_host(
+    protected_request, allow_http, hostnames_are_public, sap_server, path, stream
+):
+    port = sap_server.server_port
+    base_url = f"http://localhost:{port}"
+    provider = LiteLLMProvider(EndpointConfig(**sap_chat_config(base_url, f"{base_url}/v2")))
+    sap_server.deployment_url = f"{base_url}/deployment"
+    sap_server.redirects = {path: f"http://127.0.0.1:{port}/internal"}
+
+    with pytest.raises(HTTPException, match="not a public IP address") as exc:
+        await _call_sap(provider, None, stream)
+
+    assert exc.value.status_code == 502
+    assert sap_server.requests[-1] == path
+
+
+@pytest.mark.asyncio
+async def test_sap_refuses_redirect_when_litellm_retries_with_a_new_client(
+    protected_request, allow_http, hostnames_are_public, sap_server
+):
+    port = sap_server.server_port
+    base_url = f"http://localhost:{port}"
+    provider = LiteLLMProvider(EndpointConfig(**sap_chat_config(base_url, f"{base_url}/v2")))
+    sap_server.deployment_url = f"{base_url}/deployment"
+    path = "/deployment/v2/completion"
+    sap_server.redirects = {path: f"http://127.0.0.1:{port}/internal"}
+
+    client = (await _guard_sap_clients()).client
+    with mock.patch.object(client, "send", side_effect=httpx.ConnectError("refused")) as mock_send:
+        with pytest.raises(HTTPException, match="not a public IP address"):
+            await _call_sap(provider, None, stream=False)
+
+    mock_send.assert_called_once()
+    assert sap_server.requests[-1] == path
 
 
 def chat_config_with_base_url_alias():
