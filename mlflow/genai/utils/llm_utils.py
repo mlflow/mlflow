@@ -16,6 +16,10 @@ from mlflow.gateway.constants import GatewayCaller
 from mlflow.genai.judges.adapters.litellm_adapter import _is_litellm_available
 from mlflow.genai.utils.gateway_utils import gateway_caller as gateway_caller_context
 from mlflow.genai.utils.message_utils import pydantic_to_response_format
+from mlflow.genai.utils.provider_requests import (
+    ProviderRequestRefusedError,
+    ssrf_protection_enabled,
+)
 from mlflow.metrics.genai.model_utils import _get_provider_instance, _parse_model_uri, _send_request
 from mlflow.tracing.provider import trace_disabled
 from mlflow.tracking._tracking_service.utils import _get_store
@@ -155,7 +159,9 @@ def _call_llm(
         gateway_caller: The built-in feature to attribute the call to when ``model`` is a
             ``gateway:/`` URI, so the gateway can break its usage down by feature.
     """
-    call = _call_llm_via_litellm if _is_litellm_available() else _call_llm_via_gateway
+    # LiteLLM sends requests with its own HTTP client, which does not apply the protection.
+    use_litellm = _is_litellm_available() and not ssrf_protection_enabled()
+    call = _call_llm_via_litellm if use_litellm else _call_llm_via_gateway
     with gateway_caller_context(gateway_caller):
         return call(
             model,
@@ -230,7 +236,7 @@ def _call_llm_via_gateway(
     max_tokens: int = _DEFAULT_MAX_TOKENS,
     num_retries: int = _DEFAULT_NUM_RETRIES,
 ) -> Any:
-    # Lightweight fallback for when LiteLLM is not installed. Supports
+    # Lightweight fallback for when LiteLLM is not installed or cannot be used. Supports
     # providers with MLflow gateway adapters (OpenAI, Anthropic, Gemini, Mistral)
     # and the MLflow AI Gateway (gateway:/ URIs).
     # Known gaps vs the LiteLLM path: no drop_params
@@ -260,6 +266,8 @@ def _call_llm_via_gateway(
                 payload=chat_payload,
             )
             break
+        except ProviderRequestRefusedError:
+            raise
         except (
             requests.exceptions.RequestException,
             mlflow.exceptions.MlflowException,

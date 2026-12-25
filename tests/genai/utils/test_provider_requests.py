@@ -7,6 +7,7 @@ import pytest
 
 from mlflow.exceptions import MlflowException
 from mlflow.genai.judges.adapters.utils import send_chat_request
+from mlflow.genai.utils.llm_utils import _call_llm
 from mlflow.genai.utils.provider_requests import post_to_provider
 from mlflow.metrics.genai.model_utils import _send_request
 
@@ -52,7 +53,8 @@ def redirecting(internal: _Server) -> Iterator[_Server]:
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             self.rfile.read(int(self.headers.get("Content-Length", 0)))
-            self.send_response(int(self.path.rsplit("/", 1)[-1]))
+            status = self.path.rsplit("/", 1)[-1]
+            self.send_response(int(status) if status.isdigit() else 307)
             self.send_header("Location", f"{internal.url}/internal")
             self.send_header("Content-Length", "0")
             self.end_headers()
@@ -97,6 +99,14 @@ def test_post_to_provider_refuses_non_public_address(redirecting, internal):
 
 
 @pytest.mark.usefixtures("protection")
+def test_post_to_provider_ignores_webhook_private_ip_setting(monkeypatch, redirecting):
+    monkeypatch.setenv("MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS", "true")
+    with pytest.raises(MlflowException, match="not at a public IP address"):
+        post_to_provider(f"{redirecting.url}/v1/307", json={})
+    assert redirecting.requests == []
+
+
+@pytest.mark.usefixtures("protection")
 def test_post_to_provider_allows_private_address_when_configured(monkeypatch, redirecting):
     monkeypatch.setenv("MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS", "true")
     response = post_to_provider(f"{redirecting.url}/v1/307", json={})
@@ -124,4 +134,38 @@ def test_send_chat_request_does_not_follow_redirects(redirecting, internal):
 def test_send_request_does_not_follow_redirects(redirecting, internal):
     with pytest.raises(MlflowException, match="redirect"):
         _send_request(f"{redirecting.url}/v1/307", headers={}, payload={})
+    assert internal.requests == []
+
+
+@pytest.fixture(params=["openai", "azure"])
+def model(request, monkeypatch, redirecting) -> str:
+    prefix = request.param.upper()
+    monkeypatch.setenv(f"{prefix}_API_KEY", "key")
+    monkeypatch.setenv(f"{prefix}_API_BASE", f"{redirecting.url}/v1")
+    monkeypatch.setenv(f"{prefix}_BASE_URL", f"{redirecting.url}/v1")
+    monkeypatch.setenv("AZURE_API_VERSION", "2024-02-01")
+    return f"{request.param}:/gpt-5-mini"
+
+
+def _assert_call_llm_refused(model: str, match: str) -> None:
+    with (
+        mock.patch("mlflow.genai.utils.llm_utils._is_litellm_available", return_value=True),
+        mock.patch("mlflow.genai.utils.llm_utils.time.sleep") as mock_sleep,
+        pytest.raises(MlflowException, match=match),
+    ):
+        _call_llm(model, [{"role": "user", "content": "hi"}])
+    # A refused request is not retried.
+    mock_sleep.assert_not_called()
+
+
+@pytest.mark.usefixtures("protection")
+def test_call_llm_refuses_non_public_address_with_litellm_available(model, redirecting):
+    _assert_call_llm_refused(model, "not at a public IP address")
+    assert redirecting.requests == []
+
+
+@pytest.mark.usefixtures("protection", "public_loopback")
+def test_call_llm_does_not_follow_redirects_with_litellm_available(model, redirecting, internal):
+    _assert_call_llm_refused(model, "redirect")
+    assert len(redirecting.requests) == 1
     assert internal.requests == []

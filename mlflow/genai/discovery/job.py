@@ -237,7 +237,8 @@ def _fetch_provider_credentials(
     # The secret chooses where the job sends its requests, so they follow the gateway's policy for
     # that secret: the address is checked when connecting, which also covers secrets saved before
     # ``api_base`` was validated and hosts that resolve elsewhere since, and redirects are refused.
-    if _non_empty_str(secret_dict, "api_base"):
+    # Other providers' jobs do not use the secret's ``api_base``, so they are left as they are.
+    if isinstance(env_var_config, dict) and env_var_config.get("api_base") in credentials:
         credentials[_MLFLOW_PROVIDER_API_BASE_SSRF_PROTECTION.name] = "true"
 
     # The job's environment starts from the server's own ``os.environ``, so a credential variable

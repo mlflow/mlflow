@@ -13,7 +13,11 @@ from mlflow.protos.databricks_pb2 import INTERNAL_ERROR
 from mlflow.webhooks.ssrf import SSRFProtectedHTTPAdapter, SSRFProtectionError
 
 
-def _ssrf_protection_enabled() -> bool:
+class ProviderRequestRefusedError(MlflowException):
+    """A request refused by the gateway's upstream policy. Retrying it cannot succeed."""
+
+
+def ssrf_protection_enabled() -> bool:
     return (
         _MLFLOW_PROVIDER_API_BASE_SSRF_PROTECTION.get()
         and not MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS.get()
@@ -29,7 +33,7 @@ def post_to_provider(url: str, **kwargs: Any) -> requests.Response:
     upstream policy for that secret: each address it connects to must be public, and a redirect is
     refused rather than followed.
     """
-    if not _ssrf_protection_enabled():
+    if not ssrf_protection_enabled():
         return requests.post(url=url, **kwargs)
 
     adapter = SSRFProtectedHTTPAdapter()
@@ -39,14 +43,14 @@ def post_to_provider(url: str, **kwargs: Any) -> requests.Response:
         try:
             response = session.post(url=url, allow_redirects=False, **kwargs)
         except SSRFProtectionError as e:
-            raise MlflowException(
+            raise ProviderRequestRefusedError(
                 "Connection to the model provider blocked: it is not at a public IP address. Set "
                 f"{MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS.name}=true to allow private "
                 "upstreams.",
                 error_code=INTERNAL_ERROR,
             ) from e
     if response.is_redirect:
-        raise MlflowException(
+        raise ProviderRequestRefusedError(
             f"The model provider answered with a redirect (HTTP {response.status_code}), which is "
             "not followed for a secret's api_base. Set the secret's api_base to the URL the "
             "provider serves its API at.",

@@ -749,8 +749,18 @@ def test_fetch_provider_credentials_protects_requests_to_secret_api_base(provide
     assert credentials["_MLFLOW_PROVIDER_API_BASE_SSRF_PROTECTION"] == "true"
 
 
-@pytest.mark.parametrize("auth_config", [{}, {"api_base": ""}])
-def test_fetch_provider_credentials_without_api_base_leaves_requests_unprotected(auth_config):
+@pytest.mark.parametrize(
+    ("provider", "auth_config"),
+    [
+        ("openai", {}),
+        ("openai", {"api_base": ""}),
+        # The job does not use the secret's ``api_base`` for this provider.
+        ("groq", {"api_base": "https://custom.example.com/v1"}),
+    ],
+)
+def test_fetch_provider_credentials_without_used_api_base_leaves_requests_unprotected(
+    provider, auth_config
+):
     mock_store = _mock_store({"api_key": "test-key"}, auth_config)
-    credentials = _fetch_provider_credentials(mock_store, "openai", "secret-123")
+    credentials = _fetch_provider_credentials(mock_store, provider, "secret-123")
     assert "_MLFLOW_PROVIDER_API_BASE_SSRF_PROTECTION" not in credentials
