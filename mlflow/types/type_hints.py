@@ -405,6 +405,7 @@ def _validate_data_against_type_hint(data: Any, type_hint: type[Any]) -> Any:
     The allowed conversions are:
         dictionary data with Pydantic model type hint -> Pydantic model instance
         int data (excluding bool) with float type hint -> float
+        NumPy scalar (e.g. np.int64) -> equivalent Python scalar for builtin type hints
 
     Args:
         data: The data to validate
@@ -439,6 +440,18 @@ def _validate_data_against_type_hint(data: Any, type_hint: type[Any]) -> Any:
             data = _parse_data_for_datatype_hint(data=data, type_hint=type_hint)
         if isinstance(data, type_hint):
             return data
+        # Normalize NumPy numbers before applying the same whole-number rule below.
+        # A timedelta in nanoseconds also returns an int from item(), but is not a count.
+        if (
+            (np := _try_import_numpy())
+            and isinstance(data, np.generic)
+            and data.dtype.kind in "biuf"
+        ):
+            converted = data.item()
+            if isinstance(converted, type_hint):
+                return converted
+            if type_hint is float and type(converted) is int:
+                data = converted
         # JSON clients may serialize whole-number floats as integers (e.g. 1.0 -> 1).
         # bool is a subclass of int, but should not be treated as a number.
         if type_hint is float and isinstance(data, int) and not isinstance(data, bool):
