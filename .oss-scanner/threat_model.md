@@ -1,6 +1,7 @@
 # Threat model
 
 ## What this project does and where untrusted input enters
+
 MLflow is a Python platform for the ML and GenAI lifecycle. The parts that face untrusted input are the
 ones `mlflow server` exposes over HTTP (FastAPI on uvicorn by default, see `mlflow/server/`):
 
@@ -27,6 +28,7 @@ ones `mlflow server` exposes over HTTP (FastAPI on uvicorn by default, see `mlfl
   off by default).
 
 ## Components that matter most / least
+
 - Most: authorization in `mlflow/server/auth/` (a basic-auth user reaching another user's experiments,
   runs, models, artifacts or gateway secrets), SSRF from the tracking server, artifact proxy, webhooks and
   gateway, path traversal in the artifact proxy, code execution on the server, and stored XSS in the UI.
@@ -35,6 +37,7 @@ ones `mlflow server` exposes over HTTP (FastAPI on uvicorn by default, see `mlfl
 - Out of scope: `docs/`, `examples/`, `tests/`, `dev/`, and the `mlflow/R/` and `mlflow/java/` clients.
 
 ## How to exercise it
+
 - `mlflow server --backend-store-uri sqlite:////tmp/mlflow.db --serve-artifacts` starts the tracking server
   and its UI. Add `--app-name basic-auth` for authentication (see
   `docs/docs/self-hosting/security/basic-http-auth.mdx`).
@@ -42,7 +45,9 @@ ones `mlflow server` exposes over HTTP (FastAPI on uvicorn by default, see `mlfl
 - Tests: `pytest tests/server`, `pytest tests/server/auth`, `pytest tests/gateway`, `pytest tests/store`.
 
 ## How you rate severity
+
 We score reports with CVSS 3.1. As a guide:
+
 - Critical: remote code execution on an unauthenticated server.
 - High: full-read SSRF, and a bypass of a setting that exists to block a dangerous behaviour.
 - Medium: authorization gaps that let a signed-in user read or change another user's resources, and
@@ -52,6 +57,7 @@ An unauthenticated server is a supported deployment, so a flaw that an anonymous
 on one is in scope.
 
 ## Anything to leave alone
+
 - Loading a model runs code that the model supplies (pickle and cloudpickle, `code_paths`, models from
   code, and the other cases listed for `MLFLOW_ALLOW_PICKLE_DESERIALIZATION` in
   `mlflow/environment_variables.py`) while that variable is `true`, its default. That behavior is
