@@ -824,9 +824,10 @@ def test_upload_archived_trace_data_file_honors_subclass_bytes_override(tmp_path
     archive_file.write_bytes(b"protobuf-bytes")
     mock_s3 = mock.Mock()
 
-    with mock.patch.object(repo, "_get_s3_client", return_value=mock_s3):
+    with mock.patch.object(repo, "_get_s3_client", return_value=mock_s3) as mock_get_client:
         repo._upload_archived_trace_data_file(archive_file)
 
+    mock_get_client.assert_called_once()
     mock_s3.upload_fileobj.assert_called_once()
     assert mock_s3.upload_fileobj.call_args.kwargs["Fileobj"].read() == b"ENCprotobuf-bytes"
 

@@ -98,6 +98,7 @@ def test_upload_archived_trace_data_file_passes_string_path(r2_artifact_root, tm
         repo = get_artifact_repository(posixpath.join(r2_artifact_root, "some/path"))
         repo._upload_archived_trace_data_file(archive_file)
 
+    mock_get_s3_client.assert_called()
     # Older boto3 versions reject path-like filenames.
     mock_get_s3_client.return_value.upload_file.assert_called_once_with(
         Filename=str(archive_file),
