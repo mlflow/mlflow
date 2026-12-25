@@ -1,14 +1,15 @@
 import { describe, it, expect, beforeEach } from '@jest/globals';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { rest } from 'msw';
-import { QueryClient, QueryClientProvider } from '@mlflow/mlflow/src/common/utils/reactQueryHooks';
+import { QueryClient, QueryClientProvider, useQueryClient } from '@mlflow/mlflow/src/common/utils/reactQueryHooks';
 import { getAjaxUrl } from '@mlflow/mlflow/src/common/utils/FetchUtils';
 import { setupServer } from '../../common/utils/setup-msw';
 import { OverviewChartProvider } from '../../experiment-tracking/pages/experiment-overview/OverviewChartContext';
 import { OTHER_CALLERS } from '../utils/gatewayFeatures';
 import { useTraceRequestsChartData } from '../../experiment-tracking/pages/experiment-overview/hooks/useTraceRequestsChartData';
 import { useTraceErrorsChartData } from '../../experiment-tracking/pages/experiment-overview/hooks/useTraceErrorsChartData';
+import { TRACE_METRICS_QUERY_KEY } from '../../experiment-tracking/pages/experiment-overview/hooks/useTraceMetricsQuery';
 import { useGatewayFeatureRequestsChartData } from './useGatewayFeatureRequestsChartData';
 
 const FIRST_BUCKET = '2026-11-13T10:00:00Z';
@@ -186,6 +187,36 @@ describe('useGatewayFeatureRequestsChartData', () => {
       });
     },
   );
+
+  it('clears populated charts when refreshed metrics omit data points', async () => {
+    respondWith({ [FIRST_BUCKET]: { judge: 2 } }, { [FIRST_BUCKET]: 3 });
+    const { result } = renderHook(
+      () => ({
+        queryClient: useQueryClient(),
+        features: useGatewayFeatureRequestsChartData(),
+        requests: useTraceRequestsChartData(),
+        errors: useTraceErrorsChartData(),
+      }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.requests.totalRequests).toBe(3));
+    server.use(rest.post(getAjaxUrl('ajax-api/3.0/mlflow/traces/metrics'), (_req, res, ctx) => res(ctx.json({}))));
+    await act(async () => {
+      await result.current.queryClient.invalidateQueries({ queryKey: [TRACE_METRICS_QUERY_KEY] });
+    });
+    expect(result.current.features.isSuccess).toBe(true);
+
+    expect(result.current.features.hasData).toBe(false);
+    expect(result.current.requests.hasData).toBe(false);
+    expect(result.current.requests.totalRequests).toBe(0);
+    expect(result.current.requests.chartData.map(({ count }) => count)).toEqual([0, 0]);
+    expect(result.current.errors.hasData).toBe(false);
+    expect(result.current.errors.totalErrors).toBe(0);
+    expect(result.current.errors.chartData.map(({ errorCount, errorRate }) => ({ errorCount, errorRate }))).toEqual([
+      { errorCount: 0, errorRate: 0 },
+      { errorCount: 0, errorRate: 0 },
+    ]);
+  });
 
   it('shares its bucket totals with the Requests and Errors charts', async () => {
     respondWith({ [FIRST_BUCKET]: { judge: 2 } }, { [FIRST_BUCKET]: 3 });

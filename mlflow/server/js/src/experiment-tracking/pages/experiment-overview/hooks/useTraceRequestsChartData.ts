@@ -66,7 +66,7 @@ export function useTraceRequestsChartData(): UseTraceRequestsChartDataResult {
   });
 
   const traceCountDataPoints = useMemo(
-    () => traceCountData?.data_points.slice(0, TRACE_METRICS_RESULT_LIMIT) || [],
+    () => traceCountData?.data_points?.slice(0, TRACE_METRICS_RESULT_LIMIT) ?? [],
     [traceCountData?.data_points],
   );
 

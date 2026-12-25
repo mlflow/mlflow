@@ -58,14 +58,14 @@ describe('GatewayChartsPanel', () => {
     await userEvent.click(screen.getByTestId('time-unit-select-dropdown'));
     await userEvent.click(screen.getByText('Minute'));
     await userEvent.keyboard('{Escape}');
-    expect(screen.getByTestId('chart-interval')).toHaveTextContent('60');
+    expect(screen.getByTestId('chart-interval')).toHaveTextContent(/^60$/);
 
     await userEvent.click(screen.getByTestId('time-range-select-dropdown'));
-    await userEvent.click(screen.getByText('Last year'));
+    await userEvent.click(screen.getByText('Last 7 days'));
     await userEvent.keyboard('{Escape}');
 
-    expect(screen.getByTestId('time-unit-select-dropdown')).toHaveTextContent('Month');
-    expect(screen.getByTestId('chart-interval')).toHaveTextContent('2592000');
+    expect(screen.getByTestId('time-unit-select-dropdown')).toHaveTextContent('Day');
+    expect(screen.getByTestId('chart-interval')).toHaveTextContent(/^86400$/);
     expect(mockBucketCounts.every((count) => count <= 1000)).toBe(true);
   });
 });

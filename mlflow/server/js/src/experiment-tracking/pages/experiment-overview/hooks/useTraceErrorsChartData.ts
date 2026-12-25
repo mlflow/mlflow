@@ -69,7 +69,7 @@ export function useTraceErrorsChartData(): UseTraceErrorsChartDataResult {
   });
 
   const dataPoints = useMemo(
-    () => traceCountData?.data_points.slice(0, TRACE_METRICS_RESULT_LIMIT) || [],
+    () => traceCountData?.data_points?.slice(0, TRACE_METRICS_RESULT_LIMIT) ?? [],
     [traceCountData?.data_points],
   );
 
