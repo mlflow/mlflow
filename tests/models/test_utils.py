@@ -1,4 +1,6 @@
+import cProfile
 import datetime
+import decimal
 import os
 import random
 import re
@@ -205,6 +207,104 @@ def test_adding_libraries_to_model_when_version_source_None(sklearn_knn_model):
 )
 def test_enforce_datatype(data, data_type):
     assert _enforce_datatype(data, data_type) == data
+
+
+@pytest.mark.parametrize("required", [True, False])
+@pytest.mark.parametrize("data_type", list(DataType))
+@pytest.mark.parametrize(
+    "data",
+    [
+        True,
+        False,
+        0,
+        1,
+        -1,
+        -(2**63),
+        2**63 - 1,
+        2**63,
+        -(2**63) - 1,
+        0.0,
+        -0.0,
+        0.5,
+        float("nan"),
+        float("inf"),
+        "",
+        "sample",
+        "café",
+        "\ud800",
+        b"",
+        b"sample",
+        np.int32(1),
+        np.int64(42),
+        np.bool_(True),
+        np.float64(0.5),
+        np.str_("sample"),
+        np.bytes_(b"sample"),
+        np.float32(0.5),
+        np.datetime64("2023-10-13"),
+        decimal.Decimal("1.5"),
+    ],
+)
+def test_enforce_datatype_scalar_conversion_parity(data, data_type, required):
+    if not required and pd.isna(data):
+        assert _enforce_datatype(data, data_type, required=False) is None
+        return
+
+    try:
+        expected = _enforce_mlflow_datatype("", pd.Series(data), data_type)[0]
+    except MlflowException:
+        with pytest.raises(MlflowException, match="Failed to enforce schema"):
+            _enforce_datatype(data, data_type, required=required)
+    except (TypeError, ValueError, OverflowError) as error:
+        with pytest.raises(type(error), match=re.escape(str(error))):
+            _enforce_datatype(data, data_type, required=required)
+    else:
+        actual = _enforce_datatype(data, data_type, required=required)
+        assert type(actual) is type(expected)
+        if pd.isna(expected):
+            assert pd.isna(actual)
+        else:
+            assert actual == expected
+            if isinstance(expected, np.floating):
+                assert np.signbit(actual) == np.signbit(expected)
+
+
+@pytest.mark.parametrize("infer_string", [True, False])
+@pytest.mark.parametrize("storage", ["python", "pyarrow"])
+@pytest.mark.parametrize("data", ["sample", "café", "\ud800"])
+def test_enforce_datatype_string_storage_parity(data, storage, infer_string):
+    with pd.option_context("future.infer_string", infer_string, "mode.string_storage", storage):
+        try:
+            expected = _enforce_mlflow_datatype("", pd.Series(data), DataType.string)[0]
+        except UnicodeEncodeError as error:
+            with pytest.raises(UnicodeEncodeError, match=re.escape(str(error))):
+                _enforce_datatype(data, DataType.string)
+        else:
+            actual = _enforce_datatype(data, DataType.string)
+            assert type(actual) is type(expected)
+            assert actual == expected
+
+
+def test_enforce_nested_scalars_without_series_allocation():
+    data = [{"name": "sample", "count": 42, "score": 0.5, "enabled": True} for _ in range(10)]
+    schema = Array(
+        Object([
+            Property("name", DataType.string),
+            Property("count", DataType.long),
+            Property("score", DataType.double),
+            Property("enabled", DataType.boolean),
+        ])
+    )
+    with cProfile.Profile() as profile:
+        actual = _enforce_array(data, schema)
+
+    assert actual == [{"name": "sample", "count": 42, "score": 0.5, "enabled": True}] * 10
+    for item in actual:
+        assert type(item["name"]) is str
+        assert type(item["count"]) is np.int64
+        assert type(item["score"]) is np.float64
+        assert type(item["enabled"]) is np.bool_
+    assert not any(entry.code is pd.Series.__init__.__code__ for entry in profile.getstats())
 
 
 def test_enforce_datatype_with_errors():
