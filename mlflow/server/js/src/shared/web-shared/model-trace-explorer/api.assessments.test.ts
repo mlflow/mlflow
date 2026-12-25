@@ -8,7 +8,11 @@ const fetchMock = jest.mocked(fetchAPI);
 
 const payload = { assessment: { rationale: 'ok' }, update_mask: 'rationale' };
 const requests = [
-  ['v3 delete', (assessmentId: string) => deleteAssessment({ traceId: 'tr-1', assessmentId }), 'ajax-api/3.0/mlflow/traces/tr-1/assessments/'],
+  [
+    'v3 delete',
+    (assessmentId: string) => deleteAssessment({ traceId: 'tr-1', assessmentId }),
+    'ajax-api/3.0/mlflow/traces/tr-1/assessments/',
+  ],
   [
     'v3 update',
     (assessmentId: string) => updateAssessment({ traceId: 'tr-1', assessmentId, payload }),
@@ -16,8 +20,7 @@ const requests = [
   ],
   [
     'v4 delete',
-    (assessmentId: string) =>
-      TracesServiceV4.deleteAssessmentV4({ traceId: 'tr-1', assessmentId, traceLocation: '1' }),
+    (assessmentId: string) => TracesServiceV4.deleteAssessmentV4({ traceId: 'tr-1', assessmentId, traceLocation: '1' }),
     'ajax-api/4.0/mlflow/traces/1/tr-1/assessments/',
   ],
   [
