@@ -122,6 +122,39 @@ _ALLOWED_BASH_COMMANDS = {"mlflow", "python3", "python"}
 # (unlike sed, awk, find, xargs, GNU sort's ``--compress-program`` or uniq's OUTPUT argument, which
 # are left out).
 _SANDBOX_TEXT_COMMANDS = {"cat", "cut", "echo", "grep", "head", "tail", "tr", "wc"}
+# The mlflow subcommands allowed without a configured project directory: they only read or update
+# tracking data through the tracking API, or print the skills bundled with MLflow (``skills list``
+# and ``skills view``). The others can run code (``mlflow run``, ``models serve``,
+# ``traces evaluate`` with a custom scorer), start servers, or read and write local paths, which
+# python and the file tools are refused for without a project directory too.
+_TRACKING_DATA_MLFLOW_COMMANDS = {
+    "artifacts": {"download", "list"},
+    "datasets": {"list"},
+    "experiments": {"create", "csv", "delete", "get", "rename", "restore", "search", "update"},
+    "runs": {"create", "delete", "describe", "link-traces", "list", "restore"},
+    "scorers": {"register-llm-judge"},
+    "skills": {"get", "get-version", "list", "search", "search-versions", "view"},
+    "traces": {
+        "delete",
+        "delete-assessment",
+        "delete-tag",
+        "get",
+        "get-assessment",
+        "log-expectation",
+        "log-feedback",
+        "search",
+        "set-tag",
+        "update-assessment",
+    },
+}
+# The options of the commands above that read or write a local path (an artifact URI can be a local
+# path or a ``file://`` URI). Every option of these commands takes a value, so a short option can
+# only be given as a word that starts with it.
+_MLFLOW_LOCAL_PATH_OPTIONS = {
+    ("artifacts", "download"): ("--artifact-uri", "-u", "--dst-path", "-d"),
+    ("artifacts", "list"): ("--artifact-uri", "-u"),
+    ("experiments", "csv"): ("--filename", "-o"),
+}
 _SHELL_COMMAND_SEPARATORS = {"|", "||", "&&", ";"}
 # Redirects as /bin/sh (dash) parses them. bash's ``&>`` is not one: dash reads ``cmd &> f next`` as
 # ``cmd &`` and then runs ``next`` as a separate command.
@@ -133,6 +166,14 @@ _FILE_DESCRIPTOR = re.compile(r"\d+")
 # substitution, ``${...}`` expansions (which can assign variables such as PATH), and newlines
 # (which separate commands like ``;``).
 _UNCHECKED_SHELL_SYNTAX = re.compile(r"`|\$\(|\$\{|[<>]\(|\n")
+# A single-quoted string, a double-quoted string or an escaped character.
+_SHELL_QUOTING = re.compile(r"""'[^']*'|"(?:[^"\\]|\\.)*"|\\.""")
+# Stands in for a quoted character that would be shell syntax if it were not quoted.
+_QUOTED_SYNTAX = "\ue000"
+# Syntax that makes the shell pass different words to the command than the ones in its text: a
+# ``$NAME`` or special parameter (``$@``, ``$1``), a brace expansion (``{a,b}``, if sh is bash) or a
+# comment. Matched against words from ``_mask_quoted_shell_syntax``, so quoted text does not count.
+_SHELL_WORD_CHANGE = re.compile(r"\$[\w@*#?$!-]|\{|^#")
 
 # Tools executed on the CLIENT (browser), not the server: the assistant loop pauses the turn and
 # waits for a client-submitted result instead of routing the call through execute_tool/the static
@@ -200,7 +241,7 @@ def static_permission_error(
                 f"Permission denied: only {', '.join(sorted(_ALLOWED_BASH_COMMANDS))} "
                 "commands are allowed"
             )
-        if error := _command_permission_error(argv[0], cwd):
+        if error := _command_permission_error(argv, cwd):
             return error
 
     if tool_name in _FILE_TOOLS and not perms.allow_edit_files:
@@ -229,17 +270,66 @@ def static_permission_error(
     return None
 
 
-def _command_permission_error(command_name: str, cwd: Path | None) -> str | None:
+def _command_permission_error(argv: list[str], cwd: Path | None) -> str | None:
     # Applies to host execution. On the host, python/python3 can run arbitrary code, including
     # reading any file the server process can access, so require the same configured project
     # directory Read/Write/Edit do. Without this, GHSA-27c7-qx3r-x4f8's impact (arbitrary file read
     # when cwd is None) is reachable via Bash("python3 -c \"print(open(path).read())\"") even
-    # though Read itself is denied. The sandbox relaxes it only for a signed-in restricted caller on
-    # a server with authentication: a container started without a project directory mounts nothing
-    # from the host. For any other caller, the sandbox applies it too.
-    if command_name in {"python", "python3"} and cwd is None:
+    # though Read itself is denied. The same holds for the mlflow subcommands that run code or use
+    # local paths, so only the ones that work on tracking data are allowed without it. The sandbox
+    # relaxes it only for a signed-in restricted caller on a server with authentication: a
+    # container started without a project directory mounts nothing from the host. For any other
+    # caller, the sandbox applies it too.
+    if cwd is not None or not argv:
+        return None
+    command_name = argv[0]
+    if command_name in {"python", "python3"}:
         return f"Permission denied: {command_name} requires a configured project directory"
+    if command_name == "mlflow" and not _is_tracking_data_mlflow_command(argv[1:]):
+        return (
+            "Permission denied: without a configured project directory, only mlflow commands "
+            "that read or update tracking data are allowed"
+        )
     return None
+
+
+def _is_tracking_data_mlflow_command(args: list[str]) -> bool:
+    match args:
+        case ["--help" | "--version"]:
+            return True
+        # Help for a command or subcommand never runs it. Any option before "--help" is excluded
+        # because it could take "--help" as its value (``mlflow models serve --host --help``).
+        case [_, *_, "--help"] if not any(word.startswith("-") for word in args[:-1]):
+            return True
+        # Listing registered scorers can execute the stored code of a custom scorer, so only the
+        # built-in ones are allowed. The flag must come first: later, it could be the value of
+        # another option (``-x --builtin -x 1``).
+        case ["scorers", "list", "--builtin" | "-b", *_]:
+            return True
+        case [group, command, *options] if command in _TRACKING_DATA_MLFLOW_COMMANDS.get(group, ()):
+            local_path_options = _MLFLOW_LOCAL_PATH_OPTIONS.get((group, command), ())
+            return not any(option.startswith(local_path_options) for option in options)
+        case _:
+            return False
+
+
+def _mask_quoted_shell_syntax(command: str) -> str:
+    """Replace the quoted characters in ``command`` that are only text to the shell, but that would
+    look like shell syntax once shlex removes the quotes. ``$`` still expands in double quotes, so
+    it is kept there.
+    """
+
+    def mask(match: re.Match[str]) -> str:
+        quoted = match[0]
+        if quoted.startswith("'"):
+            return re.sub(r"[()<>|&;{#$]", _QUOTED_SYNTAX, quoted)
+        return re.sub(r"\\.|[()<>|&;{#']", mask_character, quoted)
+
+    def mask_character(match: re.Match[str]) -> str:
+        # Any other escaped character is kept as is, for shlex to unescape.
+        return _QUOTED_SYNTAX if match[0][-1] in "()<>|&;{#$'" else match[0]
+
+    return _SHELL_QUOTING.sub(mask, command)
 
 
 def _sandbox_shell_permission_error(
@@ -259,8 +349,14 @@ def _sandbox_shell_permission_error(
     allowed = sorted(_ALLOWED_BASH_COMMANDS | _SANDBOX_TEXT_COMMANDS)
     if _UNCHECKED_SHELL_SYNTAX.search(command):
         return "Permission denied: command substitution and multi-line commands are not allowed"
+    command = _mask_quoted_shell_syntax(command)
+    # bash ends ``$'...'`` at a different quote than shlex and dash do, which could hide a command.
+    if "$'" in command:
+        return "Permission denied: $'...' quoting is not allowed"
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
+    # shlex also splits words at a carriage return, which the shell does not.
+    lexer.whitespace = " \t"
     # shlex would treat a '#' inside a word as the start of a comment and drop the rest of the
     # line, while the shell does not, so it would miss any command after it.
     lexer.commenters = ""
@@ -309,9 +405,22 @@ def _sandbox_shell_permission_error(
         name = words[0]
         if name not in _ALLOWED_BASH_COMMANDS and name not in _SANDBOX_TEXT_COMMANDS:
             return f"Permission denied: only {', '.join(allowed)} commands are allowed"
-        if error := _command_permission_error(name, cwd):
-            if not (get_config_user() and is_remote_caller()):
-                return error
+        error = _command_permission_error(words, cwd)
+        # The mlflow check reads the words before the shell processes them, so shell syntax could
+        # hide an option from it: ``--file"$UNSET"name`` becomes ``--filename``, ``{-u,/etc}``
+        # becomes ``-u /etc``, and ``mlflow run . # --help`` runs without ``--help``.
+        if (
+            error is None
+            and cwd is None
+            and name == "mlflow"
+            and any(_SHELL_WORD_CHANGE.search(word) for word in words)
+        ):
+            error = (
+                "Permission denied: shell variables, braces and comments in mlflow commands "
+                "require a configured project directory, unless they are in single quotes"
+            )
+        if error and not (get_config_user() and is_remote_caller()):
+            return error
     return None
 
 
@@ -428,9 +537,9 @@ async def _execute_bash_on_host(
             except ValueError:
                 return "Permission denied: malformed command", True
             # Checked here as well as in static_permission_error, so the sandbox's relaxed rule for
-            # python/python3 can never let a restricted command run on the host without a project
-            # directory.
-            if run_args and (error := _command_permission_error(run_args[0], cwd)):
+            # python/python3 and mlflow can never let a restricted command run on the host without a
+            # project directory.
+            if error := _command_permission_error(run_args, cwd):
                 return error, True
 
         proc = await asyncio.to_thread(
