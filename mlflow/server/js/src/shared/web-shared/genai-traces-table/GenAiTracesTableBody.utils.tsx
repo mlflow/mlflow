@@ -1,3 +1,4 @@
+import { formatLlmMessagePreview } from './utils/LlmMessagePreview';
 import type { ColumnDef } from '@tanstack/react-table';
 import { isNil } from 'lodash';
 
@@ -15,7 +16,6 @@ import {
 import {
   getEvaluationResultAssessmentValue,
   KnownEvaluationResultAssessmentStringValue,
-  stringifyValue,
 } from './components/GenAiEvaluationTracesReview.utils';
 import { RESPONSE_COLUMN_ID } from './hooks/useTableColumns';
 import type {
@@ -98,25 +98,7 @@ export function compareAssessmentValues(
   return 'equal';
 }
 
-export const formatResponseTitle = (outputs: string) => {
-  let outputsTitle = outputs;
-
-  try {
-    const parsedOutputs = JSON.parse(outputs);
-
-    // Try to parse OpenAI messages
-    const choices = parsedOutputs['response']['choices'];
-    if (Array.isArray(choices) && !isNil(choices[0]?.message?.content)) {
-      outputsTitle = choices[0]?.message?.content;
-    } else {
-      outputsTitle = stringifyValue(outputs);
-    }
-  } catch {
-    outputsTitle = stringifyValue(outputs);
-  }
-
-  return outputsTitle;
-};
+export const formatResponseTitle = (outputs: string) => formatLlmMessagePreview(outputs, 'output');
 
 export const getColumnConfig = (
   col: TracesTableColumn,

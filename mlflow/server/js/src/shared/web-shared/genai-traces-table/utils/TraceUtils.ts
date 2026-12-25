@@ -16,6 +16,7 @@ import { createTraceV4LongIdentifier } from '../../model-trace-explorer/ModelTra
 import { getAssessmentValue } from '../../model-trace-explorer/assessments-pane/utils';
 import { ModelTraceSpanType } from '../../model-trace-explorer/ModelTrace.types';
 
+import { getLlmMessagePreview } from './LlmMessagePreview';
 import { doesTraceSupportV4API } from './TraceLocationUtils';
 import {
   isInternalAssessmentName,
@@ -365,16 +366,15 @@ export const convertTraceInfoV3ToRunEvalEntry = (
   let inputs: Record<string, any> = {};
   let outputs: Record<string, any> = {};
   try {
-    inputs = JSON.parse(rawInputs);
-
-    // Try to parse OpenAI messages first (most common case)
-    const messages = inputs['messages'];
-    if (Array.isArray(messages) && !isNil(messages[0]?.content)) {
-      inputsTitle = messages[messages.length - 1]?.content;
-    } else {
-      // Try to extract user message content from various chat formats (openai, langchain, anthropic)
-      const extractedContent = tryExtractUserMessageContent(inputs);
-      inputsTitle = extractedContent ?? stringifyValue(inputs);
+    const parsedInputs: Record<string, any> | null = JSON.parse(rawInputs);
+    inputs = parsedInputs ?? { request: rawInputs };
+    if (parsedInputs !== null) {
+      const messages = inputs['messages'];
+      inputsTitle =
+        getLlmMessagePreview(inputs, 'input') ??
+        (Array.isArray(messages) && !isNil(messages[0]?.content)
+          ? messages[messages.length - 1]?.content
+          : (tryExtractUserMessageContent(inputs) ?? stringifyValue(inputs)));
     }
   } catch {
     inputs = {

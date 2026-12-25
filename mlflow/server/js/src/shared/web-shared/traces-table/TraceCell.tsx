@@ -27,6 +27,7 @@ import { SESSION_ID_METADATA_KEY } from '../model-trace-explorer/constants';
 import type { ModelTraceInfoV3 } from '../model-trace-explorer/ModelTrace.types';
 import { doesTraceSupportV4API } from '../genai-traces-table/utils/TraceLocationUtils';
 import { getTraceInfoInputs, getTraceInfoOutputs } from '../genai-traces-table/utils/TraceUtils';
+import { formatLlmMessagePreview } from '../genai-traces-table/utils/LlmMessagePreview';
 import { Link } from '../genai-traces-table/utils/RoutingUtils';
 import { SourceCellRenderer } from '../genai-traces-table/cellRenderers/Source/SourceRenderer';
 import type { SessionHrefGetter } from './types';
@@ -369,7 +370,7 @@ export const TraceInputCell: React.MemoExoticComponent<(props: TracePreviewCellP
   function TraceInputCell({ trace, onSelect, accessibleLabel, to, previewLineClamp }: TracePreviewCellProps) {
     return (
       <TracePreviewCell
-        value={getTraceInfoInputs(trace)}
+        value={formatLlmMessagePreview(getTraceInfoInputs(trace), 'input')}
         onActivate={() => onSelect(trace)}
         accessibleLabel={accessibleLabel}
         componentId={`${COMPONENT_ID}.cell.input`}
@@ -385,7 +386,7 @@ export const TraceOutputCell: React.MemoExoticComponent<(props: TracePreviewCell
   function TraceOutputCell({ trace, onSelect, accessibleLabel, to, previewLineClamp }: TracePreviewCellProps) {
     return (
       <TracePreviewCell
-        value={getTraceInfoOutputs(trace)}
+        value={formatLlmMessagePreview(getTraceInfoOutputs(trace), 'output')}
         onActivate={() => onSelect(trace)}
         accessibleLabel={accessibleLabel}
         componentId={`${COMPONENT_ID}.cell.output`}
