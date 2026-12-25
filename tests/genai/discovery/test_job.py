@@ -1510,6 +1510,7 @@ def test_pending_delivery_and_receipt_retries_do_not_repeat_notifications(
 ):
     monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, db_uri)
     monkeypatch.setenv("MLFLOW_ENABLE_WORKSPACES", str(workspaces_enabled).lower())
+    monkeypatch.setenv("MLFLOW_ENABLE_ASYNC_LOGGING", "true")
     workspace = DEFAULT_WORKSPACE_NAME if workspaces_enabled else None
     future = Future()
     with (
@@ -1520,6 +1521,7 @@ def test_pending_delivery_and_receipt_retries_do_not_repeat_notifications(
     ):
         with ServerWorkspaceContext(workspace):
             client = MlflowClient(tracking_uri=db_uri)
+            tracking_store = client._tracking_client.store
             experiment_id = client.create_experiment("notification-receipt")
             run_id = client.create_run(experiment_id).info.run_id
             client.set_terminated(run_id, "FINISHED")
@@ -1533,7 +1535,15 @@ def test_pending_delivery_and_receipt_retries_do_not_repeat_notifications(
             )
             deliver.assert_called_once()
 
-        with mock.patch.object(client, "set_tag", wraps=client.set_tag) as write_receipt:
+        with (
+            mock.patch.object(client, "set_tag", wraps=client.set_tag) as write_receipt,
+            # The receipt must persist even when the optional async logging queue is unavailable.
+            mock.patch.object(
+                tracking_store,
+                "set_tag_async",
+                side_effect=RuntimeError("async logging unavailable"),
+            ),
+        ):
             if receipt_write_fails:
                 write_receipt.side_effect = RuntimeError("receipt store unavailable")
             # Delivery callbacks run outside the runner's workspace context.

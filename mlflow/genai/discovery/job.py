@@ -324,7 +324,7 @@ def _complete_notification(
             return False
         try:
             with ServerWorkspaceContext(key[1]):
-                client.set_tag(run_id, _COMPLETED_WEBHOOK_TAG, "true")
+                client.set_tag(run_id, _COMPLETED_WEBHOOK_TAG, "true", synchronous=True)
         except Exception:
             # Retain completed futures so retrying the receipt does not repeat delivery.
             _logger.warning("Could not record webhook dispatch for run %s", run_id, exc_info=True)
