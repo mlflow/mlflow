@@ -2893,6 +2893,9 @@
             "cache_read_per_million_tokens": 0.01
           },
           "priority": {
+            "input_per_million_tokens": 0.4,
+            "output_per_million_tokens": 2.4,
+            "cache_read_per_million_tokens": 0.04,
             "cache_write_per_million_tokens": 0.5
           }
         },
@@ -2914,7 +2917,7 @@
         "response_schema": true
       },
       "deprecation_date": "2028-01-11",
-      "last_updated_at": "2026-12-24"
+      "last_updated_at": "2026-12-25"
     },
     "gpt-5.6-luna-2026-07-09": {
       "mode": "chat",
@@ -2935,6 +2938,9 @@
             "cache_read_per_million_tokens": 0.01
           },
           "priority": {
+            "input_per_million_tokens": 0.4,
+            "output_per_million_tokens": 2.4,
+            "cache_read_per_million_tokens": 0.04,
             "cache_write_per_million_tokens": 0.5
           }
         },
@@ -2956,7 +2962,7 @@
         "response_schema": true
       },
       "deprecation_date": "2028-01-11",
-      "last_updated_at": "2026-12-24"
+      "last_updated_at": "2026-12-25"
     },
     "gpt-5.6-sol": {
       "mode": "chat",

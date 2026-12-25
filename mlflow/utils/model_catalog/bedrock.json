@@ -7598,10 +7598,10 @@
         "long_context": [
           {
             "threshold_tokens": 100000,
-            "input_per_million_tokens": 0.55,
-            "output_per_million_tokens": 2.75,
             "cache_write_per_million_tokens": 0.6875,
-            "cache_read_per_million_tokens": 0.055
+            "cache_read_per_million_tokens": 0.055,
+            "input_per_million_tokens": 0.55,
+            "output_per_million_tokens": 2.75
           }
         ]
       },
@@ -19650,6 +19650,34 @@
         "response_schema": true
       },
       "last_updated_at": "2026-12-23"
+    },
+    "in.anthropic.claude-haiku-4-5-20251001-v1:0": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 200000,
+        "max_output": 64000
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.1,
+        "output_per_million_tokens": 5.5,
+        "cache_read_per_million_tokens": 0.11,
+        "cache_write_per_million_tokens": 1.375,
+        "cache_write_1hr_per_million_tokens": 2.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 0.55,
+            "output_per_million_tokens": 2.75
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-25"
     },
     "in.anthropic.claude-haiku-5-5": {
       "mode": "chat",
