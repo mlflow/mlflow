@@ -246,7 +246,11 @@ const ExperimentReviewQueuePage = () => {
     }
   };
 
-  const { items: traces, isLoading: itemsLoading } = useListReviewQueueItemsQuery({
+  const {
+    items: traces,
+    isLoading: itemsLoading,
+    refetch: refetchQueueItems,
+  } = useListReviewQueueItemsQuery({
     queueId: selectedQueueId ?? '',
     enabled: Boolean(selectedQueueId),
   });
@@ -496,13 +500,20 @@ const ExperimentReviewQueuePage = () => {
     ],
     onChange: changePersonalSource,
   };
-  const resolveNextPersonalItem = async (candidates: ReviewQueueItem[]) => {
-    const latestRows = await personalReview.refetchRows();
-    const latestByKey = new Map(latestRows.map((row) => [row.key, row.item]));
-    const next = candidates.find(
-      (candidate) => latestByKey.get(getPersonalReviewItemKey(candidate))?.status === 'PENDING',
-    );
-    return { nextItemKey: next ? getPersonalReviewItemKey(next) : undefined };
+  const resolveNextPendingItem = async (candidates: ReviewQueueItem[]) => {
+    if (candidates.length === 0) {
+      return {};
+    }
+    const getKey = myReviewsSelected ? getPersonalReviewItemKey : (item: ReviewQueueItem) => item.item_id;
+    const latestItems = myReviewsSelected
+      ? (await personalReview.refetchRows()).map((row) => row.item)
+      : ((await refetchQueueItems({ cancelRefetch: false, throwOnError: true })).data?.items ?? []);
+    const latestByKey = new Map(latestItems.map((item) => [getKey(item), item]));
+    const next = candidates.find((candidate) => {
+      const latest = latestByKey.get(getKey(candidate));
+      return latest?.status === 'PENDING' && isAvailableForReview(latest);
+    });
+    return { nextItemKey: next ? getKey(next) : undefined };
   };
 
   let rightContent: React.ReactNode;
@@ -623,7 +634,7 @@ const ExperimentReviewQueuePage = () => {
                   })
                 : undefined
             }
-            resolveNextPendingItem={myReviewsSelected ? resolveNextPersonalItem : undefined}
+            resolveNextPendingItem={resolveNextPendingItem}
           />
         </LazyExperimentCustomViewDefinitionProvider>
       </React.Suspense>

@@ -1,6 +1,8 @@
 import asyncio
 import json
 from collections import OrderedDict
+from datetime import date
+from decimal import Decimal
 from typing import Any
 from unittest import mock
 
@@ -39,6 +41,7 @@ from mlflow.genai.utils.trace_utils import (
     extract_response_from_trace,
     extract_retrieval_context_from_trace,
     extract_tools_called_from_trace,
+    is_empty_response_trace,
     parse_inputs_to_str,
     parse_outputs_to_str,
     parse_tool_call_messages_from_trace,
@@ -412,6 +415,64 @@ def create_span(
             ],
             {"0000000000000001": []},
         ),
+        # one retrieval step - Haystack outputs
+        (
+            [
+                create_span(
+                    span_id=1,
+                    parent_id=None,
+                    inputs="What is the capital of France?",
+                    outputs={"documents": [{"id": "1", "content": "doc 1", "score": 1.8}]},
+                    span_type=SpanType.RETRIEVER,
+                ),
+            ],
+            {"0000000000000001": [{"content": "doc 1"}]},
+        ),
+        # one retrieval step - Haystack SentenceWindowRetriever outputs
+        (
+            [
+                create_span(
+                    span_id=1,
+                    parent_id=None,
+                    inputs="What is the capital of France?",
+                    outputs={
+                        "context_windows": ["doc 1 doc 2"],
+                        "context_documents": [
+                            {"id": "1", "content": "doc 1"},
+                            {"id": "2", "content": "doc 2"},
+                        ],
+                    },
+                    span_type=SpanType.RETRIEVER,
+                ),
+            ],
+            {"0000000000000001": [{"content": "doc 1"}, {"content": "doc 2"}]},
+        ),
+        # one retrieval step - DSPy outputs
+        (
+            [
+                create_span(
+                    span_id=1,
+                    parent_id=None,
+                    inputs="What is the capital of France?",
+                    outputs={"passages": ["doc 1", "doc 2"]},
+                    span_type=SpanType.RETRIEVER,
+                ),
+            ],
+            {"0000000000000001": [{"content": "doc 1"}, {"content": "doc 2"}]},
+        ),
+        # one retrieval step - wrapped empty outputs
+        (
+            [
+                create_span(
+                    span_id=1,
+                    parent_id=None,
+                    inputs="What is the capital of France?",
+                    outputs={"documents": []},
+                    span_type=SpanType.RETRIEVER,
+                ),
+            ],
+            {"0000000000000001": []},
+        ),
         # no retrieval steps
         (
             [
@@ -547,6 +608,61 @@ def test_parse_inputs_to_str(input_data, expected):
         ),
         # List of strings
         (["Response content"], "Response content"),
+        (
+            ["Sure, here are the details.", "Email john@example.com"],
+            "Sure, here are the details.\nEmail john@example.com",
+        ),
+        (
+            [
+                {"choices": [{"message": {"role": "assistant", "content": "First answer"}}]},
+                {"key": "value"},
+            ],
+            'First answer\n{"key": "value"}',
+        ),
+        # List of chat messages
+        (
+            [
+                {"role": "user", "content": "What is MLflow?"},
+                {"role": "assistant", "content": "MLflow is an ML platform."},
+            ],
+            "MLflow is an ML platform.",
+        ),
+        (
+            [
+                {"role": "user", "content": "What is MLflow?"},
+                {"role": "assistant", "content": [{"type": "text", "text": "An ML platform."}]},
+            ],
+            "An ML platform.",
+        ),
+        (
+            [
+                {"role": "system", "content": "Be concise."},
+                {"role": "developer", "content": "Use the tools."},
+                {"role": "user", "content": "What is MLflow?"},
+                {"role": "function", "content": "Function result"},
+                {"role": "tool", "content": "Tool result"},
+                {"role": "assistant", "content": "An ML platform."},
+            ],
+            "An ML platform.",
+        ),
+        # Assistant-only messages, such as n > 1 choices, are separate outputs
+        (
+            [
+                {"role": "assistant", "content": "First reply"},
+                {"role": "assistant", "content": "Second reply"},
+            ],
+            '{"role": "assistant", "content": "First reply"}\n'
+            '{"role": "assistant", "content": "Second reply"}',
+        ),
+        # List of dicts that aren't chat messages
+        (
+            [{"content": "doc 1"}, {"content": "doc 2"}],
+            '{"content": "doc 1"}\n{"content": "doc 2"}',
+        ),
+        (
+            [{"role": "admin", "content": "note 1"}, {"role": "user", "content": "note 2"}],
+            '{"role": "admin", "content": "note 1"}\n{"role": "user", "content": "note 2"}',
+        ),
         # ChatAgent response with multiple messages
         (
             [
@@ -638,6 +754,26 @@ def test_parse_inputs_to_str(input_data, expected):
     ],
 )
 def test_parse_outputs_to_str(output_data, expected):
+    assert parse_outputs_to_str(output_data) == expected
+
+
+@pytest.mark.parametrize(
+    ("output_data", "expected"),
+    [
+        (4, "4"),
+        (0, "0"),
+        (3.5, "3.5"),
+        (True, "true"),
+        (False, "false"),
+        ([], "[]"),
+        ([3, 4], "3\n4"),
+        # Values that TraceJSONEncoder stringifies must not gain literal quotes
+        (Decimal("1.5"), "1.5"),
+        (date(2026, 1, 2), "2026-01-02"),
+        ([Decimal("1.5")], "1.5"),
+    ],
+)
+def test_parse_outputs_to_str_non_dict_values(output_data, expected):
     assert parse_outputs_to_str(output_data) == expected
 
 
@@ -745,39 +881,57 @@ def test_parse_outputs_to_str_responses_api_fallback(content):
             },
             id="bedrock-converse",
         ),
-        pytest.param(
-            {
-                "choices": [
-                    {
-                        "message": {
-                            "role": "assistant",
-                            "content": [
-                                {"type": "text", "text": "First part."},
-                                {"type": "text", "text": "Second part."},
-                            ],
-                        }
-                    }
-                ]
-            },
-            id="chat-completions-content-blocks",
-        ),
-        pytest.param(
-            {
-                "messages": [
-                    {
-                        "role": "assistant",
-                        "content": [
-                            {"type": "text", "text": "First part."},
-                            {"type": "text", "text": "Second part."},
-                        ],
-                    }
-                ]
-            },
-            id="messages-content-blocks",
-        ),
     ],
 )
 def test_parse_outputs_to_str_preserves_multipart_fallback(output):
+    assert json.loads(parse_outputs_to_str(output)) == output
+
+
+def _chat_output(output_format, content):
+    message = {"role": "assistant", "content": content}
+    if output_format == "choices":
+        return {"choices": [{"message": message}]}
+    return {"messages": [{"role": "user", "content": "User message"}, message]}
+
+
+@pytest.mark.parametrize("output_format", ["choices", "messages"])
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        ([{"type": "text", "text": "Answer"}], "Answer"),
+        (
+            [{"type": "text", "text": "First part. "}, {"type": "text", "text": "Second part."}],
+            "First part. Second part.",
+        ),
+        (
+            [
+                {"type": "thinking", "thinking": "Let me think"},
+                {"type": "text", "text": "Answer"},
+                {"type": "tool_use", "id": "1", "name": "search", "input": {}},
+            ],
+            "Answer",
+        ),
+        # LangChain messages can mix plain strings with content blocks
+        (["First part. ", {"type": "text", "text": "Second part."}], "First part. Second part."),
+    ],
+)
+def test_parse_outputs_to_str_chat_content_blocks(output_format, content, expected):
+    assert parse_outputs_to_str(_chat_output(output_format, content)) == expected
+
+
+@pytest.mark.parametrize("output_format", ["choices", "messages"])
+@pytest.mark.parametrize(
+    "content",
+    [
+        None,
+        [],
+        [{"type": "image_url", "image_url": {"url": "https://example.com/image.png"}}],
+        [{"type": "text"}],
+        [{"type": "text", "text": "Valid text"}, {"type": "text", "text": 42}],
+    ],
+)
+def test_parse_outputs_to_str_chat_content_blocks_fallback(output_format, content):
+    output = _chat_output(output_format, content)
     assert json.loads(parse_outputs_to_str(output)) == output
 
 
@@ -1123,6 +1277,27 @@ def test_create_minimal_trace_restores_session_metadata():
     assert trace.info.trace_metadata.get("mlflow.trace.session") == "session_1"
     assert trace.data._get_root_span().inputs == {"question": "test"}
     assert trace.data._get_root_span().outputs == "answer"
+
+
+@pytest.mark.parametrize(("outputs", "expected"), [(None, True), ("", False), ("answer", False)])
+def test_is_empty_response_trace_for_minimal_trace(outputs, expected):
+    eval_item = EvalItem(
+        request_id="req-123", inputs={"question": "test"}, outputs=outputs, expectations={}
+    )
+
+    assert is_empty_response_trace(create_minimal_trace(eval_item)) is expected
+
+
+def test_is_empty_response_trace_false_when_response_may_be_elsewhere():
+    with mlflow.start_span() as unrecorded:
+        unrecorded.set_inputs({"question": "test"})
+    with mlflow.start_span() as parent:
+        parent.set_outputs(None)
+        with mlflow.start_span() as child:
+            child.set_outputs("answer")
+
+    assert not is_empty_response_trace(mlflow.get_trace(unrecorded.trace_id))
+    assert not is_empty_response_trace(mlflow.get_trace(parent.trace_id))
 
 
 def test_create_minimal_trace_without_source():

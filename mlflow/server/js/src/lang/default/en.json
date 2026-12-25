@@ -3507,6 +3507,10 @@
     "defaultMessage": "e.g. environment",
     "description": "Experiment issues tab > Schedule modal placeholder for the metadata filter key"
   },
+  "8KSae3": {
+    "defaultMessage": "Add assignees",
+    "description": "Add reviewers to selected review queue items"
+  },
   "8Ks2en": {
     "defaultMessage": "Type something to search run names",
     "description": "Focused evaluation runs search placeholder"
@@ -6983,6 +6987,10 @@
     "defaultMessage": "Edit version status",
     "description": "Aria label for the skill version status pencil"
   },
+  "Ikzsiv": {
+    "defaultMessage": "All assignees",
+    "description": "Show review queue items regardless of assignment"
+  },
   "IlYdrX": {
     "defaultMessage": "Tokens per Trace",
     "description": "Title for the token stats chart"
@@ -7090,6 +7098,10 @@
   "J961B2": {
     "defaultMessage": "Filters{numFilters}",
     "description": "Evaluation review > evaluations list > filter dropdown button"
+  },
+  "J9LPWU": {
+    "defaultMessage": "Select up to 100 traces to edit assignees.",
+    "description": "Review queue selection limit for editing assignees"
   },
   "JA+Gce": {
     "defaultMessage": "The location where run artifacts are stored.",
@@ -7294,6 +7306,10 @@
   "Jfryx4": {
     "defaultMessage": "Top K",
     "description": "Label for the top-k input on the playground parameters panel"
+  },
+  "JiVYjO": {
+    "defaultMessage": "{operation, select, add {Add assignees} remove {Remove assignees} other {Edit assignees}}",
+    "description": "Title of the modal to update assignees on selected review queue items"
   },
   "Jj2kRy": {
     "defaultMessage": "No details for assessment",
@@ -7703,6 +7719,10 @@
     "defaultMessage": "Artifacts",
     "description": "Label for the artifacts tab on the logged model details page"
   },
+  "Kx1Xb0": {
+    "defaultMessage": "Edit selected assignees",
+    "description": "Open the selected-item reviewer actions"
+  },
   "Kx6YYt": {
     "defaultMessage": "Mean",
     "description": "Mean comparison aggregate option"
@@ -7770,6 +7790,10 @@
   "L5OVKv": {
     "defaultMessage": "Transport type",
     "description": "Remote transport type label"
+  },
+  "L6/Mb4": {
+    "defaultMessage": "Filter by assignee",
+    "description": "Review queue assignee filter"
   },
   "L71uzj": {
     "defaultMessage": "Provider",
@@ -15335,6 +15359,10 @@
     "defaultMessage": "Select owner",
     "description": "Review queue: owner dropdown label"
   },
+  "h+GQWU": {
+    "defaultMessage": "Assign reviewers in {queue}",
+    "description": "Action to add reviewers to traces after attaching them to a review queue"
+  },
   "h0XfC3": {
     "defaultMessage": "Tags",
     "description": "Section title for the editable tags section in the V2 dataset record side panel"
@@ -17202,6 +17230,10 @@
   "mFQ3Pf": {
     "defaultMessage": "No evidence details were recorded for this trace.",
     "description": "Experiment issues tab > Evidence card > No assessment or legacy evidence"
+  },
+  "mG4dFq": {
+    "defaultMessage": "Remove assignees",
+    "description": "Remove reviewers from selected review queue items"
   },
   "mGUpJv": {
     "defaultMessage": "Failed to create record",
@@ -20243,6 +20275,10 @@
     "defaultMessage": "Question preview",
     "description": "Queue settings: question preview section label"
   },
+  "vP/GmW": {
+    "defaultMessage": "Unassigned",
+    "description": "Filter the review queue to items with no assignee"
+  },
   "vP4H93": {
     "defaultMessage": "Unlocks with your first trace",
     "description": "Label for overview steps available after the first trace"
@@ -20466,6 +20502,10 @@
   "w48V74": {
     "defaultMessage": "Trace breakdown",
     "description": "Header for the span tree within the MLflow trace UI"
+  },
+  "w4F3R6": {
+    "defaultMessage": "Saving will unassign removed reviewers from their items.",
+    "description": "Queue settings warning before saving a reviewer removal"
   },
   "w4YHAs": {
     "defaultMessage": "Cost",

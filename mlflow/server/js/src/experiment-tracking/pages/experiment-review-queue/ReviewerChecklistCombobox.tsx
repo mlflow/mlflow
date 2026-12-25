@@ -51,6 +51,7 @@ export const ReviewerChecklistCombobox = ({
   triggerValue,
   disabled,
   dropdownZIndex,
+  dropdownSide,
   isLoading,
   error,
   maxSelected,
@@ -63,6 +64,7 @@ export const ReviewerChecklistCombobox = ({
   triggerValue: string[];
   disabled?: boolean;
   dropdownZIndex?: number;
+  dropdownSide?: 'top' | 'bottom';
   /** Whether the assignable-user roster is still loading (gates the initial seed). */
   isLoading?: boolean;
   /** Set when the roster failed to load; shown in place of the empty state. */
@@ -214,7 +216,7 @@ export const ReviewerChecklistCombobox = ({
           description: 'Review queue: reviewers dropdown placeholder',
         })}
       />
-      <DialogComboboxContent matchTriggerWidth style={{ zIndex: dropdownZIndex }}>
+      <DialogComboboxContent matchTriggerWidth side={dropdownSide} style={{ zIndex: dropdownZIndex }}>
         <DialogComboboxOptionList css={{ maxHeight: LIST_MAX_HEIGHT, overflowY: 'auto', overflowX: 'hidden' }}>
           <DialogComboboxOptionListSearch controlledValue={search} setControlledValue={handleSearch}>
             {isEmpty

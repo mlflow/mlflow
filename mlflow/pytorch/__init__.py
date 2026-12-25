@@ -8,8 +8,10 @@ PyTorch (native) format
     Produced for use by generic pyfunc-based deployment tools and batch inference.
 """
 
+import _compat_pickle
 import atexit
 import importlib
+import inspect
 import io
 import itertools
 import json
@@ -793,6 +795,13 @@ def _pickle_globals(data: bytes) -> set[str]:
         if opcode.name == "GLOBAL":
             module, name = arg.split(" ", 1)
             referenced.add(f"{module}.{name}")
+            # Unpicklers translate Python 2 names, such as `__builtin__.reduce`, before looking
+            # them up.
+            if (module, name) in _compat_pickle.NAME_MAPPING:
+                module, name = _compat_pickle.NAME_MAPPING[module, name]
+            else:
+                module = _compat_pickle.IMPORT_MAPPING.get(module, module)
+            referenced.add(f"{module}.{name}")
         elif opcode.name == "STACK_GLOBAL":
             match pending_strings:
                 case [*_, module, name]:
@@ -818,6 +827,27 @@ def _user_registered_safe_globals(torch) -> set[str]:
             case _:
                 names.add(f"{entry.__module__}.{entry.__qualname__}")
     return names
+
+
+def _referenced_user_safe_globals(checkpoint) -> set[str]:
+    """
+    Returns the globals registered through `torch.serialization.add_safe_globals` that a
+    `torch.save` checkpoint (a path or a binary file object) references. The `weights_only`
+    unpickler honors them, so a crafted checkpoint could invoke their reducers. The pickle
+    stream is inspected statically, so the process-wide registry is never touched. Raises if the
+    checkpoint cannot be inspected, so callers can fail closed.
+    """
+    import torch
+
+    with torch.serialization._open_file_like(checkpoint, "rb") as f:
+        # `torch.load` uses its legacy loader for files that do not start as a zip, even if a zip
+        # is appended to them, so the record read below would not be the one that gets unpickled.
+        if not torch.serialization._is_zipfile(f):
+            raise ValueError("The checkpoint is not in torch's zip format")
+        # Use the reader that `torch.load` uses. It matches record names case-insensitively, so
+        # `zipfile` could inspect a different record than the one that gets unpickled.
+        data = torch.PyTorchFileReader(f).get_record("data.pkl")
+    return _pickle_globals(data) & _user_registered_safe_globals(torch)
 
 
 def _validate_pt2_archive_is_pickle_free(model_path: str) -> None:
@@ -854,25 +884,6 @@ def _validate_pt2_archive_is_pickle_free(model_path: str) -> None:
             "using pickle." + _deprecated_pickle_variable_hint()
         )
 
-    user_safe_globals = _user_registered_safe_globals(torch)
-
-    def _references_user_safe_globals(content: bytes) -> bool:
-        # Globals registered through `torch.serialization.add_safe_globals` are honored by the
-        # `weights_only` unpickler, which would let a crafted record invoke their reducers during
-        # validation. Inspect the pickle streams of the `torch.save` checkpoint statically and
-        # treat any reference to them (or any stream that cannot be inspected) as a violation,
-        # so the process-wide registry is never touched.
-        with zipfile.ZipFile(io.BytesIO(content)) as checkpoint:
-            pickle_members = [
-                n for n in checkpoint.namelist() if n.rsplit("/", 1)[-1] == "data.pkl"
-            ]
-            if not pickle_members:
-                return True
-            return any(
-                _pickle_globals(checkpoint.read(member)) & user_safe_globals
-                for member in pickle_members
-            )
-
     def _is_pickle_free_record(name: str, content: bytes) -> bool:
         if name.rsplit("/", 1)[-1] in _PT2_TEXT_RECORD_NAMES and (
             _PT2_TEXT_RECORD_CONTENT.fullmatch(content.decode("ascii", errors="replace"))
@@ -881,7 +892,7 @@ def _validate_pt2_archive_is_pickle_free(model_path: str) -> None:
         if _parse_json_record(content)[0]:
             return True
         try:
-            if _references_user_safe_globals(content):
+            if _referenced_user_safe_globals(io.BytesIO(content)):
                 return False
             torch.load(io.BytesIO(content), map_location="cpu", weights_only=True)
         except Exception:
@@ -1576,11 +1587,135 @@ def load_checkpoint(model_class, run_id=None, epoch=None, global_step=None, kwar
         # load history checkpoint model logged in second epoch
         checkpoint_model = mlflow.pytorch.load_checkpoint(MyLightningModuleNet, run_id, epoch=2)
     """
+    kwargs = dict(kwargs or {})
+    pickle_allowed = _is_pickle_loading_allowed()
+    if not pickle_allowed:
+        kwargs["weights_only"] = _checkpoint_weights_only(model_class, kwargs)
     with TempDir() as tmp_dir:
         downloaded_checkpoint_filepath = download_checkpoint_artifact(
             run_id=run_id, epoch=epoch, global_step=global_step, dst_path=tmp_dir.path()
         )
-        return model_class.load_from_checkpoint(downloaded_checkpoint_filepath, **(kwargs or {}))
+        if not pickle_allowed:
+            _validate_checkpoint_ignores_user_safe_globals(downloaded_checkpoint_filepath)
+            _validate_checkpoint_has_no_instantiator(model_class, downloaded_checkpoint_filepath)
+        return model_class.load_from_checkpoint(downloaded_checkpoint_filepath, **kwargs)
+
+
+def _validate_checkpoint_ignores_user_safe_globals(checkpoint_path: str) -> None:
+    try:
+        user_safe_globals = _referenced_user_safe_globals(checkpoint_path)
+    except Exception as e:
+        raise MlflowException(
+            "Deserializing model using pickle is disallowed, and MLflow could not verify that the "
+            "checkpoint is safe to load. You can set environment variable "
+            "'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true' to allow deserializing the "
+            "checkpoint using pickle." + _deprecated_pickle_variable_hint()
+        ) from e
+    if user_safe_globals:
+        raise MlflowException(
+            "Deserializing model using pickle is disallowed, but the checkpoint references "
+            "globals registered through `torch.serialization.add_safe_globals`: "
+            f"{sorted(user_safe_globals)}. You can set environment variable "
+            "'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true' to allow deserializing the "
+            "checkpoint using pickle." + _deprecated_pickle_variable_hint()
+        )
+
+
+def _validate_checkpoint_has_no_instantiator(model_class, checkpoint_path: str) -> None:
+    """
+    Lightning calls the function named in the ``_instantiator`` hyperparameter to build the model.
+    Lightning >= 2.6.6 only allows its own ``instantiate_module``, but that function lets
+    `jsonargparse` import and call any ``class_path`` found in the other hyperparameters.
+    """
+    import torch
+
+    # `mmap=True` avoids reading the tensors, which are not needed here.
+    checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True, mmap=True)
+    # Lightning migrates old checkpoints before it reads the hyperparameters. The migration renames
+    # keys in place, which can produce an `_instantiator` key, so check the migrated checkpoint.
+    for package in _lightning_packages(model_class):
+        module = "lightning.pytorch" if package == "lightning" else package
+        migration = importlib.import_module(f"{module}.utilities.migration")
+        checkpoint, _ = migration.migrate_checkpoint(checkpoint)
+    # Merge the hyperparameters like Lightning's `_load_state`, including the legacy keys.
+    # `dict.update` also accepts key-value pairs, so checking each value for the key is not enough.
+    hparams = {}
+    for key in (
+        "hparams",
+        "module_arguments",
+        getattr(model_class, "CHECKPOINT_HYPER_PARAMS_KEY", "hyper_parameters"),
+    ):
+        hparams.update(checkpoint.get(key, {}))
+    # Lightning calls a non-string type on the hyperparameters, which could produce the key.
+    hparams_type = checkpoint.get(
+        getattr(model_class, "CHECKPOINT_HYPER_PARAMS_TYPE", "hparams_type")
+    )
+    if "_instantiator" in hparams or not isinstance(hparams_type, (str, type(None))):
+        raise MlflowException(
+            "Deserializing model using pickle is disallowed, but the checkpoint's hyperparameters "
+            "name a function or type for Lightning to call, which can run code from the "
+            "checkpoint. Checkpoints saved through `LightningCLI` can contain such an "
+            "`_instantiator` entry. You can set environment variable "
+            "'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true' to allow loading the checkpoint if you "
+            "trust it." + _deprecated_pickle_variable_hint()
+        )
+
+
+def _lightning_packages(model_class) -> list[str]:
+    packages = (cls.__module__.partition(".")[0] for cls in inspect.getmro(model_class))
+    return list(dict.fromkeys(p for p in packages if p in ("lightning", "pytorch_lightning")))
+
+
+def _checkpoint_weights_only(model_class, kwargs) -> bool:
+    """
+    Returns the ``weights_only`` value to pass to ``model_class.load_from_checkpoint`` when
+    pickle deserialization is disallowed, or raises if the checkpoint cannot be loaded without
+    running code that it supplies.
+    """
+    import torch
+
+    if kwargs.get("weights_only", True) is not True:
+        raise MlflowException(
+            "Deserializing model using pickle is disallowed, but `load_checkpoint` was called "
+            "with `weights_only` other than True. You can set environment variable "
+            "'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true' to allow deserializing the "
+            "checkpoint using pickle." + _deprecated_pickle_variable_hint()
+        )
+    # Lightning < 2.6 always loads checkpoints with `weights_only=False`. Lightning < 2.6.6 calls
+    # any function that the checkpoint names in `hyper_parameters["_instantiator"]`, even with
+    # `weights_only=True` (https://github.com/Lightning-AI/pytorch-lightning/issues/21822).
+    # `weights_only=True` is not a safe guard before torch 2.10 (see
+    # `_validate_pt2_archive_is_pickle_free`).
+    lightning_versions = {
+        package: importlib.import_module(package).__version__
+        for package in _lightning_packages(model_class)
+    }
+    if Version(torch.__version__) < Version("2.10") or any(
+        Version(version) < Version("2.6.6") for version in lightning_versions.values()
+    ):
+        installed_versions = " and ".join(
+            f"`{package}` {version}"
+            for package, version in {**lightning_versions, "torch": torch.__version__}.items()
+        )
+        raise MlflowException(
+            "Deserializing model using pickle is disallowed, and the installed versions "
+            f"({installed_versions}) cannot load the checkpoint safely. Upgrade to `lightning` "
+            "(or `pytorch_lightning`) >= 2.6.6 and `torch` >= 2.10, or set environment variable "
+            "'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true' to allow deserializing the checkpoint "
+            "using pickle." + _deprecated_pickle_variable_hint()
+        )
+    # An override that only takes `**kwargs` might drop `weights_only` instead of forwarding it.
+    if "weights_only" not in inspect.signature(model_class.load_from_checkpoint).parameters:
+        raise MlflowException(
+            "Deserializing model using pickle is disallowed, but "
+            f"`{model_class.__name__}.load_from_checkpoint` does not declare a `weights_only` "
+            "parameter, so MLflow cannot tell whether it loads the checkpoint safely. Add an "
+            "explicit `weights_only` parameter to the method and forward it to "
+            "`super().load_from_checkpoint`, or set environment variable "
+            "'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true' to allow deserializing the checkpoint "
+            "using pickle." + _deprecated_pickle_variable_hint()
+        )
+    return True
 
 
 __all__ = [

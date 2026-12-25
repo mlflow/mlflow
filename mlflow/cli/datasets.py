@@ -18,7 +18,7 @@ EXPERIMENT_ID = click.option(
 )
 
 
-def _format_datasets_as_json(datasets) -> dict[str, Any]:
+def _format_datasets_as_json(datasets, next_page_token: str | None) -> dict[str, Any]:
     """Format datasets as a JSON-serializable dictionary."""
     return {
         "datasets": [
@@ -34,7 +34,7 @@ def _format_datasets_as_json(datasets) -> dict[str, Any]:
             }
             for ds in datasets
         ],
-        "next_page_token": datasets.token,
+        "next_page_token": next_page_token,
     }
 
 
@@ -129,12 +129,15 @@ def list_datasets(
         page_token=page_token,
     )
 
+    # Local SQL stores return the token as bytes, while REST stores return it as a string
+    token = datasets.token.decode() if isinstance(datasets.token, bytes) else datasets.token
+
     if output == "json":
-        result = _format_datasets_as_json(datasets)
+        result = _format_datasets_as_json(datasets, token)
         click.echo(json.dumps(result, indent=2))
     else:
         rows, headers = _format_datasets_as_table(datasets)
         click.echo(_create_table(rows, headers=headers))
 
-        if datasets.token:
-            click.echo(f"\nNext page token: {datasets.token}")
+        if token:
+            click.echo(f"\nNext page token: {token}")

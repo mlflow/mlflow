@@ -219,6 +219,24 @@ def test_evaluation_dataset_filter_normalizes_comparator_case(filter_string, com
     ]
 
 
+@pytest.mark.parametrize(
+    ("identifier", "key"),
+    [
+        ("tags.env", "env"),
+        ("tags.`env`", "env"),
+        ('tags."env"', "env"),
+        ("tags.mlflow.team", "mlflow.team"),
+        ("tags.`mlflow.team`", "mlflow.team"),
+        ("tags.`space key`", "space key"),
+        ("tags.`dash-key`", "dash-key"),
+    ],
+)
+def test_evaluation_dataset_tag_key_quoting(identifier, key):
+    assert SearchEvaluationDatasetsUtils.parse_search_filter(f"{identifier} = 'value'") == [
+        {"type": "tag", "key": key, "comparator": "=", "value": "value"}
+    ]
+
+
 @pytest.mark.parametrize("comparator", ["=", "!=", "LIKE", "ILIKE"])
 @pytest.mark.parametrize("names", ["('dataset-a')", "('dataset-a', 'dataset-b')"])
 def test_evaluation_dataset_name_list_requires_in(comparator, names):

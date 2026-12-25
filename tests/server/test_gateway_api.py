@@ -97,6 +97,7 @@ from mlflow.tracing.constant import (
     TokenUsageKey,
     TraceMetadataKey,
 )
+from mlflow.types.chat import ChatCompletionRequest
 
 from tests.helper_functions import service_account_key
 
@@ -927,6 +928,91 @@ def test_raw_proxy_rejects_encoded_dot_segments_over_http(path):
     assert "segments are not allowed" in response.json()["detail"]
     mock_create.assert_not_called()
     mock_guardrails.assert_not_called()
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("path", ["my-endpoint/mlflow/invocations", "mlflow/v1/chat/completions"])
+@pytest.mark.parametrize(
+    ("stage", "expected_builds"),
+    [(None, 0), (GuardrailStage.AFTER, 0), (GuardrailStage.BEFORE, 1)],
+)
+def test_chat_builds_request_schema_only_for_before_guardrails(
+    path: str, stream: bool, stage: GuardrailStage | None, expected_builds: int
+):
+    choice = {"index": 0, "finish_reason": "stop"}
+    message = {"role": "assistant", "content": "Hello"}
+    base = {"id": "test-id", "created": 1, "model": "gpt-4"}
+    response = chat.ResponsePayload(
+        **base,
+        object="chat.completion",
+        choices=[choice | {"message": message}],
+        usage={"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+    )
+    chunk = chat.StreamResponsePayload(
+        **base, object="chat.completion.chunk", choices=[choice | {"delta": message}]
+    )
+
+    async def chat_stream(payload):
+        yield chunk
+
+    provider = MagicMock(chat=AsyncMock(return_value=response), chat_stream=chat_stream)
+    endpoint_config = GatewayEndpointConfig(
+        endpoint_id="test-endpoint-id", endpoint_name="my-endpoint", models=[]
+    )
+    guardrail = MagicMock(
+        stage=stage,
+        process_request=AsyncMock(side_effect=lambda payload, **kwargs: payload),
+        process_response=AsyncMock(side_effect=lambda request, response, **kwargs: response),
+    )
+    schema = {"title": "ChatCompletionRequest"}
+    app = FastAPI()
+    app.include_router(gateway_router)
+    with (
+        patch("mlflow.server.gateway_api._get_store") as mock_get_store,
+        patch("mlflow.server.gateway_api._validate_store") as mock_validate_store,
+        patch("mlflow.server.gateway_api._check_budget_limit") as mock_check_budget,
+        patch(
+            "mlflow.server.gateway_api.get_endpoint_config", return_value=endpoint_config
+        ) as mock_get_config,
+        patch(
+            "mlflow.server.gateway_api._create_provider_from_endpoint_name",
+            return_value=(provider, endpoint_config),
+        ) as mock_create_provider,
+        patch(
+            "mlflow.server.gateway_api.load_guardrails", return_value=[guardrail] if stage else []
+        ) as mock_load_guardrails,
+        patch.object(
+            ChatCompletionRequest, "model_json_schema", return_value=schema
+        ) as mock_schema,
+        TestClient(app) as client,
+    ):
+        result = client.post(
+            f"/gateway/{path}",
+            json={
+                "model": "my-endpoint",
+                "messages": [{"role": "user", "content": "Hi"}],
+                "stream": stream,
+            },
+        )
+
+    assert result.status_code == 200
+    assert "Hello" in result.text
+    mock_get_store.assert_called_once()
+    mock_validate_store.assert_called_once()
+    mock_check_budget.assert_called_once()
+    mock_create_provider.assert_called_once()
+    mock_load_guardrails.assert_called_once()
+    # The chat completions route resolves the config while creating the provider.
+    assert mock_get_config.call_count == int(path == "my-endpoint/mlflow/invocations")
+    assert provider.chat.await_count == int(not stream)
+    # Post-LLM guardrails are skipped for streaming responses.
+    assert guardrail.process_response.await_count == int(
+        stage == GuardrailStage.AFTER and not stream
+    )
+    assert mock_schema.call_count == expected_builds
+    assert guardrail.process_request.await_count == expected_builds
+    if expected_builds:
+        assert guardrail.process_request.call_args.kwargs["payload_schema"] == schema
 
 
 def test_create_provider_from_endpoint_name_litellm_ignores_api_base_in_secret_value(

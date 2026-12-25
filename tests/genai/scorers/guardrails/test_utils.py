@@ -61,6 +61,14 @@ def test_map_scorer_inputs_to_text_with_trace():
     assert "MLflow is an ML platform" in result
 
 
+def test_map_scorer_inputs_to_text_does_not_validate_inputs_when_trace_has_no_response():
+    with mlflow.start_span() as span:
+        span.set_inputs({"question": "Email bob@example.com"})
+        span.set_outputs(None)
+
+    assert map_scorer_inputs_to_text(trace=mlflow.get_trace(span.trace_id)) == " "
+
+
 def test_map_scorer_inputs_to_text_requires_input_or_output():
     with pytest.raises(MlflowException, match="require either 'outputs' or 'inputs'"):
         map_scorer_inputs_to_text(inputs=None, outputs=None)

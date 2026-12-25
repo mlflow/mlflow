@@ -2497,7 +2497,7 @@ class RestStore(
 
         Args:
             dataset_id: The ID of the dataset to update.
-            tags: Dictionary of tags to update.
+            tags: Dictionary of tags to update. Setting a value to None removes the tag.
         """
         req = SetDatasetTags(
             tags=json.dumps(tags),

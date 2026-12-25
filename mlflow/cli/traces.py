@@ -156,7 +156,6 @@ def commands():
       info.assessments.*                      # All assessment data
       info.assessments.*.feedback.value       # Just feedback scores
       info.assessments.*.source.source_type   # Assessment sources
-      info.trace_metadata.mlflow.traceInputs  # Original inputs
       info.trace_metadata.mlflow.source.type  # Source type
       info.tags.`mlflow.traceName`            # Trace name (backticks for dots)
       data.spans.*                            # All span data
@@ -396,12 +395,15 @@ def search_traces(
                 model_id=model_id,
             )
 
+    # Local SQL stores return the token as bytes, while REST stores return it as a string
+    token = traces.token.decode() if isinstance(traces.token, bytes) else traces.token
+
     if output == "json":
         if field_list is None:
             # Full JSON output
             result = {
                 "traces": [trace.to_dict() for trace in traces],
-                "next_page_token": traces.token,
+                "next_page_token": token,
             }
         else:
             # Custom fields JSON output - filter original structure
@@ -410,7 +412,7 @@ def search_traces(
                 trace_dict = trace.to_dict()
                 filtered_trace = filter_json_by_fields(trace_dict, field_list)
                 traces_data.append(filtered_trace)
-            result = {"traces": traces_data, "next_page_token": traces.token}
+            result = {"traces": traces_data, "next_page_token": token}
         click.echo(json.dumps(result, indent=2))
     else:
         # Table output format
@@ -428,8 +430,8 @@ def search_traces(
 
         click.echo(_create_table(table, headers=field_list))
 
-        if traces.token:
-            click.echo(f"\nNext page token: {traces.token}")
+        if token:
+            click.echo(f"\nNext page token: {token}")
 
 
 @commands.command("get")

@@ -71,10 +71,10 @@
         "function_calling": true,
         "vision": true,
         "reasoning": true,
-        "prompt_caching": false,
+        "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-04"
+      "last_updated_at": "2026-12-25"
     },
     "MiniMaxAI/MiniMax-M3.1-Flash": {
       "mode": "chat",
@@ -129,10 +129,10 @@
         "function_calling": true,
         "vision": false,
         "reasoning": true,
-        "prompt_caching": false,
+        "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-22"
+      "last_updated_at": "2026-12-25"
     },
     "NousResearch/Hermes-4-70B": {
       "mode": "chat",
@@ -378,10 +378,10 @@
         "function_calling": true,
         "vision": false,
         "reasoning": false,
-        "prompt_caching": false,
+        "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-22"
+      "last_updated_at": "2026-12-25"
     },
     "Qwen/Qwen3-32B": {
       "mode": "chat",
@@ -492,10 +492,10 @@
         "function_calling": true,
         "vision": true,
         "reasoning": true,
-        "prompt_caching": false,
+        "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-22"
+      "last_updated_at": "2026-12-25"
     },
     "deepseek-ai/DeepSeek-R1": {
       "mode": "chat",
@@ -665,10 +665,10 @@
         "function_calling": true,
         "vision": false,
         "reasoning": true,
-        "prompt_caching": false,
+        "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-04"
+      "last_updated_at": "2026-12-25"
     },
     "deepseek-ai/DeepSeek-V4.1-Flash": {
       "mode": "chat",
@@ -704,10 +704,10 @@
         "function_calling": true,
         "vision": true,
         "reasoning": true,
-        "prompt_caching": false,
+        "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-04"
+      "last_updated_at": "2026-12-25"
     },
     "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast": {
       "mode": "chat",
@@ -723,10 +723,10 @@
         "function_calling": true,
         "vision": true,
         "reasoning": true,
-        "prompt_caching": false,
+        "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2026-12-25"
     },
     "google/gemma-3-27b-it": {
       "mode": "chat",
@@ -743,10 +743,10 @@
         "function_calling": true,
         "vision": true,
         "reasoning": false,
-        "prompt_caching": false,
+        "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-04"
+      "last_updated_at": "2026-12-25"
     },
     "intfloat/e5-mistral-7b-instruct": {
       "mode": "embedding",
@@ -875,10 +875,10 @@
         "function_calling": true,
         "vision": true,
         "reasoning": true,
-        "prompt_caching": false,
+        "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-04"
+      "last_updated_at": "2026-12-25"
     },
     "mistralai/Mistral-Nemo-Instruct-2407": {
       "mode": "chat",
@@ -954,10 +954,10 @@
         "function_calling": true,
         "vision": true,
         "reasoning": true,
-        "prompt_caching": false,
+        "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-04"
+      "last_updated_at": "2026-12-25"
     },
     "moonshotai/Kimi-K3.1-Pro": {
       "mode": "chat",
@@ -1069,10 +1069,10 @@
         "function_calling": true,
         "vision": false,
         "reasoning": true,
-        "prompt_caching": false,
+        "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-04"
+      "last_updated_at": "2026-12-25"
     },
     "nvidia/Nemotron-3-Nano-Omni": {
       "mode": "chat",
@@ -1108,10 +1108,10 @@
         "function_calling": true,
         "vision": false,
         "reasoning": true,
-        "prompt_caching": false,
+        "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-04"
+      "last_updated_at": "2026-12-25"
     },
     "nvidia/Nemotron-3.5-Super-VL": {
       "mode": "chat",
@@ -1127,10 +1127,10 @@
         "function_calling": true,
         "vision": true,
         "reasoning": true,
-        "prompt_caching": false,
+        "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-04"
+      "last_updated_at": "2026-12-25"
     },
     "nvidia/Nemotron-3_5-Lightning": {
       "mode": "chat",
@@ -1147,10 +1147,10 @@
         "function_calling": true,
         "vision": false,
         "reasoning": true,
-        "prompt_caching": false,
+        "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-04"
+      "last_updated_at": "2026-12-25"
     },
     "nvidia/nemotron-3-super-120b-a12b": {
       "mode": "chat",
@@ -1167,10 +1167,10 @@
         "function_calling": true,
         "vision": false,
         "reasoning": true,
-        "prompt_caching": false,
+        "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-04"
+      "last_updated_at": "2026-12-25"
     },
     "openai/gpt-oss-120b": {
       "mode": "chat",
@@ -1187,10 +1187,10 @@
         "function_calling": true,
         "vision": false,
         "reasoning": true,
-        "prompt_caching": false,
+        "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-22"
+      "last_updated_at": "2026-12-25"
     },
     "openbmb/MiniCPM-V-4_5": {
       "mode": "chat",
@@ -1227,10 +1227,10 @@
         "function_calling": true,
         "vision": false,
         "reasoning": true,
-        "prompt_caching": false,
+        "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-04"
+      "last_updated_at": "2026-12-25"
     },
     "thinkingmachines/Inkling-2-Small": {
       "mode": "chat",
@@ -1246,10 +1246,10 @@
         "function_calling": true,
         "vision": true,
         "reasoning": true,
-        "prompt_caching": false,
+        "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-22"
+      "last_updated_at": "2026-12-25"
     },
     "zai-org/GLM-5.1": {
       "mode": "chat",
@@ -1286,10 +1286,10 @@
         "function_calling": true,
         "vision": false,
         "reasoning": true,
-        "prompt_caching": false,
+        "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-04"
+      "last_updated_at": "2026-12-25"
     },
     "zai-org/GLM-5.3": {
       "mode": "chat",
@@ -1306,10 +1306,10 @@
         "function_calling": true,
         "vision": false,
         "reasoning": true,
-        "prompt_caching": false,
+        "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-04"
+      "last_updated_at": "2026-12-25"
     },
     "zai-org/GLM-5.3-Flash": {
       "mode": "chat",
@@ -1326,10 +1326,10 @@
         "function_calling": true,
         "vision": true,
         "reasoning": true,
-        "prompt_caching": false,
+        "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-04"
+      "last_updated_at": "2026-12-25"
     },
     "zai-org/GLM-5.4": {
       "mode": "chat",
@@ -1343,12 +1343,12 @@
       },
       "capabilities": {
         "function_calling": true,
-        "vision": false,
+        "vision": true,
         "reasoning": true,
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-03"
+      "last_updated_at": "2026-12-25"
     }
   }
 }

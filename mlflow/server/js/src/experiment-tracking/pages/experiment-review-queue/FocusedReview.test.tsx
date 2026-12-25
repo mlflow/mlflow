@@ -1,5 +1,5 @@
 import { describe, jest, it, expect, beforeEach, afterEach } from '@jest/globals';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import React from 'react';
 
 import { DesignSystemEventProvider, DesignSystemProvider } from '@databricks/design-system';
@@ -161,6 +161,67 @@ describe('FocusedReview single Pass/Fail auto-submit', () => {
     expect(resolveNextPendingItem).not.toHaveBeenCalled();
     finishStatusWrite();
     await waitFor(() => expect(resolveNextPendingItem).toHaveBeenCalledWith([nextItem]));
+  });
+
+  it('allows only one Submit while checking the next trace', async () => {
+    const next = { ...pendingItem, item_id: 'next' };
+    let finishRefetch!: (result: { nextItemKey: string }) => void;
+    const resolveNextPendingItem = jest.fn(
+      () => new Promise<{ nextItemKey: string }>((resolve) => (finishRefetch = resolve)),
+    );
+    const onSetStatus = jest.fn(async () => {});
+    const onSelect = jest.fn();
+    renderFocused([passFailSchema('s1', 'Looks good?', true)], onSetStatus, {
+      items: [pendingItem, next],
+      resolveNextPendingItem,
+      onSelect,
+    });
+
+    fireEvent.click(screen.getByText('Pass'));
+    const submit = screen.getByRole('button', { name: 'Submit' });
+    fireEvent.click(submit);
+    await waitFor(() => expect(resolveNextPendingItem).toHaveBeenCalledTimes(1));
+
+    expect(submit).toBeDisabled();
+    fireEvent.click(submit);
+    await act(async () => finishRefetch({ nextItemKey: next.item_id }));
+    expect(mockCreateAssessment).toHaveBeenCalledTimes(1);
+    expect(onSetStatus).toHaveBeenCalledTimes(1);
+    expect(resolveNextPendingItem).toHaveBeenCalledTimes(1);
+    expect(onSelect.mock.calls).toEqual([[next.item_id]]);
+  });
+
+  it.each(['Exit review', 'Previous trace'])('honors %s while the queue is refreshing after submit', async (action) => {
+    const previous = { ...pendingItem, item_id: 'previous', status: 'COMPLETE' as const };
+    const next = { ...pendingItem, item_id: 'next' };
+    let finishRefetch!: (result: { nextItemKey: string }) => void;
+    const resolveNextPendingItem = jest.fn(
+      (_candidates: ReviewQueueItem[]) =>
+        new Promise<{ nextItemKey: string }>((resolve) => {
+          finishRefetch = resolve;
+        }),
+    );
+    const onSelect = jest.fn();
+    const onBack = jest.fn();
+    renderFocused([passFailSchema()], async () => {}, {
+      items: [previous, pendingItem, next],
+      resolveNextPendingItem,
+      onSelect,
+      onBack,
+    });
+
+    fireEvent.click(screen.getByText('Pass'));
+    await waitFor(() => expect(resolveNextPendingItem).toHaveBeenCalledWith([next]));
+    fireEvent.click(screen.getByRole('button', { name: action }));
+    await act(async () => finishRefetch({ nextItemKey: next.item_id }));
+
+    if (action === 'Exit review') {
+      expect(onBack).toHaveBeenCalledTimes(1);
+      expect(onSelect).not.toHaveBeenCalled();
+    } else {
+      expect(onSelect.mock.calls).toEqual([[previous.item_id]]);
+      expect(onBack).not.toHaveBeenCalled();
+    }
   });
 
   it('keeps the Submit button and does not auto-submit with more than one question', () => {

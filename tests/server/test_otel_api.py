@@ -16,7 +16,7 @@ from opentelemetry.sdk.trace import TracerProvider
 from prometheus_client import REGISTRY
 
 from mlflow.entities import Workspace
-from mlflow.entities.span import create_mlflow_span
+from mlflow.entities.span import Span, create_mlflow_span
 from mlflow.environment_variables import (
     MLFLOW_ENABLE_WORKSPACES,
     MLFLOW_OTLP_MAX_SPANS_PER_REQUEST,
@@ -930,6 +930,62 @@ async def test_otlp_export_offloads_store_io_from_event_loop(monkeypatch):
     assert status_code == 200
     assert store_idents
     assert all(ident != event_loop_ident for ident in store_idents)
+
+
+@pytest.mark.asyncio
+async def test_otlp_export_offloads_span_parsing_from_event_loop(monkeypatch):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "false")
+
+    class DummyTrackingStore(_DummyTrackingStore):
+        def log_spans(self, experiment_id, spans):
+            pass
+
+    monkeypatch.setattr(
+        "mlflow.server.otel_api._get_tracking_store",
+        lambda: DummyTrackingStore(),
+    )
+
+    event_loop_ident = threading.get_ident()
+    parse_idents = []
+    started = threading.Event()
+    release = threading.Event()
+    original_from_otel_proto = Span.from_otel_proto.__func__
+
+    def blocking_from_otel_proto(cls, *args, **kwargs):
+        parse_idents.append(threading.get_ident())
+        started.set()
+        assert release.wait(timeout=5)
+        return original_from_otel_proto(cls, *args, **kwargs)
+
+    monkeypatch.setattr(Span, "from_otel_proto", classmethod(blocking_from_otel_proto))
+
+    request_task = asyncio.create_task(
+        _asgi_post(
+            _make_asgi_app(),
+            OTLP_TRACES_PATH,
+            {
+                "Content-Type": "application/x-protobuf",
+                "Content-Encoding": "gzip",
+                "X-MLflow-Experiment-Id": "42",
+            },
+            gzip.compress(_build_otlp_payload()),
+        )
+    )
+
+    async def _wait_for_parse_call():
+        while not started.is_set():  # noqa: ASYNC110  # `started` is a threading.Event
+            await asyncio.sleep(0.01)
+
+    # If the handler converted spans on the event loop, the loop would be blocked inside
+    # from_otel_proto and this coroutine could not run until the wait above timed out.
+    await asyncio.wait_for(_wait_for_parse_call(), timeout=5)
+    await asyncio.sleep(0.01)
+    release.set()
+    status_code = await request_task
+
+    assert status_code == 200
+    assert parse_idents
+    assert all(ident != event_loop_ident for ident in parse_idents)
 
 
 @pytest.mark.asyncio

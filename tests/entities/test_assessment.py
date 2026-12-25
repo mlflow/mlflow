@@ -911,3 +911,12 @@ def test_issue_reference_conversion(source, metadata):
     assert proto_timestamp_to_milliseconds(dict_repr["last_update_time"]) == timestamp_ms
     assert dict_repr["issue"] == {"issue_name": "timeout_error"}
     assert dict_repr.get("metadata") == metadata
+
+
+def test_assessment_name_alias():
+    feedback = Feedback(name="correctness", value=True)
+    assert feedback.assessment_name == "correctness"
+    assert feedback.assessment_name == feedback.to_dictionary()["assessment_name"]
+    assert Expectation(name="expected", value="x").assessment_name == "expected"
+    with pytest.raises(AttributeError, match="assessment_name"):
+        feedback.assessment_name = "other"

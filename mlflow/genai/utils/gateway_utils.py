@@ -111,7 +111,8 @@ def _resolve_gateway_uri() -> str:
             f"Gateway provider requires an HTTP(S) tracking URI, but got: '{gateway_uri}'. "
             "The gateway provider routes requests through the MLflow tracking server. "
             "Please set MLFLOW_TRACKING_URI to a valid HTTP(S) URL "
-            "(e.g., 'http://localhost:5000' or 'https://your-mlflow-server.com')."
+            "(e.g., 'http://localhost:5000' or 'https://your-mlflow-server.com'). "
+            "On Databricks, use a 'databricks:/<endpoint-name>' model instead of 'gateway:/'."
         )
 
     return gateway_uri

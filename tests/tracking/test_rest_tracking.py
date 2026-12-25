@@ -3980,6 +3980,25 @@ def test_evaluation_dataset_tag_operations(mlflow_client, store_type, key):
     assert final.tags["env"] == "staging"  # Other tags preserved
 
 
+def test_set_evaluation_dataset_tags_none_removes_tag(mlflow_client, store_type):
+    if store_type == "file":
+        pytest.skip("Evaluation datasets not supported for FileStore")
+
+    experiment_id = mlflow_client.create_experiment("eval_tags_none_test")
+    dataset = mlflow_client.create_dataset(
+        name="tag_none_dataset",
+        experiment_id=experiment_id,
+        tags={"initial": "value", "env": "dev"},
+    )
+
+    mlflow_client.set_dataset_tags(dataset.dataset_id, {"env": None, "team": "ml"})
+
+    updated = mlflow_client.get_dataset(dataset.dataset_id)
+    assert "env" not in updated.tags
+    assert updated.tags["initial"] == "value"
+    assert updated.tags["team"] == "ml"
+
+
 def test_evaluation_dataset_tag_deletion_preserves_distinct_keys(mlflow_client, store_type):
     if store_type == "file":
         pytest.skip("Evaluation datasets not supported for FileStore")

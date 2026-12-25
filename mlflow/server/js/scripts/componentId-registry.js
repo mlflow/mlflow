@@ -1209,6 +1209,8 @@ module.exports = {
   "mlflow.experiment-page.header.docs-link-button": "",
 
   // -- mlflow.experiment-review-queue --
+  "mlflow.experiment-review-queue.add-to-queue.assign-reviewers": "",
+  "mlflow.experiment-review-queue.add-to-queue.assignment-limit": "",
   "mlflow.experiment-review-queue.auto-assign.error": "",
   "mlflow.experiment-review-queue.auto-assign.modal": "",
   "mlflow.experiment-review-queue.auto-assign.preview": "",
@@ -1222,11 +1224,17 @@ module.exports = {
   "mlflow.experiment-review-queue.item-assignees.error": "",
   "mlflow.experiment-review-queue.item-assignees.modal": "",
   "mlflow.experiment-review-queue.item-assignees.reviewers": "",
+  "mlflow.experiment-review-queue.list.assignee-filter": "",
   "mlflow.experiment-review-queue.list.assignees-header": "",
   "mlflow.experiment-review-queue.list.auto-assign": "",
   "mlflow.experiment-review-queue.list.auto-assign-limit": "",
   "mlflow.experiment-review-queue.list.auto-assign-selected": "",
+  "mlflow.experiment-review-queue.list.bulk-add-assignees": "",
+  "mlflow.experiment-review-queue.list.bulk-assign": "",
+  "mlflow.experiment-review-queue.list.bulk-assign-limit": "",
+  "mlflow.experiment-review-queue.list.bulk-remove-assignees": "",
   "mlflow.experiment-review-queue.list.edit-assignees": "",
+  "mlflow.experiment-review-queue.queue-settings.removing-reviewers": "",
   "mlflow.experiment-review-queue.sidebar.search": "",
 
   // -- mlflow.experiment-scorers --
