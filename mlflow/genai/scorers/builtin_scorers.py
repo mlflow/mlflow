@@ -5,6 +5,7 @@ import logging
 import math
 import re
 from abc import abstractmethod
+from collections import Counter
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any, Callable, Literal
 
@@ -943,7 +944,8 @@ class ToolCallCorrectness(BuiltInScorer):
         should_exact_match: If True, use exact matching for tool names and arguments.
             If False (default), use LLM-based fuzzy matching for semantic comparison.
         should_consider_ordering: If True, consider the order of tool calls when comparing.
-            If False (default), ignore ordering and compare as sets.
+            If False (default), ignore ordering (for exact matching, compare occurrence
+            counts of each tool call rather than sets).
 
     Example (ground-truth free):
 
@@ -1111,10 +1113,12 @@ class ToolCallCorrectness(BuiltInScorer):
         expected_calls: list["FunctionCall"],
         include_arguments: bool,
     ) -> Feedback:
-        actual_set = {get_tool_call_signature(c, include_arguments) for c in actual_calls}
-        expected_set = {get_tool_call_signature(c, include_arguments) for c in expected_calls}
+        actual_counts = Counter(get_tool_call_signature(c, include_arguments) for c in actual_calls)
+        expected_counts = Counter(
+            get_tool_call_signature(c, include_arguments) for c in expected_calls
+        )
 
-        if actual_set == expected_set:
+        if actual_counts == expected_counts:
             return Feedback(
                 name=self.name,
                 value=CategoricalRating.YES,
@@ -1122,8 +1126,8 @@ class ToolCallCorrectness(BuiltInScorer):
                 source=AssessmentSource(source_type=AssessmentSourceType.CODE),
             )
 
-        missing = expected_set - actual_set
-        extra = actual_set - expected_set
+        missing = list((expected_counts - actual_counts).elements())
+        extra = list((actual_counts - expected_counts).elements())
 
         rationale_parts = []
         if missing:
