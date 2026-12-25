@@ -105,7 +105,7 @@ class TracingSession:
 
         self.span = mlflow.start_span_no_context(
             name=f"{self.instance.__class__.__name__}.{self.original.__name__}",
-            span_type=SpanType.CHAT_MODEL,
+            span_type=_get_span_type(self.instance),
             inputs=self.inputs,
             attributes={SpanAttributeKey.MESSAGE_FORMAT: "mistral"},
         )
@@ -154,6 +154,15 @@ class TracingSession:
             self.is_streaming = True
         else:
             _warn_untraceable_stream()
+
+
+def _get_span_type(instance) -> str:
+    try:  # mistralai >= 2.0
+        from mistralai.client.embeddings import Embeddings
+    except ImportError:  # mistralai < 2.0
+        from mistralai.embeddings import Embeddings
+
+    return SpanType.EMBEDDING if isinstance(instance, Embeddings) else SpanType.CHAT_MODEL
 
 
 def _end_span(span, inputs, outputs, usage: dict[str, int] | None) -> None:
