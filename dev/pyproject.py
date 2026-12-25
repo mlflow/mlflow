@@ -422,6 +422,9 @@ def build(package_type: PackageType) -> None:
                     "https": "mlflow.deployments.mlflow",
                     "openai": "mlflow.deployments.openai",
                 },
+                "harbor.plugins": {
+                    "mlflow": "mlflow.harbor:MlflowHarborPlugin",
+                },
             }
             if package_type != PackageType.TRACING
             else None,
