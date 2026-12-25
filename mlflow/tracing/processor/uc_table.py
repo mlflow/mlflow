@@ -27,9 +27,11 @@ class DatabricksUCTableSpanProcessor(BaseMlflowSpanProcessor):
     This processor is used for exporting traces to Databricks Unity Catalog table.
     """
 
-    def __init__(self, span_exporter: SpanExporter):
+    def __init__(self, span_exporter: SpanExporter, tracking_uri: str | None = None):
         # metrics export is not supported for UC table yet
         super().__init__(span_exporter, export_metrics=False)
+        # Media is uploaded to the attachment volume with this tracking URI's credentials.
+        self._tracking_uri = tracking_uri
 
     def _start_trace(self, root_span: OTelSpan) -> TraceInfo:
         """
@@ -48,6 +50,8 @@ class DatabricksUCTableSpanProcessor(BaseMlflowSpanProcessor):
             trace_location.uc_table_prefix._otel_spans_table_name = (
                 destination._otel_spans_table_name
             )
+            # Spans store media in the experiment's attachment volume, if it has one.
+            trace_location.uc_table_prefix.attachment_volume = destination.attachment_volume
             trace_id = generate_trace_id_v4(root_span, destination.full_table_prefix)
         elif isinstance(destination, UCSchemaLocation):
             trace_location = TraceLocation.from_databricks_uc_schema(
@@ -91,7 +95,36 @@ class DatabricksUCTableSpanProcessor(BaseMlflowSpanProcessor):
                 _logger.debug(
                     "Failed to set user and session attributes on root span: %s", e, exc_info=True
                 )
+        try:
+            self._upload_captured_media(span)
+        except Exception as e:
+            _logger.debug("Failed to upload media from span: %s", e, exc_info=True)
         super().on_end(span)
+
+    def _upload_captured_media(self, span: OTelReadableSpan) -> None:
+        """
+        Hand the span's captured media to the attachment volume uploader before the span is
+        exported, after any span processors have run. Media the uploader doesn't accept is put
+        back inline in the span, since the span hasn't been sent yet.
+        """
+        from mlflow.tracing.export.attachment_volume_uploads import (
+            VolumeFile,
+            get_attachment_volume_uploader,
+        )
+
+        mlflow_span = get_mlflow_span_for_otel_span(span)
+        if mlflow_span is None or not (media := mlflow_span._captured_media_to_upload()):
+            return
+        rejected = get_attachment_volume_uploader(self._tracking_uri).submit(
+            mlflow_span.trace_id,
+            [VolumeFile(item.volume_path, item.attachment.content_bytes) for item in media],
+        )
+        if rejected:
+            with _bypass_attribute_guard(mlflow_span._span):
+                mlflow_span._store_captured_media_inline({file.volume_path for file in rejected})
+        # The upload queue holds what's left to upload, so the span doesn't need the bytes until
+        # its trace finishes.
+        mlflow_span._captured_media.clear()
 
     def _set_user_session_span_attributes(self, root_span: OTelReadableSpan) -> None:
         mlflow_span = get_mlflow_span_for_otel_span(root_span)

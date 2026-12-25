@@ -1194,6 +1194,16 @@ def flush_trace_async_logging(terminate=False) -> None:
     except Exception as e:
         _logger.debug(f"Failed to flush trace exporter async queue: {e}", exc_info=True)
 
+    # Media from Unity Catalog traces uploads to the attachment volume separately from the spans.
+    try:
+        from mlflow.tracing.export.attachment_volume_uploads import (
+            flush_attachment_volume_uploads,
+        )
+
+        flush_attachment_volume_uploads()
+    except Exception as e:
+        _logger.debug(f"Failed to flush attachment volume uploads: {e}", exc_info=True)
+
 
 def set_experiment_tag(key: str, value: Any) -> None:
     """

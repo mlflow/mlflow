@@ -1,6 +1,7 @@
 import ast
 import base64
 import copy
+import hashlib
 import json
 import logging
 from dataclasses import dataclass
@@ -72,6 +73,24 @@ class _InlineMediaBudget:
     used_bytes: int = 0
     kept_count: int = 0
     dropped_count: int = 0
+
+
+@dataclass(frozen=True)
+class _CapturedMedia:
+    """
+    Media in a Unity Catalog span that is to be uploaded to the experiment's attachment volume.
+    `inline_value` is how the media was written before it was replaced with `ref`, to put it back
+    if the upload isn't accepted.
+    """
+
+    attachment: Attachment
+    ref: str
+    volume_path: str
+    inline_value: str
+
+
+# Sentinel for a span whose trace's attachment volume hasn't been looked up yet.
+_UNRESOLVED = object()
 
 
 # Document formats accepted by the Bedrock Converse API.
@@ -910,6 +929,10 @@ class LiveSpan(Span):
 
         self._span = otel_span
         self._attachments: dict[str, Attachment] = {}
+        # Unity Catalog traces with an attachment volume only: media to upload to the volume when
+        # the span ends, by attachment ID, and the volume (looked up on first use).
+        self._captured_media: dict[str, _CapturedMedia] = {}
+        self._attachment_volume: str | None | object = _UNRESOLVED
         # Unity Catalog traces only: inline media per attribute key (inputs, outputs), and the
         # budget being applied while one of them is processed.
         self._inline_media: dict[str, _InlineMediaBudget] = {}
@@ -976,10 +999,10 @@ class LiveSpan(Span):
         from mlflow.environment_variables import MLFLOW_TRACE_EXTRACT_ATTACHMENTS
 
         extract_base64 = MLFLOW_TRACE_EXTRACT_ATTACHMENTS.get()
-        if self._is_uc_trace():
-            # Unity Catalog traces have nowhere to upload attachments yet, so their media stays
-            # inline. Only explicit Attachment objects are converted here; the budget pass then
-            # finds every media item once, in the serialized form.
+        if self._is_uc_trace() and self._get_attachment_volume() is None:
+            # Unity Catalog traces without an attachment volume have nowhere to upload media, so
+            # it stays inline. Only explicit Attachment objects are converted here; the budget
+            # pass then finds every media item once, in the serialized form.
             value = self._extract_attachments(value, extract_base64=False)
             self.set_attribute(attr_key, value)
             if extract_base64:
@@ -1130,9 +1153,9 @@ class LiveSpan(Span):
         serialized = self._attributes.get(attr_key)
         if serialized is None:
             return
-        attachments_before = len(self._attachments)
+        attachments_before = len(self._attachments) + len(self._captured_media)
         extracted = self._extract_attachments(serialized, extract_base64=True)
-        if len(self._attachments) > attachments_before:
+        if len(self._attachments) + len(self._captured_media) > attachments_before:
             self.set_attribute(attr_key, extracted)
 
     def _extract_attachments(self, value: Any, extract_base64: bool) -> Any:
@@ -1208,6 +1231,8 @@ class LiveSpan(Span):
         if budget is not None and inline_value is not None:
             return self._keep_inline_within_budget(attachment, inline_value, budget)
         if self._is_uc_trace():
+            if volume := self._get_attachment_volume():
+                return self._capture_to_volume(attachment, volume, inline_value)
             # With extraction on, the budget pass that follows may still replace this attachment.
             outcome = (
                 "is stored inline in the span as base64 if it fits in the span's "
@@ -1216,8 +1241,10 @@ class LiveSpan(Span):
                 else "is kept inline in the span as base64"
             )
             _logger.warning(
-                "Traces stored in Unity Catalog can't store attachments yet, so the "
-                f"{attachment.content_type} attachment {outcome}."
+                "This Unity Catalog trace's experiment has no attachment volume to store media "
+                "in, so the "
+                f"{attachment.content_type} attachment {outcome}. To store media in a volume, "
+                "call `mlflow.tracing.enable_attachments()`."
             )
             encoded = _encode_bytes_to_base64(attachment.content_bytes)
             return f"data:{attachment.content_type};base64,{encoded}"
@@ -1229,6 +1256,94 @@ class LiveSpan(Span):
         # Only Unity Catalog trace locations produce V4 trace IDs.
         trace_id = self.trace_id
         return isinstance(trace_id, str) and trace_id.startswith(TRACE_ID_V4_PREFIX)
+
+    def _get_attachment_volume(self) -> str | None:
+        """
+        The attachment volume (``<catalog>.<schema>.<volume>``) of the experiment a Unity Catalog
+        trace is logged to, or None if it has none.
+        """
+        if self._attachment_volume is _UNRESOLVED:
+            from mlflow.tracing.trace_manager import InMemoryTraceManager
+
+            volume = None
+            if self._is_uc_trace():
+                with InMemoryTraceManager.get_instance().get_trace(self.trace_id) as trace:
+                    location = trace.info.trace_location if trace is not None else None
+                    if location is not None and location.uc_table_prefix is not None:
+                        volume = location.uc_table_prefix.attachment_volume
+            self._attachment_volume = volume if volume and volume.count(".") == 2 else None
+        return self._attachment_volume
+
+    def _capture_to_volume(
+        self, attachment: Attachment, volume: str, inline_value: str | None
+    ) -> str:
+        """Reference the attachment's file in the attachment volume, uploaded at span end."""
+        catalog, schema, volume_name = volume.split(".")
+        # Captured files are in the trace's folder, named by their content's hash, so media
+        # repeated across a trace's spans is one file.
+        trace_folder = self.trace_id.rsplit("/", 1)[-1]
+        digest = hashlib.sha256(attachment.content_bytes).hexdigest()
+        volume_path = f"/Volumes/{catalog}/{schema}/{volume_name}/{trace_folder}/{digest}"
+        ref = attachment.ref(self.trace_id, volume_path=volume_path)
+        if inline_value is None:
+            encoded = _encode_bytes_to_base64(attachment.content_bytes)
+            inline_value = f"data:{attachment.content_type};base64,{encoded}"
+        self._captured_media[attachment.id] = _CapturedMedia(
+            attachment=attachment, ref=ref, volume_path=volume_path, inline_value=inline_value
+        )
+        return ref
+
+    def _captured_media_to_upload(self) -> list[_CapturedMedia]:
+        """
+        The span's captured media that its inputs and outputs still reference, in the order it
+        was captured. Media no longer referenced, for example because the inputs were set again
+        or a span processor removed it, isn't uploaded.
+        """
+        if not self._captured_media:
+            return []
+        serialized = "".join(
+            value
+            for key in (SpanAttributeKey.INPUTS, SpanAttributeKey.OUTPUTS)
+            if isinstance(value := self._span.attributes.get(key), str)
+        )
+        return [media for media in self._captured_media.values() if media.ref in serialized]
+
+    def _store_captured_media_inline(self, volume_paths: set[str]):
+        """
+        Put the captured media whose files weren't accepted for upload back inline, within the
+        span's inline media budget, the same as on a Unity Catalog trace without an attachment
+        volume. Called when the span ends, so the caller lifts the ended span's attribute guard.
+        """
+        inline = {
+            media.ref: media
+            for media in self._captured_media.values()
+            if media.volume_path in volume_paths
+        }
+        if not inline:
+            return
+        budget = _InlineMediaBudget(remaining_bytes=_UC_INLINE_MEDIA_BUDGET_BYTES)
+        for attr_key in (SpanAttributeKey.INPUTS, SpanAttributeKey.OUTPUTS):
+            value = self._attributes.get(attr_key)
+            if value is None:
+                continue
+            replaced = self._replace_captured_refs(value, inline, budget)
+            if replaced != value:
+                self.set_attribute(attr_key, replaced)
+                self._update_referenced_volumes(attr_key)
+        self._update_trace_inline_media_counts(None, budget)
+
+    def _replace_captured_refs(
+        self, value: Any, inline: dict[str, _CapturedMedia], budget: _InlineMediaBudget
+    ) -> Any:
+        if isinstance(value, str):
+            if media := inline.get(value):
+                return self._keep_inline_within_budget(media.attachment, media.inline_value, budget)
+            return value
+        if isinstance(value, dict):
+            return {k: self._replace_captured_refs(v, inline, budget) for k, v in value.items()}
+        if isinstance(value, list):
+            return [self._replace_captured_refs(item, inline, budget) for item in value]
+        return value
 
     def _try_convert_data_uri(self, value: str) -> str | None:
         if not value.startswith("data:") or ";base64," not in value:
