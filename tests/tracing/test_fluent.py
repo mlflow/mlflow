@@ -29,6 +29,7 @@ from mlflow.entities.trace_location import (
     MlflowExperimentLocation,
     TraceLocation,
     UCSchemaLocation,
+    UnityCatalog,
 )
 from mlflow.entities.trace_state import TraceState
 from mlflow.environment_variables import MLFLOW_TRACE_SAMPLING_RATIO, MLFLOW_TRACKING_USERNAME
@@ -2576,6 +2577,141 @@ def test_search_traces_with_locations(mock_client):
     call_kwargs = mock_client.search_traces.call_args.kwargs
     assert call_kwargs["locations"] == ["catalog1.schema1", "catalog2.schema2"]
     assert call_kwargs.get("experiment_ids") is None
+
+
+@pytest.fixture
+def no_selected_experiment(mock_client, monkeypatch):
+    mock_client.tracking_uri = mlflow.get_tracking_uri()
+    monkeypatch.delenv("MLFLOW_EXPERIMENT_ID", raising=False)
+    monkeypatch.delenv("MLFLOW_EXPERIMENT_NAME", raising=False)
+    with (
+        mock.patch("mlflow.tracking.fluent._active_experiment_id", None),
+        mock.patch("mlflow.tracking.fluent._get_latest_active_run", return_value=None),
+    ):
+        yield
+
+
+def test_search_traces_with_unity_catalog_locations(mock_client, no_selected_experiment):
+    mock_client.search_traces.return_value = PagedList([], token=None)
+    # The experiment is bound to a custom prefix: search must use it, not the experiment ID.
+    mock_client._resolve_uc_trace_location.return_value = "c.s.custom"
+
+    with (
+        mock.patch("mlflow.tracking.fluent._active_experiment_id", "456"),
+        pytest.warns(UserWarning, match="without a time range constraint"),
+    ):
+        mlflow.search_traces(
+            locations=[
+                UnityCatalog(catalog_name="c", schema_name="s"),
+                UnityCatalog(catalog_name="c", schema_name="s", table_prefix="p"),
+                UnityCatalog(catalog_name="c", schema_name="s"),
+                "123",
+            ]
+        )
+
+    call_kwargs = mock_client.search_traces.call_args.kwargs
+    assert call_kwargs["locations"] == ["c.s.custom", "c.s.p", "c.s.custom", "123"]
+    # Resolved once per search, so one search never mixes experiments.
+    mock_client._resolve_uc_trace_location.assert_called_once_with("456")
+
+
+def test_search_traces_with_unity_catalog_location_without_prefix_or_experiment(
+    mock_client, no_selected_experiment
+):
+    # The default experiment must not be used as the table prefix.
+    with (
+        mock.patch("mlflow.tracking.fluent._get_experiment_id", return_value="0"),
+        pytest.raises(MlflowException, match="no active experiment"),
+    ):
+        mlflow.search_traces(locations=[UnityCatalog(catalog_name="c", schema_name="s")])
+
+    mock_client.search_traces.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("resolved", "match"),
+    [(None, "has no Unity Catalog trace location"), ("other.s.456", "stores its traces in")],
+)
+def test_search_traces_with_unity_catalog_location_not_matching_experiment(
+    mock_client, no_selected_experiment, resolved, match
+):
+    mock_client._resolve_uc_trace_location.return_value = resolved
+    with (
+        mock.patch("mlflow.tracking.fluent._active_experiment_id", "456"),
+        pytest.raises(MlflowException, match=match),
+    ):
+        mlflow.search_traces(locations=[UnityCatalog(catalog_name="c", schema_name="s")])
+
+    mock_client.search_traces.assert_not_called()
+
+
+def test_search_traces_with_unity_catalog_location_uses_experiment_env(
+    mock_client, no_selected_experiment
+):
+    mock_client.search_traces.return_value = PagedList([], token=None)
+    mock_client._resolve_uc_trace_location.return_value = "c.s.789"
+    with (
+        mock.patch("mlflow.tracking.fluent._get_experiment_id_from_env", return_value="789"),
+        pytest.warns(UserWarning, match="without a time range constraint"),
+    ):
+        mlflow.search_traces(locations=[UnityCatalog(catalog_name="c", schema_name="s")])
+
+    mock_client._resolve_uc_trace_location.assert_called_once_with("789")
+    assert mock_client.search_traces.call_args.kwargs["locations"] == ["c.s.789"]
+
+
+def test_search_traces_with_unity_catalog_location_ignores_active_run_experiment(
+    mock_client, no_selected_experiment
+):
+    # UC trace writes follow set_experiment even inside another experiment's run.
+    mock_client.search_traces.return_value = PagedList([], token=None)
+    mock_client._resolve_uc_trace_location.return_value = "C.S.456"
+    run = mock.Mock()
+    run.info.experiment_id = "321"
+    with (
+        mock.patch("mlflow.tracking.fluent._active_experiment_id", "456"),
+        mock.patch("mlflow.tracking.fluent._get_latest_active_run", return_value=run),
+        pytest.warns(UserWarning, match="without a time range constraint"),
+    ):
+        # Catalog and schema match case-insensitively.
+        mlflow.search_traces(locations=[UnityCatalog(catalog_name="c", schema_name="s")])
+
+    mock_client._resolve_uc_trace_location.assert_called_once_with("456")
+    assert mock_client.search_traces.call_args.kwargs["locations"] == ["C.S.456"]
+
+
+def test_search_traces_with_unity_catalog_location_on_other_tracking_server(
+    mock_client, no_selected_experiment
+):
+    mock_client.tracking_uri = "databricks://other"
+    with (
+        mock.patch("mlflow.tracking.fluent._active_experiment_id", "456"),
+        pytest.raises(MlflowException, match="different tracking server"),
+    ):
+        mlflow.search_traces(locations=[UnityCatalog(catalog_name="c", schema_name="s")])
+
+    mock_client._resolve_uc_trace_location.assert_not_called()
+
+
+def test_search_traces_rejects_empty_unity_catalog_table_prefix(mock_client):
+    with pytest.raises(MlflowException, match="must not be empty"):
+        mlflow.search_traces(
+            locations=[UnityCatalog(catalog_name="c", schema_name="s", table_prefix="")]
+        )
+
+    mock_client.search_traces.assert_not_called()
+
+
+def test_search_sessions_normalizes_unity_catalog_locations_once(
+    mock_client, no_selected_experiment
+):
+    mock_client.search_traces.return_value = PagedList([], token=None)
+    mock_client._resolve_uc_trace_location.return_value = "c.s.456"
+    with mock.patch("mlflow.tracking.fluent._active_experiment_id", "456"):
+        mlflow.search_sessions(locations=[UnityCatalog(catalog_name="c", schema_name="s")])
+
+    assert mock_client.search_traces.call_args.kwargs["locations"] == ["c.s.456"]
+    mock_client._resolve_uc_trace_location.assert_called_once_with("456")
 
 
 @pytest.mark.filterwarnings("ignore::FutureWarning")

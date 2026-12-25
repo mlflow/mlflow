@@ -74,6 +74,7 @@ from mlflow.tracing.utils import TraceJSONEncoder, exclude_immutable_tags, parse
 from mlflow.tracing.utils.artifact_utils import get_artifact_uri_for_trace
 from mlflow.tracking._tracking_service.utils import _get_store, _resolve_tracking_uri
 from mlflow.utils import is_uuid
+from mlflow.utils.databricks_tracing_utils import uc_location_to_str
 from mlflow.utils.mlflow_tags import IMMUTABLE_TAGS
 from mlflow.utils.thread_utils import map_with_context
 from mlflow.utils.uri import (
@@ -83,6 +84,71 @@ from mlflow.utils.uri import (
 )
 
 _logger = logging.getLogger(__name__)
+
+
+# A union of list types because list is invariant: a `list[str]` variable must still type-check.
+TraceLocationsInput = list[str] | list[UnityCatalog] | list[str | UnityCatalog]
+
+
+def _normalize_locations(
+    locations: TraceLocationsInput | None, client: "TracingClient"
+) -> list[str] | None:
+    """
+    Convert ``UnityCatalog`` locations to the ``catalog.schema.prefix`` strings stores read.
+
+    A missing ``table_prefix`` is taken from the trace location of the selected experiment,
+    so search reads the tables that experiment's traces are written to.
+    """
+    if locations is None:
+        return None
+    selected_location = None  # resolved once, so one search never mixes experiments
+    normalized = []
+    for loc in locations:
+        if isinstance(loc, UnityCatalog):
+            if loc.table_prefix == "":
+                raise MlflowException.invalid_parameter_value(
+                    "UnityCatalog table_prefix must not be empty. Omit it or pass a prefix."
+                )
+            if loc.table_prefix is None:
+                selected_location = selected_location or _resolve_selected_uc_location(client)
+                # Unity Catalog identifiers are case-insensitive.
+                expected = f"{loc.catalog_name}.{loc.schema_name}.".lower()
+                if not selected_location.lower().startswith(expected):
+                    raise MlflowException.invalid_parameter_value(
+                        f"UnityCatalog location '{loc.catalog_name}.{loc.schema_name}' has no "
+                        f"table_prefix, and the selected experiment stores its traces in "
+                        f"'{selected_location}'. Pass table_prefix explicitly."
+                    )
+                loc = selected_location
+            else:
+                loc = uc_location_to_str(loc.catalog_name, loc.schema_name, loc.table_prefix)
+        normalized.append(loc)
+    return normalized
+
+
+def _resolve_selected_uc_location(client: "TracingClient") -> str:
+    from mlflow.tracking import fluent
+
+    # The selected experiment is process-global, so only apply it to the process's own backend.
+    if client.tracking_uri != mlflow.get_tracking_uri():
+        raise MlflowException.invalid_parameter_value(
+            "A UnityCatalog location has no table_prefix, and this client targets a different "
+            "tracking server than the active experiment. Pass table_prefix explicitly."
+        )
+    # Same experiment the UC trace writer uses (provider._resolve_experiment_uc_location),
+    # minus the implicit default experiment.
+    experiment_id = fluent._active_experiment_id or fluent._get_experiment_id_from_env()
+    if not experiment_id:
+        raise MlflowException.invalid_parameter_value(
+            "A UnityCatalog location has no table_prefix and there is no active experiment to "
+            "take it from. Pass table_prefix explicitly or call mlflow.set_experiment() first."
+        )
+    if location := client._resolve_uc_trace_location(experiment_id):
+        return location
+    raise MlflowException.invalid_parameter_value(
+        f"A UnityCatalog location has no table_prefix, and experiment {experiment_id} has no "
+        "Unity Catalog trace location on this tracking server. Pass table_prefix explicitly."
+    )
 
 
 class TracingClient:
@@ -315,7 +381,7 @@ class TracingClient:
         run_id: str | None = None,
         include_spans: bool = True,
         model_id: str | None = None,
-        locations: list[str] | None = None,
+        locations: TraceLocationsInput | None = None,
     ) -> PagedList[Trace]:
         """
         Return traces that match the given list of search expressions within the experiments.
@@ -338,7 +404,8 @@ class TracingClient:
             locations: A list of locations to search over. To search over experiments, provide
                 a list of experiment IDs. To search over UC tables on databricks, provide
                 a list of locations in the format
-                `<catalog_name>.<schema_name>[.<table_prefix>]`.
+                `<catalog_name>.<schema_name>[.<table_prefix>]` or
+                :py:class:`UnityCatalog <mlflow.entities.UnityCatalog>` objects.
 
         Returns:
             A :py:class:`PagedList <mlflow.store.entities.PagedList>` of
@@ -348,6 +415,7 @@ class TracingClient:
             some store implementations may not support pagination and thus the returned token would
             not be meaningful in such cases.
         """
+        locations = _normalize_locations(locations, self)
         if model_id is not None:
             if filter_string:
                 raise MlflowException(
