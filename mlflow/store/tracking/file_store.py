@@ -167,6 +167,27 @@ def _validate_new_trace_id(trace_id: str) -> None:
         )
 
 
+def _validate_new_assessment_id(assessment_id: str | None) -> None:
+    # Clients embed assessment ids in REST request paths, so a client-supplied id must stay one URL
+    # path segment: an empty id, "." and "..", "/" and a backslash (which browsers treat as "/")
+    # move the request to another route, and "%", "?", "#" and control characters change how the
+    # path is decoded or where it ends. Generated ids ("a-<hex>") always pass.
+    if assessment_id is None:
+        return
+    if assessment_id in ("", ".", "..") or any(
+        c in "/\\%?#" or ord(c) < 32 or ord(c) == 127 for c in assessment_id
+    ):
+        raise MlflowException(
+            invalid_value(
+                "assessment_id",
+                assessment_id,
+                "must be a single URL path segment without '/', '\\', '%', '?', '#' or "
+                "control characters",
+            ),
+            error_code=INVALID_PARAMETER_VALUE,
+        )
+
+
 def _read_persisted_experiment_dict(experiment_dict):
     dict_copy = experiment_dict.copy()
 
