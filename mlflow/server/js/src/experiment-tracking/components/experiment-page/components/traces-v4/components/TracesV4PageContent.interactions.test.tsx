@@ -1,5 +1,6 @@
 import { describe, expect, jest, test } from '@jest/globals';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import userEvent, { PointerEventsCheckLevel } from '@testing-library/user-event';
 import { rest } from 'msw';
 import { makeTrace, makeTraces } from '../test-utils/mockTraces';
@@ -8,6 +9,9 @@ import { DENSITY_STORAGE_VERSION } from '../hooks/useTracesV4Density';
 import { setLocalStorageItem } from '@databricks/web-shared/hooks';
 import { slowlyTypeEachKey } from '@databricks/web-shared/test-utils/slowlyTypeEachKey';
 import { shouldEnableNewEvalRunsUi } from '@mlflow/mlflow/src/common/utils/FeatureUtils';
+import { selectAntdOption } from '@mlflow/mlflow/src/common/utils/TestUtils.react18';
+import { QueryClientProvider, useQuery } from '@mlflow/mlflow/src/common/utils/reactQueryHooks';
+import { SEARCH_MLFLOW_TRACES_QUERY_KEY } from '@databricks/web-shared/genai-traces-table';
 import {
   renderPage,
   findTraceRow,
@@ -342,6 +346,86 @@ describe('TracesV4PageContent (interactions)', () => {
       const compare = within(bar).getByRole('button', { name: 'Compare' });
       expect(compare).toBeDisabled();
     }, 20000);
+
+    test('editing tags refreshes a previously cached tag-filtered search', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
+      let tagValue = 'prod';
+      server.use(
+        rest.post(SEARCH_ENDPOINT, async (req, res, ctx) => {
+          const body = (await req.json()) as SearchCall;
+          state.searchCalls.push(body);
+          const matches = !body.filter?.includes("tags.env = 'prod'") || tagValue === 'prod';
+          return res(
+            ctx.json({
+              traces: [
+                ...(matches ? [makeTrace('tr-000', { tags: { env: tagValue } })] : []),
+                makeTrace('tr-001', { tags: { env: 'prod' } }),
+              ],
+            }),
+          );
+        }),
+        rest.patch('/ajax-api/3.0/mlflow/traces/tr-000/tags', async (req, res, ctx) => {
+          const body = (await req.json()) as { key: string; value: string };
+          expect(body.key).toBe('env');
+          tagValue = body.value;
+          return res(ctx.json({}));
+        }),
+        rest.post('/ajax-api/2.0/mlflow/runs/search', (_req, res, ctx) => res(ctx.json({ runs: [] }))),
+      );
+      const filteredUrl = `${URL}?tag=env%3Dprod`;
+      const { queryClient } = renderPage({ initialUrl: filteredUrl });
+      await findTraceRow('tr-000');
+      let searchRequests = 0;
+      let releasePreviousSearch: (() => void) | undefined;
+      const otherSearch = renderHook(
+        () =>
+          useQuery({
+            queryKey: [SEARCH_MLFLOW_TRACES_QUERY_KEY, 'other-tag-filter'],
+            queryFn: () => {
+              searchRequests += 1;
+              const response = tagValue;
+              if (searchRequests === 2) {
+                return new Promise<string>((resolve) => {
+                  releasePreviousSearch = () => resolve(response);
+                });
+              }
+              return Promise.resolve(response);
+            },
+            staleTime: Infinity,
+          }),
+        {
+          wrapper: ({ children }: { children: ReactNode }) => (
+            <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+          ),
+        },
+      );
+      await waitFor(() => expect(otherSearch.result.current.data).toBe('prod'));
+      act(() => void otherSearch.result.current.refetch());
+      await waitFor(() => expect(searchRequests).toBe(2));
+
+      await user.click(screen.getByRole('button', { name: 'Clear all filters' }));
+      await waitFor(() => expect(new URLSearchParams(env.lastSearch).getAll('tag')).toEqual([]));
+      const menu = await openActionsMenuForFirstTrace(user);
+      await user.click(within(menu).getByRole('menuitem', { name: 'Edit tags' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Add/Edit tags' });
+      await selectAntdOption(dialog, 'env');
+      await user.clear(within(dialog).getByRole('textbox', { name: 'Value' }));
+      await user.type(within(dialog).getByRole('textbox', { name: 'Value' }), 'staging');
+      await user.click(within(dialog).getByRole('button', { name: 'Add tag' }));
+      await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Save tags' })).toBeEnabled());
+      await user.click(within(dialog).getByRole('button', { name: 'Save tags' }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add/Edit tags' })).not.toBeInTheDocument());
+      await screen.findByRole('button', { name: 'Filter by tag env: staging' });
+
+      await act(async () => releasePreviousSearch?.());
+      await waitFor(() => expect(otherSearch.result.current.isFetching).toBe(false));
+      expect(otherSearch.result.current.data).toBe('staging');
+
+      await user.click(screen.getByRole('button', { name: 'Filter by tag env: prod' }));
+      await waitFor(() => expect(queryTraceRow('tr-000')).not.toBeInTheDocument());
+      expect(await findTraceRow('tr-001')).toBeInTheDocument();
+      expect(state.searchCalls.filter((call) => call.filter?.includes("tags.env = 'prod'"))).toHaveLength(2);
+    }, 30000);
 
     test('opening "Run scorers" launches the scorer-selection modal for the selected trace', async () => {
       const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
