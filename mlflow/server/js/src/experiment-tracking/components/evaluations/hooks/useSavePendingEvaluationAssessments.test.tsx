@@ -154,12 +154,16 @@ describe('useSavePendingEvaluationAssessments', () => {
     { booleanValue: null, numericValue: -1 },
     { booleanValue: null, numericValue: null },
     { booleanValue: undefined, numericValue: undefined },
-  ])('saves booleanValue=$booleanValue and numericValue=$numericValue', async (values) => {
+    { stringValue: '', timestamp: 0 },
+    { stringValue: 'review text', timestamp: 123 },
+    { stringValue: null, timestamp: 1 },
+    { stringValue: undefined, timestamp: 1 },
+  ])('saves assessment values %j', async (values) => {
     const assessment: RunEvaluationResultAssessmentDraft = {
       name: 'test-assessment',
-      ...values,
       source: { sourceType: 'HUMAN', sourceId: 'reviewer@example.com', metadata: {} },
       timestamp: 1,
+      ...values,
       isDraft: true,
     };
     const { result } = renderTestHook();
@@ -176,10 +180,10 @@ describe('useSavePendingEvaluationAssessments', () => {
           'test-evaluation-id',
           'test-assessment',
           { source_type: 'HUMAN', source_id: 'reviewer@example.com', source_metadata: {} },
-          1,
+          values.timestamp ?? 1,
           values.booleanValue ?? null,
           values.numericValue ?? null,
-          null,
+          values.stringValue ?? null,
           null,
           null,
           null,
