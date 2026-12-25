@@ -1,4 +1,7 @@
 import os
+import shutil
+import tarfile
+from pathlib import Path
 from unittest import mock
 
 import docker
@@ -12,7 +15,12 @@ from mlflow.exceptions import MlflowException
 from mlflow.legacy_databricks_cli.configure.provider import DatabricksConfig
 from mlflow.projects import ExecutionException, _project_spec
 from mlflow.projects.backend.local import _get_docker_command
-from mlflow.projects.docker import _get_docker_image_uri
+from mlflow.projects.docker import (
+    _GENERATED_DOCKERFILE_NAME,
+    _PROJECT_TAR_ARCHIVE_NAME,
+    _create_docker_build_ctx,
+    _get_docker_image_uri,
+)
 from mlflow.store.tracking import file_store
 from mlflow.utils.file_utils import path_to_local_sqlite_uri
 from mlflow.utils.mlflow_tags import (
@@ -339,3 +347,261 @@ entry_points:
     submitted_run = mlflow.projects.run(str(tmp_path))
     run = mlflow.get_run(submitted_run.run_id)
     assert run.data.tags[MLFLOW_DOCKER_IMAGE_URI] == "python:3.9"
+
+
+def _list_build_ctx_files(work_dir: Path) -> set[str]:
+    build_ctx_path = _create_docker_build_ctx(str(work_dir), "FROM python:3.10\n")
+    try:
+        with tarfile.open(build_ctx_path) as tar:
+            return {
+                Path(m.name).relative_to(_PROJECT_TAR_ARCHIVE_NAME).as_posix()
+                for m in tar.getmembers()
+                if m.isfile()
+            }
+    finally:
+        os.remove(build_ctx_path)
+
+
+def _create_files(root: Path, rel_paths: list[str]) -> None:
+    for rel_path in rel_paths:
+        path = root / rel_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
+
+def test_docker_build_ctx_respects_dockerignore(tmp_path):
+    _create_files(
+        tmp_path,
+        [
+            "MLproject",
+            "train.py",
+            "secrets.env",
+            "model.pkl",
+            "keep.pkl",
+            "data/train.csv",
+            "data/keep.csv",
+            "build/out.o",
+            "src/util.py",
+            "src/cache/blob",
+            ".git/config",
+        ],
+    )
+    tmp_path.joinpath(".dockerignore").write_text(
+        "# comment\nsecrets.env\n*.pkl\n!keep.pkl\ndata\n!data/keep.csv\nbuild/\n**/cache\n.git\n"
+    )
+
+    assert _list_build_ctx_files(tmp_path) == {
+        ".dockerignore",
+        _GENERATED_DOCKERFILE_NAME,
+        "MLproject",
+        "train.py",
+        "keep.pkl",
+        "data/keep.csv",
+        "src/util.py",
+    }
+
+
+def test_docker_build_ctx_dockerignore_does_not_follow_symlinks(tmp_path):
+    _create_files(tmp_path, ["MLproject", "secrets.env", "private/key"])
+    tmp_path.joinpath("link.env").symlink_to("secrets.env")
+    tmp_path.joinpath("alias").symlink_to("private", target_is_directory=True)
+    tmp_path.joinpath(".dockerignore").write_text("secrets.env\nprivate\n")
+
+    build_ctx_path = _create_docker_build_ctx(str(tmp_path), "FROM python:3.10\n")
+    try:
+        with tarfile.open(build_ctx_path) as tar:
+            members = {
+                Path(m.name).relative_to(_PROJECT_TAR_ARCHIVE_NAME).as_posix(): m
+                for m in tar.getmembers()
+                if m.name != _PROJECT_TAR_ARCHIVE_NAME
+            }
+    finally:
+        os.remove(build_ctx_path)
+
+    assert set(members) == {
+        ".dockerignore",
+        _GENERATED_DOCKERFILE_NAME,
+        "MLproject",
+        "link.env",
+        "alias",
+    }
+    assert members["link.env"].issym()
+    assert members["link.env"].linkname == "secrets.env"
+    assert members["alias"].issym()
+    assert members["alias"].linkname == "private"
+
+
+def test_docker_build_ctx_dockerignore_copies_external_symlink_targets(tmp_path):
+    project = tmp_path / "project"
+    outside = tmp_path / "outside"
+    _create_files(project, ["MLproject", "model.pkl"])
+    outside.joinpath("shared").mkdir(parents=True)
+    outside.joinpath("ext.txt").write_text("external content")
+    outside.joinpath("shared", "lib.py").write_text("x = 1")
+    project.joinpath("ext.txt").symlink_to(outside / "ext.txt")
+    project.joinpath("shared").symlink_to(outside / "shared", target_is_directory=True)
+    project.joinpath(".dockerignore").write_text("*.pkl\n")
+
+    build_ctx_path = _create_docker_build_ctx(str(project), "FROM python:3.10\n")
+    try:
+        with tarfile.open(build_ctx_path) as tar:
+            members = {
+                Path(m.name).relative_to(_PROJECT_TAR_ARCHIVE_NAME).as_posix(): m
+                for m in tar.getmembers()
+                if m.name != _PROJECT_TAR_ARCHIVE_NAME
+            }
+            ext_content = tar.extractfile(members["ext.txt"]).read()
+    finally:
+        os.remove(build_ctx_path)
+
+    assert set(members) == {
+        ".dockerignore",
+        _GENERATED_DOCKERFILE_NAME,
+        "MLproject",
+        "ext.txt",
+        "shared",
+        "shared/lib.py",
+    }
+    assert members["ext.txt"].isfile()
+    assert ext_content == b"external content"
+    assert members["shared"].isdir()
+    assert members["shared/lib.py"].isfile()
+
+
+def test_docker_build_ctx_dockerignore_applies_to_external_symlinked_dirs(tmp_path):
+    project = tmp_path / "project"
+    outside = tmp_path / "outside"
+    _create_files(project, ["MLproject"])
+    _create_files(
+        outside,
+        [
+            "lib.py",
+            "model.pkl",
+            "secrets.env",
+            "data/keep.csv",
+            "data/drop.csv",
+            "nested/cache/blob",
+            "nested/util.py",
+        ],
+    )
+    project.joinpath("shared").symlink_to(outside, target_is_directory=True)
+    project.joinpath(".dockerignore").write_text(
+        "**/*.pkl\nshared/secrets.env\nshared/data\n!shared/data/keep.csv\n**/cache\n"
+    )
+
+    assert _list_build_ctx_files(project) == {
+        ".dockerignore",
+        _GENERATED_DOCKERFILE_NAME,
+        "MLproject",
+        "shared/lib.py",
+        "shared/data/keep.csv",
+        "shared/nested/util.py",
+    }
+
+
+def test_docker_build_ctx_dockerignore_makes_absolute_in_project_links_relative(tmp_path):
+    _create_files(tmp_path, ["MLproject", "model.pkl", "sub/.keep"])
+    tmp_path.joinpath("real").mkdir()
+    tmp_path.joinpath("real", "data.csv").write_text("row1")
+    tmp_path.joinpath("data.csv").symlink_to(tmp_path / "real" / "data.csv")
+    tmp_path.joinpath("sub", "data.csv").symlink_to(tmp_path / "real" / "data.csv")
+    tmp_path.joinpath("alias").symlink_to(tmp_path / "real", target_is_directory=True)
+    tmp_path.joinpath(".dockerignore").write_text("*.pkl\n")
+
+    build_ctx_path = _create_docker_build_ctx(str(tmp_path), "FROM python:3.10\n")
+    try:
+        with tarfile.open(build_ctx_path) as tar:
+            links = {
+                Path(m.name).relative_to(_PROJECT_TAR_ARCHIVE_NAME).as_posix(): m.linkname
+                for m in tar.getmembers()
+                if m.issym()
+            }
+    finally:
+        os.remove(build_ctx_path)
+
+    assert links == {
+        "data.csv": os.path.join("real", "data.csv"),
+        "sub/data.csv": os.path.join("..", "real", "data.csv"),
+        "alias": "real",
+    }
+
+
+def test_docker_build_ctx_dockerignore_preserves_directory_modes(tmp_path):
+    _create_files(tmp_path, ["MLproject", "outputs/.keep", "data/keep.csv", "data/drop.csv"])
+    for dirname in ["outputs", "data"]:
+        tmp_path.joinpath(dirname).chmod(0o777)
+    tmp_path.joinpath(".dockerignore").write_text("data\n!data/keep.csv\n")
+
+    build_ctx_path = _create_docker_build_ctx(str(tmp_path), "FROM python:3.10\n")
+    try:
+        with tarfile.open(build_ctx_path) as tar:
+            modes = {
+                Path(m.name).relative_to(_PROJECT_TAR_ARCHIVE_NAME).as_posix(): m.mode
+                for m in tar.getmembers()
+                if m.isdir()
+            }
+    finally:
+        os.remove(build_ctx_path)
+
+    assert modes["outputs"] == 0o777
+    assert modes["data"] == 0o777
+
+
+def test_docker_build_ctx_dockerignore_with_bom(tmp_path):
+    _create_files(tmp_path, ["MLproject", "secrets.env"])
+    tmp_path.joinpath(".dockerignore").write_bytes(b"\xef\xbb\xbfsecrets.env\n")
+
+    assert _list_build_ctx_files(tmp_path) == {
+        ".dockerignore",
+        _GENERATED_DOCKERFILE_NAME,
+        "MLproject",
+    }
+
+
+@pytest.mark.parametrize(
+    ("dockerignore", "expected"),
+    [
+        (".dockerignore\n", {".env", "MLproject"}),
+        ("/.dockerignore\n", {".env", "MLproject"}),
+        (".*\n", {"MLproject"}),
+        (".*\n!.dockerignore\n", {".dockerignore", "MLproject"}),
+        (".env\n", {".dockerignore", "MLproject"}),
+    ],
+)
+def test_docker_build_ctx_dockerignore_can_exclude_itself(tmp_path, dockerignore, expected):
+    _create_files(tmp_path, ["MLproject", ".env"])
+    tmp_path.joinpath(".dockerignore").write_text(dockerignore)
+
+    assert _list_build_ctx_files(tmp_path) == {*expected, _GENERATED_DOCKERFILE_NAME}
+
+
+def test_docker_build_ctx_does_not_write_dockerfile_through_symlink(tmp_path):
+    project = tmp_path / "project"
+    _create_files(project, ["MLproject"])
+    host_file = tmp_path / "host.txt"
+    host_file.write_text("host content")
+
+    def copy_with_link(work_dir, dst_path):
+        # Simulates a case-insensitive filesystem, where a link named e.g.
+        # `dockerfile.mlflow-autogenerated` resolves to the generated Dockerfile's path.
+        shutil.copytree(work_dir, dst_path)
+        os.symlink(host_file, os.path.join(dst_path, _GENERATED_DOCKERFILE_NAME))
+
+    with mock.patch("mlflow.projects.docker._copy_project_dir", side_effect=copy_with_link):
+        build_ctx_path = _create_docker_build_ctx(str(project), "FROM python:3.10\n")
+    try:
+        with tarfile.open(build_ctx_path) as tar:
+            member = tar.getmember(f"{_PROJECT_TAR_ARCHIVE_NAME}/{_GENERATED_DOCKERFILE_NAME}")
+            assert member.isfile()
+            assert tar.extractfile(member).read() == b"FROM python:3.10\n"
+    finally:
+        os.remove(build_ctx_path)
+
+    assert host_file.read_text() == "host content"
+
+
+def test_docker_build_ctx_without_dockerignore_copies_everything(tmp_path):
+    files = ["MLproject", "train.py", "data/train.csv", ".git/config"]
+    _create_files(tmp_path, files)
+
+    assert _list_build_ctx_files(tmp_path) == {*files, _GENERATED_DOCKERFILE_NAME}
