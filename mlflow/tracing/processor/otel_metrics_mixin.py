@@ -6,9 +6,13 @@ while maintaining their own inheritance hierarchies (BatchSpanProcessor, SimpleS
 """
 
 import logging
+import threading
 from typing import Any
 
 from opentelemetry import metrics
+
+# Keep module alias so `isinstance` keeps working when tests patch `MeterProvider` here.
+from opentelemetry.sdk import metrics as sdk_metrics
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 from opentelemetry.sdk.trace import ReadableSpan as OTelReadableSpan
@@ -20,6 +24,50 @@ from mlflow.tracing.utils import get_experiment_id_for_trace, try_json_loads
 from mlflow.tracing.utils.otlp import _get_otlp_metrics_endpoint, _get_otlp_metrics_protocol
 
 _logger = logging.getLogger(__name__)
+
+_meter_provider_lock = threading.Lock()
+
+
+def _get_or_create_meter(exporter_cls: type, endpoint: str) -> metrics.Meter:
+    """
+    Return the ``mlflow.tracing`` meter from the global ``MeterProvider``.
+
+    OpenTelemetry only accepts the first ``set_meter_provider`` call, so a provider (and its
+    metric reader thread) created on every processor initialization, e.g. on each
+    ``set_destination``, would never be used and never be shut down. Reuse the global provider
+    if one is already installed, and only create one otherwise.
+    See https://github.com/mlflow/mlflow/issues/25206.
+    """
+    to_shutdown: Any = None
+    try:
+        with _meter_provider_lock:
+            if not isinstance(
+                metrics.get_meter_provider(), (sdk_metrics.MeterProvider, metrics.NoOpMeterProvider)
+            ):
+                exporter = exporter_cls(endpoint=endpoint)
+                reader: Any = None
+                provider: Any = None
+                try:
+                    reader = PeriodicExportingMetricReader(exporter)
+                    provider = MeterProvider(metric_readers=[reader])
+                    metrics.set_meter_provider(provider)
+                except Exception:
+                    to_shutdown = provider or reader or exporter
+                    raise
+                # ``set_meter_provider`` silently ignores the call if another provider was installed
+                # concurrently. Shut ours down outside the lock so its reader thread does not leak.
+                if metrics.get_meter_provider() is not provider:
+                    to_shutdown = provider
+    except Exception:
+        if to_shutdown is not None:
+            try:
+                to_shutdown.shutdown()
+            except Exception:
+                _logger.debug("Failed to shut down discarded OTel metrics resource", exc_info=True)
+        raise
+    if to_shutdown is not None:
+        to_shutdown.shutdown()
+    return metrics.get_meter("mlflow.tracing")
 
 
 class OtelMetricsMixin:
@@ -64,11 +112,7 @@ class OtelMetricsMixin:
             )
             return
 
-        metric_exporter = OTLPMetricExporter(endpoint=endpoint)
-        reader = PeriodicExportingMetricReader(metric_exporter)
-        provider = MeterProvider(metric_readers=[reader])
-        metrics.set_meter_provider(provider)
-        meter = metrics.get_meter("mlflow.tracing")
+        meter = _get_or_create_meter(OTLPMetricExporter, endpoint)
         self._duration_histogram = meter.create_histogram(
             name="mlflow.trace.span.duration",
             description="Duration of spans in milliseconds",

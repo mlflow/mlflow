@@ -1,11 +1,32 @@
+import threading
 import time
+from unittest import mock
 
 import pytest
 from opentelemetry import metrics
 from opentelemetry.sdk.metrics import MeterProvider
-from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader, PeriodicExportingMetricReader
+from opentelemetry.util._once import Once
 
 import mlflow
+from mlflow.tracing.processor.otel_metrics_mixin import OtelMetricsMixin, _meter_provider_lock
+
+_READER_THREAD_NAME = "OtelPeriodicExportingMetricReader"
+
+
+@pytest.fixture(autouse=True)
+def reset_global_meter_provider(monkeypatch: pytest.MonkeyPatch):
+    """OpenTelemetry only allows the global MeterProvider to be set once; reset it per test."""
+    monkeypatch.setattr(metrics._internal, "_METER_PROVIDER", None)
+    monkeypatch.setattr(metrics._internal, "_METER_PROVIDER_SET_ONCE", Once())
+    yield
+    provider = metrics._internal._METER_PROVIDER
+    if (
+        provider is not None
+        and not getattr(provider, "_shutdown", False)
+        and hasattr(provider, "shutdown")
+    ):
+        provider.shutdown()
 
 
 @pytest.fixture
@@ -105,3 +126,170 @@ def test_no_metrics_when_disabled(
                 metric_names.extend(metric.name for metric in scope_metric.metrics)
 
     assert "mlflow.trace.span.duration" not in metric_names
+
+
+class _Processor(OtelMetricsMixin):
+    pass
+
+
+def _reader_threads() -> list[threading.Thread]:
+    return [t for t in threading.enumerate() if t.name == _READER_THREAD_NAME and t.is_alive()]
+
+
+def _spy_init(cls: type, **kwargs):
+    return mock.patch.object(cls, "__init__", autospec=True, side_effect=cls.__init__, **kwargs)
+
+
+@pytest.fixture
+def otlp_metrics_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "http://localhost:4318/v1/metrics")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_METRICS_PROTOCOL", "http/protobuf")
+    monkeypatch.setenv("OTEL_METRIC_EXPORT_INTERVAL", "600000")
+
+
+@pytest.mark.usefixtures("otlp_metrics_env")
+def test_repeated_processor_init_reuses_single_meter_provider() -> None:
+    # Each ``set_destination`` call builds new span processors that set up metrics again.
+    before = len(_reader_threads())
+    with (
+        _spy_init(MeterProvider) as provider_init,
+        _spy_init(PeriodicExportingMetricReader) as reader_init,
+    ):
+        processors = [_Processor() for _ in range(5)]
+        for processor in processors:
+            processor._setup_metrics_if_necessary()
+
+    assert all(p._duration_histogram is not None for p in processors)
+    assert provider_init.call_count == 1
+    assert reader_init.call_count == 1
+    assert len(_reader_threads()) == before + 1
+    assert isinstance(metrics.get_meter_provider(), MeterProvider)
+
+
+@pytest.mark.usefixtures("otlp_metrics_env")
+def test_application_meter_provider_is_reused(metric_reader: InMemoryMetricReader) -> None:
+    app_provider = metrics.get_meter_provider()
+    before = len(_reader_threads())
+    with (
+        _spy_init(MeterProvider) as provider_init,
+        _spy_init(PeriodicExportingMetricReader) as reader_init,
+    ):
+        processors = [_Processor() for _ in range(3)]
+        for processor in processors:
+            processor._setup_metrics_if_necessary()
+
+    provider_init.assert_not_called()
+    reader_init.assert_not_called()
+    assert len(_reader_threads()) == before
+    assert metrics.get_meter_provider() is app_provider
+
+    processors[-1]._duration_histogram.record(1.0)
+    data = metric_reader.get_metrics_data()
+    names = [
+        m.name
+        for rm in data.resource_metrics
+        for sm in rm.scope_metrics
+        if sm.scope.name == "mlflow.tracing"
+        for m in sm.metrics
+    ]
+    assert names == ["mlflow.trace.span.duration"]
+
+
+@pytest.mark.usefixtures("otlp_metrics_env")
+def test_provider_is_shut_down_when_another_provider_wins_registration() -> None:
+    winner = MeterProvider(metric_readers=[InMemoryMetricReader()])
+    original_set = metrics.set_meter_provider
+    before = len(_reader_threads())
+
+    def lose_race(provider: MeterProvider) -> None:
+        original_set(winner)
+        original_set(provider)  # Refused: the global provider can only be set once.
+
+    lock_held_during_shutdown: list[bool] = []
+    real_shutdown = MeterProvider.shutdown
+
+    def checked_shutdown(self: MeterProvider, *args, **kwargs):
+        lock_held_during_shutdown.append(_meter_provider_lock.locked())
+        return real_shutdown(self, *args, **kwargs)
+
+    with (
+        mock.patch.object(metrics, "set_meter_provider", side_effect=lose_race),
+        mock.patch.object(
+            MeterProvider, "shutdown", autospec=True, side_effect=checked_shutdown
+        ) as shutdown,
+    ):
+        processor = _Processor()
+        processor._setup_metrics_if_necessary()
+
+    assert metrics.get_meter_provider() is winner
+    shutdown.assert_called_once()
+    assert shutdown.call_args.args[0] is not winner
+    assert lock_held_during_shutdown == [False]
+    assert processor._duration_histogram is not None
+    assert len(_reader_threads()) == before
+
+
+@pytest.mark.usefixtures("otlp_metrics_env")
+def test_noop_meter_provider_is_reused() -> None:
+    noop = metrics.NoOpMeterProvider()
+    metrics.set_meter_provider(noop)
+    before = len(_reader_threads())
+    with (
+        _spy_init(MeterProvider) as provider_init,
+        _spy_init(PeriodicExportingMetricReader) as reader_init,
+    ):
+        processor = _Processor()
+        processor._setup_metrics_if_necessary()
+
+    provider_init.assert_not_called()
+    reader_init.assert_not_called()
+    assert len(_reader_threads()) == before
+    assert metrics.get_meter_provider() is noop
+    assert processor._duration_histogram is not None
+
+
+@pytest.mark.usefixtures("otlp_metrics_env")
+def test_no_reader_thread_leaks_when_set_meter_provider_raises() -> None:
+    before = len(_reader_threads())
+    with mock.patch.object(metrics, "set_meter_provider", side_effect=RuntimeError("boom")):
+        processor = _Processor()
+        with pytest.raises(RuntimeError, match="boom"):
+            processor._setup_metrics_if_necessary()
+
+    assert processor._duration_histogram is None
+    assert len(_reader_threads()) == before
+
+
+@pytest.mark.usefixtures("otlp_metrics_env")
+def test_no_reader_thread_leaks_when_meter_provider_init_raises() -> None:
+    before = len(_reader_threads())
+    with mock.patch.object(MeterProvider, "__init__", side_effect=RuntimeError("boom")):
+        processor = _Processor()
+        with pytest.raises(RuntimeError, match="boom"):
+            processor._setup_metrics_if_necessary()
+
+    assert processor._duration_histogram is None
+    assert len(_reader_threads()) == before
+
+
+@pytest.mark.usefixtures("otlp_metrics_env")
+def test_concurrent_processor_init_creates_single_meter_provider() -> None:
+    num_threads = 8
+    barrier = threading.Barrier(num_threads)
+    processors = [_Processor() for _ in range(num_threads)]
+    before = len(_reader_threads())
+
+    def setup(processor: _Processor) -> None:
+        barrier.wait()
+        processor._setup_metrics_if_necessary()
+
+    with _spy_init(MeterProvider) as provider_init:
+        threads = [threading.Thread(target=setup, args=(p,)) for p in processors]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+    assert provider_init.call_count == 1
+    assert len(_reader_threads()) == before + 1
+    assert all(p._duration_histogram is not None for p in processors)
