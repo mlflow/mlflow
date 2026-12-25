@@ -9,6 +9,7 @@ import mlflow.telemetry.utils
 from mlflow.entities.assessment import Expectation
 from mlflow.entities.document import Document
 from mlflow.entities.span import SpanType
+from mlflow.genai.evaluation.context import NoneContext, _set_context
 from mlflow.genai.scorers.validation import IS_DBX_AGENTS_INSTALLED
 
 # Import telemetry test fixtures from tests/telemetry/conftest.py
@@ -19,6 +20,15 @@ from tests.telemetry.conftest import (  # noqa: F401
     mock_telemetry_client,
     terminate_telemetry_client,
 )
+
+
+@pytest.fixture(autouse=True)
+def reset_eval_context():
+    # `eval_context` installs a global `RealContext`, which keeps the run ID of the last
+    # evaluation, and never removes it. Without a reset, later tests in the same process
+    # see another test's run.
+    yield
+    _set_context(NoneContext())
 
 
 @pytest.fixture

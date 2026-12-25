@@ -10,7 +10,7 @@ import hashlib
 import json
 import threading
 from http.server import HTTPServer, SimpleHTTPRequestHandler
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Self
 
 
@@ -85,8 +85,10 @@ def _make_handler(wheel_dir: Path) -> type[SimpleHTTPRequestHandler]:
             self.wfile.write(body)
 
         def translate_path(self, path: str) -> str:
+            # `_serve_project` lists files as `/mlflow/<filename>`, and they live directly in
+            # `wheel_dir` whatever it's named (e.g. `mlflow-dev-wheel` under pytest-xdist).
             path = path.split("?")[0].split("#")[0]
-            return str(wheel_dir.parent / path.lstrip("/"))
+            return str(wheel_dir / PurePosixPath(path).name)
 
         def log_message(self, format: str, *args: Any) -> None:
             pass
