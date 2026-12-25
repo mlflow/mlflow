@@ -1,5 +1,6 @@
 """HTTP requests from MLflow's built-in LLM features to a model provider."""
 
+import os
 from typing import Any
 
 import requests
@@ -23,15 +24,21 @@ def post_to_provider(url: str, **kwargs: Any) -> requests.Response:
 
     In a server job on a stored AI Gateway secret with its own ``api_base`` (see
     ``mlflow.genai.discovery.job._fetch_provider_credentials``), the request follows the gateway's
-    upstream policy for that secret: each address it connects to must be public, unless
-    ``MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS`` is true, and a redirect is always refused rather
-    than followed.
+    upstream policy for that secret: unless ``MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS`` is true,
+    it connects directly, ignoring proxy environment variables, and the address must be public. A
+    redirect is always refused rather than followed.
     """
     if not _MLFLOW_PROVIDER_API_BASE_SSRF_PROTECTION.get():
         return requests.post(url=url, **kwargs)
 
     with requests.Session() as session:
         if not MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS.get():
+            # Through a proxy, the checked address would be the proxy's, not the provider's.
+            session.trust_env = False
+            # trust_env also covers the CA bundle variables, which should still apply.
+            session.verify = (
+                os.environ.get("REQUESTS_CA_BUNDLE") or os.environ.get("CURL_CA_BUNDLE") or True
+            )
             adapter = SSRFProtectedHTTPAdapter()
             session.mount("http://", adapter)
             session.mount("https://", adapter)

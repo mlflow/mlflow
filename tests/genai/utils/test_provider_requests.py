@@ -4,12 +4,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
 import pytest
+import requests
 
 from mlflow.exceptions import MlflowException
 from mlflow.genai.judges.adapters.utils import send_chat_request
 from mlflow.genai.utils.llm_utils import _call_llm
 from mlflow.genai.utils.provider_requests import post_to_provider
 from mlflow.metrics.genai.model_utils import _send_request
+from mlflow.webhooks.ssrf import SSRFProtectedHTTPAdapter, _assert_public_peer
 
 
 class _Server:
@@ -107,6 +109,49 @@ def test_post_to_provider_ignores_webhook_private_ip_setting(monkeypatch, redire
 
 
 @pytest.mark.usefixtures("protection")
+def test_post_to_provider_checks_provider_address_instead_of_proxy(
+    monkeypatch, redirecting, internal
+):
+    monkeypatch.setenv("NO_PROXY", "")
+    monkeypatch.setenv("no_proxy", "")
+    monkeypatch.setenv("HTTP_PROXY", redirecting.url)
+    monkeypatch.setenv("http_proxy", redirecting.url)
+    proxy_port = redirecting.httpd.server_port
+
+    # Treat only the proxy as public: a request sent through it would pass the check.
+    def assert_public_peer(sock):
+        if sock.getpeername()[1] != proxy_port:
+            _assert_public_peer(sock)
+
+    with (
+        mock.patch(
+            "mlflow.webhooks.ssrf._assert_public_peer", side_effect=assert_public_peer
+        ) as mock_assert_public_peer,
+        pytest.raises(MlflowException, match="not at a public IP address"),
+    ):
+        post_to_provider(f"{internal.url}/v1", json={})
+    mock_assert_public_peer.assert_called_once()
+    assert redirecting.requests == []
+    assert internal.requests == []
+
+
+@pytest.mark.usefixtures("protection")
+@pytest.mark.parametrize("name", ["REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"])
+def test_post_to_provider_uses_ca_bundle_from_environment(monkeypatch, tmp_path, name):
+    monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
+    monkeypatch.delenv("CURL_CA_BUNDLE", raising=False)
+    bundle = str(tmp_path / "ca.pem")
+    monkeypatch.setenv(name, bundle)
+    with mock.patch.object(
+        SSRFProtectedHTTPAdapter, "send", side_effect=requests.ConnectionError("stop")
+    ) as mock_send:
+        with pytest.raises(requests.ConnectionError, match="stop"):
+            post_to_provider("https://example.com/v1", json={})
+    mock_send.assert_called_once()
+    assert mock_send.call_args.kwargs["verify"] == bundle
+
+
+@pytest.mark.usefixtures("protection")
 def test_post_to_provider_allows_private_address_when_configured(monkeypatch, internal):
     monkeypatch.setenv("MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS", "true")
     response = post_to_provider(f"{internal.url}/v1", json={})
@@ -160,11 +205,14 @@ def model(request, monkeypatch, redirecting) -> str:
 
 def _assert_call_llm_refused(model: str, match: str) -> None:
     with (
-        mock.patch("mlflow.genai.utils.llm_utils._is_litellm_available", return_value=True),
+        mock.patch(
+            "mlflow.genai.utils.llm_utils._is_litellm_available", return_value=True
+        ) as mock_available,
         mock.patch("mlflow.genai.utils.llm_utils.time.sleep") as mock_sleep,
         pytest.raises(MlflowException, match=match),
     ):
         _call_llm(model, [{"role": "user", "content": "hi"}])
+    mock_available.assert_called_once()
     # A refused request is not retried.
     mock_sleep.assert_not_called()
 
