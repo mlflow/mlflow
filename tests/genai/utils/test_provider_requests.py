@@ -107,11 +107,22 @@ def test_post_to_provider_ignores_webhook_private_ip_setting(monkeypatch, redire
 
 
 @pytest.mark.usefixtures("protection")
-def test_post_to_provider_allows_private_address_when_configured(monkeypatch, redirecting):
+def test_post_to_provider_allows_private_address_when_configured(monkeypatch, internal):
     monkeypatch.setenv("MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS", "true")
-    response = post_to_provider(f"{redirecting.url}/v1/307", json={})
+    response = post_to_provider(f"{internal.url}/v1", json={})
     assert response.status_code == 500
+    assert internal.requests == [("POST", "/v1")]
+
+
+@pytest.mark.usefixtures("protection")
+def test_post_to_provider_refuses_redirects_when_private_address_allowed(
+    monkeypatch, redirecting, internal
+):
+    monkeypatch.setenv("MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS", "true")
+    with pytest.raises(MlflowException, match=r"redirect \(HTTP 307\)"):
+        post_to_provider(f"{redirecting.url}/v1/307", json={})
     assert redirecting.requests == [("POST", "/v1/307")]
+    assert internal.requests == []
 
 
 @pytest.mark.usefixtures("protection", "public_loopback")
@@ -166,6 +177,16 @@ def test_call_llm_refuses_non_public_address_with_litellm_available(model, redir
 
 @pytest.mark.usefixtures("protection", "public_loopback")
 def test_call_llm_does_not_follow_redirects_with_litellm_available(model, redirecting, internal):
+    _assert_call_llm_refused(model, "redirect")
+    assert len(redirecting.requests) == 1
+    assert internal.requests == []
+
+
+@pytest.mark.usefixtures("protection")
+def test_call_llm_does_not_follow_redirects_when_private_address_allowed(
+    monkeypatch, model, redirecting, internal
+):
+    monkeypatch.setenv("MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS", "true")
     _assert_call_llm_refused(model, "redirect")
     assert len(redirecting.requests) == 1
     assert internal.requests == []

@@ -11,15 +11,13 @@ import pydantic
 import requests
 
 import mlflow
+from mlflow.environment_variables import _MLFLOW_PROVIDER_API_BASE_SSRF_PROTECTION
 from mlflow.gateway.config import EndpointType
 from mlflow.gateway.constants import GatewayCaller
 from mlflow.genai.judges.adapters.litellm_adapter import _is_litellm_available
 from mlflow.genai.utils.gateway_utils import gateway_caller as gateway_caller_context
 from mlflow.genai.utils.message_utils import pydantic_to_response_format
-from mlflow.genai.utils.provider_requests import (
-    ProviderRequestRefusedError,
-    ssrf_protection_enabled,
-)
+from mlflow.genai.utils.provider_requests import ProviderRequestRefusedError
 from mlflow.metrics.genai.model_utils import _get_provider_instance, _parse_model_uri, _send_request
 from mlflow.tracing.provider import trace_disabled
 from mlflow.tracking._tracking_service.utils import _get_store
@@ -159,8 +157,9 @@ def _call_llm(
         gateway_caller: The built-in feature to attribute the call to when ``model`` is a
             ``gateway:/`` URI, so the gateway can break its usage down by feature.
     """
-    # LiteLLM sends requests with its own HTTP client, which does not apply the protection.
-    use_litellm = _is_litellm_available() and not ssrf_protection_enabled()
+    # LiteLLM sends requests with its own HTTP client, which does not apply the protection and
+    # follows redirects.
+    use_litellm = _is_litellm_available() and not _MLFLOW_PROVIDER_API_BASE_SSRF_PROTECTION.get()
     call = _call_llm_via_litellm if use_litellm else _call_llm_via_gateway
     with gateway_caller_context(gateway_caller):
         return call(

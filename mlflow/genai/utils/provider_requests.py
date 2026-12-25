@@ -17,29 +17,24 @@ class ProviderRequestRefusedError(MlflowException):
     """A request refused by the gateway's upstream policy. Retrying it cannot succeed."""
 
 
-def ssrf_protection_enabled() -> bool:
-    return (
-        _MLFLOW_PROVIDER_API_BASE_SSRF_PROTECTION.get()
-        and not MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS.get()
-    )
-
-
 def post_to_provider(url: str, **kwargs: Any) -> requests.Response:
     """
     ``requests.post`` to a model provider.
 
     In a server job on a stored AI Gateway secret with its own ``api_base`` (see
     ``mlflow.genai.discovery.job._fetch_provider_credentials``), the request follows the gateway's
-    upstream policy for that secret: each address it connects to must be public, and a redirect is
-    refused rather than followed.
+    upstream policy for that secret: each address it connects to must be public, unless
+    ``MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS`` is true, and a redirect is always refused rather
+    than followed.
     """
-    if not ssrf_protection_enabled():
+    if not _MLFLOW_PROVIDER_API_BASE_SSRF_PROTECTION.get():
         return requests.post(url=url, **kwargs)
 
-    adapter = SSRFProtectedHTTPAdapter()
     with requests.Session() as session:
-        session.mount("http://", adapter)
-        session.mount("https://", adapter)
+        if not MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS.get():
+            adapter = SSRFProtectedHTTPAdapter()
+            session.mount("http://", adapter)
+            session.mount("https://", adapter)
         try:
             response = session.post(url=url, allow_redirects=False, **kwargs)
         except SSRFProtectionError as e:
