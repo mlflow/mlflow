@@ -18,9 +18,14 @@ from dspy.utils import DummyLM
 import mlflow
 from mlflow.entities.assessment import Assessment, AssessmentSource, Feedback
 from mlflow.entities.assessment_source import AssessmentSourceType
+from mlflow.entities.span import SpanType
 from mlflow.entities.trace import Trace
 from mlflow.exceptions import MlflowException
+from mlflow.gateway.constants import SYSTEM_ONE_CHAT_ROUTE_REJECTION_DETAIL
 from mlflow.genai.judges import make_judge
+from mlflow.genai.judges.adapters.base_adapter import AdapterInvocationOutput
+from mlflow.genai.judges.adapters.utils import ChatCompletionError
+from mlflow.genai.judges.context import _get_additional_judge_instructions
 from mlflow.genai.judges.instructions_judge import InstructionsJudge
 from mlflow.genai.judges.optimizers import MemAlignOptimizer
 from mlflow.genai.judges.optimizers.memalign.optimizer import (
@@ -34,7 +39,16 @@ from mlflow.genai.judges.optimizers.memalign.prompts import (
     EXAMPLES_SECTION_HEADER,
     GUIDELINES_SECTION_HEADER,
 )
-from mlflow.genai.scorers import RelevanceToQuery, Safety, get_scorer
+from mlflow.genai.judges.utils import FieldExtraction
+from mlflow.genai.scorers import (
+    Fluency,
+    Guidelines,
+    RelevanceToQuery,
+    RetrievalGroundedness,
+    RetrievalRelevance,
+    Safety,
+    get_scorer,
+)
 from mlflow.genai.scorers.base import Scorer, ScorerKind, SerializedScorer
 from mlflow.tracking.fluent import _get_experiment_id
 
@@ -710,23 +724,66 @@ def test_judge_call_delegates_to_base_judge_copy(sample_judge, sample_traces):
         assert "Be concise" not in aligned_judge._base_judge._instructions
 
 
-@pytest.mark.parametrize("scorer_class", [RelevanceToQuery, Safety])
+@contextmanager
+def _mock_judge_requests(values=()):
+    requests = []
+    values = iter(values)
+
+    def invoke(request):
+        requests.append(request)
+        value = next(values, "yes")
+        if isinstance(value, Exception):
+            raise value
+        return AdapterInvocationOutput(
+            feedback=Feedback(
+                name=request.assessment_name,
+                value=value,
+                rationale="Synthetic judgment",
+                source=AssessmentSource(
+                    source_type=AssessmentSourceType.LLM_JUDGE, source_id=request.model_uri
+                ),
+                metadata={"request_marker": "preserved"},
+            )
+        )
+
+    # Replace the provider boundary while retaining native field resolution and judge routing.
+    with (
+        patch("mlflow.genai.judges.utils.invocation_utils.get_adapter") as adapter,
+        patch(
+            "dspy.LM",
+            return_value=DummyLM([{"result": "yes", "rationale": "Synthetic judgment"}] * 10),
+        ),
+    ):
+        adapter.return_value.invoke.side_effect = invoke
+        yield requests
+
+
+def _judge_request_text(request):
+    if isinstance(request.prompt, str):
+        return request.prompt
+    return "\n".join(message.content or "" for message in request.prompt)
+
+
+@pytest.mark.parametrize("scorer_class", [RelevanceToQuery, Safety, Guidelines, Fluency])
 @pytest.mark.parametrize("use_trace", [False, True])
-def test_aligned_builtin_judge_scores_with_memory(scorer_class, use_trace, sample_traces):
-    judge = scorer_class(name="test_judge", model="openai:/synthetic-model")
+@pytest.mark.parametrize("model", ["openai:/synthetic-model", "databricks"])
+def test_aligned_builtin_judge_scores_with_memory(scorer_class, use_trace, model, sample_traces):
+    criterion = "The response must be in French."
+    options = {"guidelines": criterion} if scorer_class is Guidelines else {}
+    judge = scorer_class(name="test_judge", model=model, **options)
     original_instructions = judge.instructions
-    lm = DummyLM([{"result": "yes", "rationale": "Synthetic judgment"}])
 
     with mock_apis(guidelines=["Prefer concise answers"]) as mocks:
         mocks["search"].return_value = MagicMock(indices=[0])
         aligned = MemAlignOptimizer().align(judge, sample_traces[:1])
 
         kwargs = {"trace": sample_traces[0]} if use_trace else {"outputs": "Synthetic answer"}
-        if not use_trace and scorer_class is RelevanceToQuery:
+        if not use_trace and scorer_class is not Safety:
             kwargs["inputs"] = {"question": "Synthetic question"}
 
-        with patch("dspy.LM", return_value=lm) as mock_lm:
+        with _mock_judge_requests() as requests:
             result = aligned(**kwargs)
+            Safety(model="openai:/synthetic-model")(outputs="Unaligned response")
 
     assert isinstance(result, Feedback)
     assert result.name == judge.name
@@ -735,16 +792,252 @@ def test_aligned_builtin_judge_scores_with_memory(scorer_class, use_trace, sampl
     assert result.source.source_type == AssessmentSourceType.LLM_JUDGE
     assert result.source.source_id == judge.model
     assert result.metadata["retrieved_example_trace_ids"] == [sample_traces[0].info.trace_id]
-    mock_lm.assert_called_once_with(model="openai/synthetic-model")
-    assert len(lm.history) == 1
-    messages = lm.history[0]["messages"]
-    assert "Prefer concise answers" in messages[0]["content"]
-    assert "Example Judgements" in messages[0]["content"]
-    assert "output_0" in messages[0]["content"]
-    assert ("output_0" if use_trace else "Synthetic answer") in messages[-1]["content"]
-    assert "[[ ## expectations ## ]]" not in messages[-1]["content"]
-    assert "[[ ## trace ## ]]" not in messages[-1]["content"]
+    assert result.metadata["request_marker"] == "preserved"
+    assert len(requests) == 2
+    assert requests[0].model_uri == model
+    prompt = _judge_request_text(requests[0])
+    assert "Prefer concise answers" in prompt
+    assert "Example Judgements" in prompt
+    assert "output_0" in prompt
+    assert ("output_0" if use_trace else "Synthetic answer") in prompt
+    if scorer_class is Guidelines:
+        assert criterion in prompt
+        assert result.metadata["guideline"] == criterion
+    assert "Prefer concise answers" not in _judge_request_text(requests[1])
+    assert "Example Judgements" not in _judge_request_text(requests[1])
     assert judge.instructions == original_instructions
+
+
+@pytest.mark.parametrize("scorer_class", [RelevanceToQuery, Safety, Guidelines])
+def test_aligned_builtin_judge_preserves_request_options(scorer_class, sample_traces):
+    options = {"guidelines": "Respond in French"} if scorer_class is Guidelines else {}
+    inference_params = {"temperature": 0.23, "max_tokens": 123}
+    extra_headers = {"X-Synthetic-Endpoint": "custom-route"}
+    judge = scorer_class(
+        name="test_judge",
+        model="openai:/synthetic-model",
+        inference_params=inference_params,
+        extra_headers=extra_headers,
+        **options,
+    )
+    with mock_apis(guidelines=["Be concise"]) as mocks:
+        mocks["search"].return_value = MagicMock(indices=[0])
+        aligned = MemAlignOptimizer().align(judge, sample_traces[:1])
+        with _mock_judge_requests() as requests:
+            result = aligned(inputs={"question": "Synthetic question"}, outputs="Synthetic answer")
+    assert result.value == "yes"
+    assert requests[0].inference_params == inference_params
+    assert requests[0].extra_headers == extra_headers
+
+
+@pytest.mark.parametrize("scorer_class", [RelevanceToQuery, Safety])
+def test_aligned_builtin_judge_recovers_trace_fields_before_retrieval(scorer_class, sample_traces):
+    with mlflow.start_span(name="root"):
+        with mlflow.start_span(name="child") as span:
+            span.set_inputs("Nested question")
+            span.set_outputs("Nested response")
+    trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
+    judge = scorer_class(name="test_judge", model="openai:/synthetic-model")
+    with mock_apis(guidelines=["Be concise"]) as mocks:
+        mocks["search"].return_value = MagicMock(indices=[0])
+        aligned = MemAlignOptimizer().align(judge, sample_traces[:1])
+        with (
+            patch(
+                "mlflow.genai.scorers.builtin_scorers.get_chat_completions_with_structured_output",
+                return_value=FieldExtraction(
+                    inputs="Recovered question", outputs="Recovered response"
+                ),
+            ) as extract,
+            _mock_judge_requests() as requests,
+        ):
+            result = aligned(trace=trace)
+    assert result.value == "yes"
+    extract.assert_called_once()
+    prompt = _judge_request_text(requests[0])
+    assert "Recovered response" in prompt
+    if scorer_class is RelevanceToQuery:
+        assert "Recovered question" in prompt
+    assert (
+        "Recovered question" if scorer_class is RelevanceToQuery else "Recovered response"
+    ) in str(mocks["search"].call_args)
+
+
+@pytest.mark.parametrize("scorer_class", [RelevanceToQuery, Safety])
+def test_aligned_builtin_judge_validates_fields_before_retrieval(scorer_class, sample_traces):
+    judge = scorer_class(name="test_judge", model="openai:/synthetic-model")
+    with mock_apis() as mocks:
+        aligned = MemAlignOptimizer().align(judge, sample_traces[:1])
+        with (
+            _mock_judge_requests(),
+            pytest.raises(MlflowException, match="requires the following fields:.*outputs"),
+        ):
+            aligned(inputs={"question": "Missing response"})
+        mocks["search"].assert_not_called()
+
+
+@pytest.mark.parametrize("scorer_class", [RetrievalRelevance, RetrievalGroundedness])
+@pytest.mark.parametrize("model", ["openai:/synthetic-model", "databricks"])
+def test_aligned_builtin_judge_preserves_span_assessments(
+    scorer_class, model, sample_traces, sample_rag_trace
+):
+    judge = scorer_class(name="test_judge", model=model)
+    with mock_apis(guidelines=["Check each retrieved document"]) as mocks:
+        mocks["search"].return_value = MagicMock(indices=[0])
+        aligned = MemAlignOptimizer().align(judge, sample_traces[:1])
+        with _mock_judge_requests(["yes", "no", "yes"]) as requests:
+            results = aligned(trace=sample_rag_trace)
+    span_ids = [s.span_id for s in sample_rag_trace.search_spans(span_type=SpanType.RETRIEVER)]
+    assert isinstance(results, list)
+    assert {result.span_id for result in results} == set(span_ids)
+    assert all(
+        result.metadata["retrieved_example_trace_ids"] == [sample_traces[0].info.trace_id]
+        for result in results
+    )
+    assert all("Check each retrieved document" in _judge_request_text(r) for r in requests)
+    if scorer_class is RetrievalRelevance:
+        assert [(r.name, r.value, r.span_id) for r in results] == [
+            ("test_judge/precision", 0.5, span_ids[0]),
+            ("test_judge", "yes", span_ids[0]),
+            ("test_judge", "no", span_ids[0]),
+            ("test_judge/precision", 1.0, span_ids[1]),
+            ("test_judge", "yes", span_ids[1]),
+        ]
+        chunks = [r for r in results if r.name == "test_judge"]
+        assert [r.metadata["chunk_index"] for r in chunks] == [0, 1, 0]
+        assert all(r.metadata["request_marker"] == "preserved" for r in chunks)
+    else:
+        assert [(r.value, r.span_id) for r in results] == [
+            ("yes", span_ids[0]),
+            ("no", span_ids[1]),
+        ]
+        assert all(r.metadata["request_marker"] == "preserved" for r in results)
+
+
+@pytest.mark.parametrize(
+    ("model", "scorer_class", "options", "request_target"),
+    [
+        ("typesafe:/jev-latest", Safety, {}, "_send_request"),
+        ("gateway:/synthetic-system-one", Safety, {}, "_send_gateway_request"),
+        (
+            "databricks:/catalog.schema.synthetic",
+            Guidelines,
+            {"guidelines": "The response must be in French.", "model_api": "decisions"},
+            "_send_databricks_request",
+        ),
+    ],
+)
+def test_aligned_builtin_judge_preserves_decisions_routing(
+    model, scorer_class, options, request_target, sample_traces
+):
+    judge = scorer_class(name="test_judge", model=model, **options)
+    response = MagicMock(status_code=200)
+    response.json.return_value = {
+        "model": "synthetic-jev",
+        "answers": {
+            "evaluation": {
+                "type": "choice",
+                "choice": "yes",
+                "probabilities": {"yes": 0.8, "no": 0.2},
+                "confidence": 0.9,
+            }
+        },
+    }
+    with mock_apis(guidelines=["Be concise"]) as mocks:
+        mocks["search"].return_value = MagicMock(indices=[0])
+        aligned = MemAlignOptimizer().align(judge, sample_traces[:1])
+        with (
+            patch(
+                "mlflow.genai.judges.typesafe." + request_target, return_value=response
+            ) as request,
+            patch(
+                "dspy.LM",
+                return_value=DummyLM([{"result": "yes", "rationale": "Synthetic judgment"}]),
+            ),
+            patch("mlflow.genai.judges.structured_judge._gateway_system_one_cache", set()),
+            patch(
+                "mlflow.genai.judges.structured_judge._resolve_gateway_uri",
+                return_value="http://synthetic-gateway",
+            ),
+            patch("mlflow.genai.judges.utils.invocation_utils.get_adapter") as adapter,
+        ):
+            cause = ChatCompletionError(
+                status_code=400, message=SYSTEM_ONE_CHAT_ROUTE_REJECTION_DETAIL
+            )
+            rejection = MlflowException("Synthetic System One chat rejection")
+            rejection.__cause__ = cause
+            adapter.return_value.invoke.side_effect = rejection
+            result = aligned(inputs={"question": "Synthetic question"}, outputs="Synthetic answer")
+            if model.startswith("gateway:"):
+                adapter.return_value.invoke.assert_called_once()
+                assert "Be concise" in _judge_request_text(
+                    adapter.return_value.invoke.call_args.args[0]
+                )
+            else:
+                adapter.assert_not_called()
+    assert result.value == "yes"
+    assert result.rationale is None
+    assert result.source.source_id == model
+    assert result.metadata["typesafe.model"] == "synthetic-jev"
+    request.assert_called_once()
+    payload = request.call_args.args[0]
+    instructions = payload["questions"]["evaluation"]["instructions"]
+    assert "Be concise" in instructions
+    assert "Example Judgements" in instructions
+    assert "output_0" in instructions
+    assert "Synthetic answer" in str(payload["state"])
+    if scorer_class is Guidelines:
+        assert options["guidelines"] in str(payload)
+        assert result.metadata["guideline"] == options["guidelines"]
+
+
+def test_aligned_builtin_judge_clears_memory_after_provider_failure(sample_traces):
+    judge = Safety(name="test_judge", model="openai:/synthetic-model")
+    with mock_apis(guidelines=["Private row memory"]) as mocks:
+        mocks["search"].return_value = MagicMock(indices=[0])
+        aligned = MemAlignOptimizer().align(judge, sample_traces[:1])
+        with _mock_judge_requests([MlflowException("Synthetic provider failure")]) as requests:
+            with pytest.raises(MlflowException, match="Synthetic provider failure"):
+                aligned(outputs="Failed row")
+            judge(outputs="Unaligned row")
+    assert "Private row memory" in _judge_request_text(requests[0])
+    assert "Private row memory" not in _judge_request_text(requests[1])
+    assert "Example Judgements" not in _judge_request_text(requests[1])
+
+
+def test_aligned_builtin_judge_isolates_concurrent_memory(sample_traces):
+    judge = Safety(name="test_judge", model="openai:/synthetic-model")
+    with mock_apis() as mocks:
+        aligned = MemAlignOptimizer().align(judge, sample_traces[:2])
+        mocks["search"].side_effect = lambda query, **kwargs: MagicMock(
+            indices=[0 if "row-0" in str(query) else 1]
+        )
+        barrier = threading.Barrier(2)
+        captured = {}
+
+        def get_adapter(**kwargs):
+            row = "row-0" if "row-0" in kwargs["prompt"] else "row-1"
+            barrier.wait(timeout=10)
+            captured[row] = (kwargs["prompt"], _get_additional_judge_instructions())
+            return MagicMock(
+                invoke=lambda request: AdapterInvocationOutput(
+                    feedback=Feedback(name=request.assessment_name, value="yes")
+                )
+            )
+
+        with (
+            patch(
+                "mlflow.genai.judges.utils.invocation_utils.get_adapter", side_effect=get_adapter
+            ),
+            ThreadPoolExecutor(max_workers=2, thread_name_prefix="MemAlignBuiltinRaceTest") as pool,
+        ):
+            futures = [pool.submit(aligned, outputs=row) for row in ("row-0", "row-1")]
+            assert [future.result(timeout=30).value for future in futures] == ["yes", "yes"]
+    for index, row in enumerate(("row-0", "row-1")):
+        prompt, active_memory = captured[row]
+        assert f"output_{index}" in prompt
+        assert f"output_{1 - index}" not in prompt
+        assert f"output_{index}" in active_memory
+        assert f"output_{1 - index}" not in active_memory
 
 
 def test_memory_augmented_judge_extracts_inputs_outputs_from_trace(sample_judge, sample_traces):

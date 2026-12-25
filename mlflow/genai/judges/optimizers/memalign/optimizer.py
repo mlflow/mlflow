@@ -1,4 +1,5 @@
 import copy
+import inspect
 import logging
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
@@ -12,6 +13,7 @@ from mlflow.entities.trace import Trace
 from mlflow.environment_variables import MLFLOW_GENAI_EVAL_MAX_WORKERS
 from mlflow.exceptions import MlflowException
 from mlflow.genai.judges.base import AlignmentOptimizer, Judge, JudgeField
+from mlflow.genai.judges.context import _additional_judge_instructions
 from mlflow.genai.judges.instructions_judge import InstructionsJudge
 from mlflow.genai.judges.optimizers.dspy_utils import (
     _check_dspy_installed,
@@ -39,6 +41,11 @@ from mlflow.genai.scorers.base import (
     _SERIALIZATION_VERSION,
     ScorerKind,
     SerializedScorer,
+)
+from mlflow.genai.scorers.builtin_scorers import (
+    BuiltInScorer,
+    _validate_required_fields,
+    resolve_scorer_fields,
 )
 from mlflow.genai.utils.trace_utils import (
     resolve_expectations_from_trace,
@@ -332,10 +339,27 @@ class MemoryAugmentedJudge(Judge):
         outputs: Any = None,
         expectations: dict[str, Any] | None = None,
         trace: Trace | None = None,
-    ) -> Assessment:
+    ) -> Assessment | list[Assessment]:
         self._lazy_init()
 
-        if trace is not None:
+        is_builtin = isinstance(self._base_judge, BuiltInScorer)
+        if is_builtin:
+            fields = resolve_scorer_fields(
+                trace,
+                self._base_judge,
+                inputs,
+                outputs,
+                expectations,
+                model=self.model,
+                extract_expectations=True,
+            )
+            _validate_required_fields(
+                fields, self._base_judge, f"{type(self._base_judge).__name__} scorer"
+            )
+            inputs = fields.inputs
+            outputs = fields.outputs
+            expectations = fields.expectations
+        elif trace is not None:
             inputs = resolve_inputs_from_trace(inputs, trace)
             outputs = resolve_outputs_from_trace(outputs, trace)
             expectations = resolve_expectations_from_trace(expectations, trace)
@@ -358,13 +382,23 @@ class MemoryAugmentedJudge(Judge):
         relevant_examples = [example for example, _ in retrieved_results]
         retrieved_trace_ids = [trace_id for _, trace_id in retrieved_results]
 
-        instructions = self._build_augmented_instructions(guidelines, relevant_examples)
+        instructions = self._build_augmented_instructions(
+            guidelines, relevant_examples, include_base_instructions=not is_builtin
+        )
         if isinstance(self._base_judge, InstructionsJudge):
             # Preserve agentic tool-calling for {{ trace }} judges. Only _instructions is
             # reassigned on the per-call copy, so memory cannot bleed across scored rows.
             scoring_judge = self._base_judge.model_copy()
             scoring_judge._instructions = instructions
             prediction = scoring_judge(**query_kwargs)
+        elif is_builtin:
+            scoring_judge = self._base_judge.model_copy()
+            parameters = inspect.signature(scoring_judge.__call__).parameters
+            # Let the scorer render its criterion, select its API, and retain span assessments.
+            with _additional_judge_instructions(instructions):
+                prediction = scoring_judge(**{
+                    name: value for name, value in query_kwargs.items() if name in parameters
+                })
         else:
             import dspy
 
@@ -389,12 +423,14 @@ class MemoryAugmentedJudge(Judge):
 
         # Reset metadata["guideline"], which the UI renders as a short per-assertion label, to
         # the base criterion so retrieved examples aren't persisted onto every assessment.
-        metadata = {**(prediction.metadata or {})}
-        if "guideline" in metadata:
-            metadata["guideline"] = self._base_judge.instructions
-        if retrieved_trace_ids:
-            metadata["retrieved_example_trace_ids"] = retrieved_trace_ids
-        prediction.metadata = metadata
+        assessments = prediction if isinstance(prediction, list) else [prediction]
+        for assessment in assessments:
+            metadata = {**(assessment.metadata or {})}
+            if isinstance(self._base_judge, InstructionsJudge) and "guideline" in metadata:
+                metadata["guideline"] = self._base_judge.instructions
+            if retrieved_trace_ids:
+                metadata["retrieved_example_trace_ids"] = retrieved_trace_ids
+            assessment.metadata = metadata
 
         return prediction
 
@@ -402,13 +438,15 @@ class MemoryAugmentedJudge(Judge):
         self,
         guidelines: list[str],
         examples: list["dspy.Example"],
+        *,
+        include_base_instructions: bool = True,
     ) -> str:
         """Build instructions augmented with MemAlign guidelines and retrieved examples.
 
         Section order (examples, then guidelines) and header wording match the DSPy
         signature this replaced, whose fields were prepended in that order.
         """
-        parts = [self._base_judge.instructions]
+        parts = [self._base_judge.instructions] if include_base_instructions else []
 
         if examples:
             parts.append(f"\n\nExample Judgements ({len(examples)}):")
