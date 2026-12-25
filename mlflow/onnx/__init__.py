@@ -296,7 +296,7 @@ class _OnnxModelWrapper:
                     sess_options.execution_mode = onnxruntime.ExecutionMode.ORT_SEQUENTIAL
                 elif execution_mode.upper() == "PARALLEL":
                     sess_options.execution_mode = onnxruntime.ExecutionMode.ORT_PARALLEL
-            if graph_optimization_level := options.get("graph_optimization_level"):
+            if (graph_optimization_level := options.get("graph_optimization_level")) is not None:
                 sess_options.graph_optimization_level = onnxruntime.GraphOptimizationLevel(
                     graph_optimization_level
                 )
