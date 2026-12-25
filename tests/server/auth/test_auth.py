@@ -5915,66 +5915,45 @@ def test_prompt_optimization_job_search_permissions(client, monkeypatch):
 def test_prompt_optimization_job_create_permissions(client, monkeypatch):
     user1, password1 = create_user(client.tracking_uri)
     user2, password2 = create_user(client.tracking_uri)
+    prompt_name = f"optimization_prompt_{random_str()}"
 
-    # user1 creates an experiment and a dataset linked to it
+    # user1 creates an experiment, a prompt and a dataset linked to the experiment
     with User(user1, password1, monkeypatch):
         experiment_id = client.create_experiment("prompt_optimization_create_test")
+        client.register_prompt(prompt_name, "Hello, {{name}}!")
     dataset_id = _create_dataset(
         client.tracking_uri, (user1, password1), random_str(), experiment_id
     )
 
-    # Grant READ permission to user2 (not enough for create)
-    grant_role_permission(
-        client.tracking_uri,
-        user2,
-        "experiment",
-        experiment_id,
-        "READ",
-    )
-
-    # user2 cannot create jobs (READ doesn't grant update)
-    response = requests.post(
-        url=client.tracking_uri + "/api/3.0/mlflow/prompt-optimization/jobs",
-        json={
-            "experiment_id": experiment_id,
-            "source_prompt_uri": "prompts:/test/1",
-            "config": {
-                "optimizer_type": 1,  # GEPA
-                "dataset_id": dataset_id,
-                "scorers": ["Correctness"],
+    def create_job(auth=(user2, password2)):
+        return requests.post(
+            url=client.tracking_uri + "/api/3.0/mlflow/prompt-optimization/jobs",
+            json={
+                "experiment_id": experiment_id,
+                "source_prompt_uri": f"prompts:/{prompt_name}/1",
+                "config": {
+                    "optimizer_type": 1,  # GEPA
+                    "dataset_id": dataset_id,
+                    "scorers": ["Correctness"],
+                },
             },
-        },
-        auth=(user2, password2),
-    )
-    assert response.status_code == 403
+            auth=auth,
+        )
 
-    # Grant EDIT permission to user2
-    grant_role_permission(
-        client.tracking_uri,
-        user2,
-        "experiment",
-        experiment_id,
-        "EDIT",
-    )
+    # READ on the experiment doesn't grant update, even with EDIT on the prompt
+    read_user, read_password = create_user(client.tracking_uri)
+    grant_role_permission(client.tracking_uri, read_user, "prompt", prompt_name, "EDIT")
+    grant_role_permission(client.tracking_uri, read_user, "experiment", experiment_id, "READ")
+    assert create_job(auth=(read_user, read_password)).status_code == 403
 
-    # user2 can now create jobs (EDIT grants can_update)
-    # The request will fail for other reasons (missing prompt, etc.)
-    # but should pass the permission check
-    response = requests.post(
-        url=client.tracking_uri + "/api/3.0/mlflow/prompt-optimization/jobs",
-        json={
-            "experiment_id": experiment_id,
-            "source_prompt_uri": "prompts:/test/1",
-            "config": {
-                "optimizer_type": 1,  # GEPA
-                "dataset_id": dataset_id,
-                "scorers": ["Correctness"],
-            },
-        },
-        auth=(user2, password2),
-    )
-    # Should not be 403 (permission denied)
-    assert response.status_code != 403
+    # EDIT on the experiment is not enough: the job registers a new version of the prompt
+    grant_role_permission(client.tracking_uri, user2, "experiment", experiment_id, "EDIT")
+    assert create_job().status_code == 403
+
+    # EDIT on the prompt as well passes the permission check. The request may still fail for
+    # other reasons, but not with 403.
+    grant_role_permission(client.tracking_uri, user2, "prompt", prompt_name, "EDIT")
+    assert create_job().status_code != 403
 
 
 @pytest.mark.parametrize(
@@ -5985,10 +5964,13 @@ def test_prompt_optimization_job_create_permissions(client, monkeypatch):
 def test_prompt_optimization_job_create_requires_read_on_dataset(client, monkeypatch):
     user1, password1 = create_user(client.tracking_uri)
     user2, password2 = create_user(client.tracking_uri)
+    prompt_name = f"optimization_prompt_{random_str()}"
     with User(user1, password1, monkeypatch):
         experiment_id1 = client.create_experiment("dataset_owner")
     with User(user2, password2, monkeypatch):
         experiment_id2 = client.create_experiment("job_owner")
+        # Owning the source prompt leaves the dataset as the only missing permission.
+        client.register_prompt(prompt_name, "Hello, {{name}}!")
     dataset_id = _create_dataset(
         client.tracking_uri, (user1, password1), random_str(), experiment_id1
     )
@@ -5997,7 +5979,7 @@ def test_prompt_optimization_job_create_requires_read_on_dataset(client, monkeyp
         url=client.tracking_uri + "/api/3.0/mlflow/prompt-optimization/jobs",
         json={
             "experiment_id": experiment_id2,
-            "source_prompt_uri": "prompts:/test/1",
+            "source_prompt_uri": f"prompts:/{prompt_name}/1",
             "config": {"optimizer_type": 1, "dataset_id": dataset_id},
         },
         auth=(user2, password2),
@@ -11128,6 +11110,12 @@ def test_source_prompt_requirements_resolves_the_name_like_load_prompt(monkeypat
     # a DENY on either the literal name or the alias-stripped one stops the job.
     assert gated_names("plainname") == ["plainname"]
     assert gated_names("other@latest") == ["other@latest", "other"]
+    # Everything from `?` on is the query, so this loads alias `prod` of `other`.
+    assert gated_names("other@prod?x@ignored") == [
+        "other",
+        "other@prod?x@ignored",
+        "other@prod?x",
+    ]
 
     # Unresolvable forms refuse instead of authorizing a name the gate could not read.
     # `prompts:/plain` has no version or alias, which prompts have no form for; `@prod` has no

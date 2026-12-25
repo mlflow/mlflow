@@ -82,6 +82,7 @@ from mlflow.genai.discovery.schedule import (
     write_detection_schedule_owner,
 )
 from mlflow.prompt.constants import IS_PROMPT_TAG_KEY
+from mlflow.prompt.registry_utils import parse_prompt_name_or_uri
 from mlflow.protos.databricks_pb2 import (
     BAD_REQUEST,
     INTERNAL_ERROR,
@@ -1752,6 +1753,43 @@ def _optimizer_gateway_endpoint(optimizer_config_json: str) -> str | None:
 
 _OPTIMIZER_ENDPOINT_UNRESOLVED = object()
 
+# Inference parameters that may be merged into a `gateway:/` reflection call. Anything else could
+# route the call away from the endpoint `reflection_model` names (`model`, `api_base`, LiteLLM's
+# `fallbacks`/`model_list`, ...), so it is refused rather than enumerated.
+_GATEWAY_REFLECTION_INFERENCE_PARAMS = frozenset({
+    "temperature",
+    "top_p",
+    "top_k",
+    "max_tokens",
+    "max_completion_tokens",
+    "stop",
+    "seed",
+    "presence_penalty",
+    "frequency_penalty",
+    "reasoning_effort",
+})
+
+
+def _optimizer_overrides_gateway_routing(optimizer_config_json: str) -> bool:
+    """Whether the config's reflection call kwargs could override the endpoint it calls.
+
+    MetaPrompt merges ``lm_kwargs`` and GEPA merges ``gepa_kwargs.reflection_lm_kwargs`` into the
+    reflection call, after the endpoint has been resolved from ``reflection_model``.
+    """
+    config = json.loads(optimizer_config_json)
+    gepa_kwargs = config.get("gepa_kwargs")
+    candidates = [
+        config.get("lm_kwargs"),
+        gepa_kwargs.get("reflection_lm_kwargs") if isinstance(gepa_kwargs, dict) else None,
+    ]
+    for kwargs in candidates:
+        if kwargs is None:
+            continue
+        # A non-dict could still be merged (e.g. a list of key-value pairs), so refuse it.
+        if not isinstance(kwargs, dict) or kwargs.keys() - _GATEWAY_REFLECTION_INFERENCE_PARAMS:
+            return True
+    return False
+
 
 def _optimizer_gateway_endpoint_requirement(optimizer_config_json: str):
     """The gateway-endpoint requirement for the reflection model, keyed by its stored id.
@@ -1760,16 +1798,20 @@ def _optimizer_gateway_endpoint_requirement(optimizer_config_json: str):
     config carries matched no grant and a denied endpoint was not blocked. Resolve the name the
     way every other gateway route addresses an endpoint. Returns ``None`` when the config names
     no gateway endpoint, or ``_OPTIMIZER_ENDPOINT_UNRESOLVED`` when it names one that cannot be
-    resolved, which must refuse rather than drop the requirement.
+    resolved or that the reflection call kwargs could route away from, which must refuse rather
+    than drop the requirement.
     """
     endpoint_name = _optimizer_gateway_endpoint(optimizer_config_json)
     if endpoint_name is None:
         return None
+    if _optimizer_overrides_gateway_routing(optimizer_config_json):
+        return _OPTIMIZER_ENDPOINT_UNRESOLVED
     try:
         endpoint = _get_tracking_store().get_gateway_endpoint(name=endpoint_name)
     except MlflowException:
         return _OPTIMIZER_ENDPOINT_UNRESOLVED
-    return Requirement(RESOURCE_TYPE_GATEWAY_ENDPOINT, endpoint.endpoint_id, ACTION_NOT_DENIED)
+    # The reflection model calls the endpoint, so require what invoking it directly requires.
+    return Requirement(RESOURCE_TYPE_GATEWAY_ENDPOINT, endpoint.endpoint_id, "use")
 
 
 def _registered_scorer_names(names: "Sequence[str]") -> list[str]:
@@ -1798,11 +1840,14 @@ def _source_prompt_names(prompt_uri: str) -> "list[str]":
     disagreed for any name containing ``@``, so the grant was checked on a prompt the worker never
     loads and a ``DENY`` on the real one did not stop the job.
 
-    A bare name is normalized by ``parse_prompt_name_or_uri`` into ``prompts:/<value>@latest``, so
-    the whole value is the name even when it embeds an ``@``: ``other@latest`` loads a prompt
-    literally named ``other@latest``, not alias ``latest`` of prompt ``other``. That is surprising
-    enough that a caller writing it plausibly meant the latter, so both readings are required and a
-    ``DENY`` on either stops the job.
+    A bare name is normalized by ``parse_prompt_name_or_uri`` into ``prompts:/<value>@latest`` and
+    then parsed the same way, so the loaded name is whatever the parser reads out of that URI. It
+    is usually the whole value, even when it embeds an ``@``: ``other@latest`` loads a prompt
+    literally named ``other@latest``, not alias ``latest`` of prompt ``other``. But URL syntax in
+    the value changes it: ``other@prod?x`` loads alias ``prod`` of ``other``, because everything
+    from ``?`` on is the query. The loaded name comes first. The literal value and its
+    alias-stripped reading follow, because a caller writing them plausibly meant those prompts, so
+    a ``DENY`` on any reading stops the job.
     """
     if prompt_uri.startswith("prompts:/"):
         try:
@@ -1812,14 +1857,19 @@ def _source_prompt_names(prompt_uri: str) -> "list[str]":
             # which prompts have no form for.
             return []
         return [name] if name else []
-    names = [prompt_uri]
+    if "@" in prompt_uri and not prompt_uri.rpartition("@")[0]:
+        # `@prod`: no name precedes the alias, so nothing could be identified.
+        return []
+    try:
+        loaded_name = _parse_model_uri(parse_prompt_name_or_uri(prompt_uri), scheme="prompts").name
+    except MlflowException:
+        return []
+    if not loaded_name:
+        return []
+    readings = [loaded_name, prompt_uri]
     if "@" in prompt_uri:
-        before_alias = prompt_uri.rpartition("@")[0]
-        if not before_alias:
-            # `@prod`: no name precedes the alias, so nothing could be identified.
-            return []
-        names.append(before_alias)
-    return names
+        readings.append(prompt_uri.rpartition("@")[0])
+    return list(dict.fromkeys(readings))
 
 
 def _source_prompt_requirements(prompt_uri: str) -> "list[Requirement] | None":
@@ -1830,12 +1880,16 @@ def _source_prompt_requirements(prompt_uri: str) -> "list[Requirement] | None":
         # Non-empty but no name could be read. The worker still resolves it somehow, so refuse
         # rather than authorize a prompt the auth layer could not identify.
         return None
+    loaded_name, *other_readings = names
     return [
+        # The worker loads this prompt and registers a new version under its name, so require
+        # what `CreateModelVersion` requires on it.
+        Requirement(RESOURCE_TYPE_PROMPT, _stored_registered_model_name(loaded_name), "update"),
         *(
             Requirement(
                 RESOURCE_TYPE_PROMPT, _stored_registered_model_name(name), ACTION_NOT_DENIED
             )
-            for name in names
+            for name in other_readings
         ),
         Requirement(RESOURCE_TYPE_PROMPT_VERSION, "*", ACTION_NOT_DENIED),
     ]
