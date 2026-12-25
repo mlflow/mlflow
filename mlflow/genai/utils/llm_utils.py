@@ -120,12 +120,18 @@ class _TokenCounter:
 
     def track(self, response: litellm.ModelResponse | ResponsePayload) -> None:
         with self._lock:
+            cost = (getattr(response, "_hidden_params", None) or {}).get("response_cost")
             if response.usage:
-                self.input_tokens += response.usage.prompt_tokens or 0
-                self.output_tokens += response.usage.completion_tokens or 0
-            if hidden := getattr(response, "_hidden_params", None):
-                if cost := hidden.get("response_cost"):
-                    self.add_cost(cost)
+                input_tokens = response.usage.prompt_tokens or 0
+                output_tokens = response.usage.completion_tokens or 0
+                self.input_tokens += input_tokens
+                self.output_tokens += output_tokens
+                # Only LiteLLM responses carry a cost. Price the others here, because `cost_usd`
+                # looks up a price only when nothing else has added a cost.
+                if cost is None and self._model:
+                    cost = _lookup_model_cost(self._model, input_tokens, output_tokens)
+            if cost:
+                self.add_cost(cost)
 
     def to_dict(self) -> dict[str, int | float]:
         result = {}
@@ -243,7 +249,7 @@ def _call_llm_via_gateway(
     # strips unsupported params (e.g. response_format) per model before sending
     # the request, while this path sends them as-is. Not an issue for OpenAI
     # and Anthropic which both support structured outputs. Also missing:
-    # no context window management and no per-request cost tracking.
+    # context window management.
     provider_name, model_name = _parse_model_uri(model)
     provider = _get_provider_instance(provider_name, model_name)
 
