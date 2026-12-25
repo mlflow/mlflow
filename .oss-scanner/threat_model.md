@@ -44,6 +44,9 @@ ones `mlflow server` exposes over HTTP (FastAPI on uvicorn by default, see `mlfl
   `MLFLOW_AUTH_ADMIN_PASSWORD` (see `docs/docs/self-hosting/security/basic-http-auth.mdx`).
 - `mlflow models serve -m <model-uri> --env-manager local` starts a scoring server.
 - Tests: `pytest tests/server`, `pytest tests/server/auth`, `pytest tests/gateway`, `pytest tests/store`.
+- Creating a webhook resolves its hostname, which fails without a network. Before testing webhooks or running
+  `tests/store`, run `echo "93.184.216.34 example.com" >> /etc/hosts` as root. Add it at run time, because
+  Docker replaces `/etc/hosts` when a container starts.
 
 ## How you rate severity
 
