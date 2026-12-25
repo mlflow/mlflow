@@ -20,6 +20,7 @@ from mlflow.protos.databricks_pb2 import (
 from mlflow.server import auth as auth_module
 from mlflow.server._request_keys import MCP_SERVER_ALLOWED_ACTIONS
 from mlflow.server.auth.permissions import get_permission
+from mlflow.server.constants import ARTIFACTS_ONLY_ENV_VAR
 from mlflow.server.fastapi_app import add_registry_exception_handlers
 from mlflow.server.mcp_server_api import (
     CreateMCPServerRequest,
@@ -107,6 +108,35 @@ def mock_icon_url_dns_resolution():
 
     with mock.patch("mlflow.utils.validation.socket.getaddrinfo", side_effect=_resolve):
         yield
+
+
+@pytest.mark.parametrize("prefix", get_mcp_server_api_route_prefixes())
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("post", "", {"name": "com.example/my-server"}),
+        ("get", "", None),
+        ("patch", "/com.example%2Fmy-server", {"description": "updated"}),
+        ("delete", "/com.example%2Fmy-server", None),
+    ],
+)
+def test_mcp_server_registry_is_disabled_in_artifacts_only_mode(
+    prefix: str,
+    method: str,
+    path: str,
+    body: dict[str, Any] | None,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv(ARTIFACTS_ONLY_ENV_VAR, "true")
+    client = TestClient(_create_registry_fastapi_app(prefix))
+
+    with mock.patch("mlflow.server.handlers._get_tracking_store") as get_tracking_store:
+        response = client.request(method, f"{prefix}{path}", json=body)
+
+    assert response.status_code == 503
+    assert response.json()["error_code"] == "TEMPORARILY_UNAVAILABLE"
+    assert "artifacts-only" in response.json()["message"]
+    get_tracking_store.assert_not_called()
 
 
 def test_create_server(client):
