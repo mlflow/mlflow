@@ -3599,8 +3599,9 @@ def test_create_promptlab_run_validator_denied_without_workspace_permission(
 
 
 @pytest.mark.parametrize("path", [GET_TRACE_ARTIFACT, GET_TRACE_ARTIFACT_V3])
+@pytest.mark.parametrize("span_projection", ["", "outline", "content"])
 def test_trace_artifact_validator_denied_without_workspace_permission(
-    workspace_permission_setup, path
+    workspace_permission_setup, path, span_projection
 ):
     store = workspace_permission_setup["store"]
     username = workspace_permission_setup["username"]
@@ -3609,7 +3610,7 @@ def test_trace_artifact_validator_denied_without_workspace_permission(
     with auth_module.app.test_request_context(
         path,
         method="GET",
-        query_string={"request_id": "trace-1"},
+        query_string={"request_id": "trace-1", "span_projection": span_projection},
     ):
         assert not auth_module.validate_can_read_trace_artifact()
 
@@ -4412,6 +4413,34 @@ def test_create_mcp_server_vetoes_the_exact_name_from_the_body(
         return {"name": "com.test/srv"}
 
     request = SimpleNamespace(method="POST", json=body, state=SimpleNamespace(), query_params={})
+    assert asyncio.run(validator(username, request)) is allowed
+
+
+@pytest.mark.parametrize(
+    ("denied_type", "filter_string", "allowed"),
+    [
+        ("mcp_server_version", "status = 'active'", False),
+        ("mcp_server_version", "attributes.status = 'active'", False),
+        ("mcp_server_version", "status ==", True),
+        ("mcp_server_version", "name = 'com.test/srv'", True),
+        ("mcp_server_version", "", True),
+        (None, "status = 'active'", True),
+    ],
+    ids=["status", "attributes-status", "unparsable", "name", "no-filter", "no-deny"],
+)
+def test_search_mcp_servers_status_filter_honors_a_version_deny(
+    workspace_permission_setup, denied_type, filter_string, allowed
+):
+    # The server search resolves `status` against the latest version, so the filter is version data.
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(store, username, USE.name)
+    if denied_type:
+        _grant(store, username, "team-a", [(denied_type, "*", DENY.name)])
+    validator = auth_module._get_mcp_server_validator("/api/3.0/mlflow/mcp-servers")
+    request = SimpleNamespace(
+        method="GET", state=SimpleNamespace(), query_params={"filter_string": filter_string}
+    )
     assert asyncio.run(validator(username, request)) is allowed
 
 

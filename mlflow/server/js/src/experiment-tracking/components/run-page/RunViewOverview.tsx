@@ -1,10 +1,10 @@
 import { FormattedMessage, useIntl } from 'react-intl';
-import { useMemo } from 'react';
+import { lazy, useMemo } from 'react';
 
-import { Button, FileIcon, Spacer, Spinner, Typography, useDesignSystemTheme } from '@databricks/design-system';
+import { Spacer, Spinner, Typography, useDesignSystemTheme } from '@databricks/design-system';
 
 import Utils from '../../../common/utils/Utils';
-import { useLocation } from '../../../common/utils/RoutingUtils';
+import { Link, useLocation } from '../../../common/utils/RoutingUtils';
 import { EXPERIMENT_PARENT_ID_TAG } from '../experiment-page/utils/experimentPage.common-utils';
 
 import { RunViewStatusBox } from './overview/RunViewStatusBox';
@@ -22,7 +22,7 @@ import { RunViewLoggedModelsBox } from './overview/RunViewLoggedModelsBox';
 import { RunViewSourceBox } from './overview/RunViewSourceBox';
 import { DetailsOverviewMetadataTable } from '@mlflow/mlflow/src/experiment-tracking/components/DetailsOverviewMetadataTable';
 import type { LoggedModelProto } from '../../types';
-import { ExperimentKind } from '../../constants';
+import { ExperimentKind, RunPageTabName } from '../../constants';
 import { useExperimentLoggedModelRegisteredVersions } from '../experiment-logged-models/hooks/useExperimentLoggedModelRegisteredVersions';
 import { DetailsOverviewCopyableIdBox } from '../DetailsOverviewCopyableIdBox';
 import type { RunInfoEntity } from '../../types';
@@ -35,14 +35,18 @@ import type { MetricEntitiesByName, RunDatasetWithTags } from '../../types';
 import type { KeyValueEntity } from '../../../common/types';
 import { type RunPageModelVersionSummary } from './hooks/useUnifiedRegisteredModelVersionsSummariesForRun';
 import { isEmpty, uniqBy } from 'lodash';
-import { RunViewLoggedModelsTable } from './overview/RunViewLoggedModelsTable';
+import { LazyRunViewLoggedModelsTable } from './overview/LazyRunViewLoggedModelsTable';
 import { DetailsPageLayout } from '../../../common/components/details-page-layout/DetailsPageLayout';
 import { useRunDetailsPageOverviewSectionsV2 } from './hooks/useRunDetailsPageOverviewSectionsV2';
 import { RunViewDetailsMetadataBox } from './overview/RunViewDetailsMetadataBox';
-import {
-  shouldEnableRunDetailsMetadataBoxOnRunDetailsPage,
-  shouldEnableArtifactsOnRunDetailsPage,
-} from '@mlflow/mlflow/src/common/utils/FeatureUtils';
+import { shouldEnableRunDetailsMetadataBoxOnRunDetailsPage } from '@mlflow/mlflow/src/common/utils/FeatureUtils';
+import Routes from '../../routes';
+import { RunPageLazyTab } from './RunPageLazyTab';
+import { getSelectedArtifactSearch } from './hooks/useSelectedArtifactBySearchParam';
+
+const RunViewArtifactTab = lazy(() =>
+  import('./RunViewArtifactTab').then((module) => ({ default: module.RunViewArtifactTab })),
+);
 
 const EmptyValue = () => <Typography.Hint>—</Typography.Hint>;
 
@@ -307,6 +311,8 @@ export const RunViewOverview = ({
     registeredModelVersionSummaries,
   });
   const usingSidebarLayout = true;
+  const experimentId = runInfo.experimentId ?? '';
+  const artifactsRoute = Routes.getRunPageTabRoute(experimentId, runUuid, RunPageTabName.ARTIFACTS);
   return (
     <DetailsPageLayout
       css={{ flex: 1, alignSelf: 'flex-start' }}
@@ -323,6 +329,41 @@ export const RunViewOverview = ({
           {renderDetails()}
         </>
       )}
+      <section
+        css={{
+          border: `1px solid ${theme.colors.borderDecorative}`,
+          borderRadius: theme.spacing.sm,
+          padding: theme.spacing.md,
+        }}
+      >
+        <div css={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: theme.spacing.sm }}>
+          <Typography.Title level={3} withoutMargins>
+            <FormattedMessage defaultMessage="Artifacts" description="Run page > Overview > Artifacts section title" />
+          </Typography.Title>
+          <Link componentId="mlflow.run_page.overview.view_all_artifacts" to={artifactsRoute}>
+            <FormattedMessage
+              defaultMessage="View all artifacts"
+              description="Link from the run overview to its artifacts tab"
+            />
+          </Link>
+        </div>
+        <div css={{ display: 'flex', maxHeight: 280, overflow: 'auto' }}>
+          <RunPageLazyTab tab="overview-artifacts" resetKey={runUuid} fallback={<Spinner />}>
+            <RunViewArtifactTab
+              runUuid={runUuid}
+              runName={runInfo.runName}
+              runInputs={runInputs}
+              runOutputs={runOutputs}
+              runTags={tags}
+              experimentId={experimentId}
+              artifactUri={runInfo.artifactUri ?? undefined}
+              loggedModels={loggedModelsV3}
+              isLoadingLoggedModels={isLoadingLoggedModels}
+              getArtifactLink={(sourceId, path) => `${artifactsRoute}${getSelectedArtifactSearch(sourceId, path)}`}
+            />
+          </RunPageLazyTab>
+        </div>
+      </section>
       <div
         // Use different grid setup for unified details page layout
         css={[
@@ -365,7 +406,7 @@ export const RunViewOverview = ({
         <>
           {!usingSidebarLayout && <Spacer />}
           <div css={{ minHeight: 360, maxHeight: 760, overflow: 'hidden', display: 'flex' }}>
-            <RunViewLoggedModelsTable
+            <LazyRunViewLoggedModelsTable
               loggedModelsV3={loggedModelsV3}
               isLoadingLoggedModels={isLoadingLoggedModels}
               inputs={runInputs}

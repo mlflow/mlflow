@@ -1,10 +1,20 @@
 import base64
+import json
 from unittest import mock
 
+import pytest
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from pydantic import BaseModel
 
+import mlflow
 from mlflow.entities.span import LiveSpan
+from mlflow.environment_variables import MLFLOW_TRACE_ENABLE_OTLP_DUAL_EXPORT
 from mlflow.tracing.attachments import Attachment
+from mlflow.tracing.constant import SpanAttributeKey, TraceMetadataKey
+from mlflow.tracing.provider import provider as tracer_provider
+from mlflow.tracing.trace_manager import InMemoryTraceManager
+
+from tests.tracing.helper import create_test_trace_info
 
 
 def _make_live_span(trace_id="tr-test123"):
@@ -21,6 +31,8 @@ PNG_BYTES = base64.b64decode(
 PNG_DATA_URI = f"data:image/png;base64,{base64.b64encode(PNG_BYTES).decode()}"
 
 WAV_B64 = base64.b64encode(b"RIFF\x00\x00\x00\x00WAVEfmt ").decode()
+
+PDF_BYTES = b"%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n"
 
 
 # --- Data URI extraction ---
@@ -382,6 +394,144 @@ def test_bedrock_image_with_invalid_base64():
     assert len(span._attachments) == 0
 
 
+# --- Anthropic and Bedrock document blocks ---
+
+
+def test_extracts_anthropic_pdf_document():
+    span = _make_live_span()
+    pdf_b64 = base64.b64encode(PDF_BYTES).decode()
+    span.set_inputs({
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "document",
+                        "source": {
+                            "type": "base64",
+                            "media_type": "application/pdf",
+                            "data": pdf_b64,
+                        },
+                    },
+                    {"type": "text", "text": "Summarize this document."},
+                ],
+            }
+        ]
+    })
+
+    doc_block = span.inputs["messages"][0]["content"][0]
+    assert doc_block["type"] == "document"
+    assert doc_block["source"]["media_type"] == "application/pdf"
+    assert doc_block["source"]["data"].startswith("mlflow-attachment://")
+    assert len(span._attachments) == 1
+    att = next(iter(span._attachments.values()))
+    assert att.content_type == "application/pdf"
+    assert att.content_bytes == PDF_BYTES
+
+
+def test_anthropic_plain_text_document_left_alone():
+    span = _make_live_span()
+    doc_block = {
+        "type": "document",
+        "source": {"type": "text", "media_type": "text/plain", "data": "Plain text document."},
+    }
+    span.set_inputs({"content": [doc_block]})
+
+    assert span.inputs["content"][0] == doc_block
+    assert len(span._attachments) == 0
+
+
+@pytest.mark.parametrize(
+    ("fmt", "content_type"),
+    [
+        ("pdf", "application/pdf"),
+        ("csv", "text/csv"),
+        ("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+        ("unknown", "application/octet-stream"),
+    ],
+)
+def test_extracts_bedrock_document(fmt, content_type):
+    span = _make_live_span()
+    span.set_inputs({
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "document": {
+                            "format": fmt,
+                            "name": "report",
+                            "source": {"bytes": base64.b64encode(PDF_BYTES).decode()},
+                        }
+                    },
+                    {"text": "Summarize this document."},
+                ],
+            }
+        ]
+    })
+
+    doc_block = span.inputs["messages"][0]["content"][0]["document"]
+    assert doc_block["format"] == fmt
+    assert doc_block["name"] == "report"
+    assert doc_block["source"]["bytes"].startswith("mlflow-attachment://")
+    assert len(span._attachments) == 1
+    att = next(iter(span._attachments.values()))
+    assert att.content_type == content_type
+    assert att.content_bytes == PDF_BYTES
+
+
+def test_extracts_bedrock_document_without_format_as_octet_stream():
+    span = _make_live_span()
+    span.set_inputs({
+        "content": [{"document": {"source": {"bytes": base64.b64encode(PDF_BYTES).decode()}}}]
+    })
+
+    assert span.inputs["content"][0]["document"]["source"]["bytes"].startswith(
+        "mlflow-attachment://"
+    )
+    assert len(span._attachments) == 1
+    att = next(iter(span._attachments.values()))
+    assert att.content_type == "application/octet-stream"
+    assert att.content_bytes == PDF_BYTES
+
+
+def test_bedrock_document_with_invalid_base64():
+    span = _make_live_span()
+    span.set_inputs({
+        "content": [{"document": {"format": "pdf", "source": {"bytes": "!!!bad!!!"}}}]
+    })
+
+    assert span.inputs["content"][0]["document"]["source"]["bytes"] == "!!!bad!!!"
+    assert len(span._attachments) == 0
+
+
+def test_extracts_bedrock_document_passed_as_raw_bytes():
+    # boto3 takes raw bytes and base64-encodes them itself, so autolog records the bytes' repr.
+    span = _make_live_span()
+    span.set_inputs({
+        "content": [{"document": {"format": "pdf", "source": {"bytes": repr(PDF_BYTES)}}}]
+    })
+
+    assert span.inputs["content"][0]["document"]["source"]["bytes"].startswith(
+        "mlflow-attachment://"
+    )
+    (att,) = span._attachments.values()
+    assert att.content_type == "application/pdf"
+    assert att.content_bytes == PDF_BYTES
+
+
+def test_extracts_bedrock_image_passed_as_raw_bytes():
+    span = _make_live_span()
+    span.set_inputs({
+        "content": [{"image": {"format": "png", "source": {"bytes": repr(PNG_BYTES)}}}]
+    })
+
+    assert span.inputs["content"][0]["image"]["source"]["bytes"].startswith("mlflow-attachment://")
+    (att,) = span._attachments.values()
+    assert att.content_type == "image/png"
+    assert att.content_bytes == PNG_BYTES
+
+
 # --- Gemini inline_data pattern ---
 
 
@@ -707,3 +857,314 @@ def test_uc_trace_explicit_attachment_over_size_limit_is_discarded(monkeypatch):
 
     assert "[Attachment too large:" in span.inputs["image"]
     assert len(span._attachments) == 0
+
+
+# --- Unity Catalog traces: per-span inline media budget ---
+
+
+def _data_uri(num_bytes, content_type="image/png"):
+    return f"data:{content_type};base64,{base64.b64encode(b'x' * num_bytes).decode()}"
+
+
+@pytest.fixture
+def small_inline_budget(monkeypatch):
+    monkeypatch.setattr("mlflow.entities.span._UC_INLINE_MEDIA_BUDGET_BYTES", 400)
+    monkeypatch.setattr("mlflow.entities.span._uc_inline_media_budget_warning_logged", False)
+
+
+@pytest.fixture
+def uc_trace():
+    trace_manager = InMemoryTraceManager.get_instance()
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    trace_manager.register_trace(span._span.context.trace_id, create_test_trace_info(UC_TRACE_ID))
+    yield span
+    InMemoryTraceManager.reset()
+
+
+def _trace_metadata():
+    with InMemoryTraceManager.get_instance().get_trace(UC_TRACE_ID) as trace:
+        return trace.info.trace_metadata
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_replaces_media_that_does_not_fit_and_keeps_going():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    first = _data_uri(200)
+    second = _data_uri(300)
+    third = _data_uri(100)
+    span.set_inputs({"images": [first, second, third]})
+
+    images = span.inputs["images"]
+    assert images[0] == first
+    assert images[1].startswith("[Attachment not stored: image/png, 0.3 KiB doesn't fit")
+    assert images[2] == third
+    assert len(span._attachments) == 0
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_inputs_and_outputs_share_one_budget():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({"image": _data_uri(300)})
+    span.set_outputs({"image": _data_uri(200)})
+
+    assert span.inputs["image"] == _data_uri(300)
+    assert span.outputs["image"].startswith("[Attachment not stored:")
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_setting_inputs_again_releases_their_budget():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({"image": _data_uri(300)})
+    span.set_inputs({"image": _data_uri(300)})
+    span.set_outputs({"image": _data_uri(50)})
+
+    assert span.inputs["image"] == _data_uri(300)
+    assert span.outputs["image"] == _data_uri(50)
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_keeps_provider_base64_in_its_original_form():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    audio_part = {
+        "type": "input_audio",
+        "input_audio": {"data": base64.b64encode(b"x" * 100).decode(), "format": "wav"},
+    }
+    span.set_inputs({"messages": [{"role": "user", "content": [audio_part]}]})
+
+    assert span.inputs["messages"][0]["content"][0] == audio_part
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_replaces_provider_base64_that_does_not_fit():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    image_block = {
+        "type": "image",
+        "source": {
+            "type": "base64",
+            "media_type": "image/jpeg",
+            "data": base64.b64encode(b"x" * 500).decode(),
+        },
+    }
+    span.set_inputs({"messages": [{"role": "user", "content": [image_block]}]})
+
+    data = span.inputs["messages"][0]["content"][0]["source"]["data"]
+    assert data.startswith("[Attachment not stored: image/jpeg")
+
+
+def _anthropic_pdf_block(data):
+    return {
+        "type": "document",
+        "source": {"type": "base64", "media_type": "application/pdf", "data": data},
+    }
+
+
+def _bedrock_pdf_block(data):
+    return {"document": {"format": "pdf", "name": "report", "source": {"bytes": data}}}
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+@pytest.mark.parametrize("make_block", [_anthropic_pdf_block, _bedrock_pdf_block])
+def test_uc_trace_keeps_document_block_that_fits_in_its_original_form(make_block):
+    block = make_block(base64.b64encode(b"x" * 100).decode())
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({"messages": [{"role": "user", "content": [block]}]})
+
+    assert span.inputs["messages"][0]["content"][0] == block
+    assert len(span._attachments) == 0
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+@pytest.mark.parametrize("make_block", [_anthropic_pdf_block, _bedrock_pdf_block])
+def test_uc_trace_replaces_document_block_that_does_not_fit(make_block):
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({
+        "messages": [
+            {"role": "user", "content": [make_block(base64.b64encode(b"x" * 500).decode())]}
+        ]
+    })
+
+    placeholder = (
+        "[Attachment not stored: application/pdf, 0.5 KiB doesn't fit in this span's "
+        "0.4 KiB inline media budget]"
+    )
+    assert span.inputs["messages"][0]["content"][0] == make_block(placeholder)
+    assert len(span._attachments) == 0
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_charges_gemini_bytes_repr_by_its_inline_size():
+    # 150 raw bytes would fit, but their repr is 4 characters per byte.
+    part = {"inline_data": {"mime_type": "audio/wav", "data": repr(b"\x00" * 150)}}
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({"contents": [{"parts": [part]}]})
+
+    data = span.inputs["contents"][0]["parts"][0]["inline_data"]["data"]
+    assert data.startswith("[Attachment not stored: audio/wav")
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_keeps_gemini_bytes_repr_that_fits():
+    part = {"inline_data": {"mime_type": "audio/wav", "data": repr(b"\x00" * 50)}}
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({"contents": [{"parts": [part]}]})
+
+    assert span.inputs["contents"][0]["parts"][0] == part
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_charges_bedrock_raw_bytes_document_by_its_inline_size():
+    # 150 raw bytes would fit, but their repr is 4 characters per byte.
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({
+        "messages": [{"role": "user", "content": [_bedrock_pdf_block(repr(b"\x00" * 150))]}]
+    })
+
+    data = span.inputs["messages"][0]["content"][0]["document"]["source"]["bytes"]
+    assert data.startswith("[Attachment not stored: application/pdf")
+    assert len(span._attachments) == 0
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_explicit_attachment_warning_mentions_budget():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    with mock.patch("mlflow.entities.span._logger.warning") as mock_warning:
+        span.set_outputs({"image": Attachment(content_type="image/png", content_bytes=b"x" * 500)})
+
+    assert span.outputs["image"].startswith("[Attachment not stored: image/png")
+    first_message = mock_warning.call_args_list[0][0][0]
+    assert "if it fits in the span's 0.4 KiB inline media budget" in first_message
+    assert "is kept inline" not in first_message
+
+
+def test_uc_trace_explicit_attachment_warning_without_extraction(monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRACE_EXTRACT_ATTACHMENTS", "false")
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    with mock.patch("mlflow.entities.span._logger.warning") as mock_warning:
+        span.set_outputs({"image": Attachment(content_type="image/png", content_bytes=PNG_BYTES)})
+
+    assert span.outputs["image"] == PNG_DATA_URI
+    mock_warning.assert_called_once()
+    assert "is kept inline in the span as base64" in mock_warning.call_args[0][0]
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_explicit_attachment_counts_toward_budget():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({"image": _data_uri(300)})
+    span.set_outputs({"image": Attachment(content_type="image/png", content_bytes=b"x" * 200)})
+
+    assert span.outputs["image"].startswith("[Attachment not stored: image/png")
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_extraction_disabled_leaves_payload_untouched(monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRACE_EXTRACT_ATTACHMENTS", "false")
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({"images": [_data_uri(300), _data_uri(300)]})
+
+    assert span.inputs["images"] == [_data_uri(300), _data_uri(300)]
+
+
+def test_uc_trace_max_attachment_size_applies_to_provider_base64(monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRACE_MAX_ATTACHMENT_SIZE", "1")
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({"image": PNG_DATA_URI})
+
+    assert span.inputs["image"].startswith("[Attachment too large:")
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_budget_warning_is_logged_once():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    with mock.patch("mlflow.entities.span._logger.warning") as mock_warning:
+        span.set_inputs({"images": [_data_uri(500), _data_uri(500)]})
+        span.set_outputs({"image": _data_uri(500)})
+
+    mock_warning.assert_called_once()
+    message = mock_warning.call_args[0][0]
+    assert "Unity Catalog" in message
+    assert "placeholder" in message
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_records_inline_and_dropped_counts_in_trace_metadata(uc_trace):
+    uc_trace.set_inputs({"images": [_data_uri(200), _data_uri(300), _data_uri(100)]})
+    uc_trace.set_outputs({"text": "no media"})
+
+    metadata = _trace_metadata()
+    assert metadata[TraceMetadataKey.INLINE_MEDIA_COUNT] == "2"
+    assert metadata[TraceMetadataKey.INLINE_MEDIA_DROPPED_COUNT] == "1"
+
+    uc_trace.set_inputs({"text": "media removed"})
+
+    metadata = _trace_metadata()
+    assert TraceMetadataKey.INLINE_MEDIA_COUNT not in metadata
+    assert TraceMetadataKey.INLINE_MEDIA_DROPPED_COUNT not in metadata
+
+
+def test_uc_trace_without_media_records_no_counts(uc_trace):
+    uc_trace.set_inputs({"question": "What is MLflow?"})
+    uc_trace.set_outputs({"answer": "An open-source platform."})
+
+    metadata = _trace_metadata()
+    assert TraceMetadataKey.INLINE_MEDIA_COUNT not in metadata
+    assert TraceMetadataKey.INLINE_MEDIA_DROPPED_COUNT not in metadata
+
+
+# --- OTLP-only export ---
+
+
+@pytest.fixture
+def otlp_only_exporter(monkeypatch):
+    # Spans go only to an OTLP endpoint, so no MLflow processor runs to store attachments.
+    exporter = InMemorySpanExporter()
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://localhost:4317")
+    monkeypatch.delenv(MLFLOW_TRACE_ENABLE_OTLP_DUAL_EXPORT.name, raising=False)
+    with mock.patch("mlflow.tracing.provider.get_otlp_exporter", return_value=exporter):
+        mlflow.tracing.reset()
+        yield exporter
+    mlflow.tracing.reset()
+
+
+def _exported_attribute(exporter, key):
+    tracer_provider.get().force_flush()
+    (exported,) = exporter.get_finished_spans()
+    return json.loads(exported.attributes[key])
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        pytest.param(
+            _anthropic_pdf_block(base64.b64encode(PDF_BYTES).decode()), id="anthropic-pdf"
+        ),
+        pytest.param(
+            {
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": "image/png",
+                    "data": base64.b64encode(PNG_BYTES).decode(),
+                },
+            },
+            id="anthropic-image",
+        ),
+        pytest.param(_bedrock_pdf_block(base64.b64encode(PDF_BYTES).decode()), id="bedrock-pdf"),
+        pytest.param(_bedrock_pdf_block(repr(PDF_BYTES)), id="bedrock-pdf-raw-bytes"),
+        pytest.param({"type": "image_url", "image_url": {"url": PNG_DATA_URI}}, id="openai-image"),
+    ],
+)
+def test_otlp_only_export_keeps_media_inline(otlp_only_exporter, block):
+    with mlflow.start_span("llm") as span:
+        span.set_inputs({"messages": [{"role": "user", "content": [block]}]})
+
+    inputs = _exported_attribute(otlp_only_exporter, SpanAttributeKey.INPUTS)
+    assert inputs["messages"][0]["content"][0] == block
+
+
+def test_otlp_only_export_inlines_explicit_attachment(otlp_only_exporter):
+    with mlflow.start_span("tool") as span:
+        span.set_outputs({"chart": Attachment(content_type="image/png", content_bytes=PNG_BYTES)})
+
+    outputs = _exported_attribute(otlp_only_exporter, SpanAttributeKey.OUTPUTS)
+    assert outputs["chart"] == PNG_DATA_URI

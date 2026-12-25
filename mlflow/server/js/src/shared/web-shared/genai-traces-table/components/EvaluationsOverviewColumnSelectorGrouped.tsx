@@ -22,6 +22,7 @@ import { TracesTableColumnGroup, TracesTableColumnGroupToLabelMap, type TracesTa
 
 interface Props {
   columns: TracesTableColumn[];
+  preserveColumnOrder?: boolean;
   selectedColumns: TracesTableColumn[];
   toggleColumns: (cols: TracesTableColumn[]) => void;
   setSelectedColumns: (cols: TracesTableColumn[]) => void;
@@ -42,6 +43,7 @@ const getGroupLabel = (group: string): string => {
  */
 export const EvaluationsOverviewColumnSelectorGrouped: React.FC<React.PropsWithChildren<Props>> = ({
   columns = [],
+  preserveColumnOrder = false,
   selectedColumns = [],
   toggleColumns,
   setSelectedColumns,
@@ -55,7 +57,7 @@ export const EvaluationsOverviewColumnSelectorGrouped: React.FC<React.PropsWithC
   const [search, setSearch] = useState('');
 
   const sortedGroupedColumns = useMemo(() => {
-    const sortedColumns = sortGroupedColumns(columns);
+    const sortedColumns = preserveColumnOrder ? columns : sortGroupedColumns(columns);
     const map: Record<string, TracesTableColumn[]> = {};
     sortedColumns.forEach((col) => {
       const group = col.group ?? TracesTableColumnGroup.INFO;
@@ -64,7 +66,7 @@ export const EvaluationsOverviewColumnSelectorGrouped: React.FC<React.PropsWithC
     });
 
     return map;
-  }, [columns]);
+  }, [columns, preserveColumnOrder]);
 
   const filteredGroupedColumns = useMemo(() => {
     if (!search.trim()) return sortedGroupedColumns;

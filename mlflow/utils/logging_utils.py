@@ -204,6 +204,42 @@ def _install_sensitive_query_param_filter() -> None:
         urllib3_logger.addFilter(SensitiveQueryParamFilter())
 
 
+class _RepeatedSdkClientSetupLogFilter(logging.Filter):
+    """
+    Drops exact repeats of INFO lines from the Databricks SDK logger, such as the profile and
+    auth lines it logs each time a client is built. MLflow builds SDK clients per request, so
+    these otherwise flood INFO logs. The first copy of each message still prints, and WARNING
+    and above always print.
+    """
+
+    # Bounds memory; once full, new messages are no longer deduplicated.
+    _MAX_SEEN = 1000
+
+    def __init__(self):
+        super().__init__()
+        self._seen: set[str] = set()
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno != logging.INFO:
+            return True
+        try:
+            message = record.getMessage()
+        except Exception:
+            return True
+        if message in self._seen:
+            return False
+        if len(self._seen) < self._MAX_SEEN:
+            self._seen.add(message)
+        return True
+
+
+def _install_repeated_sdk_client_setup_log_filter() -> None:
+    """Attach _RepeatedSdkClientSetupLogFilter to the databricks.sdk logger. Idempotent."""
+    sdk_logger = logging.getLogger("databricks.sdk")
+    if not any(isinstance(f, _RepeatedSdkClientSetupLogFilter) for f in sdk_logger.filters):
+        sdk_logger.addFilter(_RepeatedSdkClientSetupLogFilter())
+
+
 def eprint(*args, **kwargs):
     print(*args, file=MLFLOW_LOGGING_STREAM, **kwargs)
 

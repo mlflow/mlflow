@@ -13,7 +13,7 @@ from mlflow.entities.trace_state import TraceState
 from mlflow.entities.trace_status import TraceStatus
 from mlflow.protos.databricks_tracing_pb2 import TraceInfo as ProtoTraceInfoV4
 from mlflow.protos.service_pb2 import TraceInfoV3 as ProtoTraceInfoV3
-from mlflow.tracing.constant import TraceMetadataKey
+from mlflow.tracing.constant import TraceMetadataKey, TraceTagKey
 
 
 @dataclass
@@ -205,6 +205,18 @@ class TraceInfo(_MlflowObject):
     @execution_time_ms.setter
     def execution_time_ms(self, value: int | None) -> None:
         self.execution_duration = value
+
+    @property
+    def execution_duration_ms(self) -> int | None:
+        """Alias of `execution_duration`, matching the ``execution_duration_ms`` key of
+        :py:meth:`to_dict`.
+        """
+        return self.execution_duration
+
+    @property
+    def trace_name(self) -> str | None:
+        """The trace name, stored in the ``mlflow.traceName`` tag."""
+        return self.tags.get(TraceTagKey.TRACE_NAME)
 
     @property
     def status(self) -> TraceStatus:

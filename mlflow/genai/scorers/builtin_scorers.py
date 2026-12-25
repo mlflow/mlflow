@@ -106,6 +106,7 @@ from mlflow.genai.utils.trace_utils import (
     extract_response_from_trace,
     extract_retrieval_context_from_trace,
     extract_tools_called_from_trace,
+    fill_empty_response,
     parse_inputs_to_str,
     parse_outputs_to_str,
     resolve_expectations_from_trace,
@@ -271,6 +272,8 @@ def resolve_scorer_fields(
 
     input_field_names = {field.name for field in judge.get_input_fields()}
     needs_inputs = inputs is None and "inputs" in input_field_names
+    if "outputs" in input_field_names:
+        outputs = fill_empty_response(outputs, trace)
     needs_outputs = outputs is None and "outputs" in input_field_names
 
     if needs_inputs or needs_outputs:

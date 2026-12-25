@@ -4299,3 +4299,233 @@ def test_sum_gateway_trace_cost_username_and_workspace(store: SqlAlchemyStore):
         start_time_ms=0, end_time_ms=5000, workspace="workspace-p", username="alice"
     )
     assert abs(total - 0.10) < 1e-9
+
+
+@pytest.fixture
+def traffic_weight_models(store):
+    secret = store.create_gateway_secret(
+        secret_name="weight-key", secret_value={"api_key": "value"}
+    )
+    return [
+        store.create_gateway_model_definition(
+            name=f"weight-model-{index}",
+            secret_id=secret.secret_id,
+            provider="openai",
+            model_name="gpt-4",
+        )
+        for index in range(3)
+    ]
+
+
+@pytest.mark.parametrize(
+    "linkage_type", [GatewayModelLinkageType.PRIMARY, GatewayModelLinkageType.FALLBACK]
+)
+@pytest.mark.parametrize("operation", ["create", "update", "attach"])
+@pytest.mark.parametrize("weight", [-1.0, float("nan"), float("inf"), -float("inf")])
+@pytest.mark.parametrize("routing_strategy", [None, RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT])
+def test_endpoint_rejects_invalid_weights_on_write(
+    store, traffic_weight_models, operation, weight, routing_strategy, linkage_type
+):
+    primary = GatewayEndpointModelConfig(
+        model_definition_id=traffic_weight_models[0].model_definition_id,
+        linkage_type=GatewayModelLinkageType.PRIMARY,
+        weight=1.0,
+    )
+    invalid = GatewayEndpointModelConfig(
+        model_definition_id=traffic_weight_models[1].model_definition_id,
+        linkage_type=linkage_type,
+        weight=weight,
+    )
+    endpoint = None
+    if operation != "create":
+        endpoint = store.create_gateway_endpoint(
+            name="weights",
+            model_configs=[primary],
+            routing_strategy=routing_strategy,
+            usage_tracking=False,
+        )
+    if operation == "create":
+        write = store.create_gateway_endpoint
+        kwargs = {
+            "name": "weights",
+            "model_configs": [primary, invalid],
+            "routing_strategy": routing_strategy,
+            "usage_tracking": False,
+        }
+    elif operation == "update":
+        write = store.update_gateway_endpoint
+        kwargs = {
+            "endpoint_id": endpoint.endpoint_id,
+            "name": "changed",
+            "model_configs": [primary, invalid],
+        }
+    else:
+        write = store.attach_model_to_endpoint
+        kwargs = {"endpoint_id": endpoint.endpoint_id, "model_config": invalid}
+    with pytest.raises(MlflowException, match="finite, non-negative") as error:
+        write(**kwargs)
+    assert error.value.error_code == "INVALID_PARAMETER_VALUE"
+    if endpoint is None:
+        assert store.list_gateway_endpoints() == []
+    else:
+        saved = store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id)
+        assert saved.name == "weights"
+        assert [(m.model_definition_id, m.weight) for m in saved.model_mappings] == [
+            (primary.model_definition_id, 1.0)
+        ]
+
+
+@pytest.mark.parametrize("operation", ["create", "update", "strategy"])
+@pytest.mark.parametrize("primary_weights", [[], [0.0], [0.0, 0.0]])
+def test_traffic_split_requires_positive_primary_weight_on_write(
+    store, traffic_weight_models, operation, primary_weights
+):
+    configs = [
+        GatewayEndpointModelConfig(
+            model_definition_id=model.model_definition_id,
+            linkage_type=GatewayModelLinkageType.PRIMARY,
+            weight=weight,
+        )
+        for model, weight in zip(traffic_weight_models, primary_weights)
+    ]
+    configs.append(
+        GatewayEndpointModelConfig(
+            model_definition_id=traffic_weight_models[-1].model_definition_id,
+            linkage_type=GatewayModelLinkageType.FALLBACK,
+            weight=1.0,
+            fallback_order=0,
+        )
+    )
+    endpoint = None
+    strategy = RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT
+    if operation != "create":
+        endpoint = store.create_gateway_endpoint(
+            name="weights",
+            usage_tracking=False,
+            model_configs=configs
+            if operation == "strategy"
+            else [
+                GatewayEndpointModelConfig(
+                    model_definition_id=traffic_weight_models[0].model_definition_id,
+                    linkage_type=GatewayModelLinkageType.PRIMARY,
+                    weight=1.0,
+                )
+            ],
+            routing_strategy=None if operation == "strategy" else strategy,
+        )
+    if operation == "create":
+        write = store.create_gateway_endpoint
+        kwargs = {
+            "name": "weights",
+            "model_configs": configs,
+            "routing_strategy": strategy,
+            "usage_tracking": False,
+        }
+    else:
+        write = store.update_gateway_endpoint
+        kwargs = {
+            "endpoint_id": endpoint.endpoint_id,
+            "routing_strategy": strategy,
+            "model_configs": configs if operation == "update" else None,
+        }
+    with pytest.raises(MlflowException, match="positive total") as error:
+        write(**kwargs)
+    assert error.value.error_code == "INVALID_PARAMETER_VALUE"
+    if endpoint is None:
+        assert store.list_gateway_endpoints() == []
+    else:
+        saved = store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id)
+        assert saved.routing_strategy == endpoint.routing_strategy
+        assert sorted((m.model_definition_id, m.weight) for m in saved.model_mappings) == sorted(
+            (m.model_definition_id, m.weight) for m in endpoint.model_mappings
+        )
+
+
+@pytest.mark.parametrize("weights", [[0.001, 0.003], [0.0, 1.0], [1e308, 1e308]])
+def test_traffic_split_preserves_weights_on_write(store, traffic_weight_models, weights):
+    configs = [
+        GatewayEndpointModelConfig(
+            model_definition_id=model.model_definition_id,
+            linkage_type=GatewayModelLinkageType.PRIMARY,
+            weight=weight,
+        )
+        for model, weight in zip(traffic_weight_models, weights)
+    ]
+    endpoint = store.create_gateway_endpoint(
+        name="weights",
+        model_configs=configs,
+        routing_strategy=RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT,
+        usage_tracking=False,
+    )
+    attached = store.attach_model_to_endpoint(
+        endpoint.endpoint_id,
+        GatewayEndpointModelConfig(
+            model_definition_id=traffic_weight_models[-1].model_definition_id,
+            linkage_type=GatewayModelLinkageType.PRIMARY,
+            weight=0.0,
+        ),
+    )
+    assert attached.weight == 0.0
+    store.update_gateway_endpoint(endpoint.endpoint_id, model_configs=configs)
+    saved = store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id)
+    assert {m.model_definition_id: m.weight for m in saved.model_mappings} == {
+        config.model_definition_id: config.weight for config in configs
+    }
+
+
+def test_traffic_split_cannot_detach_last_positive_primary(store, traffic_weight_models):
+    configs = [
+        GatewayEndpointModelConfig(
+            model_definition_id=model.model_definition_id,
+            linkage_type=GatewayModelLinkageType.PRIMARY,
+            weight=weight,
+        )
+        for model, weight in zip(traffic_weight_models, [1.0, 0.0])
+    ]
+    endpoint = store.create_gateway_endpoint(
+        name="weights",
+        model_configs=configs,
+        routing_strategy=RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT,
+        usage_tracking=False,
+    )
+    with pytest.raises(MlflowException, match="positive total"):
+        store.detach_model_from_endpoint(endpoint.endpoint_id, configs[0].model_definition_id)
+    assert len(store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id).model_mappings) == 2
+    store.detach_model_from_endpoint(endpoint.endpoint_id, configs[1].model_definition_id)
+    saved = store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id)
+    assert [(m.model_definition_id, m.weight) for m in saved.model_mappings] == [
+        (configs[0].model_definition_id, 1.0)
+    ]
+
+
+@pytest.mark.parametrize("remaining_weight", [0.0, 1.0])
+def test_traffic_split_detach_validates_all_matching_linkages(
+    store, traffic_weight_models, remaining_weight
+):
+    model_id = traffic_weight_models[0].model_definition_id
+    other_id = traffic_weight_models[1].model_definition_id
+    endpoint = store.create_gateway_endpoint(
+        name="detach-linkages",
+        model_configs=[
+            GatewayEndpointModelConfig(model_id, GatewayModelLinkageType.PRIMARY, weight=1.0),
+            GatewayEndpointModelConfig(
+                model_id, GatewayModelLinkageType.FALLBACK, weight=1.0, fallback_order=0
+            ),
+            GatewayEndpointModelConfig(
+                other_id, GatewayModelLinkageType.PRIMARY, weight=remaining_weight
+            ),
+        ],
+        routing_strategy=RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT,
+        usage_tracking=False,
+    )
+    if remaining_weight == 0:
+        with pytest.raises(MlflowException, match="positive total"):
+            store.detach_model_from_endpoint(endpoint.endpoint_id, model_id)
+        saved = store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id)
+        assert len(saved.model_mappings) == 3
+    else:
+        store.detach_model_from_endpoint(endpoint.endpoint_id, model_id)
+        saved = store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id)
+        assert [
+            (mapping.model_definition_id, mapping.weight) for mapping in saved.model_mappings
+        ] == [(other_id, 1.0)]

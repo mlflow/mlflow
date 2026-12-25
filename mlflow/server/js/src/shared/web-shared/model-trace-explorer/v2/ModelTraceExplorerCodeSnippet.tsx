@@ -41,6 +41,7 @@ export function ModelTraceExplorerCodeSnippet({
   tokens,
   data,
   searchFilter = '',
+  highlightTitle = true,
   activeMatch = null,
   containsActiveMatch = false,
   initialRenderMode,
@@ -51,6 +52,7 @@ export function ModelTraceExplorerCodeSnippet({
   tokens?: number;
   data: string;
   searchFilter?: string;
+  highlightTitle?: boolean;
   // the current active search match
   activeMatch?: SearchMatch | null;
   // whether the snippet being rendered contains the
@@ -103,11 +105,15 @@ export function ModelTraceExplorerCodeSnippet({
               color="secondary"
               withoutMargins
             >
-              <ModelTraceExplorerHighlightedSnippetTitle
-                title={title}
-                searchFilter={searchFilter}
-                isActiveMatch={isTitleMatch}
-              />
+              {highlightTitle ? (
+                <ModelTraceExplorerHighlightedSnippetTitle
+                  title={title}
+                  searchFilter={searchFilter}
+                  isActiveMatch={isTitleMatch}
+                />
+              ) : (
+                title
+              )}
             </Typography.Title>
             <div css={{ display: 'flex', flexDirection: 'row', alignItems: 'center' }}>
               {shouldShowRenderModeDropdown && (

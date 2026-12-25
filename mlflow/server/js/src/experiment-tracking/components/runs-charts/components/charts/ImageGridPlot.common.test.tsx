@@ -10,7 +10,7 @@ import {
   fetchArtifactPreferPresigned,
   fetchRunArtifactPreferPresigned,
 } from '@mlflow/mlflow/src/experiment-tracking/utils/PresignedArtifactUtils';
-import { ImageGridRunHeader, RunArtifactImagePlot } from './ImageGridPlot.common';
+import { ArtifactImagePlot, ImageGridRunHeader, RunArtifactImagePlot } from './ImageGridPlot.common';
 
 const TestProviders = ({ children }: PropsWithChildren<unknown>) => (
   <IntlProvider locale="en">
@@ -227,5 +227,78 @@ describe('RunArtifactImagePlot', () => {
     await act(async () => resolve(new Blob(['original'])));
     expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:compressed');
+  });
+
+  it('renders an SVG thumbnail and original from data: URLs, not blob URLs', async () => {
+    const type = 'image/svg+xml; charset=utf-8';
+    jest
+      .mocked(fetchRunArtifactPreferPresigned)
+      .mockResolvedValueOnce(new Blob(['<svg id="thumb"/>'], { type }))
+      .mockResolvedValueOnce(new Blob(['<svg id="full"/>'], { type }));
+    const { container } = render(
+      <TestProviders>
+        <RunArtifactImagePlot runUuid="run" filepath="full.svg" compressedFilepath="thumb.svg" />
+      </TestProviders>,
+    );
+    const thumbnailUrl = `data:image/svg+xml;base64,${btoa('<svg id="thumb"/>')}`;
+    await waitFor(() => expect(container.querySelector('img')).toHaveAttribute('src', thumbnailUrl));
+    await userEvent.click(container.querySelector('img')!);
+    const originalUrl = `data:image/svg+xml;base64,${btoa('<svg id="full"/>')}`;
+    await waitFor(() => expect(document.querySelector(`img[src='${originalUrl}']`)).toBeInTheDocument());
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['image/png', 'image/png'],
+    ['image/webp', 'image/webp'],
+    ['text/html; charset=utf-8', 'application/octet-stream'],
+    ['', 'application/octet-stream'],
+  ])('renders a non-SVG image served as "%s" from a blob URL typed "%s"', async (contentType, blobType) => {
+    jest.mocked(fetchRunArtifactPreferPresigned).mockResolvedValue(new Blob(['image'], { type: contentType }));
+    const { container } = render(
+      <TestProviders>
+        <RunArtifactImagePlot runUuid="run" filepath="full.png" compressedFilepath="thumb.png" />
+      </TestProviders>,
+    );
+    await waitFor(() => expect(container.querySelector('img')).toHaveAttribute('src', 'blob:compressed'));
+    await userEvent.click(container.querySelector('img')!);
+    await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledTimes(2));
+    expect(jest.mocked(URL.createObjectURL).mock.calls.map(([blob]) => (blob as Blob).type)).toEqual([
+      blobType,
+      blobType,
+    ]);
+  });
+
+  it('ignores a stale SVG read after the path changes', async () => {
+    const readAsDataURL = FileReader.prototype.readAsDataURL;
+    let finishFirstRead: () => Promise<unknown> = () => Promise.resolve();
+    // Hold the first read until `finishFirstRead` is called; later reads run normally.
+    const readSpy = jest.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementationOnce(function (
+      this: FileReader,
+      blob: Blob,
+    ) {
+      finishFirstRead = () =>
+        new Promise((resolve) => {
+          this.addEventListener('loadend', resolve);
+          readAsDataURL.call(this, blob);
+        });
+    });
+    const fetchImage = (path: string) => Promise.resolve(new Blob([`<svg id="${path}"/>`], { type: 'image/svg+xml' }));
+    const renderPlot = (path: string) => (
+      <TestProviders>
+        <ArtifactImagePlot filepath={path} compressedFilepath={path} fetchImage={fetchImage} />
+      </TestProviders>
+    );
+    const { container, rerender } = render(renderPlot('first.svg'));
+    await waitFor(() => expect(readSpy).toHaveBeenCalledTimes(1));
+    rerender(renderPlot('second.svg'));
+    const secondUrl = `data:image/svg+xml;base64,${btoa('<svg id="second.svg"/>')}`;
+    await waitFor(() => expect(container.querySelector('img')).toHaveAttribute('src', secondUrl));
+
+    await act(async () => {
+      await finishFirstRead();
+    });
+    expect(container.querySelector('img')).toHaveAttribute('src', secondUrl);
+    readSpy.mockRestore();
   });
 });

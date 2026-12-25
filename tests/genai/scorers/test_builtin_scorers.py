@@ -2897,6 +2897,22 @@ def test_regex_match_get_input_fields():
             "Email alice@example.com or call 555-123-4567",
             ["email", "phone"],
         ),
+        (["Sure, here are the details.", "Email john@example.com"], ["email"]),
+        (
+            [
+                {"role": "assistant", "content": "Email john@example.com"},
+                {"role": "assistant", "content": "Anything else?"},
+            ],
+            ["email"],
+        ),
+        # `role` is not a chat role here
+        (
+            [
+                {"role": "editor", "content": "Contact alice@example.com"},
+                {"role": "reader", "content": "OK"},
+            ],
+            ["email"],
+        ),
     ],
 )
 def test_pii_detection_flags_pii(outputs, expected_pii):
@@ -3223,6 +3239,7 @@ def test_pii_detection_contiguous_aadhaar_with_phone_reports_both():
         {"answer": "आपका आधार 2341 2341 2346 है"},
         {"answer": "Aadhaar \u2013 2341 2341 2346"},
         {"answer": "आधार नंबर 2341 2341 2346", "lang": "hi"},
+        [{"answer": "आधार नंबर 2341 2341 2346"}],
     ],
 )
 def test_pii_detection_flags_aadhaar_in_dict_output_with_non_ascii_text(outputs):

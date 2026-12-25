@@ -299,6 +299,7 @@ from mlflow.server import ARTIFACTS_DESTINATION_ENV_VAR, app
 from mlflow.server import skill_registry_api as _skill_registry_api
 from mlflow.server._request_keys import (
     MCP_SERVER_ALLOWED_ACTIONS,
+    MCP_SERVER_DESCRIPTION_SOURCES,
     SCOPED_EXPERIMENT_FILTER,
     SCOPED_EXPERIMENT_IDS,
     SCOPED_MCP_ACCESS_ENDPOINT_FILTER,
@@ -371,6 +372,7 @@ from mlflow.server.auth.routes import (
     ADD_ROLE_PERMISSION,
     AJAX_ADD_ROLE_PERMISSION,
     AJAX_ASSIGN_ROLE,
+    AJAX_AUTO_ASSIGN_REVIEW_QUEUE_ITEMS,
     AJAX_CREATE_ROLE,
     AJAX_CREATE_USER,
     AJAX_DELETE_ROLE,
@@ -391,12 +393,15 @@ from mlflow.server.auth.routes import (
     AJAX_ONLINE_SCORING_CONFIGS,
     AJAX_REMOVE_ROLE_PERMISSION,
     AJAX_REVOKE_USER_PERMISSION,
+    AJAX_SET_REVIEW_QUEUE_ITEM_ASSIGNEES,
     AJAX_UNASSIGN_ROLE,
     AJAX_UPDATE_ROLE,
     AJAX_UPDATE_ROLE_PERMISSION,
+    AJAX_UPDATE_SCORER_TAGS,
     AJAX_UPDATE_USER_ADMIN,
     AJAX_UPDATE_USER_PASSWORD,
     ASSIGN_ROLE,
+    AUTO_ASSIGN_REVIEW_QUEUE_ITEMS,
     CREATE_PROMPTLAB_RUN,
     CREATE_ROLE,
     CREATE_USER,
@@ -440,12 +445,14 @@ from mlflow.server.auth.routes import (
     REVOKE_USER_PERMISSION,
     SEARCH_DATASETS,
     SERVER_VERSION,
+    SET_REVIEW_QUEUE_ITEM_ASSIGNEES,
     SIGNUP,
     SYNC_ISSUE_DETECTION_SCHEDULE_STATE,
     UI_TELEMETRY,
     UNASSIGN_ROLE,
     UPDATE_ROLE,
     UPDATE_ROLE_PERMISSION,
+    UPDATE_SCORER_TAGS,
     UPDATE_USER_ADMIN,
     UPDATE_USER_PASSWORD,
     UPLOAD_ARTIFACT,
@@ -468,6 +475,7 @@ from mlflow.server.handlers import (
     _get_normalized_request_json,
     _get_request_message,
     _get_scoped_experiment_ids,
+    _get_scorer_tag_update,
     _get_tracking_store,
     _get_validated_flask_request_json,
     _raw_request_has_field,
@@ -478,6 +486,7 @@ from mlflow.server.handlers import (
 from mlflow.server.handlers import (
     _disable_if_workspaces_disabled as _disable_if_workspaces_disabled,
 )
+from mlflow.server.issue_merge_api import ISSUE_MERGE_WEBHOOK_PATH
 from mlflow.server.job_api import search_jobs as _search_jobs_endpoint
 from mlflow.server.jobs import get_job
 from mlflow.server.mcp_server_api import (
@@ -3228,6 +3237,18 @@ def validate_can_view_request_workspace() -> bool:
 
 
 # Scorers
+def _scorer_experiment_not_denied(experiment_id: str, name: str) -> Requirement:
+    # The scorer tier decides the level, but a DENY on its experiment still vetoes, as it does
+    # for the scorer listing and the experiment's runs and traces. With no experiment grant, the
+    # scorer grant answers, so a DENY default_permission does not override it.
+    return Requirement(
+        RESOURCE_TYPE_EXPERIMENT,
+        experiment_id,
+        ACTION_NOT_DENIED,
+        fallback_if_no_grant=((RESOURCE_TYPE_SCORER, store._scorer_pattern(experiment_id, name)),),
+    )
+
+
 def _scorer_version_not_denied() -> bool:
     experiment_id = _get_request_param("experiment_id")
     name = _get_request_param("name")
@@ -3236,12 +3257,13 @@ def _scorer_version_not_denied() -> bool:
         authenticate_request().username,
         (RESOURCE_TYPE_EXPERIMENT, experiment_id),
         [
+            _scorer_experiment_not_denied(experiment_id, name),
             Requirement(
                 RESOURCE_TYPE_SCORER_VERSION,
                 "*",
                 ACTION_NOT_DENIED,
                 fallback_if_no_grant=(scorer,),
-            )
+            ),
         ],
     )
 
@@ -3251,7 +3273,18 @@ def validate_can_read_scorer():
 
 
 def validate_can_update_scorer():
-    return _get_permission_from_scorer_name().can_update
+    experiment_id = _get_request_param("experiment_id")
+    name = _get_request_param("name")
+    return _get_permission_from_scorer_name().can_update and authorize(
+        authenticate_request().username,
+        (RESOURCE_TYPE_EXPERIMENT, experiment_id),
+        [_scorer_experiment_not_denied(experiment_id, name)],
+    )
+
+
+def validate_can_update_scorer_tags():
+    _get_scorer_tag_update()
+    return validate_can_update_scorer()
 
 
 def _scorer_version_delete_allowed() -> bool:
@@ -3262,6 +3295,7 @@ def _scorer_version_delete_allowed() -> bool:
         authenticate_request().username,
         (RESOURCE_TYPE_EXPERIMENT, experiment_id),
         [
+            _scorer_experiment_not_denied(experiment_id, name),
             Requirement(
                 RESOURCE_TYPE_SCORER_VERSION,
                 "*",
@@ -5791,6 +5825,12 @@ def validate_can_view_review_queue_by_name():
     )
 
 
+def validate_can_set_review_queue_item_assignees():
+    username = authenticate_request().username
+    queue = _get_tracking_store().get_review_queue(_get_request_param("queue_id"))
+    return _can_own_or_manage_review_queue(queue, username)
+
+
 def validate_can_review_queue_item():
     # Submitting / reopening review work: EDIT on the queue plus membership in its
     # assigned-user pool (even a manager must assign themselves first).
@@ -6170,6 +6210,12 @@ BEFORE_REQUEST_VALIDATORS.update({
     # INVOKE_SCORER applies a scorer to EXISTING traces and creates no run, despite what
     # the grouping below suggests; it reads traces and may write assessments.
     (INVOKE_SCORER, "POST"): validate_can_invoke_scorer,
+    (UPDATE_SCORER_TAGS, "POST"): validate_can_update_scorer_tags,
+    (AJAX_UPDATE_SCORER_TAGS, "POST"): validate_can_update_scorer_tags,
+    (AUTO_ASSIGN_REVIEW_QUEUE_ITEMS, "POST"): validate_can_set_review_queue_item_assignees,
+    (AJAX_AUTO_ASSIGN_REVIEW_QUEUE_ITEMS, "POST"): validate_can_set_review_queue_item_assignees,
+    (SET_REVIEW_QUEUE_ITEM_ASSIGNEES, "POST"): validate_can_set_review_queue_item_assignees,
+    (AJAX_SET_REVIEW_QUEUE_ITEM_ASSIGNEES, "POST"): validate_can_set_review_queue_item_assignees,
     # The schedule dialog calls this right after writing the schedule as experiment tags, and
     # it writes the schedule state back as tags, so it takes the same check as SetExperimentTag.
     (SYNC_ISSUE_DETECTION_SCHEDULE_STATE, "POST"): validate_can_update_experiment,
@@ -6909,10 +6955,16 @@ _HANDLER_INTERNAL_AUTHZ_SUFFIXES = (
 # exception for a route awaiting a validator.
 _KNOWN_UNGATED_ROUTE_MARKERS = ()
 
-# Native FastAPI routes (served by the FastAPI permission middleware, not _before_request)
-# that lack an authorization validator. Empty today — a coverage test asserts every native
-# route resolves a validator.
-_KNOWN_UNGATED_FASTAPI_ROUTE_MARKERS = ()
+# Exact native FastAPI POST routes whose handlers authenticate requests themselves.
+_KNOWN_UNGATED_FASTAPI_ROUTE_MARKERS = (
+    ISSUE_MERGE_WEBHOOK_PATH,  # The handler verifies the provider signature or webhook token.
+)
+
+
+def _is_known_ungated_fastapi_route(path: str, method: str) -> bool:
+    return method == "POST" and any(
+        path == _add_static_prefix(marker) for marker in _KNOWN_UNGATED_FASTAPI_ROUTE_MARKERS
+    )
 
 
 def _is_known_ungated_route(path: str) -> bool:
@@ -7483,9 +7535,14 @@ def _withhold_denied_latest_versions(registered_models, username: str) -> bool:
     can_read = _rm_or_prompt_version_read_predicate(username)
     withheld = False
     for registered_model in registered_models:
-        if registered_model.latest_versions and not can_read(registered_model):
+        # Each alias names the version it resolves to, which `registered-models/alias` gates on the
+        # version tier, so the alias map is withheld together with the embedded versions.
+        if (registered_model.latest_versions or registered_model.aliases) and not can_read(
+            registered_model
+        ):
             withheld = True
             del registered_model.latest_versions[:]
+            del registered_model.aliases[:]
     return withheld
 
 
@@ -10146,6 +10203,16 @@ def _mcp_endpoint_filter_selects_version_status(filter_string: str) -> bool:
     return any(c.get("type") == "attribute" and c.get("key") == "status" for c in parsed)
 
 
+def _mcp_server_filter_selects_version_status(filter_string: str) -> bool:
+    try:
+        parsed = SearchMCPServerUtils.parse_search_filter(filter_string) if filter_string else []
+    except MlflowException:
+        # Unparsable: the scope step and the store parse it with the same parser and return 400
+        # before any row is read, so there is no status oracle to close here.
+        return False
+    return any(c.get("type") == "attribute" and c.get("key") == "status" for c in parsed)
+
+
 async def _mcp_request_selects_a_version(request: StarletteRequest) -> bool:
     params = request.query_params
     if params.get("server_version") or params.get("server_alias"):
@@ -10214,6 +10281,12 @@ def _get_mcp_server_validator(
             # The cross-server endpoint search accepts the same version selectors as the per-server
             # one, so it vetoes on the same tier; it just has no server to anchor on.
             if parts[:1] == ["endpoints"] and await _mcp_request_selects_a_version(request):
+                return _mcp_version_tier_not_denied_in_workspace(username)
+            # The server search resolves `status` against the latest version, so filtering on it
+            # discloses version status that the response redaction withholds.
+            if not parts and _mcp_server_filter_selects_version_status(
+                request.query_params.get("filter_string") or ""
+            ):
                 return _mcp_version_tier_not_denied_in_workspace(username)
             return True
 
@@ -10386,6 +10459,14 @@ def _skill_after_delete(username: str, request: StarletteRequest) -> None:
 _MCP_VERSION_PASSENGER_FIELDS = ("resolved_version", "tools", "server_version", "server_alias")
 
 
+def _clear_mcp_version_passengers(endpoint: "dict[str, Any]") -> None:
+    for field in _MCP_VERSION_PASSENGER_FIELDS:
+        # Only clear what the payload already carries: the nested summary has no `tools`, and
+        # adding the key would change the response shape rather than redact it.
+        if field in endpoint:
+            endpoint[field] = None
+
+
 def _withhold_denied_mcp_version_passengers(
     endpoints: "list[dict[str, Any]]", username: str
 ) -> None:
@@ -10394,20 +10475,57 @@ def _withhold_denied_mcp_version_passengers(
         server_name = endpoint.get("server_name")
         if server_name not in denied:
             denied[server_name] = not _mcp_server_version_not_denied(username, server_name)
-        if not denied[server_name]:
-            continue
-        for field in _MCP_VERSION_PASSENGER_FIELDS:
-            # Only clear what the payload already carries: the nested summary has no `tools`, and
-            # adding the key would change the response shape rather than redact it.
-            if field in endpoint:
-                endpoint[field] = None
+        if denied[server_name]:
+            _clear_mcp_version_passengers(endpoint)
 
 
-def _withhold_denied_mcp_version_passengers_on_servers(
-    servers: "list[dict[str, Any]]", username: str
+def _withhold_mcp_server_version_fields(
+    server: "dict[str, Any]", description_sources: "dict[str, str | None]"
 ) -> None:
+    # The server resolves `description`, `icons`, `status` and `latest_version` from its latest
+    # version and embeds the alias map, so all of them are version data for a denied caller.
+    # Keep the description only when the handler reports it as the server's own: comparing it with
+    # the version's would answer a caller's guesses about the withheld value.
+    if description_sources.get(server.get("name")) != "server":
+        server["description"] = None
+    if icons := server.get("icons"):
+        server["icons"] = [icon for icon in icons if icon.get("source") != "version"] or None
+    server["latest_version"] = None
+    server["status"] = None
+    server["aliases"] = []
+    for endpoint in server.get("access_endpoints", []):
+        _clear_mcp_version_passengers(endpoint)
+
+
+def _mcp_server_carries_version_fields(
+    server: "dict[str, Any]", description_sources: "dict[str, str | None]"
+) -> bool:
+    if server.get("description") and description_sources.get(server.get("name")) != "server":
+        return True
+    if any(icon.get("source") == "version" for icon in server.get("icons") or []):
+        return True
+    if server.get("latest_version") or server.get("status") or server.get("aliases"):
+        return True
+    return any(
+        endpoint.get(field) is not None
+        for endpoint in server.get("access_endpoints") or []
+        for field in _MCP_VERSION_PASSENGER_FIELDS
+    )
+
+
+def _withhold_denied_mcp_version_fields_on_servers(
+    servers: "list[dict[str, Any]]", username: str, request: StarletteRequest
+) -> None:
+    description_sources = getattr(request.state, MCP_SERVER_DESCRIPTION_SOURCES, None) or {}
+    # Only resolve the tier when a response carries something to withhold. Every server here
+    # already passed its own gate and the version tier is wildcard grain only, so one workspace
+    # veto decides all of them and their nested endpoints.
+    if not any(
+        _mcp_server_carries_version_fields(server, description_sources) for server in servers
+    ) or _mcp_version_tier_not_denied_in_workspace(username):
+        return
     for server in servers:
-        _withhold_denied_mcp_version_passengers(server.get("access_endpoints", []), username)
+        _withhold_mcp_server_version_fields(server, description_sources)
 
 
 def _enrich_search_mcp_servers(username: str, body: bytes, request: StarletteRequest) -> bytes:
@@ -10417,7 +10535,7 @@ def _enrich_search_mcp_servers(username: str, body: bytes, request: StarletteReq
         server["allowed_actions"] = _permission_to_allowed_actions(
             _get_mcp_server_permission(server["name"], username)
         )
-    _withhold_denied_mcp_version_passengers_on_servers(servers, username)
+    _withhold_denied_mcp_version_fields_on_servers(servers, username, request)
     return json.dumps(data).encode()
 
 
@@ -10703,7 +10821,7 @@ def _filter_get_mcp_server(username: str, body: bytes, request: StarletteRequest
     if name := data.get("name"):
         perm = _get_mcp_server_permission(name, username)
         data["allowed_actions"] = _permission_to_allowed_actions(perm)
-    _withhold_denied_mcp_version_passengers(data.get("access_endpoints", []), username)
+    _withhold_denied_mcp_version_fields_on_servers([data], username, request)
     return json.dumps(data).encode()
 
 
@@ -10899,7 +11017,7 @@ def add_fastapi_permission_middleware(app: FastAPI) -> None:
             if (
                 MLFLOW_BASIC_AUTH_FAIL_CLOSED.get()
                 and _scope_matches_native_route(native_routes, request.scope)
-                and not any(marker in path for marker in _KNOWN_UNGATED_FASTAPI_ROUTE_MARKERS)
+                and not _is_known_ungated_fastapi_route(path, request.method)
             ):
                 return PlainTextResponse("Permission denied", status_code=HTTPStatus.FORBIDDEN)
             return await call_next(request)
@@ -10907,7 +11025,9 @@ def add_fastapi_permission_middleware(app: FastAPI) -> None:
         # Authenticate using either the custom authorization_function (via Flask
         # request context bridge) or the native FastAPI Basic Auth path.
         try:
-            auth_result = authenticate_fastapi_request_user(request)
+            # Off the event loop: password verification is CPU-bound and would otherwise
+            # stall every request on this worker.
+            auth_result = await asyncio.to_thread(authenticate_fastapi_request_user, request)
             if isinstance(auth_result, StarletteResponse):
                 return auth_result
             user = auth_result
@@ -10963,6 +11083,9 @@ def add_fastapi_permission_middleware(app: FastAPI) -> None:
                     _get_mcp_server_permission(name, user.username)
                 ),
             )
+        if not user.is_admin:
+            # The MCP server handlers record each response description's provenance here.
+            setattr(request.state, MCP_SERVER_DESCRIPTION_SOURCES, {})
 
         # Pre-read request body for after-request handlers that need it (the
         # body is cached by Starlette so the route handler can still read it).

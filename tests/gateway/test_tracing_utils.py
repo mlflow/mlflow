@@ -223,6 +223,7 @@ async def test_maybe_traced_gateway_call_basic(endpoint_config):
     assert gateway_span.attributes.get("endpoint_name") == "test-endpoint"
     # Input should be unwrapped (not nested under "payload" key)
     assert gateway_span.inputs == {"input": "test"}
+    assert trace.info.trace_metadata[TraceMetadataKey.GATEWAY_SPAN_ID] == gateway_span.span_id
     # No user metadata should be present in trace
     assert trace.info.request_metadata.get(TraceMetadataKey.AUTH_USERNAME) is None
     assert trace.info.request_metadata.get(TraceMetadataKey.AUTH_USER_ID) is None
@@ -313,6 +314,7 @@ async def test_maybe_traced_gateway_call_with_output_reducer(endpoint_config):
     # Input should be unwrapped (not nested under "payload" key)
     assert gateway_span.inputs == {"messages": [{"role": "user", "content": "hi"}]}
 
+    assert trace.info.trace_metadata[TraceMetadataKey.GATEWAY_SPAN_ID] == gateway_span.span_id
     # The output should be the reduced aggregated response, not raw chunks
     output = gateway_span.outputs
     assert output["object"] == "chat.completion"

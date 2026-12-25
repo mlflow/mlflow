@@ -1,3 +1,4 @@
+import { Button, PlusIcon } from '@databricks/design-system';
 import {
   useTagAssignmentForm,
   TagAssignmentRoot,
@@ -18,12 +19,14 @@ interface Props {
   name: string;
   form: UseFormReturn<any>;
   initialTags?: KeyValueEntity[];
+  /** Rows are added only by an "Add new tag" button, not automatically when the last key is typed in. */
+  showAddTagButton?: boolean;
 }
 
 /**
  * A component used for displaying the unified tagging form.
  */
-export const UnifiedTaggingForm = ({ form, name, initialTags }: Props) => {
+export const UnifiedTaggingForm = ({ form, name, initialTags, showAddTagButton }: Props) => {
   const intl = useIntl();
 
   const tagsForm = useTagAssignmentForm({
@@ -36,7 +39,11 @@ export const UnifiedTaggingForm = ({ form, name, initialTags }: Props) => {
   });
 
   return (
-    <TagAssignmentRoot {...tagsForm}>
+    <TagAssignmentRoot
+      {...tagsForm}
+      appendIfPossible={showAddTagButton ? () => {} : tagsForm.appendIfPossible}
+      removeOrUpdate={showAddTagButton ? tagsForm.originalRemove : tagsForm.removeOrUpdate}
+    >
       <TagAssignmentRow>
         <TagAssignmentLabel>
           <FormattedMessage defaultMessage="Key" description="Tag assignment modal > Key label" />
@@ -55,7 +62,7 @@ export const UnifiedTaggingForm = ({ form, name, initialTags }: Props) => {
                 validate: {
                   unique: (value) => {
                     const tags = tagsForm.getTagsValues();
-                    if (tags?.findIndex((tag) => tag[keyProperty] === value) !== index) {
+                    if (value && tags?.findIndex((tag) => tag[keyProperty] === value) !== index) {
                       return intl.formatMessage({
                         defaultMessage: 'Key must be unique',
                         description: 'Error message for unique key in tag assignment modal',
@@ -81,6 +88,20 @@ export const UnifiedTaggingForm = ({ form, name, initialTags }: Props) => {
           </TagAssignmentRow>
         );
       })}
+      {showAddTagButton && (
+        <div>
+          <Button
+            componentId="mlflow.unified-tagging-form.add-tag-button"
+            icon={<PlusIcon />}
+            onClick={() => tagsForm.originalAppend(tagsForm.emptyValue)}
+          >
+            <FormattedMessage
+              defaultMessage="Add new tag"
+              description="Tag assignment modal > Button that adds an empty key-value row"
+            />
+          </Button>
+        </div>
+      )}
     </TagAssignmentRoot>
   );
 };

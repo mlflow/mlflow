@@ -14,6 +14,7 @@ import { useTimelineTreeRowVirtualizer } from './useTimelineTreeRowVirtualizer';
 
 export const TimelineTree = <NodeType extends ModelTraceSpanNode & { children?: NodeType[] }>({
   rootNodes,
+  isLoadingSpanContent,
   selectedNode,
   setSelectedNode,
   traceStartTime,
@@ -31,6 +32,7 @@ export const TimelineTree = <NodeType extends ModelTraceSpanNode & { children?: 
   traceStartTime: number;
   traceEndTime: number;
   rootNodes: NodeType[];
+  isLoadingSpanContent?: boolean;
   expandedKeys: Set<string | number>;
   setExpandedKeys: (keys: Set<string | number>) => void;
   spanFilterState: SpanFilterState;
@@ -221,24 +223,30 @@ export const TimelineTree = <NodeType extends ModelTraceSpanNode & { children?: 
             showGraph={showGraph}
             onToggleGraph={onToggleGraph}
           />
-          {rootNodes.length > 0 ? (
-            <div css={{ flex: 1, overflowY: 'auto', display: 'flex' }}>{treeElement}</div>
-          ) : (
+          {(isLoadingSpanContent || rootNodes.length === 0) && (
             <div
+              role={isLoadingSpanContent ? 'status' : undefined}
               css={{
-                flex: 1,
+                flex: rootNodes.length === 0 ? 1 : undefined,
                 display: 'flex',
                 justifyContent: 'center',
                 padding: theme.spacing.md,
-                paddingTop: theme.spacing.lg,
               }}
             >
-              <FormattedMessage
-                defaultMessage="No results found. Try using a different search term."
-                description="Model trace explorer > no results found"
-              />
+              {isLoadingSpanContent ? (
+                <FormattedMessage
+                  defaultMessage="Still loading spans…"
+                  description="Empty span search results while span details are still loading"
+                />
+              ) : (
+                <FormattedMessage
+                  defaultMessage="No results found. Try using a different search term."
+                  description="Model trace explorer > no results found"
+                />
+              )}
             </div>
           )}
+          {rootNodes.length > 0 && <div css={{ flex: 1, overflowY: 'auto', display: 'flex' }}>{treeElement}</div>}
         </div>
       </div>
     </div>

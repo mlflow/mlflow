@@ -1,4 +1,4 @@
-import { Button, CopyIcon, Drawer, Tabs, Typography, useDesignSystemTheme } from '@databricks/design-system';
+import { Button, CopyIcon, Drawer, Tabs, Typography } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { CopyButton } from '../../../../shared/building_blocks/CopyButton';
 import { TracesViewTableNoTracesQuickstart } from '../../../components/traces/quickstart/TracesViewTableNoTracesQuickstart';
@@ -24,19 +24,17 @@ const SetupCopyBox = ({
   text: string;
   useMonospace?: boolean;
 }) => {
-  const { theme } = useDesignSystemTheme();
-
   return (
     <div
       css={{
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
-        gap: theme.spacing.sm,
-        padding: `${theme.spacing.sm}px ${theme.spacing.md}px`,
-        border: `1px solid ${theme.colors.border}`,
-        borderRadius: theme.borders.borderRadiusMd,
-        backgroundColor: theme.colors.backgroundSecondary,
+        gap: 'var(--db-space-2)',
+        padding: 'var(--db-space-2) var(--db-space-4)',
+        border: '1px solid var(--db-border-base)',
+        borderRadius: 'var(--db-shape-container-small)',
+        backgroundColor: 'var(--db-surface-subtle)',
       }}
     >
       <Typography.Text
@@ -45,7 +43,7 @@ const SetupCopyBox = ({
           flex: 1,
           overflow: useMonospace ? 'hidden' : undefined,
           textOverflow: useMonospace ? 'ellipsis' : undefined,
-          fontFamily: useMonospace ? 'monospace' : undefined,
+          fontFamily: useMonospace ? 'var(--db-mono-font-family)' : undefined,
           whiteSpace: useMonospace ? 'nowrap' : 'normal',
         }}
       >
@@ -65,7 +63,6 @@ const SetupCopyBox = ({
 };
 
 export const TracingSetup = ({ experimentIds }: { experimentIds: string[] }) => {
-  const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const agentSetupCommand = getAgentSetupCommand({
     serverUrl: window.location.origin,
@@ -86,7 +83,7 @@ export const TracingSetup = ({ experimentIds }: { experimentIds: string[] }) => 
   return (
     <div css={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
       <Tabs.Root componentId="mlflow.genai-overview.tracing-quickstart.tabs" defaultValue="cli">
-        <Tabs.List tabListCss={{ marginBottom: theme.spacing.mid }}>
+        <Tabs.List tabListCss={{ marginBottom: 'var(--db-space-3)' }}>
           <Tabs.Trigger value="cli">
             <FormattedMessage defaultMessage="CLI" description="CLI tracing setup tab" />
           </Tabs.Trigger>
@@ -106,7 +103,7 @@ export const TracingSetup = ({ experimentIds }: { experimentIds: string[] }) => 
           />
         </Tabs.Content>
         <Tabs.Content value="ai-assistant">
-          <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
+          <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-2)' }}>
             <Typography.Text color="secondary" size="sm">
               <FormattedMessage
                 defaultMessage="Copy this prompt into Claude, Cursor, Copilot, or another coding agent."
@@ -129,13 +126,11 @@ export const TracingSetup = ({ experimentIds }: { experimentIds: string[] }) => 
 };
 
 export const ManualTracingSetupLink = ({ experimentIds }: { experimentIds: string[] }) => {
-  const { theme } = useDesignSystemTheme();
-
   return (
     <Drawer.Root>
       <Drawer.Trigger>
         <Button componentId="mlflow.genai-overview.tracing-quickstart.manual-setup.open" type="tertiary" size="small">
-          <span css={{ color: theme.colors.textSecondary, textDecoration: 'underline' }}>
+          <span css={{ color: 'var(--db-text-subtle)', textDecoration: 'underline' }}>
             <FormattedMessage
               defaultMessage="Set up manually instead"
               description="Link to open the manual tracing setup drawer"

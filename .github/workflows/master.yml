@@ -6,6 +6,7 @@ on:
       - "docs/**"
       - "**.md"
       - "dev/clint/**"
+      - ".github/ISSUE_TEMPLATE/**"
       - ".github/workflows/copilot-*.yml"
       - ".github/workflows/docs.yml"
       - ".github/workflows/preview-docs.yml"
@@ -377,11 +378,15 @@ jobs:
           # https://github.com/guardrails-ai/guardrails/issues/1505
           # Avoid google-adk[gcp] here: its OTel GCP deps include prereleases,
           # and UV_EXCLUDE_NEWER=P7D can make uv backtrack to google-adk==0.0.1
-          # when a new stable OTel GCP release is still cooldown-excluded. These
-          # tests need google-adk plus vertexai imports from google-cloud-aiplatform.
+          # when a new stable OTel GCP release is still cooldown-excluded.
+          # ADK's safety evaluator imports both vertexai and agentplatform.
+          # With google-genai 3.x, uv selects an older google-cloud-aiplatform
+          # that only provides vertexai, so install google-cloud-agentplatform too.
+          # https://github.com/googleapis/python-aiplatform/issues/7318
           uv pip install \
             -r requirements/test-requirements.txt \
-            deepeval ragas rapidfuzz 'arize-phoenix-evals<3.0.0' 'langchain-community<0.4.2' trulens trulens-providers-litellm google-adk google-cloud-aiplatform
+            deepeval ragas rapidfuzz 'arize-phoenix-evals<3.0.0' 'langchain-community<0.4.2' trulens trulens-providers-litellm \
+            google-adk google-cloud-aiplatform google-cloud-agentplatform
       - uses: ./.github/actions/show-versions
       - name: Run GenAI Tests (OSS)
         if: matrix.variant == 'oss'

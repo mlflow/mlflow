@@ -12,9 +12,9 @@ import configureStore from 'redux-mock-store';
 import promiseMiddleware from 'redux-promise-middleware';
 import { Provider } from 'react-redux';
 import { MemoryRouter } from '../../common/utils/RoutingUtils';
-import { mount } from 'enzyme';
 import { Metric, Param } from '../sdk/MlflowMessages';
 import { CompareRunScatter, CompareRunScatterImpl } from './CompareRunScatter';
+import { LazyPlot } from './LazyPlot';
 import { ArtifactNode } from '../utils/ArtifactUtils';
 import { mountWithIntl } from '@mlflow/mlflow/src/common/utils/TestUtils.enzyme';
 
@@ -92,7 +92,7 @@ describe('CompareRunScatter', () => {
     minimalStore = mockStore(minimalStoreRaw);
   });
   test('should render with minimal props without exploding', () => {
-    wrapper = mount(
+    wrapper = mountWithIntl(
       <Provider store={minimalStore}>
         <MemoryRouter>
           <CompareRunScatter {...minimalProps} />
@@ -110,6 +110,7 @@ describe('CompareRunScatter', () => {
       ...minimalStoreRaw,
       entities: {
         ...minimalStoreRaw.entities,
+        colorByRunUuid: { 'uuid-1234-5678-9012': '#aabbcc', 'uuid-1234-5678-9013': '#ddeeff' },
         paramsByRunUuid: {
           'uuid-1234-5678-9012': {
             p1: (Param as any).fromJs({ key: 'p1', value: 'v11' }),
@@ -142,6 +143,12 @@ describe('CompareRunScatter', () => {
     ).find(CompareRunScatter);
     const instance = wrapper.find(CompareRunScatterImpl).instance();
     expect(instance.state.disabled).toBe(false);
+    const plot = wrapper.find(LazyPlot).props();
+    expect(plot.layout?.legend).toMatchObject({ orientation: 'h', y: -0.25 });
+    expect(plot.data).toEqual([
+      expect.objectContaining({ marker: { color: '#aabbcc', size: 10 } }),
+      expect.objectContaining({ marker: { color: '#ddeeff', size: 10 } }),
+    ]);
     // getPlotlyTooltip
     expect(instance.getPlotlyTooltip(0)).toEqual(
       '<b>Run 9012</b><br>p1: v11<br>p2: v12<br>p3: v13<br><br>m1: 1.1<br>m3: 1.3<br>',

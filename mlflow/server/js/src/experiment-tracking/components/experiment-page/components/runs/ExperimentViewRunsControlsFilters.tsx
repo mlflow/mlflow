@@ -43,6 +43,7 @@ import { useExperimentIds } from '../../hooks/useExperimentIds';
 import type { ExperimentPageViewState } from '../../models/ExperimentPageViewState';
 import { getStartTimeColumnDisplayName } from '../../utils/experimentPage.common-utils';
 import type { ExperimentRunsSelectorResult } from '../../utils/experimentRuns.selector';
+import { RunsAiFilterButton } from './RunsAiFilterButton';
 import { RunsSearchAutoComplete } from './RunsSearchAutoComplete';
 import type { ExperimentStoreEntities, DatasetSummary, ExperimentViewRunsCompareMode } from '../../../../types';
 import { datasetSummariesEqual } from '../../../../utils/DatasetUtils';
@@ -242,6 +243,7 @@ export const ExperimentViewRunsControlsFilters = React.memo(
             }}
             requestError={requestError}
           />
+          <RunsAiFilterButton onApply={searchFilterChange} />
 
           <DialogCombobox
             componentId="codegen_mlflow_app_src_experiment-tracking_components_experiment-page_components_runs_experimentviewrunscontrolsfilters.tsx_217"

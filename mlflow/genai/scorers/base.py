@@ -68,6 +68,9 @@ _in_scorer_call: ContextVar[bool] = ContextVar("mlflow_scorer_call_context", def
 # doesn't spawn another timeout thread.
 _in_scorer_timeout: ContextVar[bool] = ContextVar("mlflow_scorer_timeout", default=False)
 
+# Default for `Scorer.run` arguments, so an omitted value can be told apart from an explicit None.
+_UNSET = object()
+
 # Serialization version for tracking changes to the serialization format
 _SERIALIZATION_VERSION = 1
 
@@ -134,7 +137,20 @@ class ScorerStatus(Enum):
 
 @dataclass
 class ScorerSamplingConfig:
-    """Configuration for registered scorer sampling."""
+    """Configuration for registered scorer sampling.
+
+    Args:
+        sample_rate: Fraction of traces to evaluate, from 0.0 to 1.0.
+        filter_string: Optional filter that selects which traces the scorer evaluates. It uses
+            the same syntax as :py:func:`mlflow.search_traces`, for example:
+
+            - ``"trace.name = 'chat_agent'"``
+            - ``"tags.environment = 'production'"``
+            - ``"trace.status = 'ERROR'"``
+            - ``"trace.name = 'chat_agent' AND tags.environment = 'production'"``
+
+            See https://mlflow.org/docs/latest/genai/tracing/search-traces/ for the full syntax.
+    """
 
     sample_rate: float | None = None
     filter_string: str | None = None
@@ -552,6 +568,17 @@ class Scorer(BaseModel):
         return self._scorer_version
 
     @property
+    def source(self) -> str | None:
+        """Get the stored source code of a registered custom (``@scorer``) scorer.
+
+        Returns the function body that was registered, as shown in the Databricks UI. Returns
+        ``None`` for scorers that are not registered and for non-code scorers such as LLM judges.
+        """
+        if self._registered_backend is None or self._cached_dump is None:
+            return None
+        return self._cached_dump.get("call_source")
+
+    @property
     def canonical_resource_name(self) -> str | None:
         """Get the canonical backend resource name for this scorer version, if available."""
         return self._canonical_resource_name
@@ -759,6 +786,9 @@ class Scorer(BaseModel):
                     model=data["model"],
                     feedback_value_type=feedback_value_type,
                     generate_rationale_first=data.get("generate_rationale_first", False),
+                    include_timing_in_conversation=data.get(
+                        "include_timing_in_conversation", False
+                    ),
                     inference_params=data.get("inference_params"),
                     model_api=data.get("model_api"),
                     aggregations=serialized.aggregations,
@@ -1003,7 +1033,51 @@ class Scorer(BaseModel):
         object.__setattr__(handle, "_cached_dump", asdict(serialized))
         return handle
 
-    def run(self, *, inputs=None, outputs=None, expectations=None, trace=None, session=None):
+    def run(self, *, inputs=_UNSET, outputs=_UNSET, expectations=None, trace=None, session=None):
+        """
+        Run the scorer on the given data and return its result.
+
+        Only the arguments the scorer's ``__call__`` accepts are passed to it. When ``trace`` is
+        given and ``inputs`` or ``outputs`` is omitted, it is taken from the trace's root span,
+        the same way :py:func:`mlflow.genai.evaluate` and production monitoring do. Values you
+        pass explicitly, including ``None``, take priority.
+
+        Args:
+            inputs: The inputs to score.
+            outputs: The outputs to score.
+            expectations: The expected values, such as ground truth.
+            trace: The trace to score.
+            session: A list of traces for session-level scorers.
+
+        Returns:
+            The scorer's result: an int, float, bool, str, Feedback or list of Feedback.
+
+        Example:
+            .. code-block:: python
+
+                import mlflow
+                from mlflow.genai.scorers import scorer
+
+
+                @scorer
+                def not_empty(outputs) -> bool:
+                    return bool(outputs)
+
+
+                trace = mlflow.get_trace("<trace_id>")
+                not_empty.run(trace=trace)  # Scores the root span's outputs
+        """
+        from mlflow.genai.utils.trace_utils import (
+            resolve_inputs_from_trace,
+            resolve_outputs_from_trace,
+        )
+
+        # Fill only omitted arguments: an explicit None (e.g. an app that returned nothing) stays.
+        if inputs is _UNSET:
+            inputs = resolve_inputs_from_trace(None, trace)
+        if outputs is _UNSET:
+            outputs = resolve_outputs_from_trace(None, trace)
+
         if not _in_scorer_timeout.get():
             if timeout := (DEFAULT_SCORER_TIMEOUT if self.timeout is None else self.timeout):
                 return self._run_with_timeout(
@@ -1309,8 +1383,11 @@ class Scorer(BaseModel):
             experiment_id: The ID of the MLflow experiment containing the scorer.
                 If None, uses the currently active experiment.
             sampling_config: Configuration object containing:
+
                 - sample_rate: Fraction of traces to evaluate (0.0 to 1.0). Required.
-                - filter_string: Optional MLflow search_traces compatible filter string.
+                - filter_string: Optional MLflow search_traces compatible filter string,
+                  such as ``"tags.environment = 'production'"``. See
+                  :py:class:`~mlflow.genai.scorers.ScorerSamplingConfig` for more examples.
 
         Returns:
             A new Scorer instance with updated sampling configuration.
@@ -1330,7 +1407,7 @@ class Scorer(BaseModel):
                 # Start scorer with filter to only evaluate specific traces
                 filtered_scorer = scorer.start(
                     sampling_config=ScorerSamplingConfig(
-                        sample_rate=1.0, filter_string="YOUR_FILTER_STRING"
+                        sample_rate=1.0, filter_string="tags.environment = 'production'"
                     )
                 )
         """
@@ -1399,8 +1476,11 @@ class Scorer(BaseModel):
             experiment_id: The ID of the MLflow experiment containing the scorer.
                 If None, uses the currently active experiment.
             sampling_config: Configuration object containing:
+
                 - sample_rate: New fraction of traces to evaluate (0.0 to 1.0). Optional.
-                - filter_string: New MLflow search_traces compatible filter string. Optional.
+                - filter_string: New MLflow search_traces compatible filter string, such as
+                  ``"trace.status = 'ERROR'"``. Optional. See
+                  :py:class:`~mlflow.genai.scorers.ScorerSamplingConfig` for more examples.
 
         Returns:
             A new Scorer instance with updated configuration.
@@ -1425,7 +1505,9 @@ class Scorer(BaseModel):
 
                 # Update to add filtering criteria
                 filtered_scorer = updated_scorer.update(
-                    sampling_config=ScorerSamplingConfig(filter_string="YOUR_FILTER_STRING")
+                    sampling_config=ScorerSamplingConfig(
+                        sample_rate=0.5, filter_string="trace.name = 'chat_agent'"
+                    )
                 )
                 print(f"Added filter: {filtered_scorer.filter_string}")
         """

@@ -57,12 +57,15 @@ def _convert_like_pattern_to_regex(pattern: str, flags: int = 0):
     regex = re.escape(pattern)
     regex = regex.replace("%", ".*").replace("_", ".")
 
+    # SQL LIKE wildcards match any character, including newlines, and a pattern must match the
+    # whole string. `re.DOTALL` lets `.` match newlines, and `\Z` (unlike `$`) does not match
+    # before a trailing newline.
     if not pattern.startswith("%"):
-        regex = "^" + regex
+        regex = r"\A" + regex
     if not pattern.endswith("%"):
-        regex = regex + "$"
+        regex = regex + r"\Z"
 
-    return re.compile(regex, flags)
+    return re.compile(regex, flags | re.DOTALL)
 
 
 def _like(string, pattern):
@@ -1771,7 +1774,10 @@ class SearchTraceUtils(SearchUtils):
     Utility class for searching traces.
     """
 
+    TRACE_PREVIEW_ATTRIBUTES = {"request": "request_preview", "response": "response_preview"}
+
     VALID_SEARCH_ATTRIBUTE_KEYS = {
+        *TRACE_PREVIEW_ATTRIBUTES,
         "request_id",
         "timestamp",
         "timestamp_ms",
@@ -1812,7 +1818,19 @@ class SearchTraceUtils(SearchUtils):
         "end_time",
     }
 
-    VALID_TAG_COMPARATORS = {"!=", "=", "LIKE", "ILIKE", "RLIKE", "IS NULL", "IS NOT NULL"}
+    # IN / NOT IN are accepted only for the tag-backed trace name (`attributes.name`); see
+    # `parse_search_filter_for_search_traces`.
+    VALID_TAG_COMPARATORS = {
+        "!=",
+        "=",
+        "LIKE",
+        "ILIKE",
+        "RLIKE",
+        "IS NULL",
+        "IS NOT NULL",
+        "IN",
+        "NOT IN",
+    }
     VALID_STRING_ATTRIBUTE_COMPARATORS = {"!=", "=", "IN", "NOT IN", "LIKE", "ILIKE", "RLIKE"}
     VALID_SPAN_ATTRIBUTE_COMPARATORS = {"!=", "=", "IN", "NOT IN", "LIKE", "ILIKE", "RLIKE"}
     # The SQL store matches `span.attributes.<key>` against the serialized span content,
@@ -1905,6 +1923,15 @@ class SearchTraceUtils(SearchUtils):
         if not filter_string:
             return traces
         parsed = cls.parse_search_filter_for_search_traces(filter_string)
+        if any(
+            clause["type"] == cls._ATTRIBUTE_IDENTIFIER
+            and clause["key"] in cls.TRACE_PREVIEW_ATTRIBUTES.values()
+            and clause["comparator"].upper() == "RLIKE"
+            for clause in parsed
+        ):
+            raise MlflowException.invalid_parameter_value(
+                "RLIKE filters on trace request and response require a SQL-backed tracking store."
+            )
 
         def trace_matches(trace):
             return all(cls._does_trace_match_clause(trace, s) for s in parsed)
@@ -1969,8 +1996,21 @@ class SearchTraceUtils(SearchUtils):
 
     @classmethod
     def parse_search_filter_for_search_traces(cls, filter_string):
-        parsed = cls.parse_search_filter(filter_string)
-        return [cls._replace_key_to_tag_or_metadata(p) for p in parsed]
+        parsed = [
+            cls._replace_key_to_tag_or_metadata(p) for p in cls.parse_search_filter(filter_string)
+        ]
+        for p in parsed:
+            if (
+                p["type"] == cls._TAG_IDENTIFIER
+                and p["comparator"].upper() in ("IN", "NOT IN")
+                and p["key"] != TraceTagKey.TRACE_NAME
+            ):
+                raise MlflowException(
+                    f"Invalid comparator '{p['comparator']}' for tag '{p['key']}'. "
+                    f"Tags support {sorted(cls.VALID_TAG_COMPARATORS - {'IN', 'NOT IN'})}.",
+                    error_code=INVALID_PARAMETER_VALUE,
+                )
+        return parsed
 
     @classmethod
     def _replace_key_to_tag_or_metadata(cls, parsed: dict[str, Any]):
@@ -1991,6 +2031,8 @@ class SearchTraceUtils(SearchUtils):
         elif key in cls.SEARCH_KEY_TO_SPAN:
             parsed["type"] = cls._SPAN_IDENTIFIER
             parsed["key"] = cls.SEARCH_KEY_TO_SPAN[key]
+        elif key in cls.TRACE_PREVIEW_ATTRIBUTES and parsed["type"] == cls._ATTRIBUTE_IDENTIFIER:
+            parsed["key"] = cls.TRACE_PREVIEW_ATTRIBUTES[key]
         elif key in cls.SEARCH_KEY_TO_ATTRIBUTE:
             parsed["key"] = cls.SEARCH_KEY_TO_ATTRIBUTE[key]
         return parsed
@@ -2254,8 +2296,12 @@ class SearchTraceUtils(SearchUtils):
     def _get_value(cls, identifier_type, key, token):
         if identifier_type == cls._TAG_IDENTIFIER:
             if token.ttype in cls.STRING_VALUE_TYPES or isinstance(token, Identifier):
+                if key == TraceTagKey.TRACE_NAME:
+                    return cls._parse_trace_filter_literal(token.value)
                 return cls._strip_quotes(token.value, expect_quoted_value=True)
             elif isinstance(token, Parenthesis):
+                if key == TraceTagKey.TRACE_NAME:
+                    return cls._parse_trace_filter_literal_list(token)
                 return cls._parse_attribute_lists(token)
             raise MlflowException(
                 "Expected a quoted string value for "
@@ -2264,7 +2310,10 @@ class SearchTraceUtils(SearchUtils):
                 error_code=INVALID_PARAMETER_VALUE,
             )
         elif identifier_type == cls._ATTRIBUTE_IDENTIFIER:
+            is_trace_name = cls.SEARCH_KEY_TO_TAG.get(key.lower()) == TraceTagKey.TRACE_NAME
             if token.ttype in cls.STRING_VALUE_TYPES or isinstance(token, Identifier):
+                if is_trace_name or key in cls.TRACE_PREVIEW_ATTRIBUTES:
+                    return cls._parse_trace_filter_literal(token.value)
                 return cls._strip_quotes(token.value, expect_quoted_value=True)
             elif isinstance(token, Parenthesis):
                 if key not in cls.SUPPORT_IN_COMPARISON_ATTRIBUTE_KEYS:
@@ -2273,6 +2322,8 @@ class SearchTraceUtils(SearchUtils):
                         "supports comparison with a list of quoted string values.",
                         error_code=INVALID_PARAMETER_VALUE,
                     )
+                if is_trace_name:
+                    return cls._parse_trace_filter_literal_list(token)
                 return cls._parse_attribute_lists(token)
             elif token.ttype in cls.NUMERIC_VALUE_TYPES:
                 if key not in cls.NUMERIC_ATTRIBUTES:
@@ -2304,19 +2355,11 @@ class SearchTraceUtils(SearchUtils):
         elif identifier_type == cls._SPAN_IDENTIFIER:
             if token.ttype in cls.STRING_VALUE_TYPES or isinstance(token, Identifier):
                 if key in {"name", "type"}:
-                    return cls._parse_span_filter_literal(token.value)
+                    return cls._parse_trace_filter_literal(token.value)
                 return cls._strip_quotes(token.value, expect_quoted_value=True)
             elif isinstance(token, Parenthesis):
                 if key in {"name", "type"}:
-                    # Normalize SQL literals before the existing Python-literal list validator.
-                    value = "".join(
-                        repr(cls._parse_span_filter_literal(item.value))
-                        if item.ttype
-                        in (TokenType.Literal.String.Single, TokenType.Literal.String.Symbol)
-                        else item.value
-                        for item in token.flatten()
-                    )
-                    token = Token(token.ttype, value)
+                    return cls._parse_trace_filter_literal_list(token)
                 return cls._parse_attribute_lists(token)
             else:
                 raise MlflowException(
@@ -2359,9 +2402,20 @@ class SearchTraceUtils(SearchUtils):
             )
 
     @classmethod
-    def _parse_span_filter_literal(cls, literal):
+    def _parse_trace_filter_literal(cls, literal):
         value = cls._strip_quotes(literal, expect_quoted_value=True)
         return value.replace("''", "'") if literal.startswith("'") else value
+
+    @classmethod
+    def _parse_trace_filter_literal_list(cls, token):
+        # Decode SQL strings before passing them to the Python-literal list validator.
+        value = "".join(
+            repr(cls._parse_trace_filter_literal(item.value))
+            if item.ttype in (TokenType.Literal.String.Single, TokenType.Literal.String.Symbol)
+            else item.value
+            for item in token.flatten()
+        )
+        return cls._parse_attribute_lists(Token(token.ttype, value))
 
     @classmethod
     def _parse_attribute_lists(cls, token):
@@ -2639,7 +2693,7 @@ class SearchEvaluationDatasetsUtils(SearchUtils):
             return {"type": "attribute", "key": key}
         else:
             if tokens[0] == "tags":
-                key = tokens[1]
+                key = cls._trim_backticks(cls._strip_quotes(tokens[1]))
                 return {"type": "tag", "key": key}
             else:
                 raise MlflowException.invalid_parameter_value(

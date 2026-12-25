@@ -48,7 +48,7 @@ jobs:
       actions: read
       issues: write
     steps:
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         id: app-token
         with:
           client-id: ${{ secrets.APP_CLIENT_ID }}
@@ -99,7 +99,7 @@ jobs:
           ANTHROPIC_AUTH_TOKEN: ${{ steps.gateway.outputs.token }}
           ANTHROPIC_BASE_URL: ${{ steps.gateway.outputs.base-url }}/anthropic
           ANTHROPIC_CUSTOM_HEADERS: ${{ steps.gateway.outputs.custom-headers }}
-          FLAKY_CLASSIFIER_MODEL: system.ai.claude-sonnet-5-5
+          FLAKY_CLASSIFIER_MODEL: system.ai.claude-sonnet-5-6
           FLAKY_CLASSIFIER_TEMPERATURE: ""
           FLAKY_CLASSIFIER_MAX_TOKENS: "4096"
         run: |

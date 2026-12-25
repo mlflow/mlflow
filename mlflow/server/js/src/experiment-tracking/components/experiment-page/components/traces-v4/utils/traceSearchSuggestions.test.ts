@@ -87,6 +87,7 @@ describe('buildTraceSearchFields', () => {
         assessments: [
           makeFeedbackAssessment('quality', false),
           makeFeedbackAssessment('score', 0),
+          makeFeedbackAssessment('mlflow.trace_analysis', 'Saved summary'),
           {
             assessment_id: 'expected-1',
             assessment_name: 'expected',
@@ -152,7 +153,11 @@ describe('buildTraceSearchFields', () => {
     expect(
       fields.some(
         (field) =>
-          field.key === 'expected' || field.key === 'invalid' || field.key === 'error' || field.key === 'issue-iss-1',
+          field.key === 'expected' ||
+          field.key === 'invalid' ||
+          field.key === 'error' ||
+          field.key === 'issue-iss-1' ||
+          field.key === 'mlflow.trace_analysis',
       ),
     ).toBe(false);
   });
@@ -208,7 +213,7 @@ describe('buildTraceSearchFields', () => {
         'bad`key': 'unsafe',
         'mlflow.internal': 'internal',
       },
-      trace_metadata: { owner: 'alice', 'bad key': 'unsafe' },
+      trace_metadata: { owner: 'alice', 'my key': 'space', 'my-key': 'hyphen', 'bad;key': 'unsafe' },
       assessments: [makeFeedbackAssessment('judge.score', 'good'), makeFeedbackAssessment('bad`name', 'unsafe')],
     });
     const fields = buildTraceSearchFields(
@@ -220,7 +225,11 @@ describe('buildTraceSearchFields', () => {
       'good key',
       'good.key',
     ]);
-    expect(fields.filter((field) => field.field.id === 'metadata').map((field) => field.key)).toEqual(['owner']);
+    expect(fields.filter((field) => field.field.id === 'metadata').map((field) => field.label)).toEqual([
+      "metadata.'my key'",
+      'metadata.my-key',
+      'metadata.owner',
+    ]);
     expect(fields.filter((field) => field.field.id === 'assessment').map((field) => field.key)).toEqual([
       'judge.score',
     ]);

@@ -11,6 +11,4 @@ work, propose the one you recommend and describe the others.
 
 ## Response
 
-Add a diagram to the Summary as described in [visual aids](../viz-aid.md).
-
 Follow the [shared guidance for issue titles](../output.md#optional-issue-title).

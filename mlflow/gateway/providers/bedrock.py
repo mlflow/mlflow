@@ -3,6 +3,7 @@ import base64
 import json
 import queue
 import time
+from collections.abc import Callable
 from enum import Enum
 from typing import Any, AsyncIterable
 from urllib.parse import quote
@@ -31,8 +32,15 @@ from mlflow.gateway.providers.base import (
     _drop_client_auth_headers,
 )
 from mlflow.gateway.providers.cohere import CohereAdapter
-from mlflow.gateway.providers.utils import rename_payload_keys, send_request, send_stream_request
+from mlflow.gateway.providers.utils import (
+    rename_payload_keys,
+    run_tracked_call_in_thread,
+    send_request,
+    send_stream_request,
+)
 from mlflow.gateway.schemas import chat, completions, embeddings
+from mlflow.tracing.constant import TokenUsageKey
+from mlflow.tracing.fluent import get_current_active_span
 
 AWS_BEDROCK_ANTHROPIC_MAXIMUM_MAX_TOKENS = 8191
 
@@ -118,12 +126,23 @@ class AmazonBedrockAnthropicAdapter(AnthropicAdapter):
         return super().model_to_completions(payload, config)
 
 
+def _reject_top_k(payload, model_family):
+    # Bedrock silently ignores keys it does not recognize, so forwarding `top_k` would succeed
+    # without applying top-k sampling.
+    if "top_k" in payload:
+        raise AIGatewayException(
+            status_code=422,
+            detail=f"'top_k' is not supported for {model_family} models.",
+        )
+
+
 class AWSTitanAdapter(ProviderAdapter):
-    # NB: `top_k` and the penalty parameters are deliberately left unmapped. Titan's
-    # textGenerationConfig accepts only maxTokenCount, stopSequences, temperature and
-    # topP, so renaming them would forward a key Bedrock still ignores.
+    # NB: The penalty parameters are deliberately left unmapped. Titan's textGenerationConfig
+    # accepts only maxTokenCount, stopSequences, temperature and topP, so renaming them would
+    # forward a key Bedrock still ignores. `top_k` has no Titan equivalent and is rejected.
     @classmethod
     def completions_to_model(cls, payload, config):
+        _reject_top_k(payload, "AWS Titan")
         n = payload.pop("n", 1)
         if n != 1:
             raise AIGatewayException(
@@ -184,13 +203,14 @@ class AWSTitanAdapter(ProviderAdapter):
 
 
 class AI21Adapter(ProviderAdapter):
-    # NB: `top_k` is deliberately left unmapped. Jurassic models expose `topKReturn`,
+    # NB: `top_k` is rejected rather than mapped. Jurassic models expose `topKReturn`,
     # which controls how many alternative tokens are reported rather than top-k
     # sampling, so mapping `top_k` onto it would change the response instead of the
     # sampling behaviour. The penalty parameters are objects here, not scalars, so
     # they need a structural transform rather than a rename.
     @classmethod
     def completions_to_model(cls, payload, config):
+        _reject_top_k(payload, "AI21 Labs")
         return rename_payload_keys(
             payload,
             {
@@ -289,6 +309,10 @@ class AmazonBedrockProvider(BaseProvider):
     @property
     def _is_token_auth(self) -> bool:
         return isinstance(self.bedrock_config.aws_config, AWSBearerToken)
+
+    @property
+    def supports_chat_streaming(self) -> bool:
+        return not self._is_token_auth
 
     def _client_expired(self):
         if not isinstance(self.bedrock_config.aws_config, AWSRole):
@@ -848,6 +872,21 @@ class AmazonBedrockProvider(BaseProvider):
         )
         return self._converse_to_chat_response(resp)
 
+    async def _run_boto3(
+        self,
+        call: Callable[[], dict[str, Any]],
+        get_usage: Callable[[dict[str, Any]], dict[str, int] | None],
+    ) -> dict[str, Any]:
+        if not self._enable_tracing or get_current_active_span() is None:
+            return await asyncio.get_running_loop().run_in_executor(None, call)
+
+        def record_usage(response):
+            # Earlier Titan inputs may have been billed even if this call never started.
+            if usage := get_usage(response or {}):
+                self._set_span_token_usage(usage)
+
+        return await run_tracked_call_in_thread(call, on_cancel=record_usage)
+
     async def _chat(self, payload: chat.RequestPayload) -> chat.ResponsePayload:
         if self._is_token_auth:
             return await self._chat_with_token(payload)
@@ -860,8 +899,9 @@ class AmazonBedrockProvider(BaseProvider):
         messages = payload_dict.pop("messages", [])
         kwargs = self._build_converse_kwargs(messages, payload_dict)
 
-        response = await asyncio.get_running_loop().run_in_executor(
-            None, lambda: self.get_bedrock_client().converse(**kwargs)
+        response = await self._run_boto3(
+            lambda: self.get_bedrock_client().converse(**kwargs),
+            lambda resp: self._extract_token_usage(self._converse_to_chat_response(resp)),
         )
 
         return self._converse_to_chat_response(response)
@@ -930,6 +970,12 @@ class AmazonBedrockProvider(BaseProvider):
 
         input_text = payload_dict.get("input", "")
         texts = input_text if isinstance(input_text, list) else [input_text]
+        total_tokens = 0
+
+        def get_usage(response):
+            # Titan sends one request per input. Include earlier inputs in a cancelled batch.
+            if count := total_tokens + response.get("inputTextTokenCount", 0):
+                return {TokenUsageKey.INPUT_TOKENS: count, TokenUsageKey.TOTAL_TOKENS: count}
 
         if self._underlying_provider == AmazonBedrockModelProvider.COHERE:
             # Cohere Embed takes the whole batch as `texts`, and Embed v3 rejects a request
@@ -940,19 +986,15 @@ class AmazonBedrockProvider(BaseProvider):
                 "input_type": "search_document",
                 "embedding_types": ["float"],
             }
-            response = await asyncio.get_running_loop().run_in_executor(
-                None, lambda: self._request(body)
-            )
+            response = await self._run_boto3(lambda: self._request(body), get_usage)
             response["embeddings"] = response["embeddings"]["float"]
             return CohereAdapter.model_to_embeddings(response, self.config)
 
         embedding_data = []
-        total_tokens = 0
 
         for idx, text in enumerate(texts):
             body = {"inputText": text}
-            response = await asyncio.get_running_loop().run_in_executor(
-                None,
+            response = await self._run_boto3(
                 lambda b=body: json.loads(
                     self
                     .get_bedrock_client()
@@ -965,6 +1007,7 @@ class AmazonBedrockProvider(BaseProvider):
                     .get("body")
                     .read()
                 ),
+                get_usage,
             )
 
             embedding_data.append(

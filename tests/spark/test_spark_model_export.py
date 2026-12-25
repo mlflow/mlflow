@@ -61,13 +61,6 @@ PYSPARK_VERSION = Version(pyspark.__version__)
 def spark_custom_env(tmp_path):
     conda_env = os.path.join(tmp_path, "conda_env.yml")
     additional_pip_deps = ["/opt/mlflow", f"pyspark=={PYSPARK_VERSION}", "pytest"]
-    if PYSPARK_VERSION < Version("3.4"):
-        additional_pip_deps.extend([
-            # Versions of PySpark < 3.4 are incompatible with pandas >= 2
-            "pandas<2",
-            # pandas<2.0 is incompatible with numpy>=2.0
-            "numpy<2.0",
-        ])
     _mlflow_conda_env(conda_env, additional_pip_deps=additional_pip_deps)
     return conda_env
 
@@ -97,23 +90,6 @@ def _get_spark_session_with_retry(max_tries=3):
 # does not create its own SparkContext.
 @pytest.fixture(scope="module")
 def spark():
-    if Version(pyspark.__version__) < Version("3.1"):
-        # A workaround for this issue:
-        # https://stackoverflow.com/questions/62109276/errorjava-lang-unsupportedoperationexception-for-pyspark-pandas-udf-documenta
-        spark_home = (
-            os.environ.get("SPARK_HOME")
-            if "SPARK_HOME" in os.environ
-            else os.path.dirname(pyspark.__file__)
-        )
-        conf_dir = os.path.join(spark_home, "conf")
-        os.makedirs(conf_dir, exist_ok=True)
-        with open(os.path.join(conf_dir, "spark-defaults.conf"), "w") as f:
-            conf = """
-spark.driver.extraJavaOptions="-Dio.netty.tryReflectionSetAccessible=true"
-spark.executor.extraJavaOptions="-Dio.netty.tryReflectionSetAccessible=true"
-"""
-            f.write(conf)
-
     with _get_spark_session_with_retry() as spark:
         yield spark
 

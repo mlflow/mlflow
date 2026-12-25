@@ -19,6 +19,7 @@ export interface ScheduledScorersResponse {
   experimentId: string;
   scheduledScorers: ScheduledScorer[];
   nextPageToken?: string;
+  onlineConfigsUnavailable?: boolean;
 }
 
 export interface PaginationParams {
@@ -47,6 +48,7 @@ export function useGetScheduledScorers(
 
       // Fetch online scoring configs if there are scorers
       const onlineConfigs: Record<string, { sample_rate: number; filter_string?: string }> = {};
+      let onlineConfigsUnavailable = false;
       if (scorerIds.length > 0) {
         try {
           const configsResponse = await getOnlineScoringConfigs(scorerIds);
@@ -58,8 +60,8 @@ export function useGetScheduledScorers(
             }
           }
         } catch {
-          // If fetching online configs fails, continue without them
-          // The UI will show default values
+          // Keep the judges visible without attempting to overwrite unknown monitoring settings.
+          onlineConfigsUnavailable = true;
         }
       }
 
@@ -83,6 +85,7 @@ export function useGetScheduledScorers(
       return {
         experimentId: experimentId,
         scheduledScorers,
+        ...(onlineConfigsUnavailable ? { onlineConfigsUnavailable } : {}),
       };
     },
     staleTime: 5 * 60 * 1000, // 5 minutes

@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 import time
 from typing import Any, AsyncIterable
 
@@ -18,6 +19,7 @@ from mlflow.gateway.providers.base import (
 )
 from mlflow.gateway.providers.utils import (
     _error_detail,
+    clamp_reasoning_effort,
     parse_base64_data_url,
     proxy_root_url,
     rename_payload_keys,
@@ -31,6 +33,17 @@ from mlflow.tracing.constant import TokenUsageKey
 from mlflow.types.chat import Function, ToolCallDelta
 
 _logger = logging.getLogger(__name__)
+
+
+def _get_supported_efforts(model_name: str) -> tuple[str, ...]:
+    # https://platform.claude.com/docs/en/build-with-claude/effort
+    model_name = model_name.lower()
+    if re.search(r"claude-opus-4[-.]5", model_name):
+        return ("low", "medium", "high")
+    if re.search(r"claude-((opus|sonnet)-4[-.]6|mythos-preview)", model_name):
+        return ("low", "medium", "high", "max")
+    # Claude 4.7 and later support every level.
+    return ("low", "medium", "high", "xhigh", "max")
 
 
 def _to_anthropic_content_parts(content: list[Any]) -> list[dict[str, Any]]:
@@ -374,6 +387,14 @@ class AnthropicAdapter(ProviderAdapter):
             if isinstance(tool_choice, dict) and tool_choice.get("type") in ("auto", "any", "tool"):
                 tool_choice["disable_parallel_tool_use"] = True
 
+        # The Messages API rejects `reasoning_effort`; its counterpart is `output_config.effort`,
+        # whose supported levels depend on the model.
+        if (reasoning_effort := payload.pop("reasoning_effort", None)) is not None:
+            effort = clamp_reasoning_effort(
+                reasoning_effort, _get_supported_efforts(config.model.name or "")
+            )
+            payload.setdefault("output_config", {})["effort"] = effort
+
         # Transform response_format for Anthropic structured outputs
         # Anthropic uses output_config.format with {"type": "json_schema", "schema": {...}}
         if response_format := payload.pop("response_format", None):
@@ -392,11 +413,9 @@ class AnthropicAdapter(ProviderAdapter):
                         "outputs (e.g. free-form dict). Falling back to plain text."
                     )
                 else:
-                    payload["output_config"] = {
-                        "format": {
-                            "type": "json_schema",
-                            "schema": schema,
-                        }
+                    payload.setdefault("output_config", {})["format"] = {
+                        "type": "json_schema",
+                        "schema": schema,
                     }
             elif response_format_type == "json_object":
                 # Anthropic has no schema-less JSON mode (its output_config.format

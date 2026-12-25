@@ -1,5 +1,7 @@
 import json
+from typing import Any
 
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from mlflow.types.responses import ResponsesAgentStreamEvent, output_to_responses_items_stream
@@ -404,3 +406,57 @@ def test_output_to_responses_items_stream_langchain_non_string_tool_content():
     tool_outputs = [r for r in result if r.item.get("type") == "function_call_output"]
     assert len(tool_outputs) == 1
     assert tool_outputs[0].item["output"] == json.dumps(mcp_content_blocks)
+
+
+@pytest.mark.parametrize(
+    ("content", "expected_text"),
+    [
+        (
+            [
+                {"type": "text", "text": "Let me look that up."},
+                {"type": "tool_use", "id": "call-1", "name": "search", "input": {"q": "mlflow"}},
+            ],
+            "Let me look that up.",
+        ),
+        (
+            [
+                {"type": "thinking", "thinking": "hmm", "signature": "sig"},
+                {"type": "text", "text": "Hello, "},
+                "world",
+            ],
+            "Hello, world",
+        ),
+        ([{"type": "tool_use", "id": "call-1", "name": "search", "input": {"q": "mlflow"}}], None),
+    ],
+    ids=["text_and_tool_use", "multiple_text_blocks", "no_text"],
+)
+def test_output_to_responses_items_stream_langchain_list_content(
+    content: list[str | dict[str, Any]], expected_text: str | None
+):
+    message = AIMessage(
+        content=content,
+        id="ai-1",
+        tool_calls=[{"name": "search", "args": {"q": "mlflow"}, "id": "call-1"}],
+    )
+    message_item = {
+        "id": "ai-1",
+        "content": [{"text": expected_text, "type": "output_text", "annotations": []}],
+        "role": "assistant",
+        "type": "message",
+    }
+    function_call_item = {
+        "type": "function_call",
+        "id": "call-1",
+        "call_id": "call-1",
+        "name": "search",
+        "arguments": '{"q": "mlflow"}',
+    }
+    expected = [function_call_item] if expected_text is None else [message_item, function_call_item]
+
+    aggregator = []
+    result = list(output_to_responses_items_stream([message], aggregator))
+
+    assert result == [
+        ResponsesAgentStreamEvent(type="response.output_item.done", item=item) for item in expected
+    ]
+    assert aggregator == expected

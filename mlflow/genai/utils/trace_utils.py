@@ -68,6 +68,8 @@ _CHOICES_KEY = "choices"
 _CONTENT_KEY = "content"
 _OUTPUT_KEY = "output"
 
+_CHAT_ROLES = ("system", "developer", "user", "assistant", "tool", "function")
+
 
 def extract_request_from_trace(trace: Trace) -> str | None:
     """
@@ -178,6 +180,32 @@ def resolve_outputs_from_trace(
             return extract_outputs_from_trace(trace)
         except Exception as e:
             _logger.debug(f"Could not extract outputs from trace: {e}")
+    return outputs
+
+
+def is_empty_response_trace(trace: Trace) -> bool:
+    """
+    Check whether a trace records that no response was produced, leaving nothing to extract.
+
+    This is the case for the trace that ``mlflow.genai.evaluate`` creates for a dataset row without
+    outputs. A root span that never recorded outputs does not count, because its response may be
+    stored elsewhere, such as in the attributes of an OpenTelemetry span.
+    """
+    if len(trace.data.spans) != 1:
+        return False
+    attributes = trace.data.spans[0].attributes
+    return SpanAttributeKey.OUTPUTS in attributes and attributes[SpanAttributeKey.OUTPUTS] is None
+
+
+def fill_empty_response(outputs: Any | None, trace: Trace) -> Any | None:
+    """
+    Replace missing outputs with an empty response if the trace records that none was produced.
+
+    Scorers then score the row as unanswered. If outputs stayed None, they could fail, score the
+    inputs instead, or ask an LLM to find a response that does not exist.
+    """
+    if outputs is None and is_empty_response_trace(trace):
+        return parse_outputs_to_str(None)
     return outputs
 
 
@@ -722,15 +750,39 @@ def parse_outputs_to_str(value: Any, *, ensure_ascii: bool = True) -> str:
     if isinstance(value, str):
         return value
 
-    # PyFuncModel.predict wraps the output in a list
-    if isinstance(value, list) and len(value) > 0:
-        return parse_outputs_to_str(value[0], ensure_ascii=ensure_ascii)
+    if isinstance(value, list):
+        match value:
+            # PyFuncModel.predict wraps a single output in a list
+            case [item]:
+                return parse_outputs_to_str(item, ensure_ascii=ensure_ascii)
+            case [_, _, *_]:
+                items = _to_dict(value)
+                # A list of chat messages is one conversation, so judge its last message, as for
+                # {"messages": [...]}. Other lists, including assistant-only messages such as
+                # n > 1 choices, or records whose "role" isn't a chat role, are separate outputs
+                # that must all be judged.
+                has_chat_roles = all(
+                    isinstance(m, dict) and m.get("role") in _CHAT_ROLES for m in items
+                )
+                is_conversation = has_chat_roles and any(m["role"] != "assistant" for m in items)
+                if is_conversation and _is_chat_messages(items):
+                    return _extract_chat_content(items[-1][_CONTENT_KEY])
+                return "\n".join(
+                    parse_outputs_to_str(item, ensure_ascii=ensure_ascii) for item in value
+                )
 
     value = _to_dict(value)
+
+    # _to_dict returns non-dict JSON values as is, including the string form of Decimal, date, etc.
+    if isinstance(value, str):
+        return value
+    if not isinstance(value, dict):
+        return json.dumps(value, cls=TraceJSONEncoder, ensure_ascii=ensure_ascii)
+
     if _is_chat_choices(value.get(_CHOICES_KEY)):
-        content = value[_CHOICES_KEY][0][_MESSAGE_KEY][_CONTENT_KEY]
+        content = _extract_chat_content(value[_CHOICES_KEY][0][_MESSAGE_KEY][_CONTENT_KEY])
     elif _is_chat_messages(value.get(_MESSAGES_KEY)):
-        content = value[_MESSAGES_KEY][-1][_CONTENT_KEY]
+        content = _extract_chat_content(value[_MESSAGES_KEY][-1][_CONTENT_KEY])
     elif _is_responses_api_output(value.get(_OUTPUT_KEY)):
         content = _extract_responses_api_content(value[_OUTPUT_KEY])
     else:
@@ -770,6 +822,27 @@ def _extract_responses_api_content(output: list[dict[str, Any]]) -> str:
     return json.dumps(output)
 
 
+def _extract_chat_content(content: Any) -> str | None:
+    """
+    Extract text from chat message content, which is a string or a list of content blocks.
+    Returns None if there is no text or a text block is malformed.
+    """
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return None
+    # LangChain messages can mix plain strings with content blocks
+    text_parts = [
+        part if isinstance(part, str) else part.get("text")
+        for part in content
+        if isinstance(part, str)
+        or (isinstance(part, dict) and part.get("type") in ("text", "output_text"))
+    ]
+    if text_parts and all(isinstance(text, str) for text in text_parts):
+        return "".join(text_parts)
+    return None
+
+
 def _is_chat_choices(maybe_choices: Any) -> bool:
     if (
         not maybe_choices
@@ -787,7 +860,7 @@ def _is_chat_messages(maybe_messages: Any) -> bool:
         maybe_messages
         and len(maybe_messages) > 0
         and isinstance(maybe_messages[-1], dict)
-        and isinstance(maybe_messages[-1].get(_CONTENT_KEY), str)
+        and _extract_chat_content(maybe_messages[-1].get(_CONTENT_KEY)) is not None
     )
 
 

@@ -4,6 +4,7 @@ import { FormattedMessage } from '@databricks/i18n';
 import { CodeSnippet } from '@databricks/web-shared/snippet';
 import { CopyButton } from '@mlflow/mlflow/src/shared/building_blocks/CopyButton';
 import { useWatch, type Control } from 'react-hook-form';
+import { useTrackingSnippetConnection } from '../../../common/utils/trackingSnippetConnection';
 import type { SCORER_TYPE } from './constants';
 import { type ScorerFormMode, SCORER_FORM_MODE } from './constants';
 import EvaluateTracesSection from './EvaluateTracesSection';
@@ -26,7 +27,7 @@ const CodeBlockWithCopy: React.FC<{
   return (
     <div css={{ position: 'relative' }}>
       <CopyButton
-        css={{ zIndex: 1, position: 'absolute', top: theme.spacing.xs, right: theme.spacing.xs }}
+        css={{ zIndex: 1, position: 'absolute', top: 'var(--db-space-1)', right: 'var(--db-space-1)' }}
         showLabel={false}
         copyText={code}
         icon={<CopyIcon />}
@@ -34,7 +35,7 @@ const CodeBlockWithCopy: React.FC<{
       <CodeSnippet
         language={snippetLanguage}
         theme={theme.isDarkMode ? 'duotoneDark' : 'light'}
-        style={{ padding: theme.spacing.sm }}
+        style={{ padding: 'var(--db-space-2)' }}
       >
         {code}
       </CodeSnippet>
@@ -54,26 +55,44 @@ export interface CustomCodeScorerFormData {
 interface CustomCodeScorerFormRendererProps {
   control: Control<CustomCodeScorerFormData>;
   mode: ScorerFormMode;
+  hideMonitoring?: boolean;
+  experimentId?: string;
 }
 
-const CustomCodeScorerFormRenderer: React.FC<CustomCodeScorerFormRendererProps> = ({ control, mode }) => {
+const CustomCodeScorerFormRenderer: React.FC<CustomCodeScorerFormRendererProps> = ({
+  control,
+  mode,
+  hideMonitoring,
+  experimentId,
+}) => {
   const { theme } = useDesignSystemTheme();
+  const { trackingUri, trackingAuth, workspace } = useTrackingSnippetConnection();
 
   const code = useWatch({ control, name: 'code' });
 
   const sectionStyles = {
     display: 'flex' as const,
     flexDirection: 'column' as const,
-    gap: theme.spacing.sm,
-    paddingLeft: mode === SCORER_FORM_MODE.DISPLAY ? theme.spacing.lg : 0,
+    gap: 'var(--db-space-2)',
+    paddingLeft: mode === SCORER_FORM_MODE.DISPLAY ? 'var(--db-space-6)' : 0,
   };
   const stopPropagationClick = (e: React.MouseEvent) => {
     e.stopPropagation();
   };
 
   if (mode === SCORER_FORM_MODE.CREATE) {
-    const step1Code = `from mlflow.genai.scorers import scorer
+    const connection = [
+      ...(trackingAuth ? [`os.environ["MLFLOW_TRACKING_AUTH"] = ${JSON.stringify(trackingAuth)}`] : []),
+      ...(trackingUri ? [`mlflow.set_tracking_uri(${JSON.stringify(trackingUri)})`] : []),
+      ...(workspace ? [`mlflow.set_workspace(${JSON.stringify(workspace)})`] : []),
+      ...(experimentId ? [`mlflow.set_experiment(experiment_id=${JSON.stringify(experimentId)})`] : []),
+    ].join('\n');
+    const step1Code = `${trackingAuth ? 'import os\n\n' : ''}import mlflow
+
+from mlflow.genai.scorers import scorer
 from mlflow.entities import Feedback
+
+${connection}
 
 @scorer
 def my_custom_judge(
@@ -87,9 +106,7 @@ def my_custom_judge(
         rationale="Output is non-empty" if is_non_empty else "Output is empty",
     )`;
 
-    const step2Code = `import mlflow
-
-eval_dataset = [
+    const step2Code = `eval_dataset = [
     {
         "inputs": {"question": "What is the capital of France?"},
         "outputs": "The capital of France is Paris.",
@@ -100,6 +117,7 @@ mlflow.genai.evaluate(
     data=eval_dataset,
     scorers=[my_custom_judge],
 )`;
+    const step3Code = 'my_custom_judge.register()';
 
     return (
       <div css={{ display: 'flex', flexDirection: 'column' }}>
@@ -122,13 +140,13 @@ mlflow.genai.evaluate(
         </Typography.Text>
         {/* Step 1: Define your judge */}
         <div>
-          <Typography.Title level={4} css={{ marginTop: theme.spacing.sm }}>
+          <Typography.Title level={4} css={{ marginTop: 'var(--db-space-2)' }}>
             <FormattedMessage
               defaultMessage="Step 1: Define your judge function"
               description="Step 1 title for custom code judge creation"
             />
           </Typography.Title>
-          <Typography.Text css={{ display: 'block', marginBottom: theme.spacing.md, maxWidth: 800 }}>
+          <Typography.Text css={{ display: 'block', marginBottom: 'var(--db-space-4)', maxWidth: 800 }}>
             <FormattedMessage
               defaultMessage="Create a custom judge function using the {decorator} decorator. All parameters ({inputs}, {outputs}, {expectations}, {trace}) are optional — include only the ones your logic needs. {link}"
               description="Step 1 description for defining judge function"
@@ -159,13 +177,13 @@ mlflow.genai.evaluate(
         </div>
         {/* Step 2: Run the judge */}
         <div>
-          <Typography.Title level={4} css={{ marginTop: theme.spacing.sm }}>
+          <Typography.Title level={4} css={{ marginTop: 'var(--db-space-2)' }}>
             <FormattedMessage
               defaultMessage="Step 2: Run the judge"
               description="Step 2 title for custom code judge creation"
             />
           </Typography.Title>
-          <Typography.Text css={{ display: 'block', marginBottom: theme.spacing.md, maxWidth: 800 }}>
+          <Typography.Text css={{ display: 'block', marginBottom: 'var(--db-space-4)', maxWidth: 800 }}>
             <FormattedMessage
               defaultMessage="Pass the function directly to {evaluate}, just like other predefined or LLM-based judges."
               description="Step 2 description for running the judge"
@@ -181,6 +199,33 @@ mlflow.genai.evaluate(
             theme={theme}
           />
         </div>
+        <div>
+          <Typography.Title level={4} css={{ marginTop: theme.spacing.sm }}>
+            <FormattedMessage
+              defaultMessage="Step 3: Register the judge"
+              description="Step 3 title for custom code judge creation"
+            />
+          </Typography.Title>
+          <Typography.Paragraph>
+            <FormattedMessage
+              defaultMessage="On a self-hosted server, your administrator must set {setting} before you can register a custom code judge."
+              description="Registration instructions for a custom code judge"
+              values={{
+                setting: <Typography.Text code>MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS=true</Typography.Text>,
+              }}
+            />
+          </Typography.Paragraph>
+          <CodeBlockWithCopy code={step3Code} language="python" theme={theme} />
+        </div>
+        <div css={{ marginTop: theme.spacing.md }}>
+          <CopyButton
+            componentId="mlflow.experiment-scorers.copy-custom-code-example"
+            icon={<CopyIcon />}
+            copyText={[step1Code, step2Code, step3Code].join('\n\n')}
+          >
+            <FormattedMessage defaultMessage="Copy full example" description="Copy the full custom judge example" />
+          </CopyButton>
+        </div>
       </div>
     );
   }
@@ -189,7 +234,7 @@ mlflow.genai.evaluate(
     <div css={sectionStyles}>
       <div
         onClick={stopPropagationClick}
-        css={{ cursor: 'auto', marginBottom: mode === SCORER_FORM_MODE.DISPLAY ? theme.spacing.sm : 0 }}
+        css={{ cursor: 'auto', marginBottom: mode === SCORER_FORM_MODE.DISPLAY ? 'var(--db-space-2)' : 0 }}
       >
         <CodeBlockWithCopy
           // Dummy comment to ensure copybara won't fail with formatting issues
@@ -199,7 +244,7 @@ mlflow.genai.evaluate(
         />
       </div>
 
-      <EvaluateTracesSection control={control} mode={mode} />
+      {!hideMonitoring && <EvaluateTracesSection control={control} mode={mode} />}
     </div>
   );
 };

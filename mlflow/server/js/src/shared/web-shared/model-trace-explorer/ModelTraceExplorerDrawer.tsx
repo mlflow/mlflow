@@ -61,6 +61,7 @@ export const ModelTraceExplorerDrawer = ({
   const { theme } = useDesignSystemTheme();
   const { isLocalServer, openPanel } = useAssistant();
   const [showDatasetModal, setShowDatasetModal] = useState(false);
+  const [isReviewQueueDialogOpen, setIsReviewQueueDialogOpen] = useState(false);
   const [showCopiedNotification, setShowCopiedNotification] = useState(false);
   const [showCopyError, setShowCopyError] = useState(false);
   const {
@@ -105,6 +106,9 @@ export const ModelTraceExplorerDrawer = ({
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
+      if (showDatasetModal || isReviewQueueDialogOpen) {
+        return;
+      }
       if (e.target instanceof HTMLElement) {
         if (e.target.role === 'tab') {
           return;
@@ -122,7 +126,14 @@ export const ModelTraceExplorerDrawer = ({
         selectNextEval();
       }
     },
-    [isPreviousAvailable, isNextAvailable, selectPreviousEval, selectNextEval],
+    [
+      isPreviousAvailable,
+      isNextAvailable,
+      selectPreviousEval,
+      selectNextEval,
+      showDatasetModal,
+      isReviewQueueDialogOpen,
+    ],
   );
 
   useEffect(() => {
@@ -142,6 +153,7 @@ export const ModelTraceExplorerDrawer = ({
       ? React.createElement(renderAddToReviewQueueDropdown, {
           selectedTraceInfos: traceInfo ? [traceInfo] : [],
           experimentId: experimentId ?? '',
+          onDialogOpenChange: setIsReviewQueueDialogOpen,
           onOpenChange: (open: boolean) => {
             if (open && !hasSeenFlagGuidance) {
               handleDismissFlagGuidance();

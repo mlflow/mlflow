@@ -9,7 +9,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mlflow"
-version = "3.18.2.dev0"
+version = "3.19.1.dev0"
 description = "MLflow is an open source platform for the complete machine learning lifecycle"
 readme = "README.md"
 keywords = ["mlflow", "ai", "databricks"]
@@ -39,13 +39,13 @@ dependencies = [
   "cachetools<9,>=5.0.0",
   "click<9,>=7.0",
   "cloudpickle<4",
-  "cryptography<51,>=43.0.0",
+  "cryptography<52,>=43.0.0",
   "databricks-sdk<1,>=0.20.0",
   "docker<8,>=4.0.0",
   "fastapi<1",
   "gitpython<4,>=3.1.9",
   "graphene<4",
-  "gunicorn<27; platform_system != 'Windows'",
+  "gunicorn<28; platform_system != 'Windows'",
   "huey<4,>=2.5.4",
   "matplotlib<4",
   "numpy<3",
@@ -121,7 +121,7 @@ sqlserver = ["mlflow-dbstore"]
 aliyun-oss = ["aliyunstoreplugin"]
 jfrog = ["mlflow-jfrog-plugin"]
 kubernetes = ["kubernetes"]
-langchain = ["langchain>=1.0.4,<=1.4.7"]
+langchain = ["langchain>=1.2.1,<=1.6.0"]
 auth = ["Flask-WTF<2"]
 
 [project.urls]
@@ -181,7 +181,7 @@ dev = [
   "mlflow-test-plugin",
 ]
 lint = [
-  "ruff==0.16.8",
+  "ruff==0.17.7",
   "pre-commit==4.6.1",
   "toml==0.10.2",
   "types-toml",
@@ -263,15 +263,6 @@ required-version = ">=0.13.6"
 constraint-dependencies = [
   # pandas 3 is incompatible with the pyspark<4.1 used by tests and documentation.
   "pandas<3",
-  # Keep the scikit-learn 1.7 test baseline compatible with xgboost<3.1.
-  "scikit-learn<1.8",
-  # The released MLflow package used by the migration check currently requires pyarrow<26.
-  # TODO: Remove once the latest released MLflow version supports pyarrow>=26.
-  # Then run `uv lock --upgrade-package pyarrow` to update only PyArrow.
-  "pyarrow<26",
-  # xgboost 3.1.0 changed base_score format to vector for multi-output models, breaking shap compatibility
-  # https://xgboost.readthedocs.io/en/latest/changes/v3.1.0.html#multi-target-class-intercept
-  "xgboost<3.1.0",
   # pyspark 4.1.0 causes issues with documentation build
   "pyspark<4.1.0",
   # setuptools 82.0.0 removed pkg_resources, breaking packages that depend on it (e.g., sphinx)
@@ -310,7 +301,7 @@ explicit = true
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-required-version = "0.16.8"
+required-version = "0.17.7"
 force-exclude = true
 extend-include = ["*.ipynb"]
 extension = { mdx = "markdown" }
@@ -338,15 +329,15 @@ select = [
   "ASYNC221", # run-process-in-async-function
   "ASYNC222", # wait-for-process-in-async-function
   "ASYNC251", # blocking-sleep-in-async-function
-  "B006",     # multiple-argument-default
+  "B006",     # mutable-parameter-default
   "B012",     # jump-statement-in-finally
   "B015",     # useless-comparison
-  "D209",     # new-line-after-last-paragraph
-  "D411",     # no-blank-line-before-section
+  "D209",     # missing-newline-after-last-docstring-paragraph
+  "D411",     # missing-blank-line-before-docstring-section
   "DTZ003",   # call-datetime-utcnow
   "E",        # error
   "F",        # Pyflakes
-  "FURB110",  # if-exp-instead-of-or-operator
+  "FURB110",  # if-expr-with-body-as-condition
   "FURB129",  # readlines-in-for
   "FURB142",  # for-loop-set-mutations
   "FURB148",  # unnecessary-enumerate
@@ -357,19 +348,19 @@ select = [
   "C4",       # flake8-comprehensions
   "I",        # isort
   "ISC001",   # single-line-implicit-string-concatenation
-  "N804",     # invalid-first-argument-name-for-class-method
+  "N804",     # class-method-receiver-not-named-cls
   "PERF401",  # manual-list-comprehension
   "PIE790",   # unnecessary-placeholder
   "PLR0402",  # manual-from-import
   "PLR1714",  # repeated-equality-comparison
-  "PLE1205",  # logging-too-many-args
+  "PLE1205",  # logging-too-many-arguments
   "PLW0602",  # global-variable-not-assigned
   "PLW1508",  # invalid-envvar-default
   "PT001",    # pytest-fixture-incorrect-parentheses-style
-  "PT002",    # pytest-fixture-positional-args
+  "PT002",    # pytest-fixture-positional-arguments
   "PT003",    # pytest-extraneous-scope-function
-  "PT006",    # pytest-parameterize-names-wrong-type
-  "PT007",    # pytest-parameterize-values-wrong-type
+  "PT006",    # pytest-parametrize-names-wrong-type
+  "PT007",    # pytest-parametrize-values-wrong-type
   "PT009",    # pytest-unittest-assertion
   "PT010",    # pytest-raises-without-exception
   "PT011",    # pytest-raises-too-broad
@@ -380,7 +371,7 @@ select = [
   "PT018",    # pytest-composite-assertion
   "PT022",    # pytest-useless-yield-fixture
   "PT023",    # pytest-incorrect-mark-parentheses-style
-  "PT026",    # pytest-use-fixtures-without-parameters
+  "PT026",    # pytest-use-fixtures-without-arguments
   "PT027",    # pytest-unittest-raises-assertion
   "PT030",    # pytest-warns-too-broad
   "PT031",    # pytest-warns-with-multiple-statements
@@ -393,31 +384,31 @@ select = [
   "RUF039",   # unraw-re-pattern
   "RUF051",   # if-key-in-dict-del
   "RUF068",   # duplicate-entry-in-dunder-all
-  "RUF100",   # unused-noqa
-  "S102",     # exec-builtin
-  "S307",     # suspicious-eval-usage
+  "RUF100",   # unused-suppression-comment
+  "S102",     # exec
+  "S307",     # eval
   "S324",     # hashlib-insecure-hash-function
   "S506",     # unsafe-yaml-load
   "SIM101",   # duplicate-isinstance-call
-  "SIM108",   # if-else-block-instead-of-if-exp
-  "SIM114",   # if-with-same-arms
-  "SIM115",   # open-file-with-context-handler
+  "SIM108",   # if-else-assignment-to-same-variable
+  "SIM114",   # if-with-identical-branches
+  "SIM115",   # open-file-without-context-manager
   "SIM210",   # if-expr-with-true-false
   "SIM910",   # dict-get-with-none-default
   "T20",      # flake8-print
   "TID251",   # banned-api
-  "TID252",   # relative-import
+  "TID252",   # relative-imports
   "TRY203",   # useless-try-except
   "UP004",    # useless-object-inheritance
   "UP006",    # non-pep585-annotation
   "UP007",    # non-pep604-annotation-union
-  "UP008",    # super-call-with-parameters
-  "UP011",    # lru-cache-without-parameters
+  "UP008",    # redundant-super-arguments
+  "UP011",    # lru-cache-call-without-arguments
   "UP012",    # unnecessary-encode-utf8
   "UP015",    # redundant-open-modes
-  "UP030",    # format-literals
-  "UP031",    # printf-string-format
-  "UP034",    # extraneous-parenthesis
+  "UP030",    # unnecessary-positional-str-format-indices
+  "UP031",    # printf-string-formatting
+  "UP034",    # extraneous-parentheses
   "UP045",    # non-pep604-annotation-optional
   "W",        # warning
 ]
@@ -501,7 +492,6 @@ example-rules = [
 # `forbidden-root-import` grandfather list: files that still import the `mlflow`
 # root package at the top level. New entries are not allowed; remove a file's
 # entry when it imports the submodule it needs directly.
-"mlflow/agno/autolog_v1\\.py" = ["forbidden-root-import"]
 "mlflow/autogen/__init__\\.py" = ["forbidden-root-import"]
 "mlflow/bedrock/_autolog\\.py" = ["forbidden-root-import"]
 "mlflow/catboost/__init__\\.py" = ["forbidden-root-import"]

@@ -20,7 +20,7 @@ import sqlalchemy
 import sqlalchemy.orm
 from sqlalchemy import and_, case, exists, func, or_, select, sql
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, defer, selectinload
+from sqlalchemy.orm import Session, contains_eager, defer, selectinload
 
 import mlflow.store.db.utils
 from mlflow.entities import (
@@ -41,6 +41,7 @@ from mlflow.entities import (
     ScorerVersion,
     SourceType,
     Trace,
+    TraceData,
     TraceInfo,
     ViewType,
     _DatasetSummary,
@@ -95,9 +96,11 @@ from mlflow.genai.scorers.scorer_utils import (
     validate_scorer_name,
 )
 from mlflow.protos.databricks_pb2 import (
+    ABORTED,
     INTERNAL_ERROR,
     INVALID_PARAMETER_VALUE,
     INVALID_STATE,
+    PERMISSION_DENIED,
     RESOURCE_ALREADY_EXISTS,
     RESOURCE_DOES_NOT_EXIST,
     TEMPORARILY_UNAVAILABLE,
@@ -143,10 +146,12 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlParam,
     SqlReviewQueue,
     SqlReviewQueueItem,
+    SqlReviewQueueItemAssignee,
     SqlReviewQueueLabelSchema,
     SqlReviewQueueUser,
     SqlRun,
     SqlScorer,
+    SqlScorerTag,
     SqlScorerVersion,
     SqlTag,
     SqlTraceInfo,
@@ -176,11 +181,13 @@ from mlflow.utils import chunk_list
 from mlflow.utils.crypto import KEKManager, _decrypt_secret
 from mlflow.utils.file_utils import local_file_uri_to_path
 from mlflow.utils.issue_utils import (
+    ISSUE_PULL_REQUEST_URL_KEY,
     issue_category_hash,
     issue_keyset_token,
     issue_page_position,
     issue_page_token,
     issue_query_fingerprint,
+    read_issue_pull_request_link,
     validate_issue_fields,
     validate_issue_search,
 )
@@ -558,6 +565,12 @@ class SqlAlchemyStore(
 
     def log_spans(self, location: str, spans: list[Span], tracking_uri=None) -> list[Span]:
         return self.trace_store.log_spans(location=location, spans=spans, tracking_uri=tracking_uri)
+
+    def get_trace_span_outline(self, trace_id: str) -> list[dict[str, Any]]:
+        return self.trace_store.get_trace_span_outline(trace_id)
+
+    def get_trace_span_content(self, trace_id: str, span_ids: list[str]) -> TraceData:
+        return self.trace_store.get_trace_span_content(trace_id, span_ids)
 
     def get_trace(self, trace_id: str, *, allow_partial: bool = False) -> Trace:
         return self.trace_store.get_trace(trace_id=trace_id, allow_partial=allow_partial)
@@ -1130,6 +1143,18 @@ class SqlAlchemyStore(
             runs = self._list_run_infos(session, experiment_id)
             for run in runs:
                 self._mark_run_deleted(session, run)
+            # Stamp the logged models with the experiment's deletion time so that
+            # ``restore_experiment`` restores only the ones deleted here.
+            self._get_query(session, SqlLoggedModel).filter(
+                SqlLoggedModel.experiment_id == experiment.experiment_id,
+                SqlLoggedModel.lifecycle_stage != LifecycleStage.DELETED,
+            ).update(
+                {
+                    SqlLoggedModel.lifecycle_stage: LifecycleStage.DELETED,
+                    SqlLoggedModel.last_updated_timestamp_ms: experiment.last_update_time,
+                },
+                synchronize_session=False,
+            )
             session.add(experiment)
         try:
             self.on_experiment_deleted(str(experiment_id))
@@ -1203,11 +1228,23 @@ class SqlAlchemyStore(
     def restore_experiment(self, experiment_id):
         with self.ManagedSessionMaker(read_only=False) as session:
             experiment = self._get_experiment(session, experiment_id, ViewType.DELETED_ONLY)
+            deletion_time = experiment.last_update_time
             experiment.lifecycle_stage = LifecycleStage.ACTIVE
             experiment.last_update_time = get_current_time_millis()
             runs = self._list_run_infos(session, experiment_id)
             for run in runs:
                 self._mark_run_active(session, run)
+            self._get_query(session, SqlLoggedModel).filter(
+                SqlLoggedModel.experiment_id == experiment.experiment_id,
+                SqlLoggedModel.lifecycle_stage == LifecycleStage.DELETED,
+                SqlLoggedModel.last_updated_timestamp_ms >= deletion_time,
+            ).update(
+                {
+                    SqlLoggedModel.lifecycle_stage: LifecycleStage.ACTIVE,
+                    SqlLoggedModel.last_updated_timestamp_ms: experiment.last_update_time,
+                },
+                synchronize_session=False,
+            )
             session.add(experiment)
 
     def rename_experiment(self, experiment_id, new_name):
@@ -1240,7 +1277,10 @@ class SqlAlchemyStore(
                 SqlAlchemyStore.ARTIFACTS_FOLDER_NAME,
             )
             # Keep the last value for duplicate tag keys; each key is one row in the tags table.
-            tags = list({tag.key: tag for tag in tags or []}.values())
+            tags = [
+                _validate_tag(tag.key, tag.value if tag.value is None else str(tag.value))
+                for tag in {tag.key: tag for tag in tags or []}.values()
+            ]
             run_name_tag = _get_run_name_from_tags(tags)
             if run_name and run_name_tag and (run_name != run_name_tag):
                 raise MlflowException(
@@ -2966,6 +3006,24 @@ class SqlAlchemyStore(
             )
             return [m.model_id for m in models]
 
+    def _get_logged_models_in_experiments(self, experiment_ids):
+        """
+        Return the IDs of all logged models in the given experiments, in any lifecycle stage.
+        This is used by the ``mlflow gc`` command line and is not intended to be used elsewhere.
+        """
+        with self.ManagedSessionMaker() as session:
+            models = (
+                self
+                ._get_query(session, SqlLoggedModel)
+                .filter(
+                    SqlLoggedModel.experiment_id.in_([
+                        _parse_experiment_id(exp_id) for exp_id in experiment_ids
+                    ])
+                )
+                .all()
+            )
+            return [m.model_id for m in models]
+
     def finalize_logged_model(self, model_id: str, status: LoggedModelStatus) -> LoggedModel:
         with self.ManagedSessionMaker(read_only=False) as session:
             logged_model = self._get_logged_model_record(session, model_id)
@@ -3152,6 +3210,7 @@ class SqlAlchemyStore(
             scorer_name=entity.scorer_name,
             serialized_scorer=json.dumps(serialized_data),
             creation_time=entity.creation_time,
+            tags=entity.tags,
         )
 
     @property
@@ -3316,7 +3375,8 @@ class SqlAlchemyStore(
                 )
                 sql_scorer_versions.extend(
                     session
-                    .query(SqlScorerVersion, SqlScorer.experiment_id, SqlScorer.scorer_name)
+                    .query(SqlScorerVersion)
+                    .options(contains_eager(SqlScorerVersion.scorer).joinedload(SqlScorer.tags))
                     .join(
                         latest_versions,
                         (SqlScorerVersion.scorer_id == latest_versions.c.scorer_id)
@@ -3333,18 +3393,10 @@ class SqlAlchemyStore(
                 )
             # Per-chunk order_by isn't globally stable across chunks, so
             # restore deterministic (experiment_id, scorer_name) ordering.
-            sql_scorer_versions.sort(key=lambda row: (row.experiment_id, row.scorer_name))
-            scorer_versions = [
-                ScorerVersion(
-                    experiment_id=str(e),
-                    scorer_id=sv.scorer_id,
-                    scorer_version=sv.scorer_version,
-                    scorer_name=name,
-                    serialized_scorer=sv.serialized_scorer,
-                    creation_time=sv.creation_time,
-                )
-                for sv, e, name in sql_scorer_versions
-            ]
+            sql_scorer_versions.sort(
+                key=lambda version: (version.scorer.experiment_id, version.scorer.scorer_name)
+            )
+            scorer_versions = [version.to_mlflow_entity() for version in sql_scorer_versions]
 
         # Resolve after the session closes; the lookup checks out its own connection.
         return self._batch_resolve_endpoints_in_scorer_versions(scorer_versions)
@@ -3420,6 +3472,46 @@ class SqlAlchemyStore(
         # Resolve gateway endpoint ID to name before returning
         return self.resolve_endpoint_in_scorer(entity)
 
+    def update_scorer_tags(
+        self, experiment_id: str, name: str, tags: dict[str, str], delete_keys: list[str]
+    ) -> None:
+        validated_tags = [_validate_tag(key, value) for key, value in tags.items()]
+        delete_keys = list(dict.fromkeys(_validate_tag(key, "").key for key in delete_keys))
+        if tags.keys() & set(delete_keys):
+            raise MlflowException.invalid_parameter_value(
+                "A scorer tag cannot be set and deleted in the same update."
+            )
+
+        experiment = self.get_experiment(experiment_id)
+        self._check_experiment_is_active(experiment)
+        with self.ManagedSessionMaker(read_only=False) as session:
+            scorer = self._get_sql_scorer_exact(
+                session, int(experiment.experiment_id), name, for_update=True
+            )
+            if scorer is None or (
+                session
+                .query(SqlScorerVersion.scorer_id)
+                .filter_by(scorer_id=scorer.scorer_id)
+                .first()
+                is None
+            ):
+                raise MlflowException(
+                    f"Scorer with name '{name}' not found for experiment {experiment_id}.",
+                    RESOURCE_DOES_NOT_EXIST,
+                )
+            _bulk_upsert(
+                session,
+                SqlScorerTag,
+                [
+                    {"scorer_id": scorer.scorer_id, "key": tag.key, "value": tag.value}
+                    for tag in validated_tags
+                ],
+            )
+            for keys in chunk_list(delete_keys, self._ID_CHUNK_SIZE):
+                session.query(SqlScorerTag).filter(
+                    SqlScorerTag.scorer_id == scorer.scorer_id, SqlScorerTag.key.in_(keys)
+                ).delete(synchronize_session=False)
+
     def _get_scorer_version(
         self,
         session: Session,
@@ -3470,7 +3562,9 @@ class SqlAlchemyStore(
         self._check_experiment_is_active(experiment)
 
         with self.ManagedSessionMaker(read_only=False) as session:
-            scorer = self._get_sql_scorer_exact(session, int(experiment.experiment_id), name)
+            scorer = self._get_sql_scorer_exact(
+                session, int(experiment.experiment_id), name, for_update=True
+            )
 
             if scorer is None:
                 raise MlflowException(
@@ -3516,6 +3610,12 @@ class SqlAlchemyStore(
                 ).delete()
 
                 session.delete(scorer)
+            else:
+                session.flush()
+                session.query(SqlScorerTag).filter(
+                    SqlScorerTag.scorer_id == scorer.scorer_id,
+                    ~exists().where(SqlScorerVersion.scorer_id == scorer.scorer_id),
+                ).delete(synchronize_session=False)
 
     def list_scorer_versions(self, experiment_id, name) -> list[ScorerVersion]:
         """
@@ -3593,31 +3693,33 @@ class SqlAlchemyStore(
             return [config.to_mlflow_entity() for config in results]
 
     @staticmethod
-    def _find_sql_scorer_by_collation(session, experiment_id: int, name: str) -> SqlScorer | None:
+    def _find_sql_scorer_by_collation(
+        session, experiment_id: int, name: str, *, for_update=False
+    ) -> SqlScorer | None:
         """Return the experiment's scorer whose name equals ``name`` in SQL.
 
         MySQL and SQL Server compare strings without case by default (MySQL also without accents,
         and SQL Server without trailing spaces), so the scorer's name can differ from ``name``.
         Use ``_get_sql_scorer_exact`` to act on the scorer that ``name`` names.
         """
-        return (
-            session
-            .query(SqlScorer)
-            .filter(
-                # ``Experiment.experiment_id`` (the entity field) is a
-                # string while the column is INTEGER; psycopg v3 binds
-                # strings as typed VARCHAR, which PostgreSQL rejects
-                # ("operator does not exist: integer = character
-                # varying"), so callers pass int(). Safe: the id of a
-                # validated experiment is always a stringified integer.
-                SqlScorer.experiment_id == experiment_id,
-                SqlScorer.scorer_name == name,
-            )
-            .first()
+        query = session.query(SqlScorer).filter(
+            # ``Experiment.experiment_id`` (the entity field) is a
+            # string while the column is INTEGER; psycopg v3 binds
+            # strings as typed VARCHAR, which PostgreSQL rejects
+            # ("operator does not exist: integer = character
+            # varying"), so callers pass int(). Safe: the id of a
+            # validated experiment is always a stringified integer.
+            SqlScorer.experiment_id == experiment_id,
+            SqlScorer.scorer_name == name,
         )
+        if for_update:
+            query = query.with_for_update().with_hint(SqlScorer, "WITH (UPDLOCK)", "mssql")
+        return query.first()
 
     @classmethod
-    def _get_sql_scorer_exact(cls, session, experiment_id: int, name: str) -> SqlScorer | None:
+    def _get_sql_scorer_exact(
+        cls, session, experiment_id: int, name: str, *, for_update=False
+    ) -> SqlScorer | None:
         """Return the experiment's scorer named exactly ``name``, or None.
 
         Permission grants on a scorer are keyed by the name in the request, so a scorer that
@@ -3625,7 +3727,9 @@ class SqlAlchemyStore(
         request for ``JUDGE`` would act on ``judge`` without the grants on ``judge``. Do not
         replace this check with a case-insensitive comparison: collations also ignore accents.
         """
-        scorer = cls._find_sql_scorer_by_collation(session, experiment_id, name)
+        scorer = cls._find_sql_scorer_by_collation(
+            session, experiment_id, name, for_update=for_update
+        )
         return scorer if scorer is not None and scorer.scorer_name == name else None
 
     @staticmethod
@@ -4828,6 +4932,8 @@ class SqlAlchemyStore(
 
             if (outputs := record.get("outputs")) is not None:
                 if isinstance(outputs, dict):
+                    if not isinstance(schema["outputs"], dict):
+                        schema["outputs"] = {}
                     for key, value in outputs.items():
                         if key not in schema["outputs"]:
                             schema["outputs"][key] = self._infer_field_type(value)
@@ -5185,7 +5291,7 @@ class SqlAlchemyStore(
 
         Args:
             dataset_id: The ID of the dataset to update.
-            tags: Dictionary of tags to update.
+            tags: Dictionary of tags to update. Setting a value to None removes the tag.
 
         Raises:
             MlflowException: If the dataset doesn't exist.
@@ -5221,6 +5327,13 @@ class SqlAlchemyStore(
                             value=str(value),
                         )
                         session.add(new_tag)
+                else:
+                    (
+                        session
+                        .query(SqlEvaluationDatasetTag)
+                        .filter_by(dataset_id=dataset_id, key=key)
+                        .delete()
+                    )
 
     #######################################################################################
     # Below are legacy V2 Tracing APIs. DO NOT USE. Use the V3 APIs instead.
@@ -5545,33 +5658,8 @@ class SqlAlchemyStore(
             last_updated_by=last_updated_by,
         )
         with self.ManagedSessionMaker(read_only=False) as session:
-            if self.db_type == SQLITE:
-                # SQLite ignores FOR UPDATE. Start a write transaction before reading maps so
-                # concurrent per-key patches cannot overwrite each other's unrelated entries.
-                # If the workspace-scoped query misses, the same scoped read below raises before
-                # applying any changes.
-                scoped_ids = (
-                    self
-                    ._get_query(session, SqlIssue)
-                    .filter(SqlIssue.issue_id == issue_id)
-                    .with_entities(SqlIssue.issue_id)
-                )
-                session.execute(
-                    sqlalchemy
-                    .update(SqlIssue)
-                    .where(SqlIssue.issue_id.in_(scoped_ids))
-                    .values(last_updated_timestamp=SqlIssue.last_updated_timestamp)
-                    .execution_options(synchronize_session=False)
-                )
-            # Fetch the existing issue
-            sql_issue = (
-                self
-                ._get_query(session, SqlIssue)
-                .filter(SqlIssue.issue_id == issue_id)
-                .with_hint(SqlIssue, "WITH (UPDLOCK, ROWLOCK)", dialect_name="mssql")
-                .with_for_update(of=SqlIssue)
-                .first()
-            )
+            query = self._get_query(session, SqlIssue).filter(SqlIssue.issue_id == issue_id)
+            sql_issue = self._lock_issue_update_query(session, query).first()
             if not sql_issue:
                 raise MlflowException(
                     f"Issue with ID '{issue_id}' not found",
@@ -5626,6 +5714,60 @@ class SqlAlchemyStore(
             session.flush()
 
             return sql_issue.to_mlflow_entity()
+
+    def _lock_issue_update_query(self, session, query):
+        if self.db_type == SQLITE:
+            # SQLite ignores FOR UPDATE. Acquire its write lock before reading issue metadata.
+            session.execute(
+                sqlalchemy
+                .update(SqlIssue)
+                .where(SqlIssue.issue_id.in_(query.with_entities(SqlIssue.issue_id)))
+                .values(last_updated_timestamp=SqlIssue.last_updated_timestamp)
+                .execution_options(synchronize_session=False)
+            )
+        return query.with_hint(
+            SqlIssue, "WITH (UPDLOCK, ROWLOCK)", dialect_name="mssql"
+        ).with_for_update(of=SqlIssue)
+
+    def resolve_issues_for_merged_pull_request(self, experiment_id: int, url: str) -> int:
+        url, _ = read_issue_pull_request_link(url)
+        fold_case = url.startswith("https://github.com/")
+        search_url = url.lower() if fold_case else url
+        metadata_field = (
+            sqlalchemy.func.lower(SqlIssue.issue_metadata) if fold_case else SqlIssue.issue_metadata
+        )
+
+        resolved = 0
+        with self.ManagedSessionMaker(read_only=False) as session:
+            query = self._get_query(session, SqlIssue).filter(
+                SqlIssue.experiment_id == experiment_id,
+                SqlIssue.status == IssueStatus.PENDING.value,
+                metadata_field.contains(search_url, autoescape=True),
+            )
+            for issue in self._lock_issue_update_query(session, query).order_by(SqlIssue.issue_id):
+                metadata = json.loads(issue.issue_metadata)
+                if not (link := metadata.get(ISSUE_PULL_REQUEST_URL_KEY)):
+                    continue
+                try:
+                    linked_url, already_merged = read_issue_pull_request_link(link)
+                except MlflowException:
+                    continue
+                if (
+                    already_merged
+                    or (linked_url.lower() if fold_case else linked_url) != search_url
+                ):
+                    continue
+                # Record the merge so a retry cannot close a reopened issue.
+                metadata[ISSUE_PULL_REQUEST_URL_KEY] = json.dumps({
+                    "url": linked_url,
+                    "merged": True,
+                })
+                issue.issue_metadata = json.dumps(metadata)
+                issue.status = IssueStatus.RESOLVED.value
+                issue.last_updated_timestamp = get_current_time_millis()
+                issue.last_updated_by = "pull request webhook"
+                resolved += 1
+        return resolved
 
     def search_issues(
         self,
@@ -5955,6 +6097,7 @@ class SqlAlchemyStore(
             scorer_name=scorer_version.scorer_name,
             serialized_scorer=json.dumps(serialized_data),
             creation_time=scorer_version.creation_time,
+            tags=scorer_version.tags,
         )
 
     def _batch_resolve_endpoint_in_serialized_scorers(
@@ -6008,6 +6151,7 @@ class SqlAlchemyStore(
                 scorer_name=sv.scorer_name,
                 serialized_scorer=serialized,
                 creation_time=sv.creation_time,
+                tags=sv.tags,
             )
             for sv, serialized in zip(scorer_versions, resolved, strict=True)
         ]
@@ -6369,7 +6513,7 @@ class SqlAlchemyStore(
     # Review queues: see mlflow/genai/review_queues/ for the entity
     # dataclasses and validation rules. The parent `review_queues` table is
     # workspace-scoped via a join to `experiments` (`_review_queue_query`);
-    # the three child tables are always reached through an already
+    # the child tables are always reached through an already
     # workspace-validated `queue_id`, so they inherit that scope.
     # ------------------------------------------------------------------
 
@@ -6388,7 +6532,7 @@ class SqlAlchemyStore(
         """
         query = self._review_queue_query(session).filter(SqlReviewQueue.queue_id == queue_id)
         if for_update:
-            query = query.with_for_update()
+            query = self._lock_review_queue_query(session, query)
         sql_queue = query.one_or_none()
         if sql_queue is None:
             raise MlflowException(
@@ -6396,6 +6540,20 @@ class SqlAlchemyStore(
                 error_code=RESOURCE_DOES_NOT_EXIST,
             )
         return sql_queue
+
+    def _lock_review_queue_query(self, session, query):
+        if self.db_type == SQLITE:
+            # SQLite ignores FOR UPDATE. Acquire its write lock before reading the queue.
+            session.execute(
+                sqlalchemy
+                .update(SqlReviewQueue)
+                .where(SqlReviewQueue.queue_id.in_(query.with_entities(SqlReviewQueue.queue_id)))
+                .values(last_update_time_ms=SqlReviewQueue.last_update_time_ms)
+                .execution_options(synchronize_session=False)
+            )
+        return query.with_hint(
+            SqlReviewQueue, "WITH (UPDLOCK, ROWLOCK)", dialect_name="mssql"
+        ).with_for_update(of=SqlReviewQueue)
 
     def _load_users_by_queue(self, session, queue_ids):
         """Map queue_id -> ordered list of assigned users for the given queues."""
@@ -6737,6 +6895,10 @@ class SqlAlchemyStore(
 
             if users is not None:
                 normalized_users = normalize_users(users)
+                session.query(SqlReviewQueueItemAssignee).filter(
+                    SqlReviewQueueItemAssignee.queue_id == sql_queue.queue_id,
+                    SqlReviewQueueItemAssignee.user_id.not_in(normalized_users),
+                ).delete(synchronize_session=False)
                 session.query(SqlReviewQueueUser).filter(
                     SqlReviewQueueUser.queue_id == sql_queue.queue_id
                 ).delete(synchronize_session=False)
@@ -6793,23 +6955,17 @@ class SqlAlchemyStore(
             return self._hydrate_review_queues(session, [sql_queue])[0]
 
     def delete_review_queue(self, queue_id):
-        # No-op when the queue doesn't exist. Child rows (users, items,
-        # schemas) are deleted explicitly so the behaviour doesn't depend on
-        # DB-level ON DELETE CASCADE being honoured by the active dialect.
-        # Reviewer assessments on the queue's items are untouched.
+        # Remove children before their parents. Reviewer assessments are untouched.
         with self.ManagedSessionMaker(read_only=False) as session:
-            sql_queue = (
-                self
-                ._review_queue_query(session)
-                .filter(SqlReviewQueue.queue_id == queue_id)
-                .one_or_none()
-            )
+            query = self._review_queue_query(session).filter(SqlReviewQueue.queue_id == queue_id)
+            sql_queue = self._lock_review_queue_query(session, query).one_or_none()
             if sql_queue is None:
                 _logger.debug(f"Review queue with id '{queue_id}' not found; delete is a no-op.")
                 return
             for child_model in (
-                SqlReviewQueueUser,
+                SqlReviewQueueItemAssignee,
                 SqlReviewQueueItem,
+                SqlReviewQueueUser,
                 SqlReviewQueueLabelSchema,
             ):
                 session.query(child_model).filter(
@@ -6882,19 +7038,255 @@ class SqlAlchemyStore(
             # remove/delete can drop a row between the inserts above and this
             # read, so skip any id that is no longer present rather than raising
             # a KeyError.
-            rows_by_item = {row.item_id: row for row in final_rows}
+            items = self._hydrate_review_queue_items(session, sql_queue.queue_id, final_rows)
+            items_by_id = {item.item_id: item for item in items}
             return [
-                rows_by_item[item_id].to_mlflow_entity()
-                for item_id in normalized_item_ids
-                if item_id in rows_by_item
+                items_by_id[item_id] for item_id in normalized_item_ids if item_id in items_by_id
             ]
+
+    def _hydrate_review_queue_items(self, session, queue_id, rows):
+        items = [row.to_mlflow_entity() for row in rows]
+        assignees = defaultdict(list)
+        for item_ids in chunk_list([item.item_id for item in items], self._ID_CHUNK_SIZE):
+            assignments = (
+                self
+                ._get_query(session, SqlReviewQueueItemAssignee)
+                .filter(
+                    SqlReviewQueueItemAssignee.queue_id == queue_id,
+                    SqlReviewQueueItemAssignee.item_id.in_(item_ids),
+                )
+                .order_by(SqlReviewQueueItemAssignee.user_id)
+            )
+            for assignment in assignments:
+                assignees[assignment.item_id].append(assignment.user_id)
+        for item in items:
+            item.assignees = assignees[item.item_id]
+        return items
+
+    def set_review_queue_item_assignees(self, queue_id, *, item_id, assignees):
+        from mlflow.genai.review_queues.validation import normalize_item_id
+
+        return self._modify_review_queue_item_assignees(
+            queue_id, [normalize_item_id(item_id)], assignees, "replace"
+        )[0]
+
+    def modify_review_queue_item_assignees(self, queue_id, *, item_ids, assignees, operation):
+        from mlflow.genai.review_queues.validation import validate_item_ids_for_attach
+
+        if operation not in ("add", "remove"):
+            raise MlflowException.invalid_parameter_value(
+                "Assignment operation must be add or remove."
+            )
+        item_ids = validate_item_ids_for_attach(item_ids)
+        if len(item_ids) > 100:
+            raise MlflowException.invalid_parameter_value("Select at most 100 items.")
+        return self._modify_review_queue_item_assignees(queue_id, item_ids, assignees, operation)
+
+    def _modify_review_queue_item_assignees(self, queue_id, item_ids, assignees, operation):
+        from mlflow.genai.review_queues import ReviewQueueType
+        from mlflow.genai.review_queues.validation import normalize_users
+
+        reviewers = set(normalize_users(assignees))
+        if operation != "remove" and len(reviewers) > 5:
+            raise MlflowException.invalid_parameter_value("An item can have at most 5 assignees.")
+        with self.ManagedSessionMaker(read_only=False) as session:
+            queue = self._get_sql_review_queue(session, queue_id, for_update=True)
+            if queue.queue_type != ReviewQueueType.CUSTOM.value:
+                raise MlflowException.invalid_parameter_value(
+                    "Only custom review queue items can be assigned."
+                )
+            queue_id = queue.queue_id
+            members = self._load_users_by_queue(session, [queue_id])[queue_id]
+            if nonmembers := sorted(reviewers.difference(members)):
+                raise MlflowException.invalid_parameter_value(
+                    f"Assignees must belong to the review queue: {nonmembers}."
+                )
+            rows = (
+                session
+                .query(SqlReviewQueueItem)
+                .filter(
+                    SqlReviewQueueItem.queue_id == queue_id,
+                    SqlReviewQueueItem.item_id.in_(item_ids),
+                )
+                .with_hint(SqlReviewQueueItem, "WITH (UPDLOCK, ROWLOCK)", dialect_name="mssql")
+                .with_for_update()
+                .all()
+            )
+            by_id = {
+                item.item_id: item
+                for item in self._hydrate_review_queue_items(session, queue_id, rows)
+            }
+            if missing := [item_id for item_id in item_ids if item_id not in by_id]:
+                raise MlflowException(
+                    f"Items are not attached to review queue '{queue_id}': {missing}.",
+                    error_code=RESOURCE_DOES_NOT_EXIST,
+                )
+
+            result = [by_id[item_id] for item_id in item_ids]
+            removed_users = set()
+            for item in result:
+                before = set(item.assignees)
+                if operation == "add":
+                    after = before | reviewers
+                elif operation == "remove":
+                    after = before - reviewers
+                else:
+                    after = reviewers
+                if len(after) > 5:
+                    raise MlflowException.invalid_parameter_value(
+                        "An item can have at most 5 assignees."
+                    )
+
+                removed_users.update(before - after)
+                session.add_all(
+                    SqlReviewQueueItemAssignee(
+                        queue_id=queue_id, item_id=item.item_id, user_id=user
+                    )
+                    for user in after - before
+                )
+                item.assignees = sorted(after)
+
+            # Bulk removal targets the same reviewers on every item. Replacement edits one item.
+            if removed_users:
+                session.query(SqlReviewQueueItemAssignee).filter(
+                    SqlReviewQueueItemAssignee.queue_id == queue_id,
+                    SqlReviewQueueItemAssignee.item_id.in_(item_ids),
+                    SqlReviewQueueItemAssignee.user_id.in_(removed_users),
+                ).delete(synchronize_session=False)
+            return result
+
+    def auto_assign_review_queue_items(
+        self,
+        queue_id,
+        *,
+        strategy,
+        assignees_per_item,
+        candidates=None,
+        item_ids=None,
+        validate_only=False,
+        expected_assignments=None,
+    ):
+        from mlflow.genai.review_queues import ReviewQueueType, ReviewStatus
+        from mlflow.genai.review_queues.validation import (
+            normalize_users,
+            validate_item_ids_for_attach,
+        )
+
+        if strategy not in ("round_robin", "least_assigned"):
+            raise MlflowException.invalid_parameter_value(
+                "Unknown review queue assignment strategy."
+            )
+        if (
+            isinstance(assignees_per_item, bool)
+            or not isinstance(assignees_per_item, int)
+            or not 1 <= assignees_per_item <= 5
+        ):
+            raise MlflowException.invalid_parameter_value("Assignees per item must be from 1 to 5.")
+        if item_ids is not None:
+            item_ids = validate_item_ids_for_attach(item_ids)
+            if len(item_ids) > 100:
+                raise MlflowException.invalid_parameter_value("Select at most 100 items.")
+
+        with self.ManagedSessionMaker(read_only=validate_only) as session:
+            queue = self._get_sql_review_queue(session, queue_id, for_update=not validate_only)
+            if queue.queue_type != ReviewQueueType.CUSTOM.value:
+                raise MlflowException.invalid_parameter_value(
+                    "Only custom review queues can auto-assign."
+                )
+            queue_id = queue.queue_id
+            members = self._load_users_by_queue(session, [queue_id])[queue_id]
+            candidates = members if candidates is None else normalize_users(candidates)
+            if expected_assignments is None and set(candidates).difference(members):
+                raise MlflowException.invalid_parameter_value(
+                    "Candidates must belong to the review queue."
+                )
+            if len(candidates) < assignees_per_item:
+                raise MlflowException.invalid_parameter_value(
+                    "There are too few eligible reviewers."
+                )
+            candidates = sorted(set(candidates).intersection(members))
+
+            item = SqlReviewQueueItem
+            assignee = SqlReviewQueueItemAssignee
+            pending = str(ReviewStatus.PENDING)
+            in_queue = session.query(item).filter(item.queue_id == queue_id)
+            if item_ids is not None:
+                rows = in_queue.filter(item.item_id.in_(item_ids)).all()
+                by_id = {row.item_id: row for row in rows}
+                missing = [item_id for item_id in item_ids if item_id not in by_id]
+                if missing and expected_assignments is None:
+                    raise MlflowException(
+                        f"Items are not attached to this review queue: {missing}.",
+                        error_code=RESOURCE_DOES_NOT_EXIST,
+                    )
+                items = [
+                    row
+                    for row in self._hydrate_review_queue_items(
+                        session,
+                        queue_id,
+                        [by_id[item_id] for item_id in item_ids if item_id in by_id],
+                    )
+                    if row.status == ReviewStatus.PENDING and not row.assignees
+                ]
+            else:
+                has_assignee = exists().where(
+                    assignee.queue_id == item.queue_id, assignee.item_id == item.item_id
+                )
+                items = [
+                    row.to_mlflow_entity()
+                    for row in in_queue.filter(item.status == pending, ~has_assignee).order_by(
+                        item.creation_time_ms.desc(), item.item_id
+                    )
+                ]
+
+            load = dict(
+                session
+                .query(assignee.user_id, func.count())
+                .join(
+                    item, and_(item.queue_id == assignee.queue_id, item.item_id == assignee.item_id)
+                )
+                .filter(assignee.queue_id == queue_id, item.status == pending)
+                .group_by(assignee.user_id)
+                .all()
+            )
+            if len(candidates) < assignees_per_item:
+                items = []
+            ordered = sorted(candidates, key=lambda user: (load.get(user, 0), user))
+            for index, target in enumerate(items):
+                if strategy == "round_robin":
+                    start = (index * assignees_per_item) % len(ordered)
+                    picked = (ordered + ordered)[start : start + assignees_per_item]
+                else:
+                    picked = sorted(candidates, key=lambda user: (load.get(user, 0), user))[
+                        :assignees_per_item
+                    ]
+                    for user in picked:
+                        load[user] = load.get(user, 0) + 1
+                target.assignees = sorted(picked)
+            if expected_assignments is not None:
+                plan = [
+                    {"item_id": target.item_id, "assignees": target.assignees} for target in items
+                ]
+                if expected_assignments != plan:
+                    raise MlflowException(
+                        "The queue changed. Review the updated assignments before applying.",
+                        error_code=ABORTED,
+                        items=plan,
+                    )
+            if not validate_only:
+                session.add_all(
+                    assignee(queue_id=queue_id, item_id=target.item_id, user_id=user)
+                    for target in items
+                    for user in target.assignees
+                )
+            return items
 
     def remove_items_from_review_queue(self, queue_id, *, item_ids):
         from mlflow.genai.review_queues.validation import validate_item_ids_for_attach
 
         normalized_item_ids = validate_item_ids_for_attach(item_ids)
         with self.ManagedSessionMaker(read_only=False) as session:
-            sql_queue = self._get_sql_review_queue(session, queue_id)
+            sql_queue = self._get_sql_review_queue(session, queue_id, for_update=True)
             session.query(SqlReviewQueueItem).filter(
                 SqlReviewQueueItem.queue_id == sql_queue.queue_id,
                 SqlReviewQueueItem.item_id.in_(normalized_item_ids),
@@ -6933,9 +7325,13 @@ class SqlAlchemyStore(
             if len(results) > max_results:
                 results = results[:max_results]
                 next_token = SearchUtils.create_page_token(offset + max_results)
-            return PagedList([row.to_mlflow_entity() for row in results], next_token)
+            return PagedList(
+                self._hydrate_review_queue_items(session, sql_queue.queue_id, results), next_token
+            )
 
-    def set_review_queue_item_status(self, queue_id, *, item_id, status, completed_by=None):
+    def set_review_queue_item_status(
+        self, queue_id, *, item_id, status, completed_by=None, reviewer=None
+    ):
         from mlflow.genai.review_queues import ReviewStatus
         from mlflow.genai.review_queues.validation import (
             USER_MAX_LENGTH,
@@ -6969,7 +7365,7 @@ class SqlAlchemyStore(
             )
 
         with self.ManagedSessionMaker(read_only=False) as session:
-            sql_queue = self._get_sql_review_queue(session, queue_id)
+            sql_queue = self._get_sql_review_queue(session, queue_id, for_update=True)
             row = (
                 session
                 .query(SqlReviewQueueItem)
@@ -6985,6 +7381,14 @@ class SqlAlchemyStore(
                     error_code=RESOURCE_DOES_NOT_EXIST,
                 )
 
+            item = self._hydrate_review_queue_items(session, sql_queue.queue_id, [row])[0]
+            assignees = item.assignees
+            if reviewer is not None and assignees and normalize_user(reviewer) not in assignees:
+                raise MlflowException(
+                    "Only an assignee can update this review queue item's status.",
+                    error_code=PERMISSION_DENIED,
+                )
+
             # No-op (no timestamp churn) when the status doesn't change. Making a
             # same-status write idempotent regardless of `completed_by` is what
             # protects attribution: a repeat or concurrent re-completion by a
@@ -6993,7 +7397,7 @@ class SqlAlchemyStore(
             # status transition (e.g. complete -> declined, or a reopen) is a real
             # change and still re-records the actor below.
             if row.status == str(new_status):
-                return row.to_mlflow_entity()
+                return item
 
             now_ms = get_current_time_millis()
             row.status = str(new_status)
@@ -7007,7 +7411,9 @@ class SqlAlchemyStore(
                 row.completed_by = normalized_completed_by
                 row.completed_time_ms = now_ms
             session.flush()
-            return row.to_mlflow_entity()
+            item = row.to_mlflow_entity()
+            item.assignees = assignees
+            return item
 
 
 def _logged_model_metric_id(

@@ -44,7 +44,7 @@ export const DeleteApiKeyModal = ({ open, secret, endpoints, onClose, onSuccess 
             maxHeight: 120,
             overflowY: 'auto',
             border: `1px solid ${theme.colors.borderDecorative}`,
-            borderRadius: theme.general.borderRadiusBase,
+            borderRadius: theme.borders.borderRadiusMd,
           }}
         >
           {endpoints.map((endpoint) => {

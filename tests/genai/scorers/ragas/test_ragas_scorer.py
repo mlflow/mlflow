@@ -91,6 +91,19 @@ def test_ragas_scorer_handles_failure_with_exact_match():
     assert result.value == 0.0
 
 
+def test_evaluate_scores_rows_without_outputs_as_empty_response():
+    expectations = {"expected_output": "Paris"}
+    data = [
+        {"inputs": {"question": "answered"}, "outputs": "Paris", "expectations": expectations},
+        {"inputs": {"question": "none"}, "outputs": None, "expectations": expectations},
+        {"inputs": {"question": "missing"}, "expectations": expectations},
+    ]
+
+    result = mlflow.genai.evaluate(data=data, scorers=[StringPresence()])
+
+    assert result.metrics == {"StringPresence/mean": pytest.approx(1 / 3)}
+
+
 def test_deterministic_metric_does_not_require_model():
     judge = get_scorer("ExactMatch")
     result = judge(

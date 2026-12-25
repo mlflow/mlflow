@@ -50,6 +50,7 @@ from mlflow.genai.scorers.base import (
 )
 from mlflow.genai.utils.gateway_utils import gateway_caller
 from mlflow.genai.utils.trace_utils import (
+    fill_empty_response,
     resolve_conversation_from_session,
     resolve_expectations_from_session,
     resolve_expectations_from_trace,
@@ -588,6 +589,8 @@ class InstructionsJudge(Judge):
                 trace,
                 extract_if_none=self._TEMPLATE_VARIABLE_OUTPUTS in self.template_variables,
             )
+            if self._TEMPLATE_VARIABLE_OUTPUTS in self.template_variables:
+                outputs = fill_empty_response(outputs, trace)
             expectations = resolve_expectations_from_trace(
                 expectations,
                 trace,
@@ -1066,6 +1069,8 @@ class InstructionsJudge(Judge):
         # deserialization defaults this back to False when the key is absent.
         if self._generate_rationale_first:
             pydantic_data["generate_rationale_first"] = self._generate_rationale_first
+        if self._include_timing_in_conversation:
+            pydantic_data["include_timing_in_conversation"] = self._include_timing_in_conversation
 
         serialized_scorer = SerializedScorer(
             name=self.name,

@@ -188,13 +188,6 @@ export const shouldEnableRunDetailsMetadataBoxOnRunDetailsPage = () => {
 };
 
 /**
- * Determines if the artifacts are visible on run details page overview.
- */
-export const shouldEnableArtifactsOnRunDetailsPage = () => {
-  return false;
-};
-
-/**
  * Whether the Overview tab should be shown for a given experiment.
  *
  * On Databricks, requires the rollout flag. For UC-backed experiments (hasV4Location=true),

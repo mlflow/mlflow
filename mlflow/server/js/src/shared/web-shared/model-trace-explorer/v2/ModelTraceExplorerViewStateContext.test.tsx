@@ -4,6 +4,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import type { ModelTrace, ModelTraceComparisonRole, ModelTraceSpanV2 } from './ModelTrace.types';
 import {
   ModelTraceExplorerViewStateProvider,
+  type SelectedSpanRequest,
   useModelTraceExplorerViewState,
 } from './ModelTraceExplorerViewStateContext';
 import { MOCK_TRACE } from '../ModelTraceExplorer.test-utils';
@@ -22,11 +23,16 @@ const leaf = span('leaf', 'parent');
 const trace = (spans: ModelTraceSpanV2[]): ModelTrace => ({ ...MOCK_TRACE, data: { spans } });
 
 function Selection() {
-  const { selectedNode, setSelectedNode, nodeMap } = useModelTraceExplorerViewState();
+  const { selectedNode, setSelectedNode, nodeMap, spanEvidenceMatch, activeTab, setActiveTab, setSelectedNodeAndTab } =
+    useModelTraceExplorerViewState();
   return (
     <>
       <output aria-label="selected span">{selectedNode?.key ?? 'none'}</output>
       <output aria-label="selected title">{selectedNode?.title}</output>
+      <output aria-label="selected evidence">{spanEvidenceMatch?.searchFilter}</output>
+      <output aria-label="active tab">{activeTab}</output>
+      <button onClick={() => setActiveTab('attributes')}>show attributes</button>
+      <button onClick={() => setSelectedNodeAndTab(nodeMap['parent'], 'events')}>find event in parent</button>
       {Object.entries(nodeMap).map(([id, node]) => (
         <button key={id} onClick={() => setSelectedNode(node)}>
           select {id}
@@ -36,10 +42,11 @@ function Selection() {
   );
 }
 
-const explorer = (spans: ModelTraceSpanV2[], linkedSpan = 'leaf') => (
+const explorer = (spans: ModelTraceSpanV2[], linkedSpan = 'leaf', request?: SelectedSpanRequest) => (
   <ModelTraceExplorerViewStateProvider
     modelTrace={trace(spans)}
     selectedSpanIdOnRender={linkedSpan}
+    selectedSpanRequestOnRender={request}
     assessmentsPaneEnabled={false}
   >
     <Selection />
@@ -64,14 +71,28 @@ describe('trace span selection across content updates', () => {
     expect(screen.getByLabelText('selected span')).toHaveTextContent('leaf');
   });
 
-  it('preserves a user selection after the deep link has been adopted', () => {
+  it('preserves the selected span and tab after the deep link has been adopted', () => {
     const { rerender } = render(explorer([root, parent]));
     rerender(explorer([root, parent, leaf]));
     expect(screen.getByLabelText('selected span')).toHaveTextContent('leaf');
     fireEvent.click(screen.getByRole('button', { name: 'select parent' }));
+    fireEvent.click(screen.getByRole('button', { name: 'show attributes' }));
     rerender(explorer([root, { ...parent, name: 'updated parent' }, leaf]));
     expect(screen.getByLabelText('selected span')).toHaveTextContent('parent');
     expect(screen.getByLabelText('selected title')).toHaveTextContent('updated parent');
+    expect(screen.getByLabelText('active tab')).toHaveTextContent('attributes');
+  });
+
+  it('keeps the search-selected tab while it is available on the refreshed span', () => {
+    const withEvent = { ...parent, events: [{ name: 'started' }] };
+    const { rerender } = render(explorer([root, withEvent, leaf]));
+    fireEvent.click(screen.getByRole('button', { name: 'find event in parent' }));
+    expect(screen.getByLabelText('selected span')).toHaveTextContent('parent');
+    expect(screen.getByLabelText('active tab')).toHaveTextContent('events');
+    rerender(explorer([root, { ...withEvent }, leaf]));
+    expect(screen.getByLabelText('active tab')).toHaveTextContent('events');
+    rerender(explorer([root, parent, leaf]));
+    expect(screen.getByLabelText('active tab')).toHaveTextContent('content');
   });
 
   it('does not re-adopt a linked span after it disappears and returns', () => {
@@ -80,6 +101,32 @@ describe('trace span selection across content updates', () => {
     expect(screen.getByLabelText('selected span')).toHaveTextContent('root');
     rerender(explorer([root, parent, leaf]));
     expect(screen.getByLabelText('selected span')).toHaveTextContent('root');
+  });
+
+  it('matches escaped evidence and reopens the same span on a new request', () => {
+    const quotedExcerpt = 'replied "refund denied"';
+    const pathExcerpt = 'C:\\policy.\nReview scheduled';
+    const evidenceSpan = {
+      ...leaf,
+      attributes: {
+        ...leaf.attributes,
+        'mlflow.spanOutputs': JSON.stringify(`The policy service ${quotedExcerpt}. See ${pathExcerpt}.`),
+      },
+    };
+    const spans = [root, parent, evidenceSpan];
+    const request = { highlights: [quotedExcerpt] };
+    const { rerender } = render(explorer(spans, 'leaf', request));
+    expect(screen.getByLabelText('selected evidence').textContent).toBe(quotedExcerpt);
+    fireEvent.click(screen.getByRole('button', { name: 'show attributes' }));
+    rerender(explorer([...spans], 'leaf', request));
+    expect(screen.getByLabelText('active tab')).toHaveTextContent('attributes');
+
+    fireEvent.click(screen.getByRole('button', { name: 'select root' }));
+    expect(screen.getByLabelText('selected evidence')).toBeEmptyDOMElement();
+    rerender(explorer(spans, 'leaf', { highlights: [pathExcerpt] }));
+    expect(screen.getByLabelText('selected span')).toHaveTextContent('leaf');
+    expect(screen.getByLabelText('selected evidence').textContent).toBe(pathExcerpt.toLowerCase());
+    expect(screen.getByLabelText('active tab')).toHaveTextContent('content');
   });
 
   it('resolves a deep link among multiple top-level spans', () => {

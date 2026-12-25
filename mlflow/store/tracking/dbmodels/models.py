@@ -1339,13 +1339,14 @@ class SqlAssessments(Base):
                 value=parsed_value,
                 source=source,
                 trace_id=self.trace_id,
+                rationale=self.rationale,
                 metadata=parsed_metadata,
                 span_id=self.span_id,
                 create_time_ms=self.created_timestamp,
                 last_update_time_ms=self.last_updated_timestamp,
+                overrides=self.overrides,
+                valid=self.valid,
             )
-            assessment.overrides = self.overrides
-            assessment.valid = self.valid
         elif assessment_type_value == "issue":
             assessment = IssueReference(
                 issue_id=self.name,
@@ -2530,6 +2531,27 @@ class SqlScorer(Base):
         return f"<SqlScorer ({self.experiment_id}, {self.scorer_name}, {self.scorer_id})>"
 
 
+class SqlScorerTag(Base):
+    __tablename__ = "scorer_tags"
+
+    scorer_id = Column(
+        String(36),
+        ForeignKey("scorers.scorer_id", name="fk_scorer_tags_scorer_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    key = Column(
+        String(250)
+        .with_variant(MYSQL_VARCHAR(250, collation="utf8mb4_bin"), "mysql")
+        .with_variant(MSSQL_VARCHAR(250, collation="SQL_Latin1_General_CP1_CS_AS"), "mssql"),
+        nullable=False,
+    )
+    value = Column(Text(), nullable=False)
+
+    scorer = relationship("SqlScorer", backref=backref("tags", cascade="all, delete-orphan"))
+
+    __table_args__ = (PrimaryKeyConstraint("scorer_id", "key", name="scorer_tag_pk"),)
+
+
 class SqlScorerVersion(Base):
     """
     DB model for storing scorer version information. These are recorded in
@@ -2587,6 +2609,7 @@ class SqlScorerVersion(Base):
             serialized_scorer=self.serialized_scorer,
             creation_time=self.creation_time,
             scorer_id=self.scorer_id,
+            tags={tag.key: tag.value for tag in self.scorer.tags},
         )
 
 
@@ -4166,6 +4189,27 @@ class SqlReviewQueueItem(Base):
         )
 
 
+class SqlReviewQueueItemAssignee(Base):
+    __tablename__ = "review_queue_item_assignees"
+
+    queue_id = Column(String(36), nullable=False)
+    item_id = Column(String(50), nullable=False)
+    user_id = Column(String(250), nullable=False)
+
+    __table_args__ = (
+        PrimaryKeyConstraint(
+            "queue_id", "item_id", "user_id", name="review_queue_item_assignees_pk"
+        ),
+        ForeignKeyConstraint(
+            ["queue_id", "item_id"],
+            ["review_queue_items.queue_id", "review_queue_items.item_id"],
+            name="fk_review_queue_item_assignees_item",
+            ondelete="CASCADE",
+        ),
+        Index("index_review_queue_item_assignees_queue_user", "queue_id", "user_id"),
+    )
+
+
 class SqlReviewQueueLabelSchema(Base):
     """
     DB model for the questions (label schemas) attached to a *custom*
@@ -4433,8 +4477,10 @@ class SqlMCPServer(Base):
             if not isinstance(parent_server_json, dict):
                 parent_server_json = json.loads(parent_server_json)
         description = self.description
+        description_source = "server" if description is not None else None
         if description is None and parent_server_json is not None:
             description = parent_server_json.get("description")
+            description_source = "version" if description is not None else None
         icons = _resolve_mcp_server_icons(
             self.icons,
             parent_server_json.get("icons") if parent_server_json is not None else None,
@@ -4455,6 +4501,7 @@ class SqlMCPServer(Base):
             last_updated_by=self.last_updated_by,
             creation_timestamp=self.created_at,
             last_updated_timestamp=self.last_updated_at,
+            description_source=description_source,
         )
 
 

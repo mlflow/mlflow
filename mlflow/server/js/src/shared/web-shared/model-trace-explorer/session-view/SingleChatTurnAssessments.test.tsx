@@ -6,7 +6,7 @@ import { IntlProvider } from '@databricks/i18n';
 
 import { SingleChatTurnAssessments } from './SingleChatTurnAssessments';
 import type { Assessment, ModelTrace } from '../ModelTrace.types';
-import { ASSESSMENT_SESSION_METADATA_KEY } from '../constants';
+import { ASSESSMENT_SESSION_METADATA_KEY, INTERNAL_ASSESSMENT_TRACE_ANALYSIS } from '../constants';
 
 const TestWrapper = ({ children }: { children: React.ReactNode }) => (
   <IntlProvider locale="en">
@@ -70,10 +70,11 @@ describe('SingleChatTurnAssessments', () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it('should display trace-level assessments', () => {
+  it('should display ordinary trace-level assessments', () => {
     const trace = createMockTrace([
       createMockAssessment('trace-1', 'Relevance'),
       createMockAssessment('trace-2', 'Correctness'),
+      createMockAssessment('trace-3', INTERNAL_ASSESSMENT_TRACE_ANALYSIS),
     ]);
 
     render(
@@ -84,6 +85,7 @@ describe('SingleChatTurnAssessments', () => {
 
     expect(screen.getByText('Relevance:', { exact: false })).toBeInTheDocument();
     expect(screen.getByText('Correctness:', { exact: false })).toBeInTheDocument();
+    expect(screen.queryByText(`${INTERNAL_ASSESSMENT_TRACE_ANALYSIS}:`, { exact: false })).not.toBeInTheDocument();
     expect(screen.queryByText('Evaluate trace')).not.toBeInTheDocument();
   });
 

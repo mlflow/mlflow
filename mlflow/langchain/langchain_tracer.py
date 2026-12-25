@@ -1,5 +1,7 @@
 import ast
 import logging
+import weakref
+from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Optional, Sequence
 from uuid import UUID
@@ -15,19 +17,26 @@ from langchain_core.outputs import (
     GenerationChunk,
     LLMResult,
 )
+from opentelemetry import trace as otel_trace
 from tenacity import RetryCallState
 
 import mlflow
 from mlflow.entities import Document as MlflowDocument
 from mlflow.entities import LiveSpan, SpanEvent, SpanStatus, SpanStatusCode, SpanType
-from mlflow.entities.span import NO_OP_SPAN_TRACE_ID
+from mlflow.entities.span import NO_OP_SPAN_TRACE_ID, NoOpSpan
 from mlflow.exceptions import MlflowException
 from mlflow.langchain.utils.chat import convert_lc_message_to_chat_message, parse_token_usage
 from mlflow.tracing.constant import SpanAttributeKey, TraceMetadataKey
 from mlflow.tracing.fluent import start_span_no_context
-from mlflow.tracing.provider import detach_span_from_context, set_span_in_context
+from mlflow.tracing.provider import (
+    detach_span_from_context,
+    get_current_otel_span,
+    safe_set_span_in_context,
+    set_span_in_context,
+)
 from mlflow.tracing.trace_manager import InMemoryTraceManager
 from mlflow.tracing.utils import (
+    encode_span_id,
     maybe_set_prediction_context,
     set_span_chat_tools,
 )
@@ -42,6 +51,58 @@ if TYPE_CHECKING:
 _logger = logging.getLogger(__name__)
 
 _should_attach_span_to_context = ContextVar("should_attach_span_to_context", default=True)
+
+# Ended root spans dropped by the sampler, mapped to the span that was current when they started.
+# Unlike recording spans, these non-recording spans don't record when they end.
+_ended_dropped_root_span_parents: "weakref.WeakKeyDictionary[otel_trace.Span, otel_trace.Span]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+@contextmanager
+def _maybe_detach_ended_current_span(parent_span: LiveSpan | None):
+    """
+    Hide an ended span left in the current context while starting a new root span.
+
+    With inline callbacks in async code, a span's end callback can run in a different context
+    than its start callback, so an ended root span can remain the current span in the caller's
+    context. Without a parent span, a new span is started from the current context and would
+    become a child of that ended span instead of the root of a new trace. Keep the ended span's
+    remote parent, if any, so that distributed tracing still links the new trace.
+    """
+    if parent_span is not None:
+        yield
+        return
+
+    current_span = get_current_otel_span()
+    # A root span dropped by the sampler leaves a non-recording span behind instead. Restore the
+    # context it started in so that later calls are sampled as new roots, while still inheriting
+    # an unsampled or remote parent, if any.
+    if (
+        not current_span.is_recording()
+        and (start_parent := _ended_dropped_root_span_parents.get(current_span)) is not None
+    ):
+        with safe_set_span_in_context(NoOpSpan(otel_span=start_parent)):
+            yield
+        return
+
+    if getattr(current_span, "end_time", None) is None:
+        yield
+        return
+
+    parent = getattr(current_span, "parent", None)
+    trace_manager = InMemoryTraceManager.get_instance()
+    trace_id = trace_manager.get_mlflow_trace_id_from_otel_id(current_span.context.trace_id)
+    # The ended span can be a nested span (e.g., a LangGraph node) whose root has also ended, so
+    # walk up its local ancestors to find the remote parent of the trace, if any.
+    while trace_id and parent is not None and not parent.is_remote:
+        ancestor = trace_manager.get_span_from_id(trace_id, encode_span_id(parent.span_id))
+        if ancestor is None:
+            break
+        parent = ancestor._span.parent
+    otel_span = otel_trace.NonRecordingSpan(parent) if parent and parent.is_remote else None
+    with safe_set_span_in_context(NoOpSpan(otel_span=otel_span or otel_trace.INVALID_SPAN)):
+        yield
 
 
 class MlflowLangchainTracer(BaseCallbackHandler, metaclass=ExceptionSafeAbstractClass):
@@ -80,6 +141,8 @@ class MlflowLangchainTracer(BaseCallbackHandler, metaclass=ExceptionSafeAbstract
         # run_id: audio output format from invocation_params (e.g. "wav", "mp3").
         # Used in on_llm_end to reconstruct audio content blocks for OpenAI audio models.
         self._run_audio_format: dict[str, str] = {}
+        # run_id: the span that was current when a root span dropped by the sampler started.
+        self._dropped_root_span_parents: dict[str, otel_trace.Span] = {}
 
     def _get_span_by_run_id(self, run_id: UUID) -> LiveSpan | None:
         if span_with_token := self._run_span_mapping.get(str(run_id), None):
@@ -125,13 +188,16 @@ class MlflowLangchainTracer(BaseCallbackHandler, metaclass=ExceptionSafeAbstract
         dependencies_schemas = (
             self._prediction_context.dependencies_schemas if self._prediction_context else None
         )
-        with maybe_set_prediction_context(
-            self._prediction_context
+        parent_span = self._get_parent_span(parent_run_id)
+        with (
+            maybe_set_prediction_context(self._prediction_context),
+            _maybe_detach_ended_current_span(parent_span),
         ):  # When parent_run_id is None, this is root component so start trace
+            start_context_span = get_current_otel_span()
             span = start_span_no_context(
                 name=span_name,
                 span_type=span_type,
-                parent_span=self._get_parent_span(parent_run_id),
+                parent_span=parent_span,
                 inputs=inputs,
                 attributes=serialized_attributes,
                 tags=dependencies_schemas,
@@ -140,6 +206,8 @@ class MlflowLangchainTracer(BaseCallbackHandler, metaclass=ExceptionSafeAbstract
             # Debugging purpose
             if span.trace_id == NO_OP_SPAN_TRACE_ID:
                 _logger.debug("No Op span was created, the trace will not be recorded.")
+                if parent_span is None:
+                    self._dropped_root_span_parents[str(run_id)] = start_context_span
 
         # Attach the span to the current context to mark it "active"
         token = set_span_in_context(span) if _should_attach_span_to_context.get() else None
@@ -279,6 +347,8 @@ class MlflowLangchainTracer(BaseCallbackHandler, metaclass=ExceptionSafeAbstract
         finally:
             # Span should be detached from the context even when the client.end_span fails
             st = self._run_span_mapping.pop(str(run_id), None)
+            if (start_parent := self._dropped_root_span_parents.pop(str(run_id), None)) is not None:
+                _ended_dropped_root_span_parents[span._span] = start_parent
             if _should_attach_span_to_context.get():
                 if st.token is None:
                     raise MlflowException(
@@ -317,6 +387,7 @@ class MlflowLangchainTracer(BaseCallbackHandler, metaclass=ExceptionSafeAbstract
 
         self._run_span_mapping = {}
         self._run_audio_format = {}
+        self._dropped_root_span_parents = {}
 
     def _assign_span_name(self, serialized: dict[str, Any] | None, default_name="unknown") -> str:
         # LangGraph passes `serialized=None` for some runnables (e.g. a lambda used as a
@@ -558,7 +629,10 @@ class MlflowLangchainTracer(BaseCallbackHandler, metaclass=ExceptionSafeAbstract
                                         msg_dict["content"] = transcript
                         else:
                             msg_dict = {"role": "assistant", "content": g.text}
-                        choices.append({"message": msg_dict, "finish_reason": None})
+                        finish_reason = (g.generation_info or {}).get("finish_reason")
+                        if finish_reason is None and hasattr(g, "message"):
+                            finish_reason = (g.message.response_metadata or {}).get("finish_reason")
+                        choices.append({"message": msg_dict, "finish_reason": finish_reason})
                     normalized_outputs = {"choices": choices}
                 case _:
                     # Batched invocations (len > 1) are rare in autolog usage.

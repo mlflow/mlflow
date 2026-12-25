@@ -23,7 +23,7 @@ from mlflow.genai.evaluation.utils import (
     standardize_scorer_value,
     validate_tags,
 )
-from mlflow.genai.scorers.base import SCORER_BACKEND_DATABRICKS
+from mlflow.genai.scorers.base import SCORER_BACKEND_DATABRICKS, SCORER_BACKEND_TRACKING
 from mlflow.genai.scorers.builtin_scorers import RelevanceToQuery
 from mlflow.genai.scorers.scorer_utils import get_scorer_definition_digest
 from mlflow.tracing.constant import AssessmentMetadataKey
@@ -83,6 +83,21 @@ def test_add_scorer_metadata_for_registered_scorer():
         ),
         AssessmentMetadataKey.SCORER_RESOURCE_NAME_TYPE: "databricks_scorer_version",
     }
+
+
+def test_add_scorer_metadata_for_tracking_scorer_records_registration_experiment():
+    scorer = RelevanceToQuery(name="registered_scorer")
+    scorer._set_registration_metadata(
+        backend=SCORER_BACKEND_TRACKING,
+        experiment_id="123",
+        sampling_config=None,
+        scorer_version=3,
+    )
+    feedback = Feedback(value=True)
+
+    add_scorer_metadata(scorer, [feedback])
+
+    assert feedback.metadata[AssessmentMetadataKey.SCORER_EXPERIMENT_ID] == "123"
 
 
 def test_add_scorer_metadata_adds_only_the_digest_for_unregistered_scorer():
@@ -359,6 +374,34 @@ def test_convert_to_eval_set_with_missing_root_span():
     assert transformed_data["outputs"].iloc[1] is None
 
 
+@pytest.mark.parametrize("missing_trace", [None, float("nan")])
+@pytest.mark.parametrize("extra", [{}, {"outputs": "x"}])
+def test_convert_to_eval_set_with_missing_trace(missing_trace, extra):
+    row = {"inputs": {"question": "q"}, **extra}
+
+    data = _convert_to_eval_set(pd.DataFrame([{**row, "trace": missing_trace}]))
+
+    assert data["inputs"].iloc[0] == {"question": "q"}
+    assert data["outputs"].iloc[0] == extra.get("outputs")
+    assert "expectations" not in data.columns
+
+
+def test_convert_to_eval_set_does_not_warn_about_root_span_for_missing_trace():
+    with patch("mlflow.genai.evaluation.utils._logger.warning") as mock_warning:
+        _convert_to_eval_set([{"inputs": {"question": "q"}, "trace": None}])
+
+    mock_warning.assert_not_called()
+
+
+def test_convert_to_eval_set_keeps_explicit_values_over_trace():
+    [trace_row] = get_test_traces(type="list")
+    explicit = {"inputs": {"question": "q"}, "outputs": "x", "expectations": {}}
+
+    data = _convert_to_eval_set([trace_row | explicit])
+
+    assert data[list(explicit)].to_dict(orient="records") == [explicit]
+
+
 def test_convert_to_legacy_eval_raise_for_invalid_json_columns(spark):
     # Data with invalid `inputs` column
     df = spark.createDataFrame([
@@ -538,6 +581,37 @@ def test_scorer_receives_correct_data_with_trace_data(input_type, monkeypatch: p
         "my_custom_expectation": "custom expectation for the first question",
     }
     assert isinstance(trace, Trace)
+
+
+@pytest.mark.parametrize("extra", [{}, {"expectations": {"expected_response": "y"}}])
+@pytest.mark.parametrize("trace_first", [True, False])
+def test_scorer_receives_correct_data_with_mixed_trace_and_non_trace_rows(extra, trace_first):
+    row = {"inputs": {"question": "q"}, "outputs": "x", **extra}
+    sample_data = [*get_test_traces(type="list"), row]
+    if not trace_first:
+        sample_data.reverse()
+    received_args = {}
+
+    @scorer
+    def dummy_scorer(inputs, outputs, expectations):
+        received_args[inputs["question"]] = (outputs, expectations)
+        return bool(outputs)
+
+    result = mlflow.genai.evaluate(data=sample_data, scorers=[dummy_scorer])
+
+    assert received_args == {
+        "What is MLflow?": (
+            "I don't know",
+            {
+                "expected_response": "expected response for first question",
+                "expected_facts": ["fact1", "fact2"],
+                "guidelines": ["Be polite", "Be kind"],
+                "my_custom_expectation": "custom expectation for the first question",
+            },
+        ),
+        "q": ("x", extra.get("expectations", {})),
+    }
+    assert result.metrics["dummy_scorer/mean"] == 1.0
 
 
 @pytest.mark.parametrize("data_fixture", _ALL_DATA_FIXTURES)

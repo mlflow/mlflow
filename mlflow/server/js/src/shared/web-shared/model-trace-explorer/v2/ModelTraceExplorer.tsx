@@ -9,7 +9,7 @@ import { ModelTraceExplorerErrorState } from '../ModelTraceExplorerErrorState';
 import { ModelTraceExplorerGenericErrorState } from '../ModelTraceExplorerGenericErrorState';
 import { ModelTraceExplorerSkeleton } from '../ModelTraceExplorerSkeleton';
 import { ModelTraceExplorerTraceTooLargeView } from '../ModelTraceExplorerTraceTooLargeView';
-import { ModelTraceExplorerViewStateProvider } from './ModelTraceExplorerViewStateContext';
+import { ModelTraceExplorerViewStateProvider, type SelectedSpanRequest } from './ModelTraceExplorerViewStateContext';
 import { useGetModelTraceInfo } from '../hooks/useGetModelTraceInfo';
 import { useTraceCachedActions } from '../hooks/useTraceCachedActions';
 
@@ -21,9 +21,11 @@ export const ModelTraceExplorerImpl = ({
   modelTrace: initialModelTrace,
   className,
   selectedSpanId,
+  selectedSpanRequest,
   onSelectSpan,
   collapseAssessmentPane,
   showLoadingState,
+  isSpanContentLoading,
   // Seeds the initial tree-vs-timeline toggle; the AI Gateway opts into timeline (true).
   initialShowTimelineTreeGantt,
   enableGraphView = true,
@@ -36,6 +38,7 @@ export const ModelTraceExplorerImpl = ({
   modelTrace: ModelTrace;
   className?: string;
   selectedSpanId?: string;
+  selectedSpanRequest?: SelectedSpanRequest;
   onSelectSpan?: (selectedSpanId?: string) => void;
   /**
    * If set to `false`, the assessments pane will be expanded if there are any assessments.
@@ -43,6 +46,7 @@ export const ModelTraceExplorerImpl = ({
    */
   collapseAssessmentPane?: boolean | 'force-open';
   showLoadingState?: boolean;
+  isSpanContentLoading?: (spanId: string) => boolean;
   initialShowTimelineTreeGantt?: boolean;
   /**
    * When `false`, the graph view canvas and its toggle button are hidden entirely.
@@ -59,6 +63,13 @@ export const ModelTraceExplorerImpl = ({
   initialActiveView?: 'summary' | 'detail';
 }): JSX.Element => {
   const [modelTrace, setModelTrace] = useState(initialModelTrace);
+  const isProgressivelyLoading = Boolean(isSpanContentLoading);
+  const [wasProgressivelyLoading, setWasProgressivelyLoading] = useState(isProgressivelyLoading);
+  if (wasProgressivelyLoading !== isProgressivelyLoading) {
+    // The outline and the complete trace can have the same number of spans.
+    setWasProgressivelyLoading(isProgressivelyLoading);
+    setModelTrace(initialModelTrace);
+  }
   const [forceDisplay, setForceDisplay] = useState(false);
   const traceId = getModelTraceId(initialModelTrace);
   // older traces don't have a size, so we default to 0 to always display them
@@ -73,7 +84,7 @@ export const ModelTraceExplorerImpl = ({
     traceId,
     setModelTrace,
     setAssessmentsPaneEnabled,
-    enabled: isDisplayable,
+    enabled: isDisplayable && !isSpanContentLoading,
   });
 
   const isTraceInitialLoading = isMountingTrace && isFetching;
@@ -105,11 +116,13 @@ export const ModelTraceExplorerImpl = ({
   return (
     <ContextProviders traceId={traceId}>
       <ModelTraceExplorerViewStateProvider
-        modelTrace={modelTrace}
+        modelTrace={isProgressivelyLoading ? initialModelTrace : modelTrace}
         selectedSpanIdOnRender={selectedSpanId}
+        selectedSpanRequestOnRender={selectedSpanRequest}
         assessmentsPaneEnabled={assessmentsPaneEnabled}
         initialAssessmentsPaneCollapsed={collapseAssessmentPane}
         isTraceInitialLoading={isTraceInitialLoading}
+        isSpanContentLoading={isSpanContentLoading}
         initialShowTimelineTreeGantt={initialShowTimelineTreeGantt}
         refreshTrace={refreshTrace}
         isRefreshingTrace={isRefreshingTrace}
@@ -124,6 +137,7 @@ export const ModelTraceExplorerImpl = ({
             modelTraceInfo={modelTrace.info}
             className={className}
             selectedSpanId={selectedSpanId}
+            isSpanContentLoading={isSpanContentLoading}
             onSelectSpan={onSelectSpan}
             enableGraphView={enableGraphView}
             showSpanTree={showSpanTree}

@@ -37,6 +37,7 @@ from mlflow.tracing.processor.otel import OtelSpanProcessor
 from mlflow.tracing.processor.uc_table import DatabricksUCTableSpanProcessor
 from mlflow.tracing.provider import (
     _add_span_processor_first,
+    _exports_only_to_otlp,
     _get_span_processor,
     _get_tracer,
     _initialize_tracer_provider,
@@ -862,6 +863,28 @@ def test_metrics_export_with_otlp_trace_export(monkeypatch, dual_export):
         assert len(processors) == 1
         assert isinstance(processors[0], OtelSpanProcessor)
         assert processors[0]._export_metrics is True
+
+
+@pytest.mark.parametrize(("dual_export", "expected"), [(False, True), (True, False)])
+def test_exports_only_to_otlp(monkeypatch, dual_export, expected):
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://localhost:4317")
+    monkeypatch.setenv(MLFLOW_TRACE_ENABLE_OTLP_DUAL_EXPORT.name, str(dual_export).lower())
+    with mock.patch(
+        "mlflow.tracing.provider.get_otlp_exporter", return_value=InMemorySpanExporter()
+    ):
+        mlflow.tracing.reset()
+        _get_tracer("test")
+
+        assert _exports_only_to_otlp() is expected
+
+
+def test_exports_only_to_otlp_is_false_without_an_otlp_endpoint(monkeypatch):
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", raising=False)
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
+    mlflow.tracing.reset()
+    _get_tracer("test")
+
+    assert _exports_only_to_otlp() is False
 
 
 @skip_when_testing_trace_sdk

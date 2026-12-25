@@ -26,7 +26,7 @@ export const useUpdateAssessment = ({
   onError,
   onSettled,
 }: {
-  assessment: Assessment;
+  assessment?: Assessment;
   onSuccess?: () => void;
   onError?: (error: any) => void;
   onSettled?: () => void;
@@ -40,6 +40,9 @@ export const useUpdateAssessment = ({
 
   const { mutate: updateAssessmentMutation, isLoading } = useMutation({
     mutationFn: (payload: UpdateAssessmentPayload) => {
+      if (!assessment) {
+        throw new Error('An assessment is required to update it');
+      }
       // TODO: Squash all this logic into a single util function (in both model-trace-explorer and genai-traces-table)
       if (
         shouldUseTracesV4API() &&
@@ -73,6 +76,9 @@ export const useUpdateAssessment = ({
       onError?.(error);
     },
     onSuccess: (updatedAssessment: UpdateAssessmentV3Response | UpdateAssessmentV4Response) => {
+      if (!assessment) {
+        return;
+      }
       if (shouldUseTracesV4API() && isObject(updatedAssessment)) {
         const assessment = 'assessment' in updatedAssessment ? updatedAssessment.assessment : updatedAssessment;
         logCachedUpdateAction(assessment.trace_id, assessment);
