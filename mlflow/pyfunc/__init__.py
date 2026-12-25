@@ -481,7 +481,7 @@ from mlflow.protos.databricks_uc_registry_messages_pb2 import (
     LineageHeaderInfo,
     Notebook,
 )
-from mlflow.pyfunc.context import Context, set_prediction_context
+from mlflow.pyfunc.context import Context, _PredictionContextIterator, set_prediction_context
 from mlflow.pyfunc.dbconnect_artifact_cache import (
     DBConnectArtifactCache,
     archive_directory,
@@ -915,12 +915,15 @@ class PyFuncModel:
         if self.model_id:
             context.update(model_id=self.model_id)
 
-        # NB: The prediction context must be applied during iterating over the stream,
-        # hence, simply wrapping the self._predict_stream call with the context manager
-        # is not sufficient.
+        # Restore the caller's context before yielding, including when streams are interleaved.
         def _gen_with_context(*args, **kwargs):
-            with set_prediction_context(context):
-                yield from self._predict_stream(*args, **kwargs)
+            iterator = _PredictionContextIterator(
+                lambda: self._predict_stream(*args, **kwargs), context
+            )
+            try:
+                yield from iterator
+            finally:
+                iterator._release()
 
         return _gen_with_context(data, params)
 
