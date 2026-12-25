@@ -127,34 +127,41 @@ def flush_all_batch_processors(timeout_millis: float = 30000, terminate: bool = 
 
 
 def retire_batch_processor(processor: "BaseMlflowSpanProcessor") -> None:
-    """Flush then shut down a batch processor and drop it from the registry.
+    """Flush then shut down a batch processor's delegate and drop it from the registry.
 
     The outgoing provider's ``BatchSpanProcessor`` daemon thread is never stopped
     by GC, so replacing a provider without this leaks a thread per cycle (#24209).
     Flush before shutdown: OTel's ``shutdown()`` makes a later ``force_flush()`` a
     no-op, so flushing first is what prevents dropping queued spans.
+
+    Only the ``BatchSpanProcessor`` delegate is shut down here — the inherited
+    ``SimpleSpanProcessor`` owns no threads or resources, so leaving it open lets
+    spans still in flight on other threads export synchronously when they end
+    instead of being dropped with "Processor is already shutdown" (#28412).
     """
-    if processor._batch_delegate is None:
-        return
-    # Wait for in-flight on_end calls so their spans reach the queue before the
-    # flush, mirroring flush_all_batch_processors().
     with processor._pending_on_end_condition:
+        delegate = processor._batch_delegate
+        if delegate is None:
+            return
+        # Detach before waiting so any new on_end calls fall through to the
+        # SimpleSpanProcessor path instead of enqueueing onto the dying delegate.
+        processor._batch_delegate = None
         processor._pending_on_end_condition.wait_for(
             lambda: processor._pending_on_end_count == 0,
             timeout=30.0,
         )
     try:
-        processor.force_flush()
-        flush_exporter(processor.span_exporter, terminate=True)
+        delegate.force_flush()
     except Exception:
         _logger.debug(f"Failed to flush processor {processor} before retiring", exc_info=True)
     try:
-        processor.shutdown()
+        delegate.shutdown()
     except Exception:
-        _logger.debug(f"Failed to shut down processor {processor}", exc_info=True)
-    # Null out the delegate so any lingering on_end call falls through to the
-    # SimpleSpanProcessor path instead of a dead batch thread.
-    processor._batch_delegate = None
+        _logger.debug(f"Failed to shut down batch delegate for {processor}", exc_info=True)
+    try:
+        flush_exporter(processor.span_exporter, terminate=True)
+    except Exception:
+        _logger.debug(f"Failed to flush exporter for {processor} before retiring", exc_info=True)
     with _batch_processor_registry_lock:
         _batch_processor_registry.discard(processor)
 
@@ -275,8 +282,9 @@ class BaseMlflowSpanProcessor(OtelMetricsMixin, SimpleSpanProcessor):
 
         # During evaluation, bypass batch mode to ensure traces are available
         # synchronously for the evaluation harness.
-        if self._batch_delegate is not None and not maybe_get_request_id(is_evaluate=True):
-            self._batch_delegate.on_end(span)
+        delegate = self._batch_delegate
+        if delegate is not None and not maybe_get_request_id(is_evaluate=True):
+            delegate.on_end(span)
         else:
             super().on_end(span)
 

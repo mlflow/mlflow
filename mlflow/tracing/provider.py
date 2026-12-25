@@ -157,8 +157,8 @@ class _TracerProviderWrapper:
             return self._isolated_tracer_provider
         return trace.get_tracer_provider()
 
-    def _retire_current_batch_processors(self) -> None:
-        """Flush and shut down the outgoing provider's MLflow batch processors.
+    def _retire_batch_processors(self, tracer_provider: TracerProvider | None) -> None:
+        """Flush and shut down an outgoing provider's MLflow batch processors.
 
         Dropping a provider without this leaks its BatchSpanProcessor daemon
         thread (#24209). Retires both MLflow-owned kinds that carry one:
@@ -172,10 +172,9 @@ class _TracerProviderWrapper:
         )
         from mlflow.tracing.processor.otel import OtelSpanProcessor
 
-        current = self.get()
-        if not isinstance(current, TracerProvider):
+        if not isinstance(tracer_provider, TracerProvider):
             return
-        active = getattr(current, "_active_span_processor", None)
+        active = getattr(tracer_provider, "_active_span_processor", None)
         for processor in list(getattr(active, "_span_processors", ())):
             if isinstance(processor, BaseMlflowSpanProcessor):
                 retire_batch_processor(processor)
@@ -188,7 +187,9 @@ class _TracerProviderWrapper:
                     _logger.debug(f"Failed to retire OtelSpanProcessor {processor}", exc_info=True)
 
     def set(self, tracer_provider: TracerProvider):
-        self._retire_current_batch_processors()
+        # Install the new provider before retiring the old one so spans started
+        # concurrently go to the new provider rather than a retiring one.
+        outgoing = self.get()
         if MLFLOW_USE_DEFAULT_TRACER_PROVIDER.get():
             self._isolated_tracer_provider = tracer_provider
         else:
@@ -196,19 +197,22 @@ class _TracerProviderWrapper:
             # We check the once flag inside `get_or_init_tracer`. For other cases, trace provider
             # should be forcibly updated.
             trace._TRACER_PROVIDER = tracer_provider
+        if outgoing is not tracer_provider:
+            self._retire_batch_processors(outgoing)
 
     def get_or_init_tracer(self, module_name: str) -> trace.Tracer:
         self.once.do_once(_initialize_tracer_provider)
         return self.get().get_tracer(module_name)
 
     def reset(self):
-        self._retire_current_batch_processors()
+        outgoing = self.get()
         if MLFLOW_USE_DEFAULT_TRACER_PROVIDER.get():
             self._isolated_tracer_provider = None
             self._isolated_tracer_provider_once._done = False
         else:
             trace._TRACER_PROVIDER = None
             self._global_provider_init_once._done = False
+        self._retire_batch_processors(outgoing)
 
     def _swap_raw(self, tracer_provider: TracerProvider) -> TracerProvider:
         """Install ``tracer_provider`` and return the previous one, without retiring it.
@@ -556,7 +560,80 @@ def set_destination(destination: TraceLocationBase, *, context_local: bool = Fal
             )
 
     _MLFLOW_TRACE_USER_DESTINATION.set(destination, context_local=context_local)
-    _initialize_tracer_provider()
+    if not (context_local and _has_compatible_span_processors(destination)):
+        _initialize_tracer_provider()
+
+
+def _has_compatible_span_processors(destination: TraceLocationBase) -> bool:
+    """Return True if the active TracerProvider already has processors that serve ``destination``.
+
+    ``MlflowV3SpanProcessor`` and ``DatabricksUCTableSpanProcessor`` resolve the specific
+    experiment ID / UC schema per root span from ``_MLFLOW_TRACE_USER_DESTINATION``, so
+    rebuilding the shared global ``TracerProvider`` when the processor chain is unchanged
+    only churns worker threads and disrupts other threads' open spans (#28412).
+    """
+    from mlflow.tracing.processor.base_mlflow import BaseMlflowSpanProcessor
+    from mlflow.tracing.processor.mlflow_v3 import MlflowV3SpanProcessor
+    from mlflow.tracing.processor.otel import OtelSpanProcessor
+    from mlflow.tracing.processor.uc_table import DatabricksUCTableSpanProcessor
+    from mlflow.tracking._tracking_service.utils import _resolve_tracking_uri
+
+    current = provider.get()
+    if not isinstance(current, TracerProvider):
+        return False
+
+    active = getattr(current, "_active_span_processor", None)
+    processors = list(getattr(active, "_span_processors", ()))
+    mlflow_processors = [p for p in processors if isinstance(p, BaseMlflowSpanProcessor)]
+    otel_processors = [p for p in processors if isinstance(p, OtelSpanProcessor)]
+
+    want_otlp = should_use_otlp_exporter() and MLFLOW_TRACE_ENABLE_OTLP_DUAL_EXPORT.get()
+    if len(mlflow_processors) != 1:
+        return False
+    if want_otlp:
+        if len(otel_processors) != 1 or otel_processors[0]._export_metrics:
+            return False
+    elif otel_processors:
+        return False
+
+    proc = mlflow_processors[0]
+    exporter = proc.span_exporter
+
+    if isinstance(destination, MlflowExperimentLocation):
+        if type(proc) is not MlflowV3SpanProcessor:
+            return False
+        expected_async = exporter._should_enable_async_logging()
+        expected_batch = MLFLOW_USE_BATCH_SPAN_PROCESSOR.get() and expected_async
+        return (
+            exporter._client.tracking_uri == _resolve_tracking_uri(mlflow.get_tracking_uri())
+            and proc._export_metrics == should_export_otlp_metrics()
+            and exporter._is_async_enabled == expected_async
+            and not (expected_async and exporter._async_queue._stop_event.is_set())
+            and (proc._batch_delegate is not None) == expected_batch
+        )
+
+    if isinstance(destination, UCSchemaLocation):
+        if type(proc) is not DatabricksUCTableSpanProcessor:
+            return False
+        uc_uri = mlflow.get_tracking_uri()
+        if is_in_databricks_model_serving_environment() and not (
+            uc_uri and is_databricks_uri(uc_uri)
+        ):
+            uc_uri = "databricks"
+        expected_async = exporter._should_enable_async_logging()
+        return (
+            exporter._client.tracking_uri == _resolve_tracking_uri(uc_uri)
+            and exporter._is_async_enabled == expected_async
+            and not (
+                expected_async
+                and (
+                    exporter._async_queue._stop_event.is_set()
+                    or exporter._span_batcher._stop_event.is_set()
+                )
+            )
+        )
+
+    return False
 
 
 def get_bridged_tracer_provider() -> TracerProvider:
