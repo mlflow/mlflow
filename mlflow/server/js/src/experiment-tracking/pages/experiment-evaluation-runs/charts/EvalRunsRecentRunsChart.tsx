@@ -217,7 +217,7 @@ const EvalRunsBarTooltip = ({
         color: theme.colors.textPrimary,
         border: `1px solid ${theme.colors.border}`,
         borderRadius: theme.borders.borderRadiusMd,
-        boxShadow: theme.shadows.lg,
+        boxShadow: 'var(--db-elevation-med, 0px 2px 16px 0px rgba(0, 0, 0, 0.08))',
         padding: `${theme.spacing.xs}px ${theme.spacing.sm}px`,
         minWidth: 180,
         maxWidth: `min(360px, calc(100vw - ${TOOLTIP_VIEWPORT_PADDING * 2}px))`,
