@@ -116,6 +116,15 @@ async def _aiohttp_post(
     request_headers = {k: v for k, v in headers.items() if k.lower() not in _STRIPPED_HEADERS}
     request_headers["Accept-Encoding"] = SUPPORTED_ACCEPT_ENCODING
     url = append_to_uri_path(base_url, path)
+    # Both base_url and path can embed user-configured values (e.g. the model name in path,
+    # or the Azure deployment name in base_url), so check the assembled URL: a dot segment
+    # could otherwise move the request outside the intended path on the same host.
+    # _has_dot_segment drops the query and fragment itself, mirroring how yarl parses the URL.
+    if _has_dot_segment(url):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid request path: '.' and '..' segments are not allowed.",
+        )
     connector = None
     if ssrf_protect:
         try:
@@ -313,8 +322,10 @@ def _has_dot_segment(path: str) -> bool:
     # yarl also drops tab, CR and LF characters before parsing, as urllib.parse.urlsplit does.
     path = re.sub(r"[\t\r\n]", "", path)
     path_only = re.split(r"[?#]", path, maxsplit=1)[0]
-    # Decode before splitting so encoded slashes (e.g. "..%2F..%2Fx") are treated as separators.
-    return any(segment in (".", "..") for segment in unquote(path_only).split("/"))
+    # Decode before splitting so encoded slashes (e.g. "..%2F..%2Fx") are treated as separators,
+    # and strip control characters again so encoded ones (e.g. ".%09.") are handled the same way.
+    decoded_path = re.sub(r"[\t\r\n]", "", unquote(path_only))
+    return any(segment in (".", "..") for segment in decoded_path.split("/"))
 
 
 def validate_proxy_path(path: str) -> None:

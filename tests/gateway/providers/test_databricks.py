@@ -3,6 +3,7 @@ import json
 from unittest import mock
 
 import pytest
+from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 
 from mlflow.gateway.config import EndpointConfig
@@ -435,6 +436,36 @@ async def test_passthrough_gemini_streaming():
         "https://my-workspace.databricks.com/serving-endpoints/"
         "gemini/v1beta/models/databricks-dbrx-instruct:streamGenerateContent"
     )
+
+
+@pytest.mark.parametrize(
+    "action",
+    [PassthroughAction.GEMINI_GENERATE_CONTENT, PassthroughAction.GEMINI_STREAM_GENERATE_CONTENT],
+)
+@pytest.mark.parametrize(
+    "model_name",
+    [
+        "%2e%2e/%2e%2e/%2e%2e/%2e%2e/api/2.0/token/create?comment=",
+        "../../../../api/2.0/token/create?comment=",
+    ],
+)
+@pytest.mark.asyncio
+async def test_passthrough_gemini_rejects_dot_segments_in_model_name(model_name, action):
+    provider = _make_provider(model_name=model_name)
+    mock_client = mock_http_client(MockAsyncResponse(_chat_response()))
+
+    async def call():
+        result = await provider.passthrough(action=action, payload={"contents": []})
+        if action == PassthroughAction.GEMINI_STREAM_GENERATE_CONTENT:
+            [chunk async for chunk in result]
+
+    with (
+        mock.patch("aiohttp.ClientSession", return_value=mock_client),
+        pytest.raises(HTTPException, match="segments are not allowed"),
+    ):
+        await call()
+
+    mock_client.post.assert_not_called()
 
 
 @pytest.mark.parametrize(

@@ -1,7 +1,7 @@
 import contextlib
 import re
 from unittest import mock
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 import aiohttp
 import pytest
@@ -462,6 +462,9 @@ async def test_send_proxy_request_preserves_upstream_error_message():
         ".\t./x",
         "..\r\n/x",
         ".\n.#x",
+        "v1/.%09./x",
+        "v1/..%0A/x",
+        "v1/%0D../x",
         "v1/..%2F..%2Fother",
         "v1/%2e%2e%2fother",
     ],
@@ -501,6 +504,69 @@ async def test_send_proxy_request_allows_paths_without_dot_segments(path):
 
     mock_post.assert_called_once()
     assert mock_post.call_args.args[2] == path
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "https://api.example.com/openai/deployments/../../api/2.0",
+        "https://api.example.com/openai/deployments/%2e%2e/%2e%2e/api/2.0?api-version=1",
+        "https://api.example.com/projects/./x",
+    ],
+)
+@pytest.mark.parametrize("send", [send_request, send_stream_request])
+@pytest.mark.asyncio
+async def test_send_request_rejects_dot_segments_in_base_url(send, base_url):
+    mock_client = mock_http_client(MockAsyncResponse({}))
+
+    async def call():
+        result = send({}, base_url, "chat/completions", {})
+        if send is send_stream_request:
+            await result.__anext__()
+        else:
+            await result
+
+    with (
+        mock.patch("aiohttp.ClientSession", return_value=mock_client),
+        pytest.raises(HTTPException, match="segments are not allowed") as exc_info,
+    ):
+        await call()
+
+    assert exc_info.value.status_code == 400
+    assert urlsplit(base_url).path not in exc_info.value.detail
+    mock_client.post.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "../../api/2.0/token/create",
+        "models/%2e%2e/%2e%2e/api/2.0/token/create?x=:generateContent",
+        "models/.%2E/x:streamGenerateContent",
+        "models/.\t./x",
+        "models/.%09./x",
+    ],
+)
+@pytest.mark.parametrize("send", [send_request, send_stream_request])
+@pytest.mark.asyncio
+async def test_send_request_rejects_dot_segments(send, path):
+    mock_client = mock_http_client(MockAsyncResponse({}))
+
+    async def call():
+        result = send({}, "https://api.example.com/serving-endpoints", path, {})
+        if send is send_stream_request:
+            await result.__anext__()
+        else:
+            await result
+
+    with (
+        mock.patch("aiohttp.ClientSession", return_value=mock_client),
+        pytest.raises(HTTPException, match="segments are not allowed") as exc_info,
+    ):
+        await call()
+
+    assert exc_info.value.status_code == 400
+    mock_client.post.assert_not_called()
 
 
 async def _send_proxy_request(path):
