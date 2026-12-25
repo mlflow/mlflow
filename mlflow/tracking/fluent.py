@@ -49,6 +49,7 @@ from mlflow.environment_variables import (
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import (
     INVALID_PARAMETER_VALUE,
+    INVALID_STATE,
     RESOURCE_DOES_NOT_EXIST,
 )
 from mlflow.store.tracking import SEARCH_MAX_RESULTS_DEFAULT, SEARCH_MAX_RESULTS_THRESHOLD
@@ -80,6 +81,7 @@ from mlflow.utils.databricks_utils import (
 from mlflow.utils.file_utils import TempDir
 from mlflow.utils.import_hooks import register_post_import_hook
 from mlflow.utils.mlflow_tags import (
+    MLFLOW_AGENT_ID,
     MLFLOW_DATABRICKS_SGC_RESUME_RUN_JOB_RUN_ID_PREFIX,
     MLFLOW_DATASET_CONTEXT,
     MLFLOW_EXPERIMENT_DATABRICKS_TRACE_DESTINATION_PATH,
@@ -371,6 +373,7 @@ def set_agent(
     *,
     name: str | None = None,
     experiment_id: str | None = None,
+    agent_id: str | None = None,
     trace_location: UnityCatalog | None = None,
     # Returns nothing for now, so that an object representing the agent can be returned later
     # without breaking callers.
@@ -390,6 +393,8 @@ def set_agent(
             not exist, a new experiment is created. On Databricks, the name must be an absolute
             workspace path, for example ``"/Users/<username>/my-agent"``.
         experiment_id: ID of the agent's experiment. Cannot be specified together with ``name``.
+        agent_id: ID of the agent. Cannot be specified together with ``name`` or
+            ``experiment_id``.
         trace_location: Optional UC trace location to link to the experiment. Must be an instance
             of ``mlflow.entities.trace_location.UnityCatalog(...)``. Only supported with a
             Databricks tracking URI.
@@ -411,10 +416,11 @@ def set_agent(
         # The trace is logged to the "my-agent" experiment.
         answer("What is MLflow?")
     """
-    if (name is None) == (experiment_id is None):
+    if sum(v is not None for v in (name, experiment_id, agent_id)) != 1:
         raise MlflowException.invalid_parameter_value(
-            "Must specify exactly one of: `name` or `experiment_id`."
+            "Must specify exactly one of: `name`, `experiment_id` or `agent_id`."
         )
+    experiment_id = _resolve_experiment_id(experiment_id, agent_id)
 
     tracking_uri = _resolve_tracking_uri()
     client = TrackingServiceClient(tracking_uri)
@@ -3708,6 +3714,43 @@ def _get_experiment_id() -> str | None:
         return _active_experiment_id
     else:
         return _get_experiment_id_from_env() or default_experiment_registry.get_experiment_id()
+
+
+def _get_experiment_id_from_agent_id(agent_id: str) -> str | None:
+    """
+    Returns the ID of the active experiment tagged with ``agent_id``, or ``None`` if there is none.
+    """
+    # The ID is quoted in the filter string, which has no escape for quotes.
+    if "'" in agent_id:
+        raise MlflowException.invalid_parameter_value(f"Invalid agent ID: {agent_id!r}.")
+    experiments = MlflowClient().search_experiments(
+        filter_string=f"tags.`{MLFLOW_AGENT_ID}` = '{agent_id}'", max_results=2
+    )
+    if len(experiments) > 1:
+        raise MlflowException(
+            f"More than one experiment is linked to the agent with ID {agent_id!r}.",
+            error_code=INVALID_STATE,
+        )
+    return experiments[0].experiment_id if experiments else None
+
+
+def _resolve_experiment_id(experiment_id: str | None, agent_id: str | None) -> str | None:
+    """
+    Returns the experiment ID that an API accepting both ``experiment_id`` and ``agent_id``
+    should use, or ``None`` if neither is specified.
+    """
+    if agent_id is None:
+        return experiment_id
+    if experiment_id is not None:
+        raise MlflowException.invalid_parameter_value(
+            "Cannot specify both `experiment_id` and `agent_id`."
+        )
+    resolved = _get_experiment_id_from_agent_id(agent_id)
+    if resolved is None:
+        raise MlflowException(
+            f"Agent with ID {agent_id!r} does not exist.", error_code=RESOURCE_DOES_NOT_EXIST
+        )
+    return resolved
 
 
 @autologging_integration("mlflow")
