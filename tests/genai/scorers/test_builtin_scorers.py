@@ -2897,6 +2897,7 @@ def test_regex_match_get_input_fields():
             "Email alice@example.com or call 555-123-4567",
             ["email", "phone"],
         ),
+        (["Sure, here are the details.", "Email john@example.com"], ["email"]),
     ],
 )
 def test_pii_detection_flags_pii(outputs, expected_pii):
