@@ -9,7 +9,11 @@ from mlflow.tracing.distributed import (
     get_tracing_context_headers_for_http_request,
     set_tracing_context_from_http_request_headers,
 )
-from mlflow.tracing.enablement import set_experiment_trace_location, unset_experiment_trace_location
+from mlflow.tracing.enablement import (
+    enable_attachments,
+    set_experiment_trace_location,
+    unset_experiment_trace_location,
+)
 from mlflow.tracing.provider import (
     disable,
     enable,
@@ -24,6 +28,7 @@ __all__ = [
     "context",
     "disable",
     "enable",
+    "enable_attachments",
     "disable_notebook_display",
     "enable_notebook_display",
     "get_bridged_tracer_provider",

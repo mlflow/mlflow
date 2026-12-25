@@ -7,6 +7,7 @@ from mlflow.protos.service_pb2 import Experiment as ProtoExperiment
 from mlflow.protos.service_pb2 import ExperimentTag as ProtoExperimentTag
 from mlflow.utils.mlflow_tags import (
     MLFLOW_EXPERIMENT_DATABRICKS_TRACE_ANNOTATIONS_TABLE,
+    MLFLOW_EXPERIMENT_DATABRICKS_TRACE_ATTACHMENT_VOLUME,
     MLFLOW_EXPERIMENT_DATABRICKS_TRACE_DESTINATION_PATH,
     MLFLOW_EXPERIMENT_DATABRICKS_TRACE_LOG_STORAGE_TABLE,
     MLFLOW_EXPERIMENT_DATABRICKS_TRACE_SPAN_STORAGE_TABLE,
@@ -129,6 +130,9 @@ class Experiment(_MlflowObject):
                 )
                 location._annotations_table_name = self._tags.get(
                     MLFLOW_EXPERIMENT_DATABRICKS_TRACE_ANNOTATIONS_TABLE
+                )
+                location.attachment_volume = (
+                    self._tags.get(MLFLOW_EXPERIMENT_DATABRICKS_TRACE_ATTACHMENT_VOLUME) or None
                 )
                 return location
             case _:

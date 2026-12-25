@@ -35,10 +35,13 @@ from mlflow.exceptions import MlflowException, RestException
 from mlflow.protos import databricks_pb2
 from mlflow.protos.databricks_pb2 import ENDPOINT_NOT_FOUND
 from mlflow.protos.databricks_tracing_pb2 import (
+    ATTACHMENT_VOLUME_NOT_ACCESSIBLE,
+    MISSING_CREATE_VOLUME_PERMISSION,
     BatchGetTraces,
     CreateLocation,
     CreateTraceUCStorageLocation,
     DeleteTraceTag,
+    EnableAttachments,
     GetLocation,
     GetTraceInfo,
     LinkExperimentToUCTraceLocation,
@@ -1046,6 +1049,144 @@ def test_link_trace_location_v5_with_table_prefix():
     assert request_payload["uc_table_prefix"]["catalog_name"] == "catalog"
     assert request_payload["uc_table_prefix"]["schema_name"] == "schema"
     assert request_payload["uc_table_prefix"]["table_prefix"] == "prefix"
+
+
+def test_create_or_get_trace_location_v5_sends_attachment_choices(monkeypatch):
+    monkeypatch.setenv(MLFLOW_TRACING_SQL_WAREHOUSE_ID.name, "warehouse-1")
+    creds = MlflowHostCreds("https://hello")
+    store = DatabricksTracingRestStore(lambda: creds)
+    response_proto = CreateLocation.Response(
+        uc_table_prefix=ProtoUcTablePrefixLocation(
+            catalog_name="catalog",
+            schema_name="schema",
+            table_prefix="prefix",
+        ),
+        attachment_volume_skip_reason=ATTACHMENT_VOLUME_NOT_ACCESSIBLE,
+    )
+    with mock.patch.object(store, "_call_endpoint", return_value=response_proto) as mock_call:
+        location = store.create_or_get_trace_location(
+            UnityCatalog(
+                catalog_name="catalog",
+                schema_name="schema",
+                table_prefix="prefix",
+                attachment_volume="catalog.schema.media",
+                enable_attachments=True,
+            )
+        )
+
+    request_payload = json.loads(mock_call.call_args[0][1])
+    assert request_payload["uc_table_prefix"]["attachment_volume"] == "catalog.schema.media"
+    assert request_payload["enable_attachments"] is True
+    assert "enable_attachments" not in request_payload["uc_table_prefix"]
+    assert location._attachment_volume_skip_reason == "ATTACHMENT_VOLUME_NOT_ACCESSIBLE"
+    assert location.attachment_volume is None
+
+
+def test_link_trace_location_v5_returns_linked_location():
+    creds = MlflowHostCreds("https://hello")
+    store = DatabricksTracingRestStore(lambda: creds)
+    response_proto = LinkTraceLocation.Response(
+        uc_table_prefix=ProtoUcTablePrefixLocation(
+            catalog_name="catalog",
+            schema_name="schema",
+            table_prefix="prefix",
+            attachment_volume="catalog.schema.prefix_attachments",
+        ),
+    )
+    with mock.patch.object(store, "_call_endpoint", return_value=response_proto) as mock_call:
+        linked = store.link_trace_location(
+            experiment_id="exp-123",
+            location=UnityCatalog(
+                catalog_name="catalog",
+                schema_name="schema",
+                table_prefix="prefix",
+                enable_attachments=False,
+            ),
+        )
+
+    request_payload = json.loads(mock_call.call_args[0][1])
+    assert request_payload["enable_attachments"] is False
+    assert "enable_attachments" not in request_payload["uc_table_prefix"]
+    assert "attachment_volume" not in request_payload["uc_table_prefix"]
+    assert linked == UnityCatalog("catalog", "schema", "prefix")
+    assert linked.attachment_volume == "catalog.schema.prefix_attachments"
+    assert linked._attachment_volume_skip_reason is None
+
+
+def test_link_trace_location_v5_reads_skip_reason_from_response():
+    creds = MlflowHostCreds("https://hello")
+    store = DatabricksTracingRestStore(lambda: creds)
+    response_proto = LinkTraceLocation.Response(
+        uc_table_prefix=ProtoUcTablePrefixLocation(
+            catalog_name="catalog", schema_name="schema", table_prefix="prefix"
+        ),
+        attachment_volume_skip_reason=MISSING_CREATE_VOLUME_PERMISSION,
+    )
+    with mock.patch.object(store, "_call_endpoint", return_value=response_proto) as mock_call:
+        linked = store.link_trace_location(
+            experiment_id="exp-123",
+            location=UnityCatalog("catalog", "schema", "prefix"),
+        )
+
+    # The backend's default applies when the caller didn't choose.
+    assert "enable_attachments" not in json.loads(mock_call.call_args[0][1])
+    assert linked.attachment_volume is None
+    assert linked._attachment_volume_skip_reason == "MISSING_CREATE_VOLUME_PERMISSION"
+
+
+def test_link_trace_location_v5_returns_none_without_location_in_response():
+    creds = MlflowHostCreds("https://hello")
+    store = DatabricksTracingRestStore(lambda: creds)
+    with mock.patch.object(store, "_call_endpoint", return_value=LinkTraceLocation.Response()):
+        linked = store.link_trace_location(
+            experiment_id="exp-123",
+            location=UnityCatalog("catalog", "schema", "prefix"),
+        )
+    assert linked is None
+
+
+@pytest.mark.parametrize(
+    ("attachment_volume", "expected_body"),
+    [
+        (None, {"name": "experiments/exp-123"}),
+        (
+            "catalog.schema.media",
+            {"name": "experiments/exp-123", "attachment_volume": "catalog.schema.media"},
+        ),
+    ],
+)
+def test_enable_attachments(attachment_volume, expected_body):
+    creds = MlflowHostCreds("https://hello")
+    store = DatabricksTracingRestStore(lambda: creds)
+    response = mock.MagicMock()
+    response.status_code = 200
+    response.text = json.dumps({
+        "uc_table_prefix": {
+            "catalog_name": "catalog",
+            "schema_name": "schema",
+            "table_prefix": "prefix",
+            "attachment_volume": attachment_volume or "catalog.schema.prefix_attachments",
+        }
+    })
+    with mock.patch("mlflow.utils.rest_utils.http_request", return_value=response) as mock_http:
+        location = store.enable_attachments("exp-123", attachment_volume)
+
+    kwargs = mock_http.call_args.kwargs
+    assert kwargs["method"] == "POST"
+    assert (
+        kwargs["endpoint"] == "/api/5.0/mlflow/experiments/exp-123/trace-location:enableAttachments"
+    )
+    assert kwargs["json"] == expected_body
+    assert location == UnityCatalog("catalog", "schema", "prefix")
+    assert location.attachment_volume == (attachment_volume or "catalog.schema.prefix_attachments")
+
+
+def test_enable_attachments_requires_location_in_response():
+    creds = MlflowHostCreds("https://hello")
+    store = DatabricksTracingRestStore(lambda: creds)
+    with mock.patch.object(store, "_call_endpoint", return_value=EnableAttachments.Response()):
+        with pytest.raises(MlflowException, match="did not include uc_table_prefix"):
+            store.enable_attachments("exp-123")
 
 
 def test_search_unified_traces(monkeypatch):
