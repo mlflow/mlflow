@@ -39,7 +39,7 @@ RUN UV_VERSION="$(sed -n 's/^required-version = ">=\(.*\)"$/\1/p' pyproject.toml
 # The server-side install of the main `python` job in .github/workflows/master.yml: the locked environment
 # with the server, gateway, MCP and GenAI extras (plus basic-auth), then the test requirements.
 RUN uv sync --frozen --extra extras --extra gateway --extra mcp --extra genai --extra auth \
-    && uv pip install -r requirements/test-requirements.txt
+    && uv pip install -r requirements/test-requirements.txt sentence-transformers
 
 # The network is gone after this point, so `uv run` must use the environment above as it is.
 ENV UV_FROZEN=1 \
