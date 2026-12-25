@@ -48,7 +48,17 @@ export const PromptInputPanel = ({ messages, onChange }: Props) => {
   } as const;
 
   const updateMessage = (index: number, patch: Partial<ConversationMessage>) => {
-    onChange(messages.map((msg, i) => (i === index ? { ...msg, ...patch } : msg)));
+    onChange(
+      messages.map((msg, i) =>
+        i === index
+          ? {
+              ...msg,
+              ...patch,
+              ...(msg.role === 'tool' && patch.content !== undefined ? { toolResultCompleted: true } : {}),
+            }
+          : msg,
+      ),
+    );
   };
 
   const removeMessage = (index: number) => {

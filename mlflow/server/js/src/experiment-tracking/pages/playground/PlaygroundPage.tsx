@@ -19,6 +19,7 @@ import {
 } from '@databricks/web-shared/model-trace-explorer';
 import type { ModelTrace } from '@databricks/web-shared/model-trace-explorer';
 import ErrorUtils from '../../../common/utils/ErrorUtils';
+import { useEndpointsQuery } from '../../../gateway/hooks/useEndpointsQuery';
 import { Link, generatePath, useParams, useSearchParams } from '../../../common/utils/RoutingUtils';
 import { withErrorBoundary } from '../../../common/utils/withErrorBoundary';
 import { RoutePaths } from '../../routes';
@@ -142,12 +143,21 @@ const PlaygroundPage = () => {
   // The trace this playground session was opened from ("Open in Playground"), if any. Drives the
   // "loaded from trace" banner and attributes a saved-back trace to its source for comparison.
   const [sourceTrace, setSourceTrace] = useState<{ traceId: string; spanName?: string } | null>(null);
+  const [showSourceTraceBanner, setShowSourceTraceBanner] = useState(true);
   // Prefill is applied exactly once, on the first successful fetch, so it never clobbers edits the
   // user makes afterward (or on a background refetch).
   const prefillAppliedRef = useRef(false);
   // Tool executions captured in the source trace, used to auto-answer the model's tool calls.
   const sourceToolResultsRef = useRef<PrefillToolResult[]>([]);
   const { data: prefillTraces } = useGetTracesById(prefillTraceId ? [prefillTraceId] : []);
+  const { data: endpoints, isLoading: isLoadingEndpoints } = useEndpointsQuery();
+
+  const cancelPrefillOnChange =
+    <T,>(onChange: (next: T) => void) =>
+    (next: T) => {
+      prefillAppliedRef.current = true;
+      onChange(next);
+    };
 
   const { mutate, error, isLoading, reset } = useChatCompletionMutation();
   const {
@@ -164,7 +174,7 @@ const PlaygroundPage = () => {
       return;
     }
     const trace = prefillTraces?.[0];
-    if (!trace) {
+    if (!trace || isLoadingEndpoints) {
       return;
     }
     prefillAppliedRef.current = true;
@@ -176,9 +186,12 @@ const PlaygroundPage = () => {
     setUnsupportedMultimodal(Boolean(prefill.unsupportedMultimodal));
     setResponseSchemaOptions(prefill.responseFormatSchemaOptions);
     setMessages(prefill.messages.length > 0 ? prefill.messages : [{ ...EMPTY_USER_MESSAGE }]);
-    if (prefill.endpointName) {
-      setEndpointName(prefill.endpointName);
-    }
+    const capturedModel = prefill.endpointName || endpointName;
+    const exactEndpoint = endpoints.find((endpoint) => endpoint.name === capturedModel);
+    const matchingEndpoints = endpoints.filter((endpoint) =>
+      endpoint.model_mappings?.some((mapping) => mapping.model_definition?.model_name === capturedModel),
+    );
+    setEndpointName(exactEndpoint?.name ?? (matchingEndpoints.length === 1 ? matchingEndpoints[0].name : ''));
     setParams(prefill.params);
     // Assign client-side ids the same way handleAddTool does, so the restored tools have stable
     // React keys that never collide with tools added later.
@@ -188,7 +201,8 @@ const PlaygroundPage = () => {
     setResponseFormatSchemaText(prefill.responseFormatSchemaText);
     sourceToolResultsRef.current = prefill.toolResults;
     setSourceTrace({ traceId: prefillTraceId, spanName: prefill.spanName });
-  }, [prefillTraces, prefillTraceId, prefillSpanId]);
+    setShowSourceTraceBanner(true);
+  }, [prefillTraces, prefillTraceId, prefillSpanId, endpoints, isLoadingEndpoints, endpointName]);
 
   useEffect(() => {
     if (!loadedToast) return;
@@ -203,6 +217,7 @@ const PlaygroundPage = () => {
   }, [savedToast]);
 
   const handleRegistryLoad = (payload: PromptLoadPayload) => {
+    prefillAppliedRef.current = true;
     conversationGenerationRef.current += 1;
     setSourceTrace(null);
     sourceToolResultsRef.current = [];
@@ -238,19 +253,23 @@ const PlaygroundPage = () => {
   };
 
   const handleAddTool = () => {
+    prefillAppliedRef.current = true;
     setTools((current) => [
       ...current,
       { id: `tool-${toolIdRef.current++}`, name: '', description: '', params: BLANK_JSON_SCHEMA },
     ]);
   };
   const handleRemoveTool = (id: string) => {
+    prefillAppliedRef.current = true;
     setTools((current) => current.filter((tool) => tool.id !== id));
   };
   const handleUpdateTool = (id: string, patch: Partial<PlaygroundTool>) => {
+    prefillAppliedRef.current = true;
     setTools((current) => current.map((tool) => (tool.id === id ? { ...tool, ...patch } : tool)));
   };
 
   const handleResponseFormatTypeChange = (next: ResponseFormatType) => {
+    prefillAppliedRef.current = true;
     setResponseFormatType(next);
     // Pre-populate a bare-minimum schema the first time JSON schema is selected.
     if (next === 'json_schema' && !responseFormatSchemaText.trim()) {
@@ -316,7 +335,15 @@ const PlaygroundPage = () => {
         }),
       );
     }
-    if (messages.length === 0 || messages.some((m) => (m.content ?? '').trim().length === 0 && !m.tool_calls?.length)) {
+    if (
+      messages.length === 0 ||
+      messages.some(
+        (message) =>
+          !(message.content ?? '').trim() &&
+          !message.tool_calls?.length &&
+          !(message.role === 'tool' && message.toolResultCompleted),
+      )
+    ) {
       blockers.push(
         intl.formatMessage({
           defaultMessage: 'Fill in every message',
@@ -388,6 +415,7 @@ const PlaygroundPage = () => {
       messages: wireMessages,
       ...(params.temperature !== undefined && { temperature: params.temperature }),
       ...(params.max_tokens !== undefined && { max_tokens: params.max_tokens }),
+      ...(params.max_completion_tokens !== undefined && { max_completion_tokens: params.max_completion_tokens }),
       ...(params.top_p !== undefined && { top_p: params.top_p }),
       ...(params.top_k !== undefined && { top_k: params.top_k }),
       ...(params.presence_penalty !== undefined && { presence_penalty: params.presence_penalty }),
@@ -449,6 +477,7 @@ const PlaygroundPage = () => {
             content: resolved?.result ?? '',
             ...(toolCall.id ? { tool_call_id: toolCall.id } : {}),
             toolName: toolCall.function?.name,
+            toolResultCompleted: resolved !== undefined,
           };
         });
         const next = [...conversation, appended, ...toolMessages];
@@ -477,6 +506,7 @@ const PlaygroundPage = () => {
   const conversationIsEmpty = messages.length <= 1 && !messages[0]?.content?.trim();
 
   const handleClearConversation = () => {
+    prefillAppliedRef.current = true;
     conversationGenerationRef.current += 1;
     setUnsupportedMultimodal(false);
     setResponseSchemaOptions(undefined);
@@ -556,23 +586,23 @@ const PlaygroundPage = () => {
     <div css={{ display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden' }}>
       <PlaygroundTopBar
         endpointName={endpointName}
-        onEndpointSelect={setEndpointName}
+        onEndpointSelect={cancelPrefillOnChange(setEndpointName)}
         params={params}
-        onParamsChange={setParams}
+        onParamsChange={cancelPrefillOnChange(setParams)}
         tools={tools}
         onAddTool={handleAddTool}
         onRemoveTool={handleRemoveTool}
         onUpdateTool={handleUpdateTool}
         toolChoice={toolChoice}
-        onToolChoiceChange={setToolChoice}
+        onToolChoiceChange={cancelPrefillOnChange(setToolChoice)}
         responseFormatType={responseFormatType}
         onResponseFormatTypeChange={handleResponseFormatTypeChange}
         responseFormatSchemaText={responseFormatSchemaText}
-        onResponseFormatSchemaChange={setResponseFormatSchemaText}
+        onResponseFormatSchemaChange={cancelPrefillOnChange(setResponseFormatSchemaText)}
         responseFormatSchemaError={responseFormatSchemaError}
         messages={messages}
         variables={variables}
-        onVariablesChange={setVariables}
+        onVariablesChange={cancelPrefillOnChange(setVariables)}
         onOpenRegistry={() => setShowRegistryPicker(true)}
         onOpenSave={() => setShowSaveModal(true)}
         saveDisabled={conversationIsEmpty}
@@ -595,12 +625,12 @@ const PlaygroundPage = () => {
           overflowY: 'auto',
         }}
       >
-        {sourceTrace && (
+        {sourceTrace && showSourceTraceBanner && (
           <Alert
             type="info"
             componentId="mlflow.playground.loaded_from_trace"
             closable
-            onClose={() => setSourceTrace(null)}
+            onClose={() => setShowSourceTraceBanner(false)}
             message={
               <FormattedMessage
                 defaultMessage="Loaded from trace"
@@ -684,7 +714,7 @@ const PlaygroundPage = () => {
             description={saveTraceError.message}
           />
         )}
-        <PromptInputPanel messages={messages} onChange={setMessages} />
+        <PromptInputPanel messages={messages} onChange={cancelPrefillOnChange(setMessages)} />
         {isLoading && (
           <div css={{ display: 'flex', justifyContent: 'center', padding: theme.spacing.md }}>
             <Spinner />

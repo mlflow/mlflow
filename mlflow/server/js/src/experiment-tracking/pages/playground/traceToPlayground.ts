@@ -41,7 +41,7 @@ export interface TracePlaygroundPrefill {
   tools: PrefillTool[];
   // Tool executions captured in the trace, used to auto-answer the model's tool calls on re-run.
   toolResults: PrefillToolResult[];
-  // Tool-choice mode captured on the request; the playground supports 'auto' | 'required'.
+  // Tool-choice mode captured on the request, including disabled or named-function choices.
   toolChoice: ToolChoice;
   // The response format the request used, restored so the playground re-runs it identically.
   responseFormatType: ResponseFormatType;
@@ -55,6 +55,7 @@ export interface TracePlaygroundPrefill {
 const NUMERIC_PARAM_KEYS = [
   'temperature',
   'max_tokens',
+  'max_completion_tokens',
   'top_p',
   'top_k',
   'presence_penalty',
@@ -161,14 +162,17 @@ const hasUnsupportedMedia = (value: unknown, depth = 0): boolean => {
   if (
     ['image', 'image_url', 'input_image', 'input_audio', 'audio', 'audio_url', 'video', 'file'].includes(
       String(record['type']),
-    )
+    ) ||
+    ['image-url', 'audio-url', 'video-url', 'document-url', 'binary'].includes(String(record['kind']))
   ) {
     return true;
   }
   return Object.entries(record).some(
     ([key, part]) =>
       !['tools', 'toolConfig', 'model_request_parameters', 'response_format', 'tool_choice'].includes(key) &&
-      (['inline_data', 'inlineData', 'file_data', 'fileData', 'image', 'audio', 'video'].includes(key) ||
+      ((['inline_data', 'inlineData', 'file_data', 'fileData', 'image', 'audio', 'video'].includes(key) &&
+        part !== null &&
+        part !== undefined) ||
         hasUnsupportedMedia(part, depth + 1)),
   );
 };
@@ -189,48 +193,52 @@ const extractTools = (flat: ModelTraceSpanNode[]): PrefillTool[] => {
       byName.set(name, {
         name,
         description: tool.function.description ?? '',
-        params: tool.function.parameters ? JSON.stringify(tool.function.parameters, null, 2) : BLANK_JSON_SCHEMA,
+        params: tool.function.parameters
+          ? JSON.stringify(
+              { ...tool.function.parameters, properties: tool.function.parameters.properties ?? {} },
+              null,
+              2,
+            )
+          : BLANK_JSON_SCHEMA,
+        ...(tool.function.strict !== undefined ? { strict: tool.function.strict } : {}),
       });
     }
   }
   return [...byName.values()];
 };
 
-// Pairs each captured assistant tool call with the tool result that answered it, walking the
-// normalized conversation of every span. Pairing uses tool_call_id when both sides carry it and
-// falls back to call order otherwise (not every framework normalizer preserves ids). Duplicate
-// executions (same call, same result — common because each agent round re-records the history)
-// are de-duplicated.
+// Consume results by their provider identity. Position is only safe when neither an id nor a
+// name was captured; an explicit unmatched identity must not answer an unrelated call.
+const takeMatchingToolCall = <T extends { id?: string; function?: { name?: string } }>(
+  pending: T[],
+  result: { tool_call_id?: string; name?: string },
+): T | undefined => {
+  const index = result.tool_call_id
+    ? pending.findIndex((call) => call.id === result.tool_call_id)
+    : result.name
+      ? pending.findIndex((call) => call.function?.name === result.name)
+      : 0;
+  return index >= 0 ? pending.splice(index, 1)[0] : undefined;
+};
+
+// Histories repeat across agent spans, so identical captured executions are de-duplicated.
 const extractToolResults = (flat: ModelTraceSpanNode[]): PrefillToolResult[] => {
-  const seen = new Set<string>();
   const results: PrefillToolResult[] = [];
+  const seen = new Set<string>();
   for (const node of flat) {
-    const pendingCalls: { id?: string; name: string; args?: string }[] = [];
+    const pendingCalls: NonNullable<ModelTraceChatMessage['tool_calls']> = [];
     for (const message of node.chatMessages ?? []) {
-      if (message.role === 'assistant' && Array.isArray(message.tool_calls)) {
-        for (const toolCall of message.tool_calls) {
-          if (toolCall.function?.name) {
-            pendingCalls.push({ id: toolCall.id, name: toolCall.function.name, args: toolCall.function.arguments });
-          }
-        }
+      if (message.role === 'assistant') {
+        pendingCalls.push(...(message.tool_calls ?? []));
       } else if (message.role === 'tool') {
-        let call: { id?: string; name: string; args?: string } | undefined;
-        if (message.tool_call_id) {
-          // An id that matches no pending call is an orphan — skip it rather than mispairing it
-          // with an unrelated call positionally.
-          const index = pendingCalls.findIndex((pending) => pending.id === message.tool_call_id);
-          call = index >= 0 ? pendingCalls.splice(index, 1)[0] : undefined;
-        } else {
-          call = pendingCalls.shift();
-        }
+        const call = takeMatchingToolCall(pendingCalls, message);
+        if (!call?.function.name) continue;
         const result = coerceContent(message.content);
-        if (!call || !result) {
-          continue;
-        }
-        const key = `${call.name}|${call.args ?? ''}|${result}`;
+        const args = call.function.arguments;
+        const key = JSON.stringify([call.function.name, args, result]);
         if (!seen.has(key)) {
           seen.add(key);
-          results.push({ name: call.name, ...(call.args !== undefined ? { args: call.args } : {}), result });
+          results.push({ name: call.function.name, ...(args !== undefined ? { args } : {}), result });
         }
       }
     }
@@ -241,7 +249,13 @@ const extractToolResults = (flat: ModelTraceSpanNode[]): PrefillToolResult[] => 
 const extractToolChoice = (inputs: unknown): ToolChoice => {
   const choice = asRecord(inputs)?.['tool_choice'];
   if (choice === 'auto' || choice === 'required' || choice === 'none') return choice;
-  const fn = asRecord(asRecord(choice)?.['function']);
+  const nativeChoice = asRecord(choice);
+  if (nativeChoice?.['type'] === 'none') return 'none';
+  if (nativeChoice?.['type'] === 'any') return 'required';
+  if (nativeChoice?.['type'] === 'tool' && typeof nativeChoice['name'] === 'string') {
+    return { type: 'function', function: { name: nativeChoice['name'] } };
+  }
+  const fn = asRecord(nativeChoice?.['function']);
   return typeof fn?.['name'] === 'string' ? { type: 'function', function: { name: fn['name'] } } : 'auto';
 };
 
@@ -289,7 +303,9 @@ const toConversationMessages = (chatMessages: ModelTraceChatMessage[]): Conversa
     mapped.push({
       role,
       content,
-      ...(message.tool_calls?.length ? { tool_calls: message.tool_calls, isModelReply: true } : {}),
+      ...(role === 'assistant' ? { isModelReply: true } : {}),
+      ...(message.tool_calls?.length ? { tool_calls: message.tool_calls } : {}),
+      ...(message.name ? { toolName: message.name } : {}),
       ...(message.tool_call_id ? { tool_call_id: message.tool_call_id } : {}),
     });
   }
@@ -301,31 +317,51 @@ const toConversationMessages = (chatMessages: ModelTraceChatMessage[]): Conversa
       complete.push(message);
       continue;
     }
-    let end = index + 1;
+    // Responses emits parallel calls as separate assistant turns. Chat Completions expects
+    // one assistant tool-call turn followed by the complete set of results.
+    let callsEnd = index + 1;
+    while (callsEnd < mapped.length && mapped[callsEnd].role === 'assistant') callsEnd += 1;
+    const assistantTurns = mapped.slice(index, callsEnd);
+    const calls = assistantTurns
+      .flatMap((turn) => turn.tool_calls ?? [])
+      .map((call, callIndex) => ({
+        ...call,
+        id: call.id ?? `trace-call-${index}-${callIndex}`,
+      }));
+    let end = callsEnd;
     while (end < mapped.length && mapped[end].role === 'tool') end += 1;
-    const results = mapped.slice(index + 1, end);
-    const calls = message.tool_calls.map((call, callIndex) => ({
-      ...call,
-      id: call.id ?? `trace-call-${index}-${callIndex}`,
-    }));
-    const paired = calls.map(
-      (call, callIndex) =>
-        results.find((result) => result.tool_call_id === call.id) ??
-        (!results[callIndex]?.tool_call_id ? results[callIndex] : undefined),
-    );
-    if (paired.every(Boolean) && results.length === calls.length) {
-      complete.push(
-        { ...message, tool_calls: calls },
-        ...paired.map((result, callIndex) => ({
+    const results = mapped.slice(callsEnd, end);
+    const pending = calls.map((call, callIndex) => ({ ...call, callIndex }));
+    const paired: (ConversationMessage | undefined)[] = calls.map(() => undefined);
+    for (const result of results) {
+      const call = takeMatchingToolCall(pending, { tool_call_id: result.tool_call_id, name: result.toolName });
+      if (call) {
+        paired[call.callIndex] = {
           ...result,
-          role: 'tool' as const,
-          content: result?.content ?? '',
-          tool_call_id: calls[callIndex].id,
-        })),
+          tool_call_id: call.id,
+          toolResultCompleted: true,
+        };
+      }
+    }
+    if (pending.length === 0 && results.length === calls.length) {
+      complete.push(
+        {
+          ...message,
+          content: assistantTurns
+            .map((turn) => turn.content)
+            .filter(Boolean)
+            .join('\n'),
+          tool_calls: calls,
+        },
+        ...paired.filter((result): result is ConversationMessage => Boolean(result)),
       );
-    } else if (message.content) {
-      const { tool_calls, ...textMessage } = message;
-      complete.push(textMessage);
+    } else {
+      for (const turn of assistantTurns) {
+        if (turn.content) {
+          const { tool_calls, ...textMessage } = turn;
+          complete.push(textMessage);
+        }
+      }
     }
     index = end - 1;
   }
@@ -362,13 +398,16 @@ export const buildPlaygroundPrefillFromTrace = (
   }
 
   const messages = toConversationMessages(node.chatMessages ?? []);
-  const nativeSystem = asRecord(node.inputs)?.['system'];
+  const inputs = asRecord(node.inputs);
+  const nativeSystem =
+    inputs?.['system'] ?? inputs?.['instructions'] ?? asRecord(inputs?.['config'])?.['system_instruction'];
   if (!messages.some((message) => message.role === 'system')) {
+    const systemBlocks = Array.isArray(nativeSystem) ? nativeSystem : asRecord(nativeSystem)?.['parts'];
     const systemText =
       typeof nativeSystem === 'string'
         ? nativeSystem
-        : Array.isArray(nativeSystem)
-          ? nativeSystem
+        : Array.isArray(systemBlocks)
+          ? systemBlocks
               .map((block) => asRecord(block)?.['text'])
               .filter((text) => typeof text === 'string')
               .join('\n')

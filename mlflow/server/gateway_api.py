@@ -98,7 +98,9 @@ from mlflow.store.tracking.gateway.entities import (
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.telemetry.events import GatewayInvocationEvent, GatewayInvocationType
 from mlflow.telemetry.track import _record_event
+from mlflow.tracing.client import TracingClient
 from mlflow.tracing.constant import SpanAttributeKey, TokenUsageKey, TraceMetadataKey
+from mlflow.tracing.fluent import _set_sampling_ratio_override
 from mlflow.tracking._tracking_service.utils import _get_store
 from mlflow.types.chat import ChatCompletionRequest
 from mlflow.utils.provider_filter import is_provider_allowed, normalize_provider_name
@@ -1185,6 +1187,7 @@ def _log_playground_trace(
     tool_choice: Any,
     response_format: Any,
     source_trace_id: str | None,
+    user_metadata: dict[str, Any],
 ) -> str:
     """
     Log a single CHAT_MODEL-span trace capturing a playground run and return its trace id.
@@ -1246,13 +1249,16 @@ def _log_playground_trace(
         # Attribute the saved run to the trace it was derived from so the two can be compared.
         tags["playground.source_trace_id"] = source_trace_id
 
-    with mlflow.start_span(
-        name="playground",
-        span_type=SpanType.CHAT_MODEL,
-        attributes=attributes or None,
-        trace_destination=MlflowExperimentLocation(experiment_id),
-    ) as span:
-        mlflow.update_current_trace(tags=tags)
+    with (
+        _set_sampling_ratio_override(1.0),
+        mlflow.start_span(
+            name="playground",
+            span_type=SpanType.CHAT_MODEL,
+            attributes=attributes or None,
+            trace_destination=MlflowExperimentLocation(experiment_id),
+        ) as span,
+    ):
+        mlflow.update_current_trace(tags=tags, metadata=user_metadata)
         span.set_inputs(inputs)
         span.set_outputs(outputs)
         trace_id = span.trace_id
@@ -1265,16 +1271,26 @@ def _log_playground_trace(
 
 
 def _wait_for_playground_trace(trace_id: str, tags: dict[str, str], timeout: float = 10) -> None:
+    store = _get_store()
+    client = TracingClient()
     deadline = time.monotonic() + timeout
     while True:
         try:
-            info = _get_store().get_trace_info(trace_id)
+            info = store.get_trace_info(trace_id)
             if info.trace_metadata.get(TraceMetadataKey.TRACE_INFO_FINALIZED) == "true" and all(
                 info.tags.get(key) == value for key, value in tags.items()
             ):
-                return
+                trace = client.get_trace(trace_id)
+                if any(
+                    span.name == "playground"
+                    and span.inputs is not None
+                    and span.outputs is not None
+                    for span in trace.data.spans
+                ):
+                    return
         except MlflowException as exc:
-            if exc.error_code != "RESOURCE_DOES_NOT_EXIST":
+            # Artifact-backed traces report a missing upload as BAD_REQUEST until it is readable.
+            if exc.error_code not in ("RESOURCE_DOES_NOT_EXIST", "NOT_FOUND", "BAD_REQUEST"):
                 raise
         if time.monotonic() >= deadline:
             raise HTTPException(status_code=500, detail="Failed to log the playground trace")
@@ -1334,6 +1350,7 @@ async def playground_log_trace(request: Request):
         tool_choice=body.get("tool_choice"),
         response_format=body.get("response_format"),
         source_trace_id=body.get("source_trace_id"),
+        user_metadata=_get_user_metadata(request),
     )
     return {"trace_id": trace_id}
 

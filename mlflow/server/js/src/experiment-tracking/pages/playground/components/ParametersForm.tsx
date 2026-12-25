@@ -44,10 +44,21 @@ export const ParametersForm = ({ value, onChange }: Props) => {
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   const handleNumber =
-    (field: 'temperature' | 'max_tokens' | 'top_p' | 'top_k' | 'presence_penalty' | 'frequency_penalty') =>
+    (
+      field:
+        | 'temperature'
+        | 'max_tokens'
+        | 'max_completion_tokens'
+        | 'top_p'
+        | 'top_k'
+        | 'presence_penalty'
+        | 'frequency_penalty',
+    ) =>
     (event: ChangeEvent<HTMLInputElement>) => {
       onChange({ ...value, [field]: parseNumber(event.target.value) });
     };
+
+  const maxTokensField = 'max_completion_tokens' in value ? 'max_completion_tokens' : 'max_tokens';
 
   const handleStop = (event: ChangeEvent<HTMLTextAreaElement>) => {
     onChange({ ...value, stop: stopFromText(event.target.value) });
@@ -101,12 +112,12 @@ export const ParametersForm = ({ value, onChange }: Props) => {
           type="number"
           min={1}
           step={1}
-          value={formatValue(value.max_tokens)}
+          value={formatValue(value[maxTokensField])}
           placeholder={intl.formatMessage({
             defaultMessage: 'e.g. 512',
             description: 'Placeholder for the max-tokens input on the playground parameters panel',
           })}
-          onChange={handleNumber('max_tokens')}
+          onChange={handleNumber(maxTokensField)}
         />
       </div>
 

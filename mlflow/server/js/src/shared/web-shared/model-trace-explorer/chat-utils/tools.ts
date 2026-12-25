@@ -65,13 +65,19 @@ const getParametersSchema = (record: UnknownRecord): UnknownRecord | null => {
   return null;
 };
 
-const buildTool = (name: unknown, description: unknown, schema: UnknownRecord | null): ModelTraceChatTool | null => {
+const buildTool = (
+  name: unknown,
+  description: unknown,
+  schema: UnknownRecord | null,
+  strict?: unknown,
+): ModelTraceChatTool | null => {
   if (!isString(name) || !name) {
     return null;
   }
   const fn = {
     name,
     ...(isString(description) && description ? { description } : {}),
+    ...(typeof strict === 'boolean' ? { strict } : {}),
   };
   if (schema) {
     const candidate = {
@@ -91,7 +97,7 @@ const tryExtractToolDefinition = (record: UnknownRecord): ModelTraceChatTool | n
   // is a tool call, not a definition.
   const fn = asRecord(record['function']);
   if (fn && isString(fn['name']) && fn['name'] && isNil(fn['arguments'])) {
-    return buildTool(fn['name'], fn['description'], getParametersSchema(fn));
+    return buildTool(fn['name'], fn['description'], getParametersSchema(fn), fn['strict']);
   }
 
   // Direct style: { name, <schema key>, description? } — Anthropic tools, Gemini function
@@ -101,7 +107,7 @@ const tryExtractToolDefinition = (record: UnknownRecord): ModelTraceChatTool | n
   if (isString(record['name']) && record['name'] && isNil(record['arguments']) && isNil(record['args'])) {
     const schema = getParametersSchema(record);
     if (schema) {
-      return buildTool(record['name'], record['description'], schema);
+      return buildTool(record['name'], record['description'], schema, record['strict']);
     }
   }
 

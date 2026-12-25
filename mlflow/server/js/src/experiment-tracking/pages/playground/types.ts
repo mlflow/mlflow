@@ -14,6 +14,7 @@ export interface ChatMessage {
 export interface ToolCall {
   id?: string;
   type?: 'function';
+  thought_signature?: string;
   function?: {
     name?: string;
     arguments?: string;
@@ -26,6 +27,8 @@ export interface ConversationMessage extends ChatMessage {
   usage?: ChatCompletionUsage;
   // Display-only label for `tool` role messages: the name of the tool whose result this is.
   toolName?: string;
+  // Distinguishes a completed empty result from a tool call still awaiting user input.
+  toolResultCompleted?: boolean;
   // True when this assistant reply was generated under a JSON / JSON-schema
   // response format, so its content should render as a JSON code block. Captured
   // at generation time so toggling the response-format control afterward does not
@@ -68,6 +71,7 @@ export interface PlaygroundTool {
   description: string;
   // JSON text for the function's parameters JSON Schema (the `function.parameters` object).
   params: string;
+  strict?: boolean;
 }
 
 export interface ChatCompletionRequest {
@@ -75,6 +79,7 @@ export interface ChatCompletionRequest {
   messages: ChatMessage[];
   temperature?: number;
   max_tokens?: number;
+  max_completion_tokens?: number;
   top_p?: number;
   top_k?: number;
   presence_penalty?: number;
@@ -88,6 +93,7 @@ export interface ChatCompletionRequest {
 export interface PlaygroundParams {
   temperature?: number;
   max_tokens?: number;
+  max_completion_tokens?: number;
   top_p?: number;
   top_k?: number;
   presence_penalty?: number;

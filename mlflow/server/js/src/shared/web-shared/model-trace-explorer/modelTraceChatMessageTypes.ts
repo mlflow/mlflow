@@ -86,7 +86,11 @@ export const isRawModelTraceChatMessage = (message: any): message is RawModelTra
   }
 
   return (
-    message.role === 'user' || message.role === 'assistant' || message.role === 'system' || message.role === 'tool'
+    message.role === 'user' ||
+    message.role === 'assistant' ||
+    message.role === 'system' ||
+    message.role === 'developer' ||
+    message.role === 'tool'
   );
 };
 

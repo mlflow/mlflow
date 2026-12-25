@@ -168,6 +168,7 @@ export const toWireTool = (tool: PlaygroundTool) => ({
     name: tool.name.trim(),
     ...(tool.description.trim() ? { description: tool.description.trim() } : {}),
     parameters: JSON.parse(tool.params),
+    ...(tool.strict !== undefined ? { strict: tool.strict } : {}),
   },
 });
 

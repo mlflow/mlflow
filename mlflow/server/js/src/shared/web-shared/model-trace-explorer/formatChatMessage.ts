@@ -17,6 +17,7 @@ export const prettyPrintToolCall = (toolCall: ModelTraceToolCall): ModelTraceToo
   }
   return {
     id: toolCall.id,
+    ...(toolCall.thought_signature !== undefined ? { thought_signature: toolCall.thought_signature } : {}),
     function: {
       arguments: args,
       name: toolCall.function.name,

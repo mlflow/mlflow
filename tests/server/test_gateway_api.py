@@ -26,6 +26,7 @@ from mlflow.entities import (
     SpanType,
 )
 from mlflow.entities.gateway_guardrail import GuardrailAction, GuardrailStage
+from mlflow.entities.span import NO_OP_SPAN_TRACE_ID
 from mlflow.entities.trace_state import TraceState
 from mlflow.environment_variables import (
     _MLFLOW_SERVER_TLS_LISTENER,
@@ -60,7 +61,7 @@ from mlflow.gateway.providers.portkey import PortkeyProvider
 from mlflow.gateway.providers.utils import provider_call_duration_ms
 from mlflow.gateway.schemas import chat, embeddings
 from mlflow.gateway.ssrf import assert_public_upstream_url, upstream_ssrf_protection
-from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST
+from mlflow.protos.databricks_pb2 import BAD_REQUEST, RESOURCE_DOES_NOT_EXIST
 from mlflow.server.fastapi_app import add_gateway_timing_middleware
 from mlflow.server.gateway_api import (
     _build_endpoint_config,
@@ -5024,7 +5025,6 @@ def test_invocations_passes_caller_and_trace_metadata_to_budget_enforcement(
 
 @pytest.mark.parametrize("initial", [None, {}, {"playground": "true"}])
 def test_wait_for_playground_trace_waits_for_final_metadata(initial):
-    # Store responses model an async exporter: incremental data can arrive before final metadata.
     finalized = SimpleNamespace(
         trace_metadata={TraceMetadataKey.TRACE_INFO_FINALIZED: "true"},
         tags={"playground": "true", "playground.source_trace_id": "tr-source"},
@@ -5034,24 +5034,123 @@ def test_wait_for_playground_trace_waits_for_final_metadata(initial):
         if initial is None
         else SimpleNamespace(trace_metadata={}, tags=initial)
     )
+    inputs = {"messages": [{"role": "user", "content": "Hi"}]}
+    outputs = {"choices": [{"message": {"role": "assistant", "content": "Hello"}}]}
+    store = mock.Mock(**{"get_trace_info.side_effect": [pending, finalized]})
+    client = mock.Mock(**{
+        "get_trace.return_value": SimpleNamespace(
+            data=SimpleNamespace(
+                spans=[SimpleNamespace(name="playground", inputs=inputs, outputs=outputs)]
+            )
+        )
+    })
     with (
-        mock.patch("mlflow.server.gateway_api._get_store") as get_store,
-        mock.patch("mlflow.server.gateway_api.time.sleep"),
+        mock.patch("mlflow.server.gateway_api._get_store", return_value=store) as get_store,
+        mock.patch(
+            "mlflow.server.gateway_api.TracingClient", return_value=client
+        ) as tracing_client,
+        mock.patch("mlflow.server.gateway_api.time.sleep") as sleep,
         mock.patch("mlflow.tracing.fluent._flush_pending_async_trace_writes") as flush,
     ):
-        get_store.return_value.get_trace_info.side_effect = [pending, finalized]
         _wait_for_playground_trace("tr-owned", finalized.tags)
-        assert get_store.return_value.get_trace_info.call_args_list == [
-            mock.call("tr-owned"),
-            mock.call("tr-owned"),
-        ]
+        get_store.assert_called_once_with()
+        tracing_client.assert_called_once_with()
+        assert store.get_trace_info.call_args_list == [mock.call("tr-owned"), mock.call("tr-owned")]
+        client.get_trace.assert_called_once_with("tr-owned")
+        sleep.assert_called_once_with(0.05)
         flush.assert_not_called()
 
 
-def test_wait_for_playground_trace_times_out_without_final_metadata():
-    with mock.patch("mlflow.server.gateway_api._get_store") as get_store:
-        get_store.return_value.get_trace_info.return_value = SimpleNamespace(
-            trace_metadata={}, tags={"playground": "true"}
-        )
-        with pytest.raises(HTTPException, match="Failed to log the playground trace"):
-            _wait_for_playground_trace("tr-owned", {"playground": "true"}, timeout=0)
+@pytest.mark.parametrize("pending_error", [RESOURCE_DOES_NOT_EXIST, BAD_REQUEST])
+def test_wait_for_playground_trace_waits_for_readable_span_data(pending_error):
+    inputs = {"messages": [{"role": "user", "content": "Hi"}]}
+    outputs = {"choices": [{"message": {"role": "assistant", "content": "Hello"}}]}
+    finalized = SimpleNamespace(
+        trace_metadata={TraceMetadataKey.TRACE_INFO_FINALIZED: "true"},
+        tags={"playground": "true"},
+    )
+    store = mock.Mock(**{"get_trace_info.return_value": finalized})
+    # A missing artifact and an incomplete database span are both transient persistence states.
+    client = mock.Mock(**{
+        "get_trace.side_effect": [
+            MlflowException("span data is not readable", error_code=pending_error),
+            SimpleNamespace(
+                data=SimpleNamespace(
+                    spans=[SimpleNamespace(name="playground", inputs=inputs, outputs=None)]
+                )
+            ),
+            SimpleNamespace(
+                data=SimpleNamespace(
+                    spans=[SimpleNamespace(name="playground", inputs=inputs, outputs=outputs)]
+                )
+            ),
+        ]
+    })
+    with (
+        mock.patch("mlflow.server.gateway_api._get_store", return_value=store) as get_store,
+        mock.patch(
+            "mlflow.server.gateway_api.TracingClient", return_value=client
+        ) as tracing_client,
+        mock.patch("mlflow.server.gateway_api.time.sleep") as sleep,
+        mock.patch("mlflow.tracing.fluent._flush_pending_async_trace_writes") as flush,
+    ):
+        _wait_for_playground_trace("tr-owned", finalized.tags)
+        get_store.assert_called_once_with()
+        tracing_client.assert_called_once_with()
+        assert store.get_trace_info.call_args_list == [mock.call("tr-owned")] * 3
+        assert client.get_trace.call_args_list == [mock.call("tr-owned")] * 3
+        assert sleep.call_args_list == [mock.call(0.05)] * 2
+        flush.assert_not_called()
+
+
+@pytest.mark.parametrize("finalized", [False, True])
+def test_wait_for_playground_trace_times_out_without_complete_persistence(finalized):
+    info = SimpleNamespace(
+        trace_metadata={TraceMetadataKey.TRACE_INFO_FINALIZED: "true"} if finalized else {},
+        tags={"playground": "true"},
+    )
+    store = mock.Mock(**{"get_trace_info.return_value": info})
+    client = mock.Mock(**{
+        "get_trace.return_value": SimpleNamespace(data=SimpleNamespace(spans=[]))
+    })
+    with (
+        mock.patch("mlflow.server.gateway_api._get_store", return_value=store) as get_store,
+        mock.patch(
+            "mlflow.server.gateway_api.TracingClient", return_value=client
+        ) as tracing_client,
+    ):
+        with pytest.raises(HTTPException, match="Failed to log the playground trace") as exc_info:
+            _wait_for_playground_trace("tr-owned", info.tags, timeout=0)
+        assert exc_info.value.status_code == 500
+        get_store.assert_called_once_with()
+        tracing_client.assert_called_once_with()
+        store.get_trace_info.assert_called_once_with("tr-owned")
+        if finalized:
+            client.get_trace.assert_called_once_with("tr-owned")
+        else:
+            client.get_trace.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_playground_log_trace_bypasses_sampling_and_preserves_user_metadata(
+    store: SqlAlchemyStore, monkeypatch
+):
+    monkeypatch.setenv("MLFLOW_TRACE_SAMPLING_RATIO", "0")
+    experiment_id = store.create_experiment("explicit-playground-save")
+    request = create_mock_request(
+        cached_body={
+            "experiment_id": experiment_id,
+            "messages": [{"role": "user", "content": "Hi"}],
+            "response": {"role": "assistant", "content": "Hello"},
+        },
+        username="playground-user",
+        user_id=42,
+    )
+    response = await playground_log_trace(request)
+    trace = TracingClient().get_trace(response["trace_id"])
+    assert trace.info.trace_metadata[TraceMetadataKey.AUTH_USERNAME] == "playground-user"
+    assert trace.info.trace_metadata[TraceMetadataKey.AUTH_USER_ID] == "42"
+    assert trace.data.spans[0].inputs == {"messages": [{"role": "user", "content": "Hi"}]}
+    assert trace.data.spans[0].outputs["choices"][0]["message"]["content"] == "Hello"
+    with mlflow.start_span("normally-sampled") as span:
+        assert span.trace_id == NO_OP_SPAN_TRACE_ID

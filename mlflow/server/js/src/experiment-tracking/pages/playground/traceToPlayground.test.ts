@@ -198,7 +198,7 @@ describe('buildPlaygroundPrefillFromTrace', () => {
     expect(prefill?.messages).toEqual([
       { role: 'system', content: 'Be helpful.' },
       { role: 'user', content: 'First question' },
-      { role: 'assistant', content: 'First answer' },
+      { role: 'assistant', content: 'First answer', isModelReply: true },
       { role: 'user', content: 'Follow-up question' },
     ]);
   });
@@ -512,8 +512,8 @@ describe('faithful trace replay', () => {
     expect(buildPlaygroundPrefillFromTrace(TRACE)?.messages).toEqual([
       { role: 'user', content: 'Weather?' },
       { role: 'assistant', content: '', tool_calls: [call], isModelReply: true },
-      { role: 'tool', content: 'Sunny', tool_call_id: 'c1' },
-      { role: 'assistant', content: 'It is sunny' },
+      { role: 'tool', content: 'Sunny', tool_call_id: 'c1', toolResultCompleted: true },
+      { role: 'assistant', content: 'It is sunny', isModelReply: true },
       { role: 'user', content: 'Tomorrow?' },
     ]);
   });
@@ -529,5 +529,63 @@ describe('faithful trace replay', () => {
     const prefill = buildPlaygroundPrefillFromTrace(TRACE, 'selected');
     expect(prefill?.tools.map((t) => t.name)).toEqual(['weather']);
     expect(JSON.parse(prefill?.tools[0].params ?? '{}').properties.value.type).toBe('string');
+  });
+});
+
+describe('raw media detection for replay', () => {
+  it.each(['image-url', 'audio-url', 'video-url', 'document-url', 'binary'])(
+    'blocks PydanticAI %s content even when the parser exposes only display text',
+    (kind) => {
+      mockParse.mockReturnValue([
+        {
+          key: 'chat',
+          inputs: { content: [{ kind, url: 'synthetic-media', data: 'bytes' }] },
+          chatMessages: [{ role: 'user', content: '[display-only media]' }],
+        },
+      ]);
+      expect(buildPlaygroundPrefillFromTrace(TRACE)?.unsupportedMultimodal).toBe(true);
+    },
+  );
+
+  it.each(['audio', 'inline_data', 'inlineData', 'file_data', 'fileData', 'image', 'video'])(
+    'allows text histories containing a null %s field',
+    (key) => {
+      mockParse.mockReturnValue([
+        {
+          key: 'chat',
+          inputs: { messages: [{ role: 'user', content: 'Text only', [key]: null }] },
+          chatMessages: [{ role: 'user', content: 'Text only' }],
+        },
+      ]);
+      expect(buildPlaygroundPrefillFromTrace(TRACE)?.unsupportedMultimodal).toBeUndefined();
+    },
+  );
+
+  it('consumes each captured result once instead of answering another same-name call with a duplicate id', () => {
+    mockParse.mockReturnValue([
+      {
+        key: 'chat',
+        chatMessages: [
+          { role: 'user', content: 'Original' },
+          {
+            role: 'assistant',
+            content: '',
+            tool_calls: [
+              { id: 'a', function: { name: 'weather', arguments: '{"city":"Paris"}' } },
+              { id: 'b', function: { name: 'weather', arguments: '{"city":"London"}' } },
+            ],
+          },
+          { role: 'tool', tool_call_id: 'a', name: 'weather', content: 'Paris result' },
+          { role: 'tool', tool_call_id: 'a', name: 'weather', content: 'Duplicate result' },
+          { role: 'user', content: 'Follow up' },
+        ],
+      },
+    ]);
+    const prefill = buildPlaygroundPrefillFromTrace(TRACE);
+    expect(prefill?.toolResults).toEqual([{ name: 'weather', args: '{"city":"Paris"}', result: 'Paris result' }]);
+    expect(prefill?.messages).toEqual([
+      { role: 'user', content: 'Original' },
+      { role: 'user', content: 'Follow up' },
+    ]);
   });
 });

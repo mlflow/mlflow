@@ -465,6 +465,7 @@ export type ModelTraceChatTool = {
   function: {
     name: string;
     description?: string;
+    strict?: boolean;
     parameters?: {
       properties: {
         [key: string]: ModelTraceChatToolParamProperty;
@@ -476,6 +477,7 @@ export type ModelTraceChatTool = {
 
 export type ModelTraceToolCall = {
   id: string;
+  thought_signature?: string;
   function: {
     arguments: string;
     name: string;

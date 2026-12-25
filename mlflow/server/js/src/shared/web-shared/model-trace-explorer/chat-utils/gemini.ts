@@ -53,6 +53,7 @@ type GeminiTextPart = {
 };
 
 type GeminiFunctionCallPart = {
+  thought_signature?: string | null;
   function_call: {
     name: string;
     args: Record<string, unknown>;
@@ -231,6 +232,7 @@ const processGeminiContentParts = (
     if (isGeminiFunctionCallPart(part)) {
       toolCalls.push({
         id: part.function_call.name,
+        ...(typeof part.thought_signature === 'string' ? { thought_signature: part.thought_signature } : {}),
         function: {
           name: part.function_call.name,
           arguments: JSON.stringify(part.function_call.args),

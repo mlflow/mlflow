@@ -1573,6 +1573,157 @@ describe('PlaygroundPage', () => {
       ],
       usage: { prompt_tokens: 2, completion_tokens: 3, total_tokens: 5 },
     };
+    it.each(['edit', 'clear', 'registry'] as const)(
+      'cancels a pending prefill after %s changes the session',
+      async (action) => {
+        reviewPrefill();
+        jest.mocked(useGetTracesById).mockReturnValue({ data: [], isFetching: true, isLoading: true } as any);
+        if (action === 'registry') stubPromptVersion('replacement', 'text', 'Registry prompt');
+        const view = renderPlaygroundFromTrace();
+        if (action === 'registry') {
+          await openRegistryAndLoad('replacement');
+          await screen.findByDisplayValue('Registry prompt');
+        } else {
+          fireEvent.change(screen.getByPlaceholderText('Type a message'), { target: { value: 'My edits' } });
+          if (action === 'clear') await userEvent.click(screen.getByRole('button', { name: /clear conversation/i }));
+        }
+        jest
+          .mocked(useGetTracesById)
+          .mockReturnValue({ data: [{ info: {}, data: { spans: [] } }], isFetching: false, isLoading: false } as any);
+        view.rerender(<PlaygroundPage />);
+        expect(screen.queryByText(/loaded from trace/i)).not.toBeInTheDocument();
+        expect(jest.mocked(buildPlaygroundPrefillFromTrace)).not.toHaveBeenCalled();
+        expect(screen.getByPlaceholderText('Type a message')).toHaveValue(
+          action === 'registry' ? 'Registry prompt' : action === 'clear' ? '' : 'My edits',
+        );
+      },
+    );
+
+    it('resolves a captured provider model to its configured gateway endpoint', async () => {
+      reviewPrefill({ endpointName: 'provider-model' });
+      jest.mocked(GatewayApi.listEndpoints).mockResolvedValue({
+        endpoints: [
+          {
+            endpoint_id: 'ep-1',
+            name: 'my-endpoint',
+            created_at: 1,
+            last_updated_at: 1,
+            model_mappings: [
+              {
+                mapping_id: 'mapping',
+                endpoint_id: 'ep-1',
+                model_definition_id: 'model-1',
+                weight: 1,
+                created_at: 1,
+                model_definition: { model_name: 'provider-model' },
+              },
+            ],
+          },
+        ],
+      } as any);
+      const api = jest
+        .spyOn(PlaygroundApi, 'chatCompletion')
+        .mockResolvedValue({ choices: [{ message: { role: 'assistant', content: 'Mapped answer' } }] });
+      renderPlaygroundFromTrace();
+      await screen.findByText(/loaded from trace/i);
+      expect(screen.getByTestId('endpoint-selector-test-input')).toHaveValue('my-endpoint');
+      await userEvent.click(screen.getByRole('button', { name: /submit/i }));
+      await screen.findByText('Mapped answer');
+      expect(api.mock.calls[0][0].model).toBe('my-endpoint');
+    });
+
+    it.each([false, true])(
+      'requires an endpoint choice for an unresolved or ambiguous captured model (ambiguous: %s)',
+      async (ambiguous) => {
+        reviewPrefill({ endpointName: 'provider-model' });
+        if (ambiguous) {
+          jest.mocked(GatewayApi.listEndpoints).mockResolvedValue({
+            endpoints: ['first', 'second'].map((name) => ({
+              endpoint_id: name,
+              name,
+              created_at: 1,
+              last_updated_at: 1,
+              model_mappings: [
+                {
+                  mapping_id: name,
+                  endpoint_id: name,
+                  model_definition_id: 'model-1',
+                  weight: 1,
+                  created_at: 1,
+                  model_definition: { model_name: 'provider-model' },
+                },
+              ],
+            })),
+          } as any);
+        }
+        renderPlaygroundFromTrace();
+        await screen.findByText(/loaded from trace/i);
+        expect(screen.getByTestId('endpoint-selector-test-input')).toHaveValue('');
+        expect(screen.getByRole('button', { name: /submit/i })).toBeDisabled();
+      },
+    );
+
+    it('keeps replay and source attribution after dismissing the source banner', async () => {
+      reviewPrefill();
+      const api = jest
+        .spyOn(PlaygroundApi, 'chatCompletion')
+        .mockResolvedValueOnce(toolResponse)
+        .mockResolvedValueOnce({ choices: [{ message: { role: 'assistant', content: 'Attributed answer' } }] });
+      const save = jest.spyOn(PlaygroundApi, 'logTrace').mockResolvedValue({ trace_id: 'tr-new' });
+      renderPlaygroundFromTrace();
+      await screen.findByText(/loaded from trace/i);
+      await userEvent.click(screen.getByRole('button', { name: /close/i }));
+      expect(screen.queryByText(/loaded from trace/i)).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: /submit/i }));
+      await screen.findByText('Attributed answer');
+      expect(api).toHaveBeenCalledTimes(2);
+      await userEvent.click(screen.getByRole('button', { name: /save as trace/i }));
+      await waitFor(() => expect(save).toHaveBeenCalled());
+      expect(save.mock.calls[0][0].source_trace_id).toBe('tr-src');
+    });
+
+    it('edits and submits the captured completion-token limit without changing its parameter name', async () => {
+      reviewPrefill({ params: { max_completion_tokens: 128 } });
+      const api = jest
+        .spyOn(PlaygroundApi, 'chatCompletion')
+        .mockResolvedValue({ choices: [{ message: { role: 'assistant', content: 'Limited answer' } }] });
+      const save = jest.spyOn(PlaygroundApi, 'logTrace').mockResolvedValue({ trace_id: 'tr-new' });
+      renderPlaygroundFromTrace();
+      await screen.findByText(/loaded from trace/i);
+      await openSettingsDrawer();
+      expect(screen.getByLabelText('Max tokens')).toHaveValue(128);
+      await userEvent.clear(screen.getByLabelText('Max tokens'));
+      await userEvent.type(screen.getByLabelText('Max tokens'), '256');
+      await closeDrawer();
+      await userEvent.click(screen.getByRole('button', { name: /submit/i }));
+      await screen.findByText('Limited answer');
+      expect(api.mock.calls[0][0].max_completion_tokens).toBe(256);
+      expect(api.mock.calls[0][0]).not.toHaveProperty('max_tokens');
+      await userEvent.click(screen.getByRole('button', { name: /save as trace/i }));
+      await waitFor(() => expect(save).toHaveBeenCalled());
+      expect(save.mock.calls[0][0].params).toEqual({ max_completion_tokens: 256 });
+    });
+
+    it('submits completed empty tool results while keeping display-only completion state off the wire', async () => {
+      reviewPrefill({
+        messages: [
+          { role: 'user', content: 'Original question' },
+          { ...toolResponse.choices[0].message, isModelReply: true },
+          { role: 'tool', content: '', tool_call_id: 'c1', toolResultCompleted: true },
+          { role: 'user', content: 'Follow up' },
+        ],
+      });
+      const api = jest
+        .spyOn(PlaygroundApi, 'chatCompletion')
+        .mockResolvedValue({ choices: [{ message: { role: 'assistant', content: 'Empty-result answer' } }] });
+      renderPlaygroundFromTrace();
+      await screen.findByText(/loaded from trace/i);
+      expect(screen.getByRole('button', { name: /submit/i })).toBeEnabled();
+      await userEvent.click(screen.getByRole('button', { name: /submit/i }));
+      await screen.findByText('Empty-result answer');
+      expect(api.mock.calls[0][0].messages[2]).toEqual({ role: 'tool', content: '', tool_call_id: 'c1' });
+    });
+
     it('uses Auto for the continuation and saves combined usage with the original request settings', async () => {
       reviewPrefill({
         responseFormatType: 'json_schema',
