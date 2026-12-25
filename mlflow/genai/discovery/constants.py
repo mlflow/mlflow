@@ -643,3 +643,10 @@ TRACE_ANNOTATION_SYSTEM_PROMPT = (
     "definition. A developer should immediately understand what went wrong.\n\n"
     "Return ONLY the rationale text, nothing else."
 )
+
+
+ISSUE_DETECTION_JOB_NAMES = {INVOKE_ISSUE_DETECTION_JOB_NAME, SCHEDULED_ISSUE_DETECTION_JOB_NAME}
+ISSUE_DETECTION_RECONCILIATION_PENDING = "issue_detection_reconciliation_pending"
+ISSUE_DETECTION_WORKER = "issue_detection_worker"
+ISSUE_DETECTION_CANCELED_FROM = "issue_detection_canceled_from"
+ISSUE_DETECTION_WORKER_STOPPED = "issue_detection_worker_stopped"

@@ -50,6 +50,17 @@ When the server starts, it checks these settings and that it can reach the Docke
 
 Run the MLflow server as a non-root user. Job containers run as the same user as the server.
 
+For issue detection jobs, canceling a pending job ends its existing detection run immediately.
+For a claimed job, the runner waits until the worker stops before ending an active run as
+`KILLED`. After a runner restart, backend recovery must confirm that the worker stopped before
+the runner reconciles a canceled job's run. Local workers register before execution, so both the
+executor and Huey runners can wait for a previous worker process to exit. If that worker is on
+another host, reconciliation waits for shutdown confirmation rather than ending the run early.
+Reconciliation remains pending in the job store and is retried after transient tracking-store
+failures, including across runner restarts. Completed reconciliations, including scheduled jobs
+that never created a run, are removed from the pending work. A run that already finished or
+failed keeps its status.
+
 ## The job image
 
 Job containers have no network access, so the image must already contain everything the scorer needs:

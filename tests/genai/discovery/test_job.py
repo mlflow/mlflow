@@ -1,16 +1,41 @@
+import json
 import os
+import threading
 from unittest import mock
 
 import pytest
 
+from mlflow import MlflowClient
+from mlflow.entities._job_status import JobStatus
 from mlflow.entities.run_status import RunStatus
 from mlflow.exceptions import MlflowException
 from mlflow.genai.discovery.checkpoint import MAX_SCHEDULED_SESSION_SAMPLE_SIZE
 from mlflow.genai.discovery.job import (
     _fetch_provider_credentials,
+    end_cancelled_detection_run,
     invoke_issue_detection_job,
 )
-from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_ERROR
+from mlflow.server.constants import BACKEND_STORE_URI_ENV_VAR
+from mlflow.server.jobs import cancel_job
+from mlflow.server.jobs._executor_runner import (
+    _execute_claimed_job,
+    _JobScheduler,
+    _recover_orphaned_executor_jobs,
+)
+from mlflow.server.jobs.executor import JobExecutorConfig, JobRecoveryResult, JobResult
+from mlflow.server.jobs.utils import _exec_job, _job_name_to_fn_fullname_map, _SubprocessJobResult
+from mlflow.store.jobs.sqlalchemy_store import SqlAlchemyJobStore
+from mlflow.store.jobs.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyJobStore
+from mlflow.utils.mlflow_tags import (
+    MLFLOW_ISSUE_DETECTION_ERROR,
+    MLFLOW_ISSUE_DETECTION_JOB_ID,
+    MLFLOW_ISSUE_DETECTION_TRIGGER,
+    MLFLOW_ISSUE_DETECTION_TRIGGER_SCHEDULE,
+    MLFLOW_RUN_TYPE,
+    MLFLOW_RUN_TYPE_ISSUE_DETECTION,
+)
+from mlflow.utils.workspace_context import ServerWorkspaceContext
+from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
 
 _OPENAI_REMOVED = {
     "OPENAI_ORGANIZATION": None,
@@ -731,3 +756,352 @@ def test_invoke_issue_detection_job_fails_the_run_when_sampling_fails():
     mock_client.set_terminated.assert_called_once_with(
         "run-123", RunStatus.to_string(RunStatus.FAILED)
     )
+
+
+@pytest.fixture
+def backend_store(monkeypatch):
+    # Server-side lifecycle reconciliation needs the backend store URI.
+    monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, "sqlite:///mlflow.db")
+
+
+def _job(job_name="invoke_issue_detection", status=JobStatus.CANCELED, **params):
+    return mock.Mock(job_id="job-1", job_name=job_name, status=status, params=json.dumps(params))
+
+
+@pytest.mark.usefixtures("backend_store")
+def test_cancelling_an_ad_hoc_job_ends_its_run():
+    mock_client = mock.MagicMock()
+    mock_client.get_run.return_value.info.status = "RUNNING"
+    with mock.patch("mlflow.genai.discovery.job.MlflowClient", return_value=mock_client) as client:
+        end_cancelled_detection_run(_job(run_id="run-123", experiment_id="exp-1"))
+    client.assert_called_once_with(tracking_uri="sqlite:///mlflow.db")
+    mock_client.search_runs.assert_not_called()
+    mock_client.set_terminated.assert_called_once_with(
+        "run-123", RunStatus.to_string(RunStatus.KILLED)
+    )
+
+
+@pytest.mark.usefixtures("backend_store")
+def test_cancelling_a_scheduled_job_ends_the_run_it_created():
+    mock_client = mock.MagicMock()
+    created = mock.MagicMock()
+    created.info.run_id = "run-scheduled"
+    mock_client.search_runs.return_value = [created]
+    mock_client.get_run.return_value.info.status = "RUNNING"
+    with mock.patch("mlflow.genai.discovery.job.MlflowClient", return_value=mock_client):
+        end_cancelled_detection_run(_job("scheduled_issue_detection", experiment_id="exp-1"))
+    assert mock_client.search_runs.call_args.kwargs["experiment_ids"] == ["exp-1"]
+    assert "job-1" in mock_client.search_runs.call_args.kwargs["filter_string"]
+    mock_client.set_terminated.assert_called_once_with(
+        "run-scheduled", RunStatus.to_string(RunStatus.KILLED)
+    )
+
+
+@pytest.mark.usefixtures("backend_store")
+def test_cancelling_a_scheduled_job_that_had_not_started_ends_nothing():
+    mock_client = mock.MagicMock()
+    mock_client.search_runs.return_value = []
+    with mock.patch("mlflow.genai.discovery.job.MlflowClient", return_value=mock_client):
+        end_cancelled_detection_run(_job("scheduled_issue_detection", experiment_id="exp-1"))
+    mock_client.set_terminated.assert_not_called()
+
+
+@pytest.mark.usefixtures("backend_store")
+@pytest.mark.parametrize("status", ["FINISHED", "FAILED", "KILLED"])
+def test_cancelling_a_job_whose_run_already_ended_leaves_the_run_alone(status):
+    mock_client = mock.MagicMock()
+    mock_client.get_run.return_value.info.status = status
+    with mock.patch("mlflow.genai.discovery.job.MlflowClient", return_value=mock_client):
+        end_cancelled_detection_run(_job(run_id="run-123", experiment_id="exp-1"))
+    mock_client.set_terminated.assert_not_called()
+
+
+@pytest.mark.usefixtures("backend_store")
+@pytest.mark.parametrize(
+    "job",
+    [_job("invoke_scorer", run_id="run-123"), _job(status=JobStatus.SUCCEEDED, run_id="run-123")],
+    ids=["another kind of job", "a job that was not cancelled"],
+)
+def test_only_a_cancelled_detection_job_ends_its_run(job):
+    with mock.patch("mlflow.genai.discovery.job.MlflowClient") as client:
+        end_cancelled_detection_run(job)
+    client.assert_not_called()
+
+
+def test_without_the_backend_store_a_cancellation_ends_no_run(monkeypatch):
+    monkeypatch.delenv(BACKEND_STORE_URI_ENV_VAR, raising=False)
+    with mock.patch("mlflow.genai.discovery.job.MlflowClient") as client:
+        end_cancelled_detection_run(_job(run_id="run-123"))
+    client.assert_not_called()
+
+
+@pytest.mark.usefixtures("backend_store")
+def test_a_cancellation_whose_run_cannot_be_ended_does_not_raise():
+    mock_client = mock.MagicMock()
+    mock_client.get_run.side_effect = MlflowException("store unavailable")
+    with mock.patch("mlflow.genai.discovery.job.MlflowClient", return_value=mock_client):
+        end_cancelled_detection_run(_job(run_id="run-123"))
+    mock_client.get_run.assert_called_once_with("run-123")
+    mock_client.set_terminated.assert_not_called()
+
+
+@pytest.mark.parametrize("trigger", ["ad hoc", "scheduled"])
+def test_cancel_job_ends_the_detection_run(db_uri, monkeypatch, trigger):
+    monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, db_uri)
+    client = MlflowClient(tracking_uri=db_uri)
+    experiment_id = client.create_experiment("support-agent")
+    job_store = SqlAlchemyJobStore(db_uri)
+    tags = {MLFLOW_RUN_TYPE: MLFLOW_RUN_TYPE_ISSUE_DETECTION, "total_traces": "4"}
+    if trigger == "ad hoc":
+        run_id = client.create_run(experiment_id, tags=tags).info.run_id
+        job = job_store.create_job(
+            "invoke_issue_detection", json.dumps({"run_id": run_id, "experiment_id": experiment_id})
+        )
+    else:
+        job = job_store.create_job(
+            "scheduled_issue_detection", json.dumps({"experiment_id": experiment_id})
+        )
+        tags |= {
+            MLFLOW_ISSUE_DETECTION_JOB_ID: job.job_id,
+            MLFLOW_ISSUE_DETECTION_TRIGGER: MLFLOW_ISSUE_DETECTION_TRIGGER_SCHEDULE,
+        }
+        run_id = client.create_run(experiment_id, tags=tags).info.run_id
+    with mock.patch("mlflow.server.jobs._get_job_store", return_value=job_store):
+        assert cancel_job(job.job_id).status == JobStatus.CANCELED
+    assert client.get_run(run_id).info.status == "KILLED"
+
+
+@pytest.mark.parametrize("engine", ["huey", "executor"])
+@pytest.mark.parametrize("trigger", ["ad hoc", "scheduled"])
+@pytest.mark.parametrize("outcome", ["canceled", "finished during cancel", "timeout", "failed"])
+def test_runner_finalizes_detection_only_after_the_worker_stops(
+    db_uri, monkeypatch, engine, trigger, outcome
+):
+    monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, db_uri)
+    client = MlflowClient(tracking_uri=db_uri)
+    experiment_id = client.create_experiment("local-detection")
+    run_ids = []
+    params = {"experiment_id": experiment_id}
+    if trigger == "ad hoc":
+        run_ids.append(client.create_run(experiment_id).info.run_id)
+        params["run_id"] = run_ids[0]
+    job_name = "invoke_issue_detection" if trigger == "ad hoc" else "scheduled_issue_detection"
+    function_name = (
+        "invoke_issue_detection_job" if trigger == "ad hoc" else "run_scheduled_issue_detection_job"
+    )
+    monkeypatch.setitem(
+        _job_name_to_fn_fullname_map, job_name, f"mlflow.genai.discovery.job.{function_name}"
+    )
+    store = SqlAlchemyJobStore(db_uri)
+    submitted = store.create_job(job_name, json.dumps(params))
+    worker_stopped = []
+
+    def finish_worker(*args, **kwargs):
+        if "cancel" in outcome:
+            cancel_job(submitted.job_id)
+            if run_ids:
+                assert client.get_run(run_ids[0]).info.status == "RUNNING"
+        if not run_ids:
+            run_ids.append(
+                client.create_run(
+                    experiment_id, tags={MLFLOW_ISSUE_DETECTION_JOB_ID: submitted.job_id}
+                ).info.run_id
+            )
+        if outcome == "finished during cancel":
+            client.set_tag(run_ids[0], "total_traces", "2")
+            client.set_terminated(run_ids[0], "FINISHED")
+        worker_stopped.append(True)
+        if engine == "executor":
+            return JobResult(
+                status=JobStatus.TIMEOUT if outcome == "timeout" else JobStatus.FAILED,
+                error_message="synthetic worker failure",
+            )
+        if outcome == "timeout":
+            store.mark_job_timed_out(submitted.job_id)
+            return None
+        if "cancel" in outcome:
+            return None
+        return _SubprocessJobResult.from_error(RuntimeError("synthetic worker failure"))
+
+    with (
+        mock.patch("mlflow.server.jobs._get_job_store", return_value=store),
+        mock.patch("mlflow.server.handlers._get_job_store", return_value=store),
+    ):
+        if engine == "huey":
+            with mock.patch("mlflow.server.jobs.utils._exec_job_in_subproc", finish_worker):
+                _exec_job(submitted.job_id, None, job_name, params, None)
+        else:
+            store.start_job(submitted.job_id)
+            executor = mock.Mock()
+            executor.wait_for_job.side_effect = finish_worker
+            _execute_claimed_job(store, executor, submitted)
+    expected_status = (
+        "FINISHED"
+        if outcome == "finished during cancel"
+        else "KILLED"
+        if outcome == "canceled"
+        else "FAILED"
+    )
+    assert client.get_run(run_ids[0]).info.status == expected_status
+    assert worker_stopped == [True]
+
+
+@pytest.mark.parametrize("workspaces_enabled", [False, True])
+def test_executor_submission_failure_ends_the_detection_run(
+    db_uri, monkeypatch, workspaces_enabled
+):
+    monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, db_uri)
+    monkeypatch.setenv("MLFLOW_ENABLE_WORKSPACES", str(workspaces_enabled).lower())
+    workspace = DEFAULT_WORKSPACE_NAME if workspaces_enabled else None
+    store_class = WorkspaceAwareSqlAlchemyJobStore if workspaces_enabled else SqlAlchemyJobStore
+    store = store_class(db_uri)
+    with ServerWorkspaceContext(workspace):
+        client = MlflowClient(tracking_uri=db_uri)
+        experiment_id = client.create_experiment("local-submission-failure")
+        run_id = client.create_run(experiment_id).info.run_id
+        submitted = store.create_job(
+            "invoke_issue_detection", json.dumps({"experiment_id": experiment_id, "run_id": run_id})
+        )
+        store.start_job(submitted.job_id)
+    monkeypatch.setitem(
+        _job_name_to_fn_fullname_map,
+        submitted.job_name,
+        "mlflow.genai.discovery.job.invoke_issue_detection_job",
+    )
+    executor = mock.Mock(config=JobExecutorConfig(default_timeout=60.0))
+    executor.submit_job.side_effect = RuntimeError("synthetic setup failure")
+    scheduler = _JobScheduler(store, executor, lease_duration=60.0)
+    assert scheduler._start_worker(submitted, workspace, threading.Semaphore(), None, executor)
+    scheduler.join(timeout=10)
+    with ServerWorkspaceContext(workspace):
+        assert store.get_job(submitted.job_id).status == JobStatus.FAILED
+        assert client.get_run(run_id).info.status == "FAILED"
+    executor.submit_job.assert_called_once()
+    executor.wait_for_job.assert_not_called()
+
+
+@pytest.mark.parametrize("workspaces_enabled", [False, True])
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("recovery_response", ["confirmed", "reattach", "missing", "error"])
+def test_canceled_recovery_job_is_reconciled_only_after_backend_shutdown(
+    db_uri, monkeypatch, workspaces_enabled, restart, recovery_response
+):
+    monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, db_uri)
+    monkeypatch.setenv("MLFLOW_ENABLE_WORKSPACES", str(workspaces_enabled).lower())
+    workspace = DEFAULT_WORKSPACE_NAME if workspaces_enabled else None
+    store_class = WorkspaceAwareSqlAlchemyJobStore if workspaces_enabled else SqlAlchemyJobStore
+    store = store_class(db_uri)
+    with ServerWorkspaceContext(workspace):
+        client = MlflowClient(tracking_uri=db_uri)
+        experiment_id = client.create_experiment("canceled-recovery")
+        run_id = client.create_run(experiment_id).info.run_id
+        submitted = store.create_job(
+            "invoke_issue_detection", json.dumps({"experiment_id": experiment_id, "run_id": run_id})
+        )
+        monkeypatch.setitem(
+            _job_name_to_fn_fullname_map,
+            submitted.job_name,
+            "mlflow.genai.discovery.job.invoke_issue_detection_job",
+        )
+        executor = mock.Mock()
+        executor.wait_for_job.side_effect = RuntimeError("monitoring lost")
+        scheduler = _JobScheduler(store, executor, lease_duration=None)
+        with (
+            mock.patch("mlflow.server.jobs._get_job_store", return_value=store),
+            mock.patch("mlflow.server.handlers._get_job_store", return_value=store),
+        ):
+            assert scheduler.tick() == 1
+            scheduler.join(timeout=10)
+            assert store.get_job(submitted.job_id).status == JobStatus.NEEDS_RECOVERY
+            cancel_job(submitted.job_id)
+            assert client.get_run(run_id).info.status == "RUNNING"
+            stopped = []
+            shutdown_confirmed = recovery_response == "confirmed"
+
+            def recover(job_ids):
+                assert job_ids == [submitted.job_id]
+                assert client.get_run(run_id).info.status == "RUNNING"
+                if not shutdown_confirmed:
+                    if recovery_response == "error":
+                        raise RuntimeError("backend unavailable")
+                    if recovery_response == "missing":
+                        return []
+                    return [JobRecoveryResult(submitted.job_id, "reattach")]
+                stopped.append(True)
+                return [JobRecoveryResult(submitted.job_id, "requeue")]
+
+            executor.recover_jobs.side_effect = recover
+            monkeypatch.setenv("_MLFLOW_SERVER_UP_TIME", str(submitted.creation_time + 1))
+            if restart:
+                scheduler = _JobScheduler(store, executor, lease_duration=None)
+                _recover_orphaned_executor_jobs(store, executor, scheduler=scheduler)
+
+            def reconcile():
+                scheduler.tick()
+
+            reconcile()
+            if not shutdown_confirmed:
+                assert client.get_run(run_id).info.status == "RUNNING"
+                assert stopped == []
+                scheduler.join(timeout=0.01)
+                scheduler.mark_orphans_for_recovery()
+                assert store.get_job(submitted.job_id).status == JobStatus.CANCELED
+                shutdown_confirmed = True
+                reconcile()
+            assert stopped == [True]
+            assert store.get_job(submitted.job_id).status == JobStatus.CANCELED
+            assert client.get_run(run_id).info.status == "KILLED"
+            reconcile()
+
+
+@pytest.mark.parametrize("workspaces_enabled", [False, True])
+@pytest.mark.parametrize("recovered", [False, True])
+def test_scheduled_exclusivity_cancellation_ends_a_previous_attempts_run(
+    db_uri, monkeypatch, workspaces_enabled, recovered
+):
+    monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, db_uri)
+    monkeypatch.setenv("MLFLOW_ENABLE_WORKSPACES", str(workspaces_enabled).lower())
+    workspace = DEFAULT_WORKSPACE_NAME if workspaces_enabled else None
+    store_class = WorkspaceAwareSqlAlchemyJobStore if workspaces_enabled else SqlAlchemyJobStore
+    store = store_class(db_uri)
+    monkeypatch.setitem(
+        _job_name_to_fn_fullname_map,
+        "scheduled_issue_detection",
+        "mlflow.genai.discovery.job.run_scheduled_issue_detection_job",
+    )
+    executor = mock.Mock(config=JobExecutorConfig(default_timeout=60.0))
+    with ServerWorkspaceContext(workspace):
+        client = MlflowClient(tracking_uri=db_uri)
+        experiment_id = client.create_experiment("scheduled-exclusivity")
+        params = json.dumps({"experiment_id": experiment_id})
+        submitted = store.create_job("scheduled_issue_detection", params, timeout=60.0)
+        run_id = None
+        if recovered:
+            store.start_job(submitted.job_id)
+            run_id = client.create_run(
+                experiment_id, tags={MLFLOW_ISSUE_DETECTION_JOB_ID: submitted.job_id}
+            ).info.run_id
+            executor.recover_jobs.return_value = [JobRecoveryResult(submitted.job_id, "requeue")]
+            monkeypatch.setenv("_MLFLOW_SERVER_UP_TIME", str(submitted.creation_time + 1))
+            _recover_orphaned_executor_jobs(store, executor)
+            assert store.get_job(submitted.job_id).status == JobStatus.PENDING
+            assert client.get_run(run_id).info.status == "RUNNING"
+        holder = store.create_job("scheduled_issue_detection", params, timeout=60.0)
+        store.start_job(holder.job_id)
+        scheduler = _JobScheduler(store, executor, lease_duration=60.0)
+        lock_key = scheduler._exclusive_lock_key(holder, workspace)
+        lock = scheduler._lock_manager.acquire_exclusive_lock(lock_key, holder.job_id)
+        assert lock is not None
+        try:
+            assert scheduler.tick() == 0
+            assert store.get_job(submitted.job_id).status == JobStatus.CANCELED
+            assert store.get_job(holder.job_id).status == JobStatus.RUNNING
+            if recovered:
+                assert client.get_run(run_id).info.status == "KILLED"
+                executor.recover_jobs.assert_called_once_with([submitted.job_id])
+            else:
+                assert client.search_runs([experiment_id]) == []
+            executor.submit_job.assert_not_called()
+            executor.wait_for_job.assert_not_called()
+        finally:
+            scheduler._release_lock(lock)

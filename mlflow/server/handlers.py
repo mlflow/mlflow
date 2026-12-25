@@ -6517,10 +6517,9 @@ def _cancel_issue_detection_run(run_id):
     A request handler for `POST /mlflow/issues/detection-runs/{run_id}/cancel` to cancel an issue
     detection run.
 
-    Cancels the job and marks the run KILLED, as the Issues tab does. The job's worker notices the
-    cancellation only on its next poll and may not end the run itself, so the run is ended here,
-    and a canceled job reads as canceled even if its worker ends the run before stopping (see
-    ``_to_issue_detection_run_proto``). A run that has already ended is returned
+    Cancels the job and leaves a claimed run active until its worker stops. Pending jobs and
+    runs with no job can end immediately. A canceled job reads as canceled while its worker is
+    stopping (see ``_to_issue_detection_run_proto``). A run that has already ended is returned
     unchanged, and so is one whose job ended first and settled it. A run whose job ended without
     settling it is settled as the job ended. A scheduled run its job left behind for a newer
     attempt is settled as failed, and the job, which is running that attempt, is left alone. If
@@ -6555,7 +6554,14 @@ def _cancel_issue_detection_run(run_id):
         # Read again: a job that ended meanwhile settles its run itself before it finishes.
         run = store.get_run(run_id)
         if run.info.status not in _DETECTION_STATUS_BY_RUN_STATUS:
-            if job is None or job.status == EntityJobStatus.CANCELED:
+            if job is not None and job.status == EntityJobStatus.CANCELED:
+                # Cancellation is terminal for the job before its worker stops. The runner
+                # owns ending this run after shutdown, including retried pending cancellations.
+                response_message = CancelIssueDetectionRun.Response(
+                    issue_detection_run=_to_issue_detection_run_proto(run, job, newer_attempt)
+                )
+                return _wrap_response(response_message)
+            if job is None:
                 # A run with no job has nothing that will ever end it.
                 status = RunStatus.KILLED
                 end_time = get_current_time_millis()

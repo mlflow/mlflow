@@ -12546,13 +12546,12 @@ def test_get_issue_detection_run_handler_rejects_other_runs(mock_tracking_store)
     mock_get_job.assert_not_called()
 
 
-def test_cancel_issue_detection_run_handler_cancels_the_job_and_kills_the_run(
+def test_cancel_issue_detection_run_handler_cancels_the_job_and_waits_for_its_worker(
     mock_tracking_store,
 ):
     mock_tracking_store.get_run.side_effect = [
         _detection_run(),
         _detection_run(),
-        _detection_run(status="KILLED", end_time=1700000900000),
     ]
 
     with (
@@ -12568,9 +12567,7 @@ def test_cancel_issue_detection_run_handler_cancels_the_job_and_kills_the_run(
     assert resp.status_code == 200
     assert resp.get_json()["issue_detection_run"]["status"] == "canceled"
     mock_cancel_job.assert_called_once_with("job-detect-1")
-    mock_tracking_store.update_run_info.assert_called_once_with(
-        "run-detect-1", RunStatus.KILLED, end_time=1700000900000, run_name=None
-    )
+    mock_tracking_store.update_run_info.assert_not_called()
 
 
 def test_cancel_issue_detection_run_handler_fails_when_the_job_was_not_canceled(
