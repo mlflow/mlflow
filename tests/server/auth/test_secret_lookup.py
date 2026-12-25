@@ -1,4 +1,5 @@
 import base64
+import shutil
 from unittest import mock
 
 import pytest
@@ -22,8 +23,17 @@ _SECRET_LOOKUP_PATHS = [
 ]
 
 
+@pytest.fixture(scope="session")
+def cached_lookup_auth_db(tmp_path_factory):
+    auth_db = tmp_path_factory.mktemp("secret-lookup-auth") / "auth.db"
+    auth_store = AuthSqlAlchemyStore()
+    auth_store.init_db(f"sqlite:///{auth_db}")
+    auth_store.engine.dispose()
+    return auth_db
+
+
 @pytest.fixture(params=[False, True], ids=["workspace-disabled", "workspace-enabled"])
-def lookup_setup(request, tmp_path, db_uri, monkeypatch):
+def lookup_setup(request, tmp_path, db_uri, monkeypatch, cached_lookup_auth_db):
     workspaces_enabled = request.param
     monkeypatch.setenv("MLFLOW_ENABLE_WORKSPACES", str(workspaces_enabled).lower())
     monkeypatch.setenv("MLFLOW_CRYPTO_KEK_PASSPHRASE", "secret-lookup-test-passphrase")
@@ -36,8 +46,10 @@ def lookup_setup(request, tmp_path, db_uri, monkeypatch):
             authorization_function="mlflow.server.auth:authenticate_request_basic_auth",
         ),
     )
+    auth_db = tmp_path / "auth.db"
+    shutil.copy2(cached_lookup_auth_db, auth_db)
     auth_store = AuthSqlAlchemyStore()
-    auth_store.init_db(f"sqlite:///{tmp_path / 'auth.db'}")
+    auth_store.init_db(f"sqlite:///{auth_db}")
     monkeypatch.setattr(auth, "store", auth_store)
     user = auth_store.create_user("lookup-reader", "synthetic-test-password")
     workspace = "lookup-workspace" if workspaces_enabled else DEFAULT_WORKSPACE_NAME
