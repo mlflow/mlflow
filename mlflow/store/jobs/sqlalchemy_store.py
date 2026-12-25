@@ -689,10 +689,8 @@ class SqlAlchemyJobStore(AbstractJobStore):
 
                 if reconciliation_pending:
                     query = query.filter(
-                        SqlJob
-                        .status_details[ISSUE_DETECTION_RECONCILIATION_PENDING]
-                        .as_boolean()
-                        .is_(True)
+                        SqlJob.status_details[ISSUE_DETECTION_RECONCILIATION_PENDING].as_boolean()
+                        == sqlalchemy.true()
                     )
 
                 if begin_timestamp is not None:
@@ -746,9 +744,9 @@ class SqlAlchemyJobStore(AbstractJobStore):
         return job
 
     def _status_details_unchanged(self, job: SqlJob) -> tuple[Any, ...]:
-        # SQLite ignores SELECT FOR UPDATE. Include the read JSON in its conditional update
-        # so a concurrent worker registration or status update cannot lose another's fields.
-        if self.db_type != "sqlite":
+        # SQLite and SQL Server ignore SELECT FOR UPDATE. Include the read JSON in their
+        # conditional update so concurrent registration cannot lose another worker's fields.
+        if self.db_type not in ("sqlite", "mssql"):
             return ()
         unchanged = SqlJob.status_details == sqlalchemy.bindparam(
             "previous_status_details", job.status_details, type_=SqlJob.status_details.type

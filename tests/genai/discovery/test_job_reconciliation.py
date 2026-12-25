@@ -8,6 +8,8 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+import sqlalchemy
+from sqlalchemy.dialects import mssql
 
 from mlflow import MlflowClient
 from mlflow.entities._job_status import JobStatus
@@ -280,13 +282,16 @@ def test_cancellation_reports_the_state_that_won_against_a_recovery_requeue(
     assert pending_reconciliation(store) == []
 
 
+@pytest.mark.parametrize("db_type", ["sqlite", "mssql"])
 @pytest.mark.parametrize("operation", ["cancel", "status details"])
 def test_concurrent_worker_registration_survives_status_details_updates(
-    lifecycle_store, monkeypatch, operation
+    lifecycle_store, monkeypatch, operation, db_type
 ):
     store, client, workspace = lifecycle_store
     submitted, params = create_detection_job(store, client)
     store.start_job(submitted.job_id)
+    # Both dialects ignore row locking; exercise their guard using real SQLite transactions.
+    monkeypatch.setattr(store, "db_type", db_type)
     update = store._conditional_status_update
     registered = False
 
@@ -403,3 +408,38 @@ def test_reconciled_no_run_cancellations_and_other_job_names_are_not_revisited(l
     ):
         _enqueue_unfinished_jobs(scheduled.creation_time + 1)
         _reconcile_huey_detection_jobs()
+
+
+def test_pending_reconciliation_filter_compiles_for_sql_server(lifecycle_store):
+    store, client, workspace = lifecycle_store
+    pending, params = create_detection_job(store, client)
+    completed = store.create_job(pending.job_name, json.dumps(params))
+    store.cancel_job(pending.job_id)
+    store.cancel_job(completed.job_id)
+    store.complete_issue_detection_reconciliation(completed.job_id)
+    statements = []
+
+    def capture(conn, statement, multiparams, params, execution_options):
+        if isinstance(statement, sqlalchemy.sql.Select):
+            statements.append(statement)
+
+    sqlalchemy.event.listen(store.engine, "before_execute", capture)
+    try:
+        selected = list(
+            store.list_jobs(
+                job_name=pending.job_name,
+                statuses=[JobStatus.CANCELED],
+                reconciliation_pending=True,
+            )
+        )
+    finally:
+        sqlalchemy.event.remove(store.engine, "before_execute", capture)
+    assert [job.job_id for job in selected] == [pending.job_id]
+    assert len(statements) == 1
+    predicate = str(
+        statements[0].whereclause.compile(
+            dialect=mssql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+    assert "JSON_VALUE" in predicate
+    assert "END = 1" in predicate
