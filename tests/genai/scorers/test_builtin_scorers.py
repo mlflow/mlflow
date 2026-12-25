@@ -2898,6 +2898,13 @@ def test_regex_match_get_input_fields():
             ["email", "phone"],
         ),
         (["Sure, here are the details.", "Email john@example.com"], ["email"]),
+        (
+            [
+                {"role": "assistant", "content": "Email john@example.com"},
+                {"role": "assistant", "content": "Anything else?"},
+            ],
+            ["email"],
+        ),
     ],
 )
 def test_pii_detection_flags_pii(outputs, expected_pii):

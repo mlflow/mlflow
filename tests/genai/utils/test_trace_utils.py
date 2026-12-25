@@ -576,6 +576,15 @@ def test_parse_inputs_to_str(input_data, expected):
             ],
             "An ML platform.",
         ),
+        # Assistant-only messages, such as n > 1 choices, are separate outputs
+        (
+            [
+                {"role": "assistant", "content": "First reply"},
+                {"role": "assistant", "content": "Second reply"},
+            ],
+            '{"role": "assistant", "content": "First reply"}\n'
+            '{"role": "assistant", "content": "Second reply"}',
+        ),
         # List of dicts that aren't chat messages
         (
             [{"content": "doc 1"}, {"content": "doc 2"}],

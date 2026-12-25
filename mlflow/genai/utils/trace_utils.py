@@ -750,9 +750,11 @@ def parse_outputs_to_str(value: Any) -> str:
             case [_, _, *_]:
                 items = _to_dict(value)
                 # A list of chat messages is one conversation, so judge its last message, as for
-                # {"messages": [...]}. Other lists are separate outputs that must all be judged.
+                # {"messages": [...]}. Other lists, including assistant-only messages such as
+                # n > 1 choices, are separate outputs that must all be judged.
                 has_roles = all(isinstance(m, dict) and "role" in m for m in items)
-                if has_roles and _is_chat_messages(items):
+                is_conversation = has_roles and any(m["role"] != "assistant" for m in items)
+                if is_conversation and _is_chat_messages(items):
                     return _extract_chat_content(items[-1][_CONTENT_KEY])
                 return "\n".join(parse_outputs_to_str(item) for item in value)
 
