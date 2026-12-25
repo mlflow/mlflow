@@ -207,7 +207,7 @@ class TracingClient:
             # BatchGetTraces returns an empty list if the trace is not found, which is
             # retried with exponential backoff (capped per-interval) up to
             # MLFLOW_GET_TRACE_OTEL_RETRY_TIMEOUT_SECONDS in total.
-            deadline = time.monotonic() + MLFLOW_GET_TRACE_OTEL_RETRY_TIMEOUT_SECONDS.get()
+            deadline = time.monotonic() + self._get_trace_retry_timeout_seconds()
             initial_interval = max(0.0, MLFLOW_GET_TRACE_OTEL_INITIAL_RETRY_INTERVAL_SECONDS.get())
             max_interval = max(0.0, MLFLOW_GET_TRACE_OTEL_MAX_RETRY_INTERVAL_SECONDS.get())
             attempt = 0
@@ -301,6 +301,9 @@ class TracingClient:
             model_id=model_id,
             locations=locations,
         )
+
+    def _get_trace_retry_timeout_seconds(self) -> float:
+        return MLFLOW_GET_TRACE_OTEL_RETRY_TIMEOUT_SECONDS.get()
 
     def _search_traces_max_workers(self) -> int:
         return MLFLOW_SEARCH_TRACES_MAX_THREADS.get()

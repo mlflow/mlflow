@@ -42,6 +42,11 @@ class _ServerTracingClient(TracingClient):
     def store(self):
         return self._store
 
+    def _get_trace_retry_timeout_seconds(self) -> float:
+        # The retry waits for spans this process exports asynchronously. The server exports
+        # nothing for the caller, and sleeping would hold one of the shared tool threads.
+        return 0
+
     def _search_traces_max_workers(self) -> int:
         # A single HTTP tool must not fan out concurrent REST requests for span batches.
         return 1
