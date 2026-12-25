@@ -1043,7 +1043,7 @@
     "defaultMessage" : "（空）",
     "description" : "Models table > tags column > no value"
   },
-  "2JfWh3" : {
+  "dDlPVA" : {
     "defaultMessage" : "ここにプロンプトのコンテンツを入力します。変数を二重中括弧で囲みます（'{{' name '}}'など）。",
     "description" : "A placeholder for the prompt content in the prompt creation modal"
   },

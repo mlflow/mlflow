@@ -1043,7 +1043,7 @@
     "defaultMessage" : "(vacío)",
     "description" : "Models table > tags column > no value"
   },
-  "2JfWh3" : {
+  "dDlPVA" : {
     "defaultMessage" : "Escriba el contenido de la indicación aquí. Envuelva las variables con llaves dobles, por ejemplo, '{{' name '}}'.",
     "description" : "A placeholder for the prompt content in the prompt creation modal"
   },

@@ -1395,10 +1395,6 @@
     "defaultMessage": "State",
     "description": "Column selector label for the state column"
   },
-  "2JfWh3": {
-    "defaultMessage": "Type prompt content here. Wrap variables with double curly brace e.g. '{{' name '}}'.",
-    "description": "A placeholder for the prompt content in the prompt creation modal"
-  },
   "2K8tsp": {
     "defaultMessage": "10",
     "description": "Label for 10 first runs visible in run count selector within runs compare configuration modal"
@@ -13998,6 +13994,10 @@
   "dDbfnY": {
     "defaultMessage": "{count} {count, plural, one {hour} other {hours}}",
     "description": "Formatted trace archival retention in hours"
+  },
+  "dDlPVA": {
+    "defaultMessage": "Type prompt content here. Wrap variables with double curly braces, e.g. '{{' name '}}'.",
+    "description": "A placeholder for the prompt content in the prompt creation modal"
   },
   "dEGUt+": {
     "defaultMessage": "Use this button to automatically detect quality issues in your traces using AI. This feature helps you identify problems like correctness, latency, and other quality concerns in your agent.",
