@@ -318,7 +318,8 @@ def _fetch_http_provider(provider: str, url: str) -> dict[str, ModelInfo] | None
         return None
 
 
-@functools.lru_cache(maxsize=128)
+# Unbounded so a full catalog scan never evicts entries. Only pass bundled provider names.
+@functools.lru_cache(maxsize=None)
 def _load_bundled_provider(provider: str) -> dict[str, ModelInfo]:
     """Load a single provider's catalog from the bundled package resources."""
     resource = _catalog_pkg().joinpath(f"{provider}.json")
@@ -334,6 +335,9 @@ def _load_provider(provider: str) -> dict[str, ModelInfo]:
     """Load a provider's model catalog, trying remote first then bundled fallback."""
     if remote := _fetch_remote_provider(provider):
         return remote
+    # Provider names can come from span attributes, so keep unknown ones out of the unbounded cache.
+    if provider not in _list_provider_names():
+        return {}
     return _load_bundled_provider(provider)
 
 
