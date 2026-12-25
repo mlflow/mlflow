@@ -1671,6 +1671,13 @@ MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS = _BooleanEnvironmentVariable(
     "MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS", False
 )
 
+# Set by the server in the environment of a job that runs on a stored AI Gateway secret with its
+# own ``api_base``. The job's provider requests then follow the same policy as the gateway's for
+# that secret: every address they connect to is checked, and redirects are not followed.
+_MLFLOW_PROVIDER_API_BASE_SSRF_PROTECTION = _BooleanEnvironmentVariable(
+    "_MLFLOW_PROVIDER_API_BASE_SSRF_PROTECTION", False
+)
+
 #: Specifies the secret key used to encrypt webhook secrets in MLflow.
 MLFLOW_WEBHOOK_SECRET_ENCRYPTION_KEY = _EnvironmentVariable(
     "MLFLOW_WEBHOOK_SECRET_ENCRYPTION_KEY", str, None

@@ -10,6 +10,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.gateway.config import EndpointConfig
 from mlflow.gateway.providers.openai import OpenAIConfig, OpenAIProvider
 from mlflow.genai.utils.gateway_utils import get_gateway_config
+from mlflow.genai.utils.provider_requests import post_to_provider
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
 from mlflow.utils.provider_filter import normalize_provider_name
 from mlflow.utils.providers import (
@@ -530,7 +531,7 @@ def _send_request(
     endpoint: str, headers: dict[str, str], payload: dict[str, Any]
 ) -> dict[str, Any]:
     try:
-        response = requests.post(
+        response = post_to_provider(
             url=endpoint,
             headers=headers,
             json=payload,

@@ -36,8 +36,10 @@ def test_token_counter_tracks_usage():
     assert counter.cost_usd == 0.005
 
 
-def test_token_counter_tracks_gateway_response_without_hidden_params():
+@pytest.mark.parametrize("judge_cost", [0.0, 0.04])
+def test_token_counter_prices_native_responses(judge_cost):
     counter = _TokenCounter(model="openai:/gpt-5-mini")
+    counter.add_cost(judge_cost)
     response = ChatCompletionResponse(
         created=0,
         model="gpt-5-mini",
@@ -45,12 +47,16 @@ def test_token_counter_tracks_gateway_response_without_hidden_params():
         usage=ChatUsage(prompt_tokens=200, completion_tokens=80, total_tokens=280),
     )
 
-    counter.track(response)
+    with mock.patch(
+        "mlflow.genai.utils.llm_utils._fetch_model_cost",
+        return_value=_ModelCost(input_cost_per_token=1e-5, output_cost_per_token=1e-4),
+    ):
+        counter.track(response)
+        counter.track(response)
+        assert counter.cost_usd == pytest.approx(judge_cost + 2 * 0.01)
 
-    assert counter.input_tokens == 200
-    assert counter.output_tokens == 80
-    assert counter._cost_usd == 0.0
-    assert counter._model == "openai:/gpt-5-mini"
+    assert counter.input_tokens == 400
+    assert counter.output_tokens == 160
 
 
 def test_token_counter_to_dict_looks_up_cost_when_zero():

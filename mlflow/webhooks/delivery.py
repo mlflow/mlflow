@@ -20,10 +20,12 @@ import requests
 import urllib3
 from cachetools import TTLCache
 from packaging.version import Version
+from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from mlflow.entities.webhook import Webhook, WebhookEvent, WebhookTestResult
 from mlflow.environment_variables import (
+    _MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS,
     MLFLOW_ENABLE_WORKSPACES,
     MLFLOW_WEBHOOK_CACHE_TTL,
     MLFLOW_WEBHOOK_DELIVERY_MAX_WORKERS,
@@ -94,7 +96,10 @@ def _create_webhook_session() -> requests.Session:
     # SSRF-protected adapter validates each connection's peer IP is public at
     # connect time, closing the DNS-rebinding TOCTOU gap between
     # _validate_webhook_url (resolve + check) and the actual request (re-resolve).
-    adapter = SSRFProtectedHTTPAdapter(max_retries=retry_strategy)
+    adapter_class = (
+        HTTPAdapter if _MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS.get() else SSRFProtectedHTTPAdapter
+    )
+    adapter = adapter_class(max_retries=retry_strategy)
     session = requests.Session()
     # Disable env proxy handling: a proxy would make the validated peer the
     # proxy rather than the webhook destination, bypassing the SSRF check.

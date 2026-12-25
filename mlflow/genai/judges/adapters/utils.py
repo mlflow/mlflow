@@ -19,6 +19,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.gateway.constants import (
     MLFLOW_GATEWAY_CLIENT_QUERY_RETRY_CODES,
 )
+from mlflow.genai.utils.provider_requests import post_to_provider
 from mlflow.protos.databricks_pb2 import BAD_REQUEST, INTERNAL_ERROR
 
 _logger = logging.getLogger(__name__)
@@ -186,7 +187,7 @@ def send_chat_request(
     timeout = MLFLOW_GATEWAY_ROUTE_TIMEOUT_SECONDS.get()
     for attempt in range(1 + num_retries):
         try:
-            resp = requests.post(
+            resp = post_to_provider(
                 url=endpoint,
                 headers={"Content-Type": "application/json", **headers},
                 json=payload,
@@ -206,7 +207,7 @@ def send_chat_request(
                 # itself. The request fails without the fallback in both cases.
                 base_url_is_not_endpoint = resp.status_code in (404, 405) or resp.status_code < 400
                 try:
-                    fallback_resp = requests.post(
+                    fallback_resp = post_to_provider(
                         url=fallback,
                         headers={"Content-Type": "application/json", **headers},
                         json=payload,

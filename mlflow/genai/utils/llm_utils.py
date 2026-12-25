@@ -11,11 +11,13 @@ import pydantic
 import requests
 
 import mlflow
+from mlflow.environment_variables import _MLFLOW_PROVIDER_API_BASE_SSRF_PROTECTION
 from mlflow.gateway.config import EndpointType
 from mlflow.gateway.constants import GatewayCaller
 from mlflow.genai.judges.adapters.litellm_adapter import _is_litellm_available
 from mlflow.genai.utils.gateway_utils import gateway_caller as gateway_caller_context
 from mlflow.genai.utils.message_utils import pydantic_to_response_format
+from mlflow.genai.utils.provider_requests import ProviderRequestRefusedError
 from mlflow.metrics.genai.model_utils import _get_provider_instance, _parse_model_uri, _send_request
 from mlflow.tracing.provider import trace_disabled
 from mlflow.tracking._tracking_service.utils import _get_store
@@ -118,12 +120,18 @@ class _TokenCounter:
 
     def track(self, response: litellm.ModelResponse | ResponsePayload) -> None:
         with self._lock:
+            cost = (getattr(response, "_hidden_params", None) or {}).get("response_cost")
             if response.usage:
-                self.input_tokens += response.usage.prompt_tokens or 0
-                self.output_tokens += response.usage.completion_tokens or 0
-            if hidden := getattr(response, "_hidden_params", None):
-                if cost := hidden.get("response_cost"):
-                    self.add_cost(cost)
+                input_tokens = response.usage.prompt_tokens or 0
+                output_tokens = response.usage.completion_tokens or 0
+                self.input_tokens += input_tokens
+                self.output_tokens += output_tokens
+                # Only LiteLLM responses carry a cost. Price the others here, because `cost_usd`
+                # looks up a price only when nothing else has added a cost.
+                if cost is None and self._model:
+                    cost = _lookup_model_cost(self._model, input_tokens, output_tokens)
+            if cost:
+                self.add_cost(cost)
 
     def to_dict(self) -> dict[str, int | float]:
         result = {}
@@ -155,7 +163,10 @@ def _call_llm(
         gateway_caller: The built-in feature to attribute the call to when ``model`` is a
             ``gateway:/`` URI, so the gateway can break its usage down by feature.
     """
-    call = _call_llm_via_litellm if _is_litellm_available() else _call_llm_via_gateway
+    # LiteLLM sends requests with its own HTTP client, which does not apply the protection and
+    # follows redirects.
+    use_litellm = _is_litellm_available() and not _MLFLOW_PROVIDER_API_BASE_SSRF_PROTECTION.get()
+    call = _call_llm_via_litellm if use_litellm else _call_llm_via_gateway
     with gateway_caller_context(gateway_caller):
         return call(
             model,
@@ -230,7 +241,7 @@ def _call_llm_via_gateway(
     max_tokens: int = _DEFAULT_MAX_TOKENS,
     num_retries: int = _DEFAULT_NUM_RETRIES,
 ) -> Any:
-    # Lightweight fallback for when LiteLLM is not installed. Supports
+    # Lightweight fallback for when LiteLLM is not installed or cannot be used. Supports
     # providers with MLflow gateway adapters (OpenAI, Anthropic, Gemini, Mistral)
     # and the MLflow AI Gateway (gateway:/ URIs).
     # Known gaps vs the LiteLLM path: no drop_params
@@ -238,7 +249,7 @@ def _call_llm_via_gateway(
     # strips unsupported params (e.g. response_format) per model before sending
     # the request, while this path sends them as-is. Not an issue for OpenAI
     # and Anthropic which both support structured outputs. Also missing:
-    # no context window management and no per-request cost tracking.
+    # context window management.
     provider_name, model_name = _parse_model_uri(model)
     provider = _get_provider_instance(provider_name, model_name)
 
@@ -260,6 +271,8 @@ def _call_llm_via_gateway(
                 payload=chat_payload,
             )
             break
+        except ProviderRequestRefusedError:
+            raise
         except (
             requests.exceptions.RequestException,
             mlflow.exceptions.MlflowException,
