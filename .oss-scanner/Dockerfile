@@ -1,6 +1,7 @@
-# Build MLflow for Anthropic's OSS Scanner from the repository root (the scanner removes the repository's
-# own .dockerignore, which hides tests/ and dev/ from MLflow's release images). The audit runs offline, so
-# everything the server and its tests need is installed here, the way MLflow's CI (master.yml) does it.
+# Build MLflow for Anthropic's OSS Scanner from the repository root. The repository's own .dockerignore hides
+# tests/ and dev/ from MLflow's release images, so Dockerfile.dockerignore, which Docker prefers, replaces it.
+# The audit runs offline, so everything the server and its tests need is installed here, the way MLflow's CI
+# (master.yml) does it.
 
 # The web UI, built as `.github/workflows/js.yml` builds it, with the Node major from package.json `engines`
 # and the Yarn release the repository commits under yarn/releases/.
