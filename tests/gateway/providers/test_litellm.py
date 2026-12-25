@@ -1251,6 +1251,32 @@ async def test_passthrough_rejects_destination_override_in_request_payload():
     mock_completion.assert_not_called()
 
 
+@pytest.mark.parametrize("protected", [False, True])
+@pytest.mark.parametrize("key", ["extra_headers", "headers"])
+@pytest.mark.parametrize(
+    "header",
+    ["X-HTTP-Method-Override", "x-http-method-override", "X-HTTP-Method", "X-Method-Override"],
+)
+@pytest.mark.asyncio
+async def test_passthrough_strips_method_override_headers(header, key, protected):
+    mock_response = mock_response_with_model_dump()
+    mock_response.model_dump.return_value = {"id": "chatcmpl-123"}
+    payload = {
+        "messages": [{"role": "user", "content": "Hello"}],
+        key: {header: "DELETE", "X-Custom": "kept"},
+    }
+    token = upstream_ssrf_protection.set(protected)
+    try:
+        with mock.patch("litellm.acompletion", return_value=mock_response) as mock_completion:
+            provider = LiteLLMProvider(EndpointConfig(**chat_config()))
+            await provider.passthrough(PassthroughAction.OPENAI_CHAT, payload, headers=None)
+    finally:
+        upstream_ssrf_protection.reset(token)
+
+    assert mock_completion.call_args.kwargs[key] == {"X-Custom": "kept"}
+    assert payload[key] == {header: "DELETE", "X-Custom": "kept"}
+
+
 @pytest.mark.parametrize("operation", ["chat", "chat_stream", "embeddings", "passthrough"])
 @pytest.mark.parametrize(
     "key", ["aws_profile_name", "vertex_credentials", "oauth_client_credentials", "oauth_scope"]
