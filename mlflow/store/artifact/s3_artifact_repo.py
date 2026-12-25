@@ -457,6 +457,13 @@ class S3ArtifactRepository(
         self._upload_archived_trace_data_fileobj(BytesIO(data))
 
     def _upload_archived_trace_data_file(self, local_file: Path) -> None:
+        # Subclasses that only override the bytes hook must keep receiving the payload through it.
+        if (
+            type(self).upload_archived_trace_data_bytes
+            is not S3ArtifactRepository.upload_archived_trace_data_bytes
+        ):
+            self.upload_archived_trace_data_bytes(local_file.read_bytes())
+            return
         with local_file.open("rb") as f:
             self._upload_archived_trace_data_fileobj(f)
 

@@ -66,7 +66,7 @@ from mlflow.protos.databricks_pb2 import (
 from mlflow.store.artifact.artifact_repo import ArtifactRepository
 from mlflow.store.db.db_types import MSSQL, MYSQL, POSTGRES, SQLITE
 from mlflow.store.db.utils import _get_managed_session_maker
-from mlflow.store.tracing.sqlalchemy_store import SqlAlchemyTraceStore
+from mlflow.store.tracing.sqlalchemy_store import SqlAlchemyTraceStore, _batch_span_ids_by_size
 from mlflow.store.tracking.dbmodels.models import (
     SqlSpan,
     SqlSpanMetrics,
@@ -10406,6 +10406,58 @@ def test_write_trace_archival_file_rejects_changed_trace(store: SqlAlchemyStore,
     assert not archive_file.exists()
 
 
+def test_iter_span_contents_reads_spans_in_batches(store: SqlAlchemyStore):
+    exp_id = store.create_experiment("archive-batched-read")
+    trace_id = "tr-batched-read"
+    _create_trace(store, trace_id, exp_id)
+    store.log_spans(exp_id, [create_test_span(trace_id, span_id=i) for i in range(1, 6)])
+    _, db_payload_generation = store.trace_store._load_trace_archival_data(trace_id)
+    with store.ManagedSessionMaker() as session:
+        expected = [
+            content
+            for (content,) in session
+            .query(SqlSpan.content)
+            .filter(SqlSpan.trace_id == trace_id)
+            .order_by(SqlSpan.span_id)
+        ]
+
+    content_queries = []
+
+    def record_content_query(conn, cursor, statement, parameters, context, executemany):
+        if statement.startswith("SELECT spans.content"):
+            content_queries.append(statement)
+
+    sqlalchemy.event.listen(store.engine, "before_cursor_execute", record_content_query)
+    try:
+        with mock.patch("mlflow.store.tracing.sqlalchemy_store._ARCHIVAL_BATCH_MAX_SPANS", 2):
+            contents = list(store.trace_store._iter_span_contents(trace_id, db_payload_generation))
+    finally:
+        sqlalchemy.event.remove(store.engine, "before_cursor_execute", record_content_query)
+
+    assert contents == expected
+    assert len(contents) == 5
+    assert len(content_queries) == 3
+
+
+@pytest.mark.parametrize(
+    ("lengths", "expected"),
+    [
+        ([], []),
+        ([1, 1, 1, 1], [["0", "1", "2"], ["3"]]),
+        ([5, 5, 1], [["0", "1"], ["2"]]),
+        ([1, 50, 1], [["0"], ["1"], ["2"]]),
+    ],
+    ids=["empty", "span-limit", "size-limit", "oversized-span"],
+)
+def test_batch_span_ids_by_size(lengths: list[int], expected: list[list[str]]):
+    with (
+        mock.patch("mlflow.store.tracing.sqlalchemy_store._ARCHIVAL_BATCH_MAX_SPANS", 3),
+        mock.patch("mlflow.store.tracing.sqlalchemy_store._ARCHIVAL_BATCH_MAX_CONTENT_LENGTH", 10),
+    ):
+        span_sizes = [(str(i), length) for i, length in enumerate(lengths)]
+        assert list(_batch_span_ids_by_size(span_sizes)) == expected
+
+
 def test_archive_traces_does_not_hold_whole_trace_in_memory(store: SqlAlchemyStore, tmp_path: Path):
     exp_id = store.create_experiment("archive-memory")
     trace_id = "tr-archive-memory"
@@ -10420,7 +10472,12 @@ def test_archive_traces_does_not_hold_whole_trace_in_memory(store: SqlAlchemySto
         ],
     )
 
-    with mock.patch("mlflow.tracing.otel.otel_archival._MAX_IN_MEMORY_SPANS_BYTES", 1024):
+    with (
+        mock.patch("mlflow.tracing.otel.otel_archival._MAX_IN_MEMORY_SPANS_BYTES", 1024),
+        mock.patch(
+            "mlflow.store.tracing.sqlalchemy_store._ARCHIVAL_BATCH_MAX_CONTENT_LENGTH", 500_000
+        ),
+    ):
         tracemalloc.start()
         try:
             archived = _archive_traces(

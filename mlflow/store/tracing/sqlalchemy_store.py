@@ -205,6 +205,29 @@ _SPAN_SEARCH_TIMESTAMP_TOLERANCE_MS = 10_000
 
 _ARCHIVE_TRACE_TAG_KEYS = frozenset({TraceTagKey.SPANS_LOCATION, TraceTagKey.ARCHIVE_LOCATION})
 
+# Limits on the spans that trace archival loads with one query. The size is approximate because
+# databases measure text length in either characters or bytes.
+_ARCHIVAL_BATCH_MAX_CONTENT_LENGTH = 8 * 1024 * 1024
+_ARCHIVAL_BATCH_MAX_SPANS = 500
+
+
+def _batch_span_ids_by_size(span_sizes: Iterable[tuple[str, int]]) -> Iterator[list[str]]:
+    """Group span IDs into bounded batches. A span over the size limit gets its own batch."""
+    batch: list[str] = []
+    batch_length = 0
+    for span_id, length in span_sizes:
+        if batch and (
+            len(batch) >= _ARCHIVAL_BATCH_MAX_SPANS
+            or batch_length + length > _ARCHIVAL_BATCH_MAX_CONTENT_LENGTH
+        ):
+            yield batch
+            batch = []
+            batch_length = 0
+        batch.append(span_id)
+        batch_length += length
+    if batch:
+        yield batch
+
 
 def _stringify_trace_value(value: Any) -> str | None:
     # Match `TraceInfo.to_proto()`, which stringifies tag and metadata values on the REST path.
@@ -3929,7 +3952,7 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
     def _write_trace_archival_file(
         self, trace_id: str, db_payload_generation: int, archive_file: Path
     ) -> None:
-        """Write the trace's spans to ``archive_file``, holding one span in memory at a time."""
+        """Write the trace's spans to ``archive_file``, holding one batch in memory at a time."""
         with (
             TracesDataPbWriter() as writer,
             closing(self._iter_span_contents(trace_id, db_payload_generation)) as contents,
@@ -3959,20 +3982,21 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
             if current_generation != db_payload_generation:
                 raise MlflowException(f"Trace {trace_id} changed while it was being archived.")
 
-            span_ids = (
+            span_sizes = (
                 session
-                .query(SqlSpan.span_id)
+                .query(SqlSpan.span_id, func.length(SqlSpan.content))
                 .filter(SqlSpan.trace_id == trace_id)
                 .order_by(SqlSpan.span_id)
                 .all()
             )
-            for (span_id,) in span_ids:
-                yield (
+            for span_ids in _batch_span_ids_by_size(span_sizes):
+                for (content,) in (
                     session
                     .query(SqlSpan.content)
-                    .filter(SqlSpan.trace_id == trace_id, SqlSpan.span_id == span_id)
-                    .scalar()
-                )
+                    .filter(SqlSpan.trace_id == trace_id, SqlSpan.span_id.in_(span_ids))
+                    .order_by(SqlSpan.span_id)
+                ):
+                    yield content
 
     def _is_trace_actionable_for_archival(self, trace_info: TraceInfo) -> bool:
         spans_location = trace_info.tags.get(TraceTagKey.SPANS_LOCATION)

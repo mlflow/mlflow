@@ -814,6 +814,23 @@ def test_upload_archived_trace_data_file_streams_from_disk(tmp_path):
     ]
 
 
+def test_upload_archived_trace_data_file_honors_subclass_bytes_override(tmp_path):
+    class PrefixingRepository(S3ArtifactRepository):
+        def upload_archived_trace_data_bytes(self, data):
+            super().upload_archived_trace_data_bytes(b"ENC" + data)
+
+    repo = PrefixingRepository("s3://test-bucket/some/path")
+    archive_file = tmp_path / TRACE_ARCHIVAL_FILENAME
+    archive_file.write_bytes(b"protobuf-bytes")
+    mock_s3 = mock.Mock()
+
+    with mock.patch.object(repo, "_get_s3_client", return_value=mock_s3):
+        repo._upload_archived_trace_data_file(archive_file)
+
+    mock_s3.upload_fileobj.assert_called_once()
+    assert mock_s3.upload_fileobj.call_args.kwargs["Fileobj"].read() == b"ENCprotobuf-bytes"
+
+
 def test_archived_trace_data_round_trip():
     repo = S3ArtifactRepository("s3://test-bucket/some/path")
     trace_data = TraceData(spans=[_make_span()])
