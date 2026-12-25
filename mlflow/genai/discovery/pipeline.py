@@ -5,6 +5,7 @@ import logging
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 from dataclasses import dataclass
 from threading import Event
 
@@ -877,6 +878,19 @@ def _merge_cost_findings(
     return added
 
 
+@contextmanager
+def _discovery_run(run_id: str | None, *, finish_run: bool):
+    mlflow.start_run(run_id=run_id, tags={MLFLOW_RUN_TYPE: MLFLOW_RUN_TYPE_ISSUE_DETECTION})
+    try:
+        yield
+    except BaseException:
+        mlflow.end_run(status="FAILED")
+        raise
+    else:
+        # Server jobs still need to persist completion metadata and their checkpoint.
+        mlflow.end_run(status="FINISHED" if finish_run else "RUNNING")
+
+
 @record_usage_event(DiscoverIssuesEvent)
 def discover_issues(
     experiment_id: str | None = None,
@@ -888,6 +902,8 @@ def discover_issues(
     run_id: str | None = None,
     categories: list[str] = DEFAULT_CATEGORIES,
     instructions: str | None = None,
+    *,
+    _finish_run: bool = True,
 ) -> DiscoverIssuesResult:
     """
     Discover quality and operational issues in traces.
@@ -922,6 +938,8 @@ def discover_issues(
         instructions: Free-text detection priorities saved on the experiment, applied to the
             stages that decide what to flag and how severe it is. Steers the run; it cannot
             redefine the task.
+        _finish_run: Whether to finish the run on success. Server jobs leave it running until
+            they have persisted issue summaries and the scheduled checkpoint.
 
     Returns:
         A :class:`DiscoverIssuesResult` with discovered issues, how many of them are new,
@@ -1023,10 +1041,9 @@ def discover_issues(
         )
 
     update_status_details({"stage": "Identifying issues from traces..."})
-    # Open for the whole pipeline, not just the triage evaluation: leaving this block terminates
-    # the run, and every consumer reads the run to decide whether a detection has finished. The
-    # phases below would otherwise file their issues against a run that already read FINISHED.
-    with mlflow.start_run(run_id=run_id, tags={MLFLOW_RUN_TYPE: MLFLOW_RUN_TYPE_ISSUE_DETECTION}):
+    # Keep the run running while findings are filed. Server jobs finish it after saving their
+    # completion metadata; direct callers finish it when this context exits.
+    with _discovery_run(run_id, finish_run=_finish_run):
         # Every batch logs under this run, so the judge cost read below covers all of them.
         triage_eval, *_ = [
             mlflow.genai.evaluate(data=batch, scorers=batch_scorers)
@@ -1180,7 +1197,7 @@ def discover_issues(
         # never maps a finding onto an issue it was not shown. Counted this way because a lost
         # match is filed as new, and because `run_id` can be reused across detections.
         offered = {candidate.issue_id for candidate in candidates}
-        new_issue_count = sum(1 for issue in issues if issue.issue_id not in offered)
+        new_issue_ids = [issue.issue_id for issue in issues if issue.issue_id not in offered]
 
         # Only real sessions: grouping keys a trace without one by its own ID, which must not be
         # written to its issue reference as a session.
@@ -1219,7 +1236,8 @@ def discover_issues(
             summary=summary,
             total_traces_analyzed=len(triage_traces),
             total_cost_usd=token_counter.cost_usd,
-            new_issue_count=new_issue_count,
+            new_issue_count=len(new_issue_ids),
+            new_issue_ids=new_issue_ids,
         )
 
         # Log artifacts to the triage run
