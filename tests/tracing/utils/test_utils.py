@@ -1066,7 +1066,7 @@ def test_builtin_cost_uses_databricks_catalog_for_databricks_names_with_provider
     monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
     with (
         mock.patch.dict("sys.modules", {"litellm": None}),
-        mock.patch("mlflow.utils.providers._scan_bundled_providers", return_value=None),
+        mock.patch("mlflow.utils.providers._scan_bundled_providers", return_value=None) as scan,
         mock.patch(
             "mlflow.tracing.utils.builtin_cost_per_token", wraps=builtin_cost_per_token
         ) as cost_per_token,
@@ -1076,6 +1076,7 @@ def test_builtin_cost_uses_databricks_catalog_for_databricks_names_with_provider
             {"input_tokens": 1000, "output_tokens": 500},
             model_provider="anthropic",
         )
+    scan.assert_not_called()
     cost_per_token.assert_called_once_with(
         model="databricks-claude-sonnet-4-6",
         prompt_tokens=1000,
