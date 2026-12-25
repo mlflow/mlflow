@@ -737,8 +737,14 @@ def parse_inputs_to_str(value: Any) -> str:
     return str(value)
 
 
-def parse_outputs_to_str(value: Any) -> str:
-    """Parse the outputs to a string compatible with the judges API"""
+def parse_outputs_to_str(value: Any, *, ensure_ascii: bool = True) -> str:
+    """Parse the outputs to a string compatible with the judges API
+
+    Args:
+        value: The outputs to parse.
+        ensure_ascii: Passed to ``json.dumps`` when the outputs are serialized as JSON.
+            Set to False to keep non-ASCII characters instead of ``\\uXXXX`` escapes.
+    """
     if is_none_or_nan(value):
         return " "
     if isinstance(value, str):
@@ -748,7 +754,7 @@ def parse_outputs_to_str(value: Any) -> str:
         match value:
             # PyFuncModel.predict wraps a single output in a list
             case [item]:
-                return parse_outputs_to_str(item)
+                return parse_outputs_to_str(item, ensure_ascii=ensure_ascii)
             case [_, _, *_]:
                 items = _to_dict(value)
                 # A list of chat messages is one conversation, so judge its last message, as for
@@ -761,7 +767,9 @@ def parse_outputs_to_str(value: Any) -> str:
                 is_conversation = has_chat_roles and any(m["role"] != "assistant" for m in items)
                 if is_conversation and _is_chat_messages(items):
                     return _extract_chat_content(items[-1][_CONTENT_KEY])
-                return "\n".join(parse_outputs_to_str(item) for item in value)
+                return "\n".join(
+                    parse_outputs_to_str(item, ensure_ascii=ensure_ascii) for item in value
+                )
 
     value = _to_dict(value)
 
@@ -769,7 +777,7 @@ def parse_outputs_to_str(value: Any) -> str:
     if isinstance(value, str):
         return value
     if not isinstance(value, dict):
-        return json.dumps(value, cls=TraceJSONEncoder)
+        return json.dumps(value, cls=TraceJSONEncoder, ensure_ascii=ensure_ascii)
 
     if _is_chat_choices(value.get(_CHOICES_KEY)):
         content = _extract_chat_content(value[_CHOICES_KEY][0][_MESSAGE_KEY][_CONTENT_KEY])
@@ -778,7 +786,7 @@ def parse_outputs_to_str(value: Any) -> str:
     elif _is_responses_api_output(value.get(_OUTPUT_KEY)):
         content = _extract_responses_api_content(value[_OUTPUT_KEY])
     else:
-        content = json.dumps(value, cls=TraceJSONEncoder)
+        content = json.dumps(value, cls=TraceJSONEncoder, ensure_ascii=ensure_ascii)
     return content
 
 
