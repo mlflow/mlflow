@@ -2580,7 +2580,8 @@ def test_search_traces_with_locations(mock_client):
 
 
 @pytest.fixture
-def no_selected_experiment(monkeypatch):
+def no_selected_experiment(mock_client, monkeypatch):
+    mock_client.tracking_uri = mlflow.get_tracking_uri()
     monkeypatch.delenv("MLFLOW_EXPERIMENT_ID", raising=False)
     monkeypatch.delenv("MLFLOW_EXPERIMENT_NAME", raising=False)
     with (
@@ -2659,11 +2660,12 @@ def test_search_traces_with_unity_catalog_location_uses_experiment_env(
     assert mock_client.search_traces.call_args.kwargs["locations"] == ["c.s.789"]
 
 
-def test_search_traces_with_unity_catalog_location_uses_active_run_experiment(
+def test_search_traces_with_unity_catalog_location_ignores_active_run_experiment(
     mock_client, no_selected_experiment
 ):
+    # UC trace writes follow set_experiment even inside another experiment's run.
     mock_client.search_traces.return_value = PagedList([], token=None)
-    mock_client._resolve_uc_trace_location.return_value = "c.s.321"
+    mock_client._resolve_uc_trace_location.return_value = "C.S.456"
     run = mock.Mock()
     run.info.experiment_id = "321"
     with (
@@ -2671,9 +2673,33 @@ def test_search_traces_with_unity_catalog_location_uses_active_run_experiment(
         mock.patch("mlflow.tracking.fluent._get_latest_active_run", return_value=run),
         pytest.warns(UserWarning, match="without a time range constraint"),
     ):
+        # Catalog and schema match case-insensitively.
         mlflow.search_traces(locations=[UnityCatalog(catalog_name="c", schema_name="s")])
 
-    mock_client._resolve_uc_trace_location.assert_called_once_with("321")
+    mock_client._resolve_uc_trace_location.assert_called_once_with("456")
+    assert mock_client.search_traces.call_args.kwargs["locations"] == ["C.S.456"]
+
+
+def test_search_traces_with_unity_catalog_location_on_other_tracking_server(
+    mock_client, no_selected_experiment
+):
+    mock_client.tracking_uri = "databricks://other"
+    with (
+        mock.patch("mlflow.tracking.fluent._active_experiment_id", "456"),
+        pytest.raises(MlflowException, match="different tracking server"),
+    ):
+        mlflow.search_traces(locations=[UnityCatalog(catalog_name="c", schema_name="s")])
+
+    mock_client._resolve_uc_trace_location.assert_not_called()
+
+
+def test_search_traces_rejects_empty_unity_catalog_table_prefix(mock_client):
+    with pytest.raises(MlflowException, match="must not be empty"):
+        mlflow.search_traces(
+            locations=[UnityCatalog(catalog_name="c", schema_name="s", table_prefix="")]
+        )
+
+    mock_client.search_traces.assert_not_called()
 
 
 def test_search_sessions_normalizes_unity_catalog_locations_once(

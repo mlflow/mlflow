@@ -105,9 +105,15 @@ def _normalize_locations(
     normalized = []
     for loc in locations:
         if isinstance(loc, UnityCatalog):
+            if loc.table_prefix == "":
+                raise MlflowException.invalid_parameter_value(
+                    "UnityCatalog table_prefix must not be empty. Omit it or pass a prefix."
+                )
             if loc.table_prefix is None:
                 selected_location = selected_location or _resolve_selected_uc_location(client)
-                if not selected_location.startswith(f"{loc.catalog_name}.{loc.schema_name}."):
+                # Unity Catalog identifiers are case-insensitive.
+                expected = f"{loc.catalog_name}.{loc.schema_name}.".lower()
+                if not selected_location.lower().startswith(expected):
                     raise MlflowException.invalid_parameter_value(
                         f"UnityCatalog location '{loc.catalog_name}.{loc.schema_name}' has no "
                         f"table_prefix, and the selected experiment stores its traces in "
@@ -123,13 +129,15 @@ def _normalize_locations(
 def _resolve_selected_uc_location(client: "TracingClient") -> str:
     from mlflow.tracking import fluent
 
-    # Same order as trace writes, minus the implicit default experiment.
-    run = fluent._get_latest_active_run()
-    experiment_id = (
-        run.info.experiment_id
-        if run
-        else fluent._active_experiment_id or fluent._get_experiment_id_from_env()
-    )
+    # The selected experiment is process-global, so only apply it to the process's own backend.
+    if client.tracking_uri != mlflow.get_tracking_uri():
+        raise MlflowException.invalid_parameter_value(
+            "A UnityCatalog location has no table_prefix, and this client targets a different "
+            "tracking server than the active experiment. Pass table_prefix explicitly."
+        )
+    # Same experiment the UC trace writer uses (provider._resolve_experiment_uc_location),
+    # minus the implicit default experiment.
+    experiment_id = fluent._active_experiment_id or fluent._get_experiment_id_from_env()
     if not experiment_id:
         raise MlflowException.invalid_parameter_value(
             "A UnityCatalog location has no table_prefix and there is no active experiment to "
