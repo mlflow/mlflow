@@ -44,6 +44,12 @@ from mlflow.genai.scorers.base import (
 )
 from mlflow.genai.scorers.builtin_scorers import (
     BuiltInScorer,
+    Correctness,
+    Equivalence,
+    ExpectationsGuidelines,
+    Guidelines,
+    RelevanceToQuery,
+    Safety,
     _validate_required_fields,
     resolve_scorer_fields,
 )
@@ -68,6 +74,16 @@ _CONFIG_FIELDS = (
     "embedding_model",
     "embedding_dim",
     "retrieval_fields",
+)
+
+# Other built-ins support optional fields or discover missing inputs through trace tools.
+_BUILTIN_SCORERS_WITH_REQUIRED_FIELDS = (
+    Correctness,
+    Equivalence,
+    ExpectationsGuidelines,
+    Guidelines,
+    RelevanceToQuery,
+    Safety,
 )
 
 # Databricks embedding endpoints have stricter input size limits than other providers.
@@ -343,7 +359,7 @@ class MemoryAugmentedJudge(Judge):
         self._lazy_init()
 
         is_builtin = isinstance(self._base_judge, BuiltInScorer)
-        if is_builtin:
+        if isinstance(self._base_judge, _BUILTIN_SCORERS_WITH_REQUIRED_FIELDS):
             fields = resolve_scorer_fields(
                 trace,
                 self._base_judge,
@@ -407,7 +423,7 @@ class MemoryAugmentedJudge(Judge):
             signature = self._base_signature.with_instructions(instructions).with_updated_fields(
                 "result", type_=self.feedback_value_type
             )
-            model = self.model or get_default_model()
+            model = getattr(self._base_judge, "model", None) or get_default_model()
             with dspy.context(lm=construct_dspy_lm(model)):
                 response = dspy.Predict(signature)(**{
                     name: query_kwargs[name] for name in signature.input_fields
@@ -496,8 +512,8 @@ class MemoryAugmentedJudge(Judge):
         return [g.guideline_text for g in self._semantic_memory]
 
     @property
-    def model(self) -> str:
-        return self._base_judge.model
+    def model(self) -> str | None:
+        return getattr(self._base_judge, "model", None)
 
     @property
     def feedback_value_type(self) -> Any:

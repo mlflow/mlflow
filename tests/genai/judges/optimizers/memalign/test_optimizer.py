@@ -41,16 +41,21 @@ from mlflow.genai.judges.optimizers.memalign.prompts import (
 )
 from mlflow.genai.judges.utils import FieldExtraction
 from mlflow.genai.scorers import (
+    Completeness,
     Fluency,
     Guidelines,
     RelevanceToQuery,
     RetrievalGroundedness,
     RetrievalRelevance,
     Safety,
+    Summarization,
+    ToolCallCorrectness,
     get_scorer,
 )
 from mlflow.genai.scorers.base import Scorer, ScorerKind, SerializedScorer
 from mlflow.tracking.fluent import _get_experiment_id
+
+from tests.genai.judges.test_judge_base import MockJudgeImplementation
 
 _HUMAN_SOURCE = AssessmentSource(source_type=AssessmentSourceType.HUMAN, source_id="user1")
 
@@ -1038,6 +1043,107 @@ def test_aligned_builtin_judge_isolates_concurrent_memory(sample_traces):
         assert f"output_{1 - index}" not in prompt
         assert f"output_{index}" in active_memory
         assert f"output_{1 - index}" not in active_memory
+
+
+@pytest.mark.parametrize("exact_match", [False, True])
+def test_aligned_builtin_judge_respects_optional_expectations(exact_match, sample_traces):
+    tool = {
+        "type": "function",
+        "function": {
+            "name": "calculator",
+            "description": "Add two integers.",
+            "parameters": {
+                "type": "object",
+                "properties": {"left": {"type": "integer"}, "right": {"type": "integer"}},
+                "required": ["left", "right"],
+            },
+        },
+    }
+    with mlflow.start_span(name="agent") as root_span:
+        root_span.set_inputs({"question": "What is 2 + 2?"})
+        with mlflow.start_span(name="chat", span_type=SpanType.CHAT_MODEL) as chat:
+            chat.set_inputs({"tools": [tool]})
+        with mlflow.start_span(name="calculator", span_type=SpanType.TOOL) as call:
+            call.set_inputs({"left": 2, "right": 2})
+            call.set_outputs(4)
+        root_span.set_outputs("4")
+    trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
+    judge = ToolCallCorrectness(
+        name="test_judge", model="openai:/synthetic-model", should_exact_match=exact_match
+    )
+    mlflow.log_expectation(
+        trace_id=sample_traces[0].info.trace_id,
+        name="expected_tool_calls",
+        value=[{"name": "calculator", "arguments": {"left": 2, "right": 2}}],
+    )
+    training_trace = _refresh(sample_traces[0])
+    with mock_apis(guidelines=["Check the tool choice"]) as mocks:
+        mocks["search"].return_value = MagicMock(indices=[0])
+        aligned = MemAlignOptimizer().align(judge, [training_trace])
+        with _mock_judge_requests() as requests:
+            if exact_match:
+                with pytest.raises(
+                    MlflowException, match="should_exact_match=True requires expectations"
+                ):
+                    aligned(trace=trace)
+                assert requests == []
+            else:
+                result = aligned(trace=trace)
+                assert result.value == "yes"
+                assert len(requests) == 1
+                assert "calculator" in _judge_request_text(requests[0])
+                assert "Check the tool choice" in _judge_request_text(requests[0])
+
+
+@pytest.mark.parametrize("scorer_class", [Completeness, Summarization])
+def test_aligned_builtin_judge_preserves_agentic_trace_fallback(scorer_class, sample_traces):
+    with mlflow.start_span(name="root"):
+        with mlflow.start_span(name="child") as child:
+            child.set_inputs("Nested question")
+            child.set_outputs("Nested response")
+    trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
+    judge = scorer_class(name="test_judge", model="openai:/synthetic-model")
+    with mock_apis(guidelines=["Inspect the child spans"]) as mocks:
+        mocks["search"].return_value = MagicMock(indices=[0])
+        aligned = MemAlignOptimizer().align(judge, sample_traces[:1])
+        with (
+            patch(
+                "mlflow.genai.scorers.builtin_scorers.get_chat_completions_with_structured_output",
+                side_effect=MlflowException("Synthetic field extraction unavailable"),
+            ),
+            _mock_judge_requests() as requests,
+        ):
+            result = aligned(trace=trace)
+    assert result.value == "yes"
+    assert len(requests) == 1
+    assert requests[0].trace is trace
+    assert "Inspect the child spans" in _judge_request_text(requests[0])
+
+
+def test_aligned_model_free_judge_uses_default_model(sample_traces):
+    judge = MockJudgeImplementation(name="test_judge")
+    mlflow.log_expectation(
+        trace_id=sample_traces[0].info.trace_id, name="expected_response", value="Expected answer"
+    )
+    training_trace = _refresh(sample_traces[0])
+    lm = DummyLM([{"result": True, "rationale": "Synthetic custom judgment"}])
+    with mock_apis(guidelines=["Use the learned criterion"]) as mocks:
+        mocks["search"].return_value = MagicMock(indices=[0])
+        aligned = MemAlignOptimizer().align(judge, [training_trace])
+        with (
+            patch(
+                "mlflow.genai.judges.optimizers.memalign.optimizer.get_default_model",
+                return_value="openai:/synthetic-default",
+            ),
+            patch("dspy.LM", return_value=lm) as construct,
+        ):
+            result = aligned(inputs="Synthetic question", outputs="Synthetic answer")
+    assert aligned.model is None
+    assert result.value is True
+    assert result.rationale == "Synthetic custom judgment"
+    assert result.source.source_id == "openai:/synthetic-default"
+    construct.assert_called_once_with(model="openai/synthetic-default")
+    assert "Use the learned criterion" in lm.history[0]["messages"][0]["content"]
 
 
 def test_memory_augmented_judge_extracts_inputs_outputs_from_trace(sample_judge, sample_traces):
