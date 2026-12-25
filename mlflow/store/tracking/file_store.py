@@ -169,12 +169,12 @@ def _validate_new_trace_id(trace_id: str) -> None:
 
 def _validate_new_assessment_id(assessment_id: str | None) -> None:
     # Clients embed assessment ids in REST request paths, so a client-supplied id must stay one URL
-    # path segment: "." and "..", "/" and a backslash (which browsers treat as "/") move the request
-    # to another route, and "%", "?", "#" and control characters change how the path is decoded or
-    # where it ends. Generated ids ("a-<hex>") always pass.
+    # path segment: an empty id, "." and "..", "/" and a backslash (which browsers treat as "/")
+    # move the request to another route, and "%", "?", "#" and control characters change how the
+    # path is decoded or where it ends. Generated ids ("a-<hex>") always pass.
     if assessment_id is None:
         return
-    if assessment_id in (".", "..") or any(
+    if assessment_id in ("", ".", "..") or any(
         c in "/\\%?#" or ord(c) < 32 or ord(c) == 127 for c in assessment_id
     ):
         raise MlflowException(

@@ -962,6 +962,7 @@ def test_start_trace_rejects_assessment_from_another_trace(store):
 @pytest.mark.parametrize(
     "assessment_id",
     [
+        "",
         "../../../workspaces/other",
         "a-1/other",
         "a-1\\other",
@@ -1010,7 +1011,8 @@ def test_create_assessment_accepts_client_assessment_id(store_and_trace_info, as
     assert store.get_assessment(trace_info.request_id, assessment_id).name == "correctness"
 
 
-def test_start_trace_rejects_assessment_id_outside_one_path_segment(store):
+@pytest.mark.parametrize("assessment_id", ["", "../../../workspaces/other"])
+def test_start_trace_rejects_assessment_id_outside_one_path_segment(store, assessment_id):
     exp_id = store.create_experiment("test_start_trace_assessment_id")
     trace_id = f"tr-{uuid.uuid4().hex}"
     feedback = Feedback(
@@ -1018,7 +1020,7 @@ def test_start_trace_rejects_assessment_id_outside_one_path_segment(store):
         value=True,
         source=AssessmentSource(source_type=AssessmentSourceType.HUMAN, source_id="user1"),
     )
-    feedback.assessment_id = "../../../workspaces/other"
+    feedback.assessment_id = assessment_id
 
     with pytest.raises(MlflowException, match="assessment_id") as e:
         store.start_trace(
