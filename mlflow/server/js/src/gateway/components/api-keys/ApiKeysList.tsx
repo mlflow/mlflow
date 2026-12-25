@@ -102,9 +102,9 @@ export const ApiKeysList = ({
     setDeleteModalSecrets(selectedSecrets);
   };
 
-  const handleDeleteSuccess = () => {
-    setDeleteModalSecrets([]);
-    setRowSelection({});
+  const handleDeleteSettled = (failedSecrets: SecretInfo[]) => {
+    setDeleteModalSecrets(failedSecrets);
+    setRowSelection(Object.fromEntries(failedSecrets.map((secret) => [secret.secret_id, true])));
     onApiKeyDeleted?.();
   };
 
@@ -398,7 +398,7 @@ export const ApiKeysList = ({
         secrets={deleteModalSecrets}
         getEndpointsForSecret={getEndpointsForSecret}
         onClose={() => setDeleteModalSecrets([])}
-        onSuccess={handleDeleteSuccess}
+        onSettled={handleDeleteSettled}
       />
     </div>
   );
