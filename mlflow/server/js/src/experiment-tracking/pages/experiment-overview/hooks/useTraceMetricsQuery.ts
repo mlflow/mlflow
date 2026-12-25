@@ -12,6 +12,7 @@ import { shouldEnableBatchedTokenMetricQueries } from '../../../../common/utils/
 import { useSqlWarehouseContextSafe } from '../../experiment-page-tabs/SqlWarehouseContext';
 
 export const TRACE_METRICS_QUERY_KEY = 'traceMetrics';
+export const TRACE_METRICS_RESULT_LIMIT = 1000;
 
 /**
  * Query aggregated trace metrics for experiments
@@ -71,6 +72,8 @@ interface UseTraceMetricsQueryParams {
   filters?: string[];
   /** Optional: Dimensions to group metrics by (e.g. `assessment_name`) */
   dimensions?: string[];
+  /** Optional: Maximum number of data points to return. */
+  maxResults?: number;
   /** Optional: Whether the query is enabled. Defaults to true. */
   enabled?: boolean;
   /** Optional: Poll while the query has no metric values. */
@@ -88,6 +91,7 @@ export function useTraceMetricsQuery({
   timeIntervalSeconds,
   filters,
   dimensions,
+  maxResults,
   enabled = true,
   refetchIntervalWhileEmptyMs,
 }: UseTraceMetricsQueryParams) {
@@ -114,6 +118,7 @@ export function useTraceMetricsQuery({
     end_time_ms: endTimeMs,
     filters,
     dimensions,
+    max_results: maxResults,
   };
 
   // V4 backend requires start_time_ms, end_time_ms, and sql_warehouse_id; disable queries that omit them.
@@ -136,6 +141,7 @@ export function useTraceMetricsQuery({
       timeIntervalSeconds,
       filters,
       dimensions,
+      maxResults,
       sqlWarehouseId,
     ],
     queryFn: async () => {

@@ -6,7 +6,7 @@ import {
   TraceDimensionKey,
   TIME_BUCKET_DIMENSION_KEY,
 } from '@databricks/web-shared/model-trace-explorer';
-import { useTraceMetricsQuery } from './useTraceMetricsQuery';
+import { useTraceMetricsQuery, TRACE_METRICS_RESULT_LIMIT } from './useTraceMetricsQuery';
 import type { ChartZoomState } from '../utils/chartUtils';
 import { formatTimestampForTraceMetrics, useChartZoom } from '../utils/chartUtils';
 import { useOverviewChartContext } from '../OverviewChartContext';
@@ -61,10 +61,14 @@ export function useTraceRequestsChartData(): UseTraceRequestsChartDataResult {
     aggregations: [{ aggregation_type: AggregationType.COUNT }],
     timeIntervalSeconds,
     dimensions: [TraceDimensionKey.TRACE_STATUS],
+    maxResults: TRACE_METRICS_RESULT_LIMIT + 1,
     filters,
   });
 
-  const traceCountDataPoints = useMemo(() => traceCountData?.data_points || [], [traceCountData?.data_points]);
+  const traceCountDataPoints = useMemo(
+    () => traceCountData?.data_points.slice(0, TRACE_METRICS_RESULT_LIMIT) || [],
+    [traceCountData?.data_points],
+  );
 
   // Get total requests by summing across all status rows
   const totalRequests = useMemo(

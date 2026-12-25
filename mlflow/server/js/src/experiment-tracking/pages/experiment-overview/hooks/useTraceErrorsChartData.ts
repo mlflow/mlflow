@@ -7,7 +7,7 @@ import {
   TraceDimensionKey,
   TIME_BUCKET_DIMENSION_KEY,
 } from '@databricks/web-shared/model-trace-explorer';
-import { useTraceMetricsQuery } from './useTraceMetricsQuery';
+import { useTraceMetricsQuery, TRACE_METRICS_RESULT_LIMIT } from './useTraceMetricsQuery';
 import { formatTimestampForTraceMetrics } from '../utils/chartUtils';
 import { useOverviewChartContext } from '../OverviewChartContext';
 
@@ -64,10 +64,14 @@ export function useTraceErrorsChartData(): UseTraceErrorsChartDataResult {
     aggregations: [{ aggregation_type: AggregationType.COUNT }],
     timeIntervalSeconds,
     dimensions: [TraceDimensionKey.TRACE_STATUS],
+    maxResults: TRACE_METRICS_RESULT_LIMIT + 1,
     filters,
   });
 
-  const dataPoints = useMemo(() => traceCountData?.data_points || [], [traceCountData?.data_points]);
+  const dataPoints = useMemo(
+    () => traceCountData?.data_points.slice(0, TRACE_METRICS_RESULT_LIMIT) || [],
+    [traceCountData?.data_points],
+  );
 
   // Build per-timestamp maps for error counts and total counts from the status-dimensioned data
   const { errorByTimestamp, totalByTimestamp, totalErrors, totalTraces } = useMemo(() => {

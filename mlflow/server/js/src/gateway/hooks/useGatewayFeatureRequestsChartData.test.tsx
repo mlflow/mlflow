@@ -7,6 +7,8 @@ import { getAjaxUrl } from '@mlflow/mlflow/src/common/utils/FetchUtils';
 import { setupServer } from '../../common/utils/setup-msw';
 import { OverviewChartProvider } from '../../experiment-tracking/pages/experiment-overview/OverviewChartContext';
 import { OTHER_CALLERS } from '../utils/gatewayFeatures';
+import { useTraceRequestsChartData } from '../../experiment-tracking/pages/experiment-overview/hooks/useTraceRequestsChartData';
+import { useTraceErrorsChartData } from '../../experiment-tracking/pages/experiment-overview/hooks/useTraceErrorsChartData';
 import { useGatewayFeatureRequestsChartData } from './useGatewayFeatureRequestsChartData';
 
 const FIRST_BUCKET = '2026-11-13T10:00:00Z';
@@ -37,7 +39,7 @@ describe('useGatewayFeatureRequestsChartData', () => {
               dimensions: { time_bucket: bucket, trace_status: 'OK' },
               values: { COUNT: count },
             }));
-        return res(ctx.json({ data_points: dataPoints.slice(0, 1000) }));
+        return res(ctx.json({ data_points: dataPoints.slice(0, body.max_results ?? 1000) }));
       }),
     );
   };
@@ -93,9 +95,9 @@ describe('useGatewayFeatureRequestsChartData', () => {
   });
 
   it.each([
-    { query: 'callers', bucketCount: 720, callersPerBucket: 2, completeBuckets: 499 },
+    { query: 'callers', bucketCount: 720, callersPerBucket: 2, completeBuckets: 500 },
     { query: 'callers with a partial final bucket', bucketCount: 340, callersPerBucket: 3, completeBuckets: 333 },
-    { query: 'totals', bucketCount: 1100, callersPerBucket: 0, completeBuckets: 999 },
+    { query: 'totals', bucketCount: 1100, callersPerBucket: 0, completeBuckets: 1000 },
   ])(
     'leaves incomplete buckets unknown when $query reach the result limit',
     async ({ bucketCount, callersPerBucket, completeBuckets }) => {
@@ -150,6 +152,60 @@ describe('useGatewayFeatureRequestsChartData', () => {
     },
   );
 
+  it.each([
+    { bucketCount: 500, callersPerBucket: 2 },
+    { bucketCount: 1000, callersPerBucket: 0 },
+  ])(
+    'keeps all complete buckets for exactly 1000 groups ($callersPerBucket callers per bucket)',
+    async ({ bucketCount, callersPerBucket }) => {
+      const timeBuckets = Array.from(
+        { length: bucketCount },
+        (_, index) => new Date(FIRST_BUCKET).getTime() + index * 3600 * 1000,
+      );
+      const callers: Record<string, number> = callersPerBucket ? { judge: 1, simulator: 1 } : {};
+      respondWith(
+        Object.fromEntries(timeBuckets.map((timestampMs) => [new Date(timestampMs).toISOString(), callers])),
+        Object.fromEntries(
+          timeBuckets.map((timestampMs) => [new Date(timestampMs).toISOString(), Math.max(callersPerBucket, 1)]),
+        ),
+      );
+
+      const { result } = renderHook(() => useGatewayFeatureRequestsChartData(), {
+        wrapper: createWrapper(timeBuckets),
+      });
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+      expect(result.current.hasIncompleteBuckets).toBe(false);
+      expect(result.current.chartData).toHaveLength(bucketCount);
+      expect(result.current.chartData[bucketCount - 1].values).toEqual({
+        judge: callersPerBucket ? 1 : 0,
+        simulator: callersPerBucket ? 1 : 0,
+        issue_detection: 0,
+        prompt_optimization: 0,
+        [OTHER_CALLERS]: callersPerBucket ? 0 : 1,
+      });
+    },
+  );
+
+  it('shares its bucket totals with the Requests and Errors charts', async () => {
+    respondWith({ [FIRST_BUCKET]: { judge: 2 } }, { [FIRST_BUCKET]: 3 });
+    const { result } = renderHook(
+      () => ({
+        features: useGatewayFeatureRequestsChartData(),
+        requests: useTraceRequestsChartData(),
+        errors: useTraceErrorsChartData(),
+      }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.features.isLoading).toBe(false));
+    await waitFor(() => expect(result.current.requests.isLoading).toBe(false));
+    await waitFor(() => expect(result.current.errors.isLoading).toBe(false));
+
+    expect(result.current.requests.totalRequests).toBe(3);
+    expect(capturedRequests.filter(({ dimensions }) => dimensions.includes('trace_status'))).toHaveLength(1);
+    expect(capturedRequests).toHaveLength(2);
+  });
+
   it('queries requests per caller and per bucket within the chart filters', async () => {
     respondWith({}, {});
 
@@ -157,11 +213,12 @@ describe('useGatewayFeatureRequestsChartData', () => {
     await waitFor(() => expect(result.current.isLoading).toBe(false));
 
     expect(
-      capturedRequests.map(({ metric_name, dimensions, time_interval_seconds, filters }) => ({
+      capturedRequests.map(({ metric_name, dimensions, time_interval_seconds, filters, max_results }) => ({
         metric_name,
         dimensions,
         time_interval_seconds,
         filters,
+        max_results,
       })),
     ).toEqual(
       expect.arrayContaining([
@@ -169,12 +226,14 @@ describe('useGatewayFeatureRequestsChartData', () => {
           metric_name: 'trace_count',
           dimensions: ['gateway_caller'],
           time_interval_seconds: 3600,
+          max_results: 1001,
           filters: ['trace.status = "OK"'],
         },
         {
           metric_name: 'trace_count',
           dimensions: ['trace_status'],
           time_interval_seconds: 3600,
+          max_results: 1001,
           filters: ['trace.status = "OK"'],
         },
       ]),

@@ -18,10 +18,20 @@ const BUCKET = '2026-11-13T10:00:00Z';
 describe('GatewayFeatureRequestsChart', () => {
   const server = setupServer();
 
-  const respondWith = (byCaller: Record<string, number>, total: number) => {
+  const respondWith = (
+    byCaller: Record<string, number>,
+    total: number,
+    options: { pendingResponse?: { dimension: string; response: Promise<void> }; errorDimension?: string } = {},
+  ) => {
     server.use(
       rest.post(getAjaxUrl('ajax-api/3.0/mlflow/traces/metrics'), async (req, res, ctx) => {
         const body = await req.json();
+        if (options.pendingResponse && body.dimensions.includes(options.pendingResponse.dimension)) {
+          await options.pendingResponse.response;
+        }
+        if (options.errorDimension && body.dimensions.includes(options.errorDimension)) {
+          return res(ctx.status(500), ctx.json({ error_code: 'INTERNAL_ERROR', message: 'Unable to load metrics' }));
+        }
         const dataPoints = body.dimensions.includes('gateway_caller')
           ? Object.entries(byCaller).map(([caller, count]) => ({
               metric_name: 'trace_count',
@@ -29,7 +39,7 @@ describe('GatewayFeatureRequestsChart', () => {
               values: { COUNT: count },
             }))
           : [{ metric_name: 'trace_count', dimensions: { time_bucket: BUCKET }, values: { COUNT: total } }];
-        return res(ctx.json({ data_points: dataPoints.slice(0, 1000) }));
+        return res(ctx.json({ data_points: dataPoints.slice(0, body.max_results ?? 1000) }));
       }),
     );
   };
@@ -127,8 +137,55 @@ describe('GatewayFeatureRequestsChart', () => {
     expect(screen.getAllByText('No features selected')).toHaveLength(2);
   });
 
+  it.each(['gateway_caller', 'trace_status'])(
+    'preserves hidden features while %s results are loading',
+    async (dimension) => {
+      respondWith({ judge: 3, OpenAI: 2 }, 5);
+      const { applyFilters } = renderComponent();
+      await userEvent.click(await screen.findByTestId('gateway-feature-selector'));
+      await userEvent.click(screen.getByRole('checkbox', { name: 'Other' }));
+      await userEvent.keyboard('{Escape}');
+
+      let finishResponse: () => void = () => {};
+      const response = new Promise<void>((resolve) => {
+        finishResponse = resolve;
+      });
+      respondWith({ judge: 3, OpenAI: 2 }, 5, { pendingResponse: { dimension, response } });
+      applyFilters(['trace.status = "OK"']);
+      await waitFor(() => expect(screen.queryByTestId('gateway-feature-selector')).not.toBeInTheDocument());
+      finishResponse();
+
+      expect(await screen.findByTestId('gateway-feature-selector')).toBeInTheDocument();
+      expect(screen.getByTestId('bar-Judges')).toBeInTheDocument();
+      expect(screen.queryByTestId('bar-Other')).not.toBeInTheDocument();
+      expect(screen.getByText('1 selected')).toBeInTheDocument();
+    },
+  );
+
+  it.each(['gateway_caller', 'trace_status'])(
+    'preserves hidden features after %s results fail and recover',
+    async (errorDimension) => {
+      respondWith({ judge: 3, OpenAI: 2 }, 5);
+      const { applyFilters } = renderComponent();
+      await userEvent.click(await screen.findByTestId('gateway-feature-selector'));
+      await userEvent.click(screen.getByRole('checkbox', { name: 'Other' }));
+      await userEvent.keyboard('{Escape}');
+
+      respondWith({ judge: 3, OpenAI: 2 }, 5, { errorDimension });
+      applyFilters(['trace.status = "OK"']);
+      await screen.findByText('Failed to load chart data');
+      respondWith({ judge: 3, OpenAI: 2 }, 5);
+      applyFilters(['trace.status = "ERROR"']);
+
+      expect(await screen.findByTestId('gateway-feature-selector')).toBeInTheDocument();
+      expect(screen.getByTestId('bar-Judges')).toBeInTheDocument();
+      expect(screen.queryByTestId('bar-Other')).not.toBeInTheDocument();
+      expect(screen.getByText('1 selected')).toBeInTheDocument();
+    },
+  );
+
   it('explains when the result limit prevents attributing any complete bucket', async () => {
-    respondWith(Object.fromEntries(Array.from({ length: 1000 }, (_, index) => [`caller-${index}`, 1])), 1000);
+    respondWith(Object.fromEntries(Array.from({ length: 1001 }, (_, index) => [`caller-${index}`, 1])), 1001);
     renderComponent();
 
     expect(

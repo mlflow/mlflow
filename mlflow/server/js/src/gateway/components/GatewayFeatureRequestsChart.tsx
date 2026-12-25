@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import { SparkleDoubleIcon, Typography, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend } from 'recharts';
@@ -36,13 +36,18 @@ export const GatewayFeatureRequestsChart = () => {
   const { getOpacity, handleLegendMouseEnter, handleLegendMouseLeave } = useLegendHighlight();
   const getFeatureColor = useGatewayFeatureUsageColor();
   const { experimentIds, timeIntervalSeconds } = useOverviewChartContext();
-  const { chartData, series, hasData, hasIncompleteBuckets, isLoading, error } = useGatewayFeatureRequestsChartData();
+  const { chartData, series, hasData, hasIncompleteBuckets, isLoading, isSuccess, isFetching, error } =
+    useGatewayFeatureRequestsChartData();
 
   // The selector and the legend show feature labels, so selection is by label.
   const seriesLabels = useMemo(
     () => series.map((key) => intl.formatMessage(GatewayFeatureUsageLabels[key])),
     [series, intl],
   );
+  const selectionResetKey = useRef<string>();
+  if (isSuccess && !isFetching) {
+    selectionResetKey.current = JSON.stringify(seriesLabels);
+  }
   const { displayedItems, isAllSelected, selectorLabel, handleSelectAllToggle, handleItemToggle } = useItemSelection(
     seriesLabels,
     {
@@ -55,7 +60,7 @@ export const GatewayFeatureRequestsChart = () => {
         description: 'Gateway usage > requests by feature chart > selector label when no features are shown',
       }),
     },
-    JSON.stringify(seriesLabels),
+    selectionResetKey.current,
   );
 
   // Recharts orders the stack and the legend by the order in which the bars mount, so a feature that is shown

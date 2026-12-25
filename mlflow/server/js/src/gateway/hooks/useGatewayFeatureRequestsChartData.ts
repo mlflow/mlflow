@@ -7,7 +7,10 @@ import {
   TraceMetricKey,
   type MetricDataPoint,
 } from '@databricks/web-shared/model-trace-explorer';
-import { useTraceMetricsQuery } from '../../experiment-tracking/pages/experiment-overview/hooks/useTraceMetricsQuery';
+import {
+  useTraceMetricsQuery,
+  TRACE_METRICS_RESULT_LIMIT,
+} from '../../experiment-tracking/pages/experiment-overview/hooks/useTraceMetricsQuery';
 import { useOverviewChartContext } from '../../experiment-tracking/pages/experiment-overview/OverviewChartContext';
 import { formatTimestampForTraceMetrics } from '../../experiment-tracking/pages/experiment-overview/utils/chartUtils';
 import {
@@ -25,7 +28,6 @@ export interface GatewayFeatureRequestsDataPoint {
 }
 
 const SERIES_ORDER: GatewayFeatureUsageKey[] = [...GATEWAY_FEATURES, OTHER_CALLERS];
-const TRACE_METRICS_RESULT_LIMIT = 1000;
 
 const bucketTimestampMs = (dataPoint: MetricDataPoint): number =>
   new Date(dataPoint.dimensions?.[TIME_BUCKET_DIMENSION_KEY] ?? '').getTime();
@@ -46,6 +48,7 @@ export function useGatewayFeatureRequestsChartData() {
     endTimeMs,
     filters,
     timeIntervalSeconds,
+    maxResults: TRACE_METRICS_RESULT_LIMIT + 1,
     viewType: MetricViewType.TRACES,
     metricName: TraceMetricKey.TRACE_COUNT,
     aggregations: [{ aggregation_type: AggregationType.COUNT }],
@@ -56,11 +59,13 @@ export function useGatewayFeatureRequestsChartData() {
   const totalsQuery = useTraceMetricsQuery({ ...queryScope, dimensions: [TraceDimensionKey.TRACE_STATUS] });
 
   const { chartData, series, hasIncompleteBuckets } = useMemo(() => {
-    // Results are ordered by bucket, then dimension. The final bucket of a capped response may
-    // omit callers or statuses, so neither that bucket nor later buckets can be attributed safely.
+    // Results are ordered by bucket, then dimension. The lookahead row marks the first bucket
+    // that may omit callers or statuses; neither it nor later buckets can be attributed safely.
     const incompleteFrom = Math.min(
       ...[byCallerQuery.data?.data_points, totalsQuery.data?.data_points].map((points = []) => {
-        return points.length >= TRACE_METRICS_RESULT_LIMIT ? Math.max(...points.map(bucketTimestampMs)) : Infinity;
+        return points.length > TRACE_METRICS_RESULT_LIMIT
+          ? bucketTimestampMs(points[TRACE_METRICS_RESULT_LIMIT])
+          : Infinity;
       }),
     );
     const featureCountsByBucket = new Map<number, Map<GatewayFeature, number>>();
@@ -110,6 +115,8 @@ export function useGatewayFeatureRequestsChartData() {
     hasIncompleteBuckets,
     hasData: series.length > 0,
     isLoading: byCallerQuery.isLoading || totalsQuery.isLoading,
+    isSuccess: byCallerQuery.isSuccess && totalsQuery.isSuccess,
+    isFetching: byCallerQuery.isFetching || totalsQuery.isFetching,
     error: byCallerQuery.error || totalsQuery.error,
   };
 }

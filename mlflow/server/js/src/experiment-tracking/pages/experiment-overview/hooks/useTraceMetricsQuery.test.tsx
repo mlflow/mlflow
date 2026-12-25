@@ -54,6 +54,32 @@ describe('useTraceMetricsQuery', () => {
     mockShouldEnableBatchedTokenMetricQueries.mockReturnValue(false);
   });
 
+  it.each(['3.0', '4.0'])('separates cached results for different row limits on API %s', async (version) => {
+    mockShouldUseTracesV4API.mockReturnValue(version === '4.0');
+    mockWarehouseId.mockReturnValue('warehouse-123');
+    const requestedLimits: number[] = [];
+    server.use(
+      rest.post(`ajax-api/${version}/mlflow/traces/metrics`, async (req, res, ctx) => {
+        const body = await req.json();
+        requestedLimits.push(body.max_results);
+        return res(
+          ctx.json({
+            data_points: [{ metric_name: 'trace_count', dimensions: {}, values: { COUNT: body.max_results } }],
+          }),
+        );
+      }),
+    );
+
+    const { result, rerender } = renderHook(
+      ({ maxResults }) => useTraceMetricsQuery({ ...defaultParams, maxResults }),
+      { wrapper: createWrapper(), initialProps: { maxResults: 1000 } },
+    );
+    await waitFor(() => expect(result.current.data?.data_points[0].values['COUNT']).toBe(1000));
+    rerender({ maxResults: 1001 });
+    await waitFor(() => expect(result.current.data?.data_points[0].values['COUNT']).toBe(1001));
+    expect(requestedLimits).toEqual([1000, 1001]);
+  });
+
   describe('OSS mode (V4 disabled)', () => {
     it('should call the 3.0 endpoint with experiment_ids', async () => {
       let capturedBody: any = null;

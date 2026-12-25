@@ -18,6 +18,7 @@ import type { TimeUnit } from '../../experiment-tracking/pages/experiment-overvi
 import {
   TIME_UNIT_SECONDS,
   calculateDefaultTimeUnit,
+  isTimeUnitValid,
 } from '../../experiment-tracking/pages/experiment-overview/utils/timeUtils';
 import { generateTimeBuckets } from '../../experiment-tracking/pages/experiment-overview/utils/chartUtils';
 import { LazyGatewayFeatureRequestsChart } from './LazyGatewayFeatureRequestsChart';
@@ -53,7 +54,10 @@ const GatewayChartsPanelImpl = ({
 
   const defaultTimeUnit = calculateDefaultTimeUnit(startTimeMs, endTimeMs);
 
-  const effectiveTimeUnit = selectedTimeUnit ?? defaultTimeUnit;
+  const effectiveTimeUnit =
+    selectedTimeUnit !== null && isTimeUnitValid(startTimeMs, endTimeMs, selectedTimeUnit)
+      ? selectedTimeUnit
+      : defaultTimeUnit;
 
   const timeIntervalSeconds = TIME_UNIT_SECONDS[effectiveTimeUnit];
 
@@ -79,7 +83,7 @@ const GatewayChartsPanelImpl = ({
           onChange={setSelectedTimeUnit}
           startTimeMs={startTimeMs}
           endTimeMs={endTimeMs}
-          allowClear={selectedTimeUnit !== null && selectedTimeUnit !== defaultTimeUnit}
+          allowClear={selectedTimeUnit !== null && effectiveTimeUnit !== defaultTimeUnit}
           onClear={() => setSelectedTimeUnit(null)}
         />
         <TracesV3DateSelector excludeOptions={['ALL']} />
