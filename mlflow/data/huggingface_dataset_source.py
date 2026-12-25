@@ -100,7 +100,7 @@ class HuggingFaceDatasetSource(DatasetSource):
             "config_name": self.config_name,
             "data_dir": self.data_dir,
             "data_files": self.data_files,
-            "split": str(self.split),
+            "split": str(self.split) if self.split is not None else None,
             "revision": self.revision,
         }
 
