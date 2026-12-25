@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 import pydantic
 import pytest
+from packaging.version import Version
 from scipy.sparse import csc_matrix, csr_matrix
 
 from mlflow.exceptions import MlflowException
@@ -675,13 +676,25 @@ def test_dataframe_null_is_kept_when_field_name_is_alias_of_another_field():
     ]
 
 
+requires_validate_by_name = pytest.mark.skipif(
+    Version(pydantic.VERSION) < Version("2.11"),
+    reason="validate_by_name and validate_by_alias were added in pydantic 2.11",
+)
+
+
 @pytest.mark.parametrize(
     ("config", "dropped_keys"),
     [
         ({}, {"aliased"}),
         ({"populate_by_name": True}, {"value", "aliased"}),
-        ({"validate_by_name": True}, {"value", "aliased"}),
-        ({"validate_by_name": True, "validate_by_alias": False}, {"value"}),
+        pytest.param(
+            {"validate_by_name": True}, {"value", "aliased"}, marks=requires_validate_by_name
+        ),
+        pytest.param(
+            {"validate_by_name": True, "validate_by_alias": False},
+            {"value"},
+            marks=requires_validate_by_name,
+        ),
     ],
 )
 def test_dataframe_missing_value_is_dropped_only_from_keys_read_by_model(config, dropped_keys):
@@ -737,6 +750,31 @@ def test_dataframe_missing_value_is_kept_when_validator_accepts_none(model):
 
     assert data == records
     assert [m.value for m in _validate_data_against_type_hint(data, list[model])] == [0.0, 0.1]
+
+
+@pytest.mark.parametrize(
+    ("field_type", "default", "value"),
+    [
+        (float, 1.0, 2.0),
+        # A missing datetime is NaT, which is a valid datetime
+        (datetime.datetime, datetime.datetime(2020, 1, 1), datetime.datetime(2025, 1, 1)),
+    ],
+)
+def test_dataframe_missing_value_accepted_by_validator_is_kept_when_another_is_rejected(
+    field_type, default, value
+):
+    class Model(FieldValidatorModel):
+        other: field_type = default
+
+    records = [{"content": "a", "value": None}, {"content": "b", "value": 0.1, "other": value}]
+
+    data = _convert_data_to_type_hint(pd.DataFrame(records), list[Model])
+
+    assert data == records
+    assert [(m.value, m.other) for m in _validate_data_against_type_hint(data, list[Model])] == [
+        (0.0, default),
+        (0.1, value),
+    ]
 
 
 class StripValidatorModel(pydantic.BaseModel):

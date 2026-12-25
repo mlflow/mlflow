@@ -703,22 +703,39 @@ def _drop_missing_fields_with_default(
         }
         if missing_keys:
             record = record | dict.fromkeys(missing_keys)
-            # The annotation rejects None, but a validator may still accept it
-            if not _is_valid_record(record, model):
-                record = {k: v for k, v in record.items() if k not in missing_keys}
+            rejected_keys = _get_rejected_keys(record, model)
+            if rejected_keys is not None:
+                # A validator may accept None even if the annotation rejects it, so drop only the
+                # rejected missing values first, then all of them if that isn't enough
+                rejected_keys &= missing_keys
+                candidate = {k: v for k, v in record.items() if k not in rejected_keys}
+                if (
+                    rejected_keys != missing_keys
+                    and _get_rejected_keys(candidate, model) is not None
+                ):
+                    candidate = {k: v for k, v in record.items() if k not in missing_keys}
+                record = candidate
         result.append(record)
     return result
 
 
-def _is_valid_record(record: dict[str, Any], model: type[pydantic.BaseModel]) -> bool:
+def _get_rejected_keys(
+    record: dict[str, Any], model: type[pydantic.BaseModel]
+) -> set[int | str] | None:
+    """
+    Get the keys whose values the model rejects, or None if the record is valid. The set is empty
+    if the error doesn't point to a key, e.g. if a model validator raises it.
+    """
     try:
         # _sanitize_data rebuilds nested lists and dicts, so a validator can't mutate the record
         model_validate(model, _sanitize_data(record))
+    except pydantic.ValidationError as e:
+        return {error["loc"][0] for error in e.errors() if error["loc"]}
     # pydantic only wraps ValueError and AssertionError, so a validator that doesn't expect None
     # can raise anything, e.g. AttributeError from `value.strip()`
     except Exception:
-        return False
-    return True
+        return set()
+    return None
 
 
 def _sanitize_data(data: Any) -> Any:
