@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from io import BytesIO
 from mimetypes import guess_type
+from pathlib import Path
+from typing import BinaryIO
 
 from mlflow.entities import FileInfo
 from mlflow.entities.multipart_upload import (
@@ -452,6 +454,13 @@ class S3ArtifactRepository(
                 )
 
     def upload_archived_trace_data_bytes(self, data: bytes) -> None:
+        self._upload_archived_trace_data_fileobj(BytesIO(data))
+
+    def _upload_archived_trace_data_file(self, local_file: Path) -> None:
+        with local_file.open("rb") as f:
+            self._upload_archived_trace_data_fileobj(f)
+
+    def _upload_archived_trace_data_fileobj(self, fileobj: BinaryIO) -> None:
         from mlflow.tracing.otel.otel_archival import TRACE_ARCHIVAL_FILENAME
 
         (bucket, dest_path) = self.parse_s3_compliant_uri(self.artifact_uri)
@@ -462,7 +471,7 @@ class S3ArtifactRepository(
         if environ_extra_args is not None:
             extra_args.update(environ_extra_args)
         self._get_s3_client().upload_fileobj(
-            Fileobj=BytesIO(data),
+            Fileobj=fileobj,
             Bucket=bucket,
             Key=key,
             ExtraArgs=extra_args,
