@@ -1140,5 +1140,4 @@ def test_str_and_repr_show_sampling_config(scorer_obj):
     )
     for text in (str(scorer_obj), repr(scorer_obj)):
         assert "sample_rate=0.5" in text
-        assert "filter_string=" in text
-        assert "trace.name = " in text
+        assert "filter_string=\"trace.name = 'a'\"" in text

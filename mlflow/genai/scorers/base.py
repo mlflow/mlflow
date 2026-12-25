@@ -618,12 +618,11 @@ class Scorer(BaseModel):
     def __repr__(self) -> str:
         # Get the standard representation from the parent class
         base_repr = super().__repr__()
-        filter_string = self.filter_string
-        if filter_string is not None:
-            filter_string = f"'{filter_string}'"
-
         # Inject the property's value into the repr string
-        return f"{base_repr[:-1]}, sample_rate={self.sample_rate}, filter_string={filter_string})"
+        return (
+            f"{base_repr[:-1]}, sample_rate={self.sample_rate}, "
+            f"filter_string={self.filter_string!r})"
+        )
 
     def __str__(self) -> str:
         # pydantic's default __str__ omits sample_rate and filter_string, which live outside fields.
