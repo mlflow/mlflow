@@ -5240,7 +5240,13 @@ async def test_embeddings_guardrail_spans_follow_exclude_content(store: SqlAlche
     assert span_map["judge"].parent_id == span_map["guardrail/safety-check"].span_id
 
 
-def _setup_embeddings_guardrail_endpoint(store: SqlAlchemyStore, name: str, stage: str):
+def _setup_embeddings_guardrail_endpoint(
+    store: SqlAlchemyStore,
+    name: str,
+    stage: str,
+    action: str = "VALIDATION",
+    action_endpoint_name: str | None = None,
+):
     secret = store.create_gateway_secret(
         secret_name=f"key-{name}",
         secret_value={"api_key": "sk-test"},
@@ -5262,7 +5268,7 @@ def _setup_embeddings_guardrail_endpoint(store: SqlAlchemyStore, name: str, stag
             )
         ],
     )
-    _setup_db_guardrail(store, name, stage, "VALIDATION")
+    _setup_db_guardrail(store, name, stage, action, action_endpoint_name=action_endpoint_name)
     return endpoint
 
 
@@ -5316,13 +5322,25 @@ async def test_invocations_embeddings_pre_llm_guardrail_passes(store: SqlAlchemy
 
 
 @pytest.mark.asyncio
-async def test_invocations_embeddings_skips_post_llm_guardrails(store: SqlAlchemyStore):
-    endpoint = _setup_embeddings_guardrail_endpoint(store, "ep-embed-post", "AFTER")
-    mock_request = _make_guardrail_mock_request({"input": "hello"})
-    blocking_scorer = _SimpleScorer(passing=False)
+async def test_invocations_embeddings_pre_llm_sanitize_rewrites_request(store: SqlAlchemyStore):
+    sanitizer = _setup_guardrail_endpoint(store, "ep-embed-sanitizer")
+    endpoint = _setup_embeddings_guardrail_endpoint(
+        store,
+        "ep-embed-sanitize",
+        "BEFORE",
+        action="SANITIZATION",
+        action_endpoint_name=sanitizer.name,
+    )
+    mock_request = _make_guardrail_mock_request({"input": "bad input", "dimensions": 3})
+    failing_scorer = _SimpleScorer(passing=False)
+    sanitized_body = {"input": "cleaned input", "dimensions": 3}
+    mock_sanitize = AsyncMock(
+        return_value={"choices": [{"message": {"content": json.dumps(sanitized_body)}}]}
+    )
 
     with (
-        patch("mlflow.genai.scorers.base.Scorer.model_validate", return_value=blocking_scorer),
+        patch("mlflow.genai.scorers.base.Scorer.model_validate", return_value=failing_scorer),
+        patch("mlflow.gateway.guardrails.send_request", mock_sanitize),
         mock.patch(
             "mlflow.gateway.providers.openai.send_request", return_value=_EMBEDDINGS_RESPONSE
         ) as mock_send,
@@ -5330,6 +5348,32 @@ async def test_invocations_embeddings_skips_post_llm_guardrails(store: SqlAlchem
         response = await invocations(endpoint.name, mock_request)
 
     assert response.data[0].embedding == [0.1, 0.2, 0.3]
+    assert failing_scorer.call_count == 1
+    mock_sanitize.assert_called_once()
+    mock_send.assert_called_once()
+    assert mock_send.call_args.kwargs["payload"]["input"] == "cleaned input"
+    assert mock_send.call_args.kwargs["payload"]["dimensions"] == 3
+
+
+@pytest.mark.asyncio
+async def test_invocations_embeddings_skips_post_llm_guardrails(store: SqlAlchemyStore):
+    endpoint = _setup_embeddings_guardrail_endpoint(store, "ep-embed-post", "AFTER")
+    mock_request = _make_guardrail_mock_request({"input": "hello"})
+    blocking_scorer = _SimpleScorer(passing=False)
+
+    with (
+        patch(
+            "mlflow.genai.scorers.base.Scorer.model_validate", return_value=blocking_scorer
+        ) as mock_validate,
+        mock.patch(
+            "mlflow.gateway.providers.openai.send_request", return_value=_EMBEDDINGS_RESPONSE
+        ) as mock_send,
+    ):
+        response = await invocations(endpoint.name, mock_request)
+
+    assert response.data[0].embedding == [0.1, 0.2, 0.3]
+    # The guardrail was loaded, so a zero call count means it was skipped, not missing.
+    mock_validate.assert_called_once()
     assert blocking_scorer.call_count == 0
     mock_send.assert_called_once()
 
