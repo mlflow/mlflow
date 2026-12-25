@@ -2865,14 +2865,21 @@ async def test_anthropic_passthrough_messages_streaming_error_is_a_named_event(
 # =============================================================================
 
 
-def test_gemini_python_starter_code(monkeypatch, capsys):
+@pytest.mark.parametrize(
+    ("source_path", "gemini_case"),
+    [
+        ("edit-endpoint/StarterCodeCard.tsx", "gemini-generate"),
+        ("endpoints/EndpointUsageModal.tsx", "gemini"),
+    ],
+)
+def test_gemini_python_starter_code(monkeypatch, capsys, source_path, gemini_case):
     genai = pytest.importorskip("google.genai")
     monkeypatch.delenv("GOOGLE_GENAI_API_VERSION", raising=False)
     source = (
-        Path(mlflow.__file__).parent
-        / "server/js/src/gateway/components/edit-endpoint/StarterCodeCard.tsx"
+        Path(mlflow.__file__).parent / "server/js/src/gateway/components" / source_path
     ).read_text()
-    gemini_source = source.split("case 'gemini-generate':", 1)[1]
+    code_examples = source.split("const getCodeExamples = ", 1)[1]
+    gemini_source = code_examples.split(f"case '{gemini_case}':", 1)[1]
     snippet = re.search(r"python: `([^`]+)`", gemini_source).group(1)
     snippet = snippet.replace("${base}", "http://127.0.0.1:20000").replace(
         "${endpointName}", "synthetic-endpoint"

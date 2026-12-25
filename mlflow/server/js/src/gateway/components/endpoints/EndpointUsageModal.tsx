@@ -201,6 +201,7 @@ print(response.content[0].text)`,
 client = genai.Client(
     api_key='dummy',
     http_options={
+        'api_version': 'v1beta',
         'base_url': "${base}/gateway/gemini",
     }
 )
