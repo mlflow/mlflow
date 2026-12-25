@@ -393,6 +393,7 @@ In summary, use the function-based Model when you have a simple function to seri
 If you need more power, use  the class-based model.
 """
 
+import codecs
 import collections
 import functools
 import hashlib
@@ -401,6 +402,7 @@ import inspect
 import json
 import logging
 import os
+import queue
 import shutil
 import signal
 import subprocess
@@ -613,6 +615,7 @@ ENV = "env"
 TASK = "task"
 
 _MODEL_DATA_SUBPATH = "data"
+_MODEL_SERVER_LOG_FORWARDER_SEMAPHORE = threading.BoundedSemaphore(1)
 _CHAT_PARAMS_WARNING_MESSAGE = (
     "Default values for temperature, n and stream in ChatParams will be removed in the "
     "next release. Specify them in the input example explicitly if needed."
@@ -1280,10 +1283,74 @@ class _ServedPyFuncModel(PyFuncModel):
         self._env_manager = value
 
 
-def _drain_server_output(server_stdout):
-    for line in server_stdout:
-        decoded = line.decode(errors="replace") if isinstance(line, bytes) else line
-        _logger.info("[model server] %s", decoded.rstrip())
+def _reset_model_server_log_forwarder_semaphore():
+    global _MODEL_SERVER_LOG_FORWARDER_SEMAPHORE
+    _MODEL_SERVER_LOG_FORWARDER_SEMAPHORE = threading.BoundedSemaphore(1)
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_model_server_log_forwarder_semaphore)
+
+
+def _drain_server_output(server_stdout, output_tail=None):
+    if hasattr(server_stdout, "reconfigure"):
+        server_stdout.reconfigure(errors="replace")
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    output_queue = queue.Queue(maxsize=64)
+    output_finished = threading.Event()
+    dropped_chunks = 0
+    forwarder_slot = _MODEL_SERVER_LOG_FORWARDER_SEMAPHORE
+
+    def forward_output():
+        try:
+            while not output_finished.is_set() or not output_queue.empty():
+                try:
+                    output = output_queue.get(timeout=0.1)
+                except queue.Empty:
+                    continue
+                _logger.info("[model server] %s", output.rstrip())
+            if dropped_chunks:
+                _logger.warning(
+                    "Dropped %s model server output chunks because log forwarding was too slow.",
+                    dropped_chunks,
+                )
+        finally:
+            forwarder_slot.release()
+
+    logging_thread = None
+    try:
+        while True:
+            line = server_stdout.readline(4096)
+            if decoded := (
+                decoder.decode(line, final=not line) if isinstance(line, bytes) else line
+            ):
+                if output_tail is not None:
+                    output_tail.append(decoded)
+                if logging_thread is None and forwarder_slot.acquire(blocking=False):
+                    logging_thread = threading.Thread(
+                        target=forward_output,
+                        daemon=True,
+                        name=f"mlflow_pyfunc_model_server_log_forwarder_{uuid.uuid4().hex[:8]}",
+                    )
+                    try:
+                        logging_thread.start()
+                    except Exception:
+                        forwarder_slot.release()
+                        logging_thread = None
+                        raise
+                if logging_thread is not None:
+                    try:
+                        output_queue.put_nowait(decoded)
+                    except queue.Full:
+                        # Diagnostics retain the latest output when forwarded chunks are dropped.
+                        dropped_chunks += 1
+            if not line:
+                break
+    finally:
+        output_finished.set()
+        # A blocked handler must not delay stdout cleanup indefinitely.
+        if logging_thread is not None:
+            logging_thread.join(timeout=1)
 
 
 def _load_model_or_server(
@@ -1348,6 +1415,18 @@ def _load_model_or_server(
         client = StdinScoringServerClient(scoring_server_proc)
 
     _logger.info(f"Scoring server process started at PID: {scoring_server_proc.pid}")
+    server_output_tail = collections.deque(maxlen=64)
+    output_thread = None
+    if scoring_server_proc.stdout is not None and isinstance(client, ScoringServerClient):
+        # Startup logs can fill the pipe before the server becomes ready.
+        output_thread = threading.Thread(
+            target=_drain_server_output,
+            args=(scoring_server_proc.stdout, server_output_tail),
+            daemon=True,
+            name=f"mlflow_pyfunc_model_server_log_drainer_{uuid.uuid4().hex[:8]}",
+        )
+        output_thread.start()
+
     try:
         client.wait_server_ready(timeout=90, scoring_server_proc=scoring_server_proc)
     except Exception as e:
@@ -1355,22 +1434,21 @@ def _load_model_or_server(
             # the scoring server is still running but client can't connect to it.
             # kill the server.
             scoring_server_proc.kill()
-        server_output, _ = scoring_server_proc.communicate(timeout=15)
+        if output_thread is not None:
+            # The drainer owns stdout; communicate() would race it for failure logs.
+            scoring_server_proc.wait(timeout=15)
+            output_thread.join(timeout=15)
+            if not output_thread.is_alive():
+                scoring_server_proc.stdout.close()
+            server_output = "".join(server_output_tail)
+        else:
+            server_output, _ = scoring_server_proc.communicate(timeout=15)
         if isinstance(server_output, bytes):
-            server_output = server_output.decode("UTF-8")
+            server_output = server_output.decode("UTF-8", errors="replace")
         raise MlflowException(
             "MLflow model server failed to launch, server process stdout and stderr are:\n"
-            + server_output
+            + (server_output or "")
         ) from e
-
-    if scoring_server_proc.stdout is not None and isinstance(client, ScoringServerClient):
-        # Drain the server output so the pipe buffer doesn't fill up and block the server
-        threading.Thread(
-            target=_drain_server_output,
-            args=(scoring_server_proc.stdout,),
-            daemon=True,
-            name=f"mlflow_pyfunc_model_server_log_drainer_{uuid.uuid4().hex[:8]}",
-        ).start()
 
     return _ServedPyFuncModel(
         model_meta=model_meta,
