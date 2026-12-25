@@ -87,7 +87,7 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlTraceMetadata,
     SqlTraceTag,
 )
-from mlflow.store.tracking.file_store import _validate_new_trace_id
+from mlflow.store.tracking.file_store import _validate_new_assessment_id, _validate_new_trace_id
 from mlflow.store.tracking.sqlalchemy_store_upsert_utils import _bulk_upsert
 from mlflow.store.tracking.utils.sql_trace_metrics_utils import (
     query_metrics,
@@ -479,6 +479,8 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
 
     def _start_trace_once(self, trace_info: "TraceInfo") -> TraceInfo:
         trace_name = validate_trace_name(trace_info.tags.get(TraceTagKey.TRACE_NAME))
+        for a in trace_info.assessments:
+            _validate_new_assessment_id(a.assessment_id)
         with self._tracking_store.ManagedSessionMaker(read_only=False) as session:
             # Reuse the write session instead of waiting for a second pooled connection.
             experiment = self._tracking_store._get_experiment(
@@ -1810,6 +1812,7 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
             The created Assessment object with backend-generated metadata.
         """
 
+        _validate_new_assessment_id(assessment.assessment_id)
         use_rollups = rollups_enabled()
         while True:
             with self._tracking_store.ManagedSessionMaker(read_only=False) as session:
