@@ -3,6 +3,24 @@ import uuid
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 
+from mlflow.exceptions import MlflowException
+
+_VOLUMES_PATH_PREFIX = "/Volumes/"
+
+
+def _volume_full_name(volume_path: str) -> str | None:
+    """
+    Return the full name (``catalog.schema.volume``) of the Unity Catalog Volume that a file
+    path such as ``/Volumes/main/agents/media/photo.png`` is in, or None if the path isn't a file
+    in a Volume.
+    """
+    if not volume_path.startswith(_VOLUMES_PATH_PREFIX):
+        return None
+    parts = volume_path[len(_VOLUMES_PATH_PREFIX) :].split("/")
+    if len(parts) < 4 or not all(parts):
+        return None
+    return ".".join(parts[:3])
+
 
 class Attachment:
     """
@@ -39,13 +57,30 @@ class Attachment:
     def content_bytes(self) -> bytes:
         return self._content_bytes
 
-    def ref(self, trace_id: str) -> str:
-        query = urlencode({
+    def ref(self, trace_id: str, *, volume_path: str | None = None) -> str:
+        """
+        Return the ``mlflow-attachment://`` reference that stands in for this attachment in span
+        data.
+
+        Args:
+            trace_id: ID of the trace the attachment belongs to.
+            volume_path: For an attachment stored in a Unity Catalog Volume, the file's path, such
+                as ``/Volumes/main/agents/media/photo.png``. Readers fetch the file from this path
+                instead of the trace's artifact location.
+        """
+        params = {
             "content_type": self._content_type,
             "trace_id": trace_id,
             "size": str(len(self._content_bytes)),
-        })
-        return f"mlflow-attachment://{self._id}?{query}"
+        }
+        if volume_path is not None:
+            if _volume_full_name(volume_path) is None:
+                raise MlflowException.invalid_parameter_value(
+                    "volume_path must be the path of a file in a Unity Catalog Volume, such as "
+                    f"/Volumes/<catalog>/<schema>/<volume>/<file>. Got: {volume_path!r}"
+                )
+            params["volume_path"] = volume_path
+        return f"mlflow-attachment://{self._id}?{urlencode(params)}"
 
     @staticmethod
     def parse_ref(ref_uri: str) -> dict[str, str | int | None] | None:
@@ -65,9 +100,13 @@ class Attachment:
             size = None
         if size is not None and size <= 0:
             size = None
+        volume_path = params.get("volume_path", [None])[0]
+        if volume_path is not None and _volume_full_name(volume_path) is None:
+            return None
         return {
             "attachment_id": attachment_id,
             "content_type": content_type,
             "trace_id": trace_id,
             "size": size,
+            "volume_path": volume_path,
         }

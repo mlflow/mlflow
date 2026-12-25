@@ -1,6 +1,7 @@
 import pytest
 
-from mlflow.tracing.attachments import Attachment
+from mlflow.exceptions import MlflowException
+from mlflow.tracing.attachments import Attachment, _volume_full_name
 
 
 def test_attachment_init():
@@ -75,6 +76,61 @@ def test_parse_ref_invalid():
     assert Attachment.parse_ref("https://example.com") is None
     assert Attachment.parse_ref("not-a-uri") is None
     assert Attachment.parse_ref("mlflow-attachment://") is None
+
+
+def test_ref_without_volume_path_omits_volume_params():
+    ref = Attachment(content_type="image/png", content_bytes=b"data").ref("tr-abc123")
+
+    assert "volume_path" not in ref
+    assert Attachment.parse_ref(ref)["volume_path"] is None
+
+
+def test_ref_with_volume_path_round_trips():
+    att = Attachment(content_type="image/png", content_bytes=b"data")
+    volume_path = "/Volumes/main/agents/media/tr-abc123/photo 1.png"
+
+    parsed = Attachment.parse_ref(att.ref("tr-abc123", volume_path=volume_path))
+
+    assert parsed == {
+        "attachment_id": att.id,
+        "content_type": "image/png",
+        "trace_id": "tr-abc123",
+        "size": 4,
+        "volume_path": volume_path,
+    }
+
+
+@pytest.mark.parametrize(
+    "volume_path",
+    ["/tmp/photo.png", "/Volumes/main/agents/media", "/Volumes/main//media/photo.png"],
+)
+def test_ref_rejects_volume_path_outside_a_volume(volume_path):
+    att = Attachment(content_type="image/png", content_bytes=b"data")
+    with pytest.raises(MlflowException, match="volume_path must be the path of a file"):
+        att.ref("tr-abc123", volume_path=volume_path)
+
+
+@pytest.mark.parametrize(
+    "query",
+    ["volume_path=%2Ftmp%2Fphoto.png", "volume_path=%2FVolumes%2Fmain%2Fagents%2Fmedia"],
+)
+def test_parse_ref_rejects_volume_path_outside_a_volume(query):
+    ref = f"mlflow-attachment://abc?content_type=image%2Fpng&trace_id=tr-1&size=4&{query}"
+    assert Attachment.parse_ref(ref) is None
+
+
+@pytest.mark.parametrize(
+    ("volume_path", "expected"),
+    [
+        ("/Volumes/main/agents/media/photo.png", "main.agents.media"),
+        ("/Volumes/main/agents/media/tr-1/nested/photo.png", "main.agents.media"),
+        ("/Volumes/main/agents/media", None),
+        ("/Volumes/main/agents/media/", None),
+        ("/tmp/main/agents/media/photo.png", None),
+    ],
+)
+def test_volume_full_name(volume_path, expected):
+    assert _volume_full_name(volume_path) == expected
 
 
 def test_from_file_nonexistent_path():

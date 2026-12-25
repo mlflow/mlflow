@@ -26,8 +26,9 @@ from mlflow.entities.span_log_level import SpanLogLevel
 from mlflow.entities.span_status import SpanStatus, SpanStatusCode
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
-from mlflow.tracing.attachments import Attachment
+from mlflow.tracing.attachments import Attachment, _volume_full_name
 from mlflow.tracing.constant import (
+    MAX_CHARS_IN_TRACE_INFO_METADATA,
     TRACE_ID_V4_PREFIX,
     TRACE_REQUEST_ID_PREFIX,
     SpanAttributeKey,
@@ -61,6 +62,7 @@ _logger = logging.getLogger(__name__)
 # rest of the span, and the store splits each batch of spans into requests that fit.
 _UC_INLINE_MEDIA_BUDGET_BYTES = 4 * 1024 * 1024
 _uc_inline_media_budget_warning_logged = False
+_referenced_volume_name_warning_logged = False
 
 
 @dataclass
@@ -807,6 +809,41 @@ def _decode_media_bytes(data: str) -> bytes | None:
         return None
 
 
+def _warn_referenced_volume_name_too_long(volume: str):
+    global _referenced_volume_name_warning_logged
+
+    if _referenced_volume_name_warning_logged:
+        return
+    _referenced_volume_name_warning_logged = True
+    max_length = MAX_CHARS_IN_TRACE_INFO_METADATA - len(TraceMetadataKey.REFERENCED_VOLUME_PREFIX)
+    _logger.warning(
+        f"The Unity Catalog Volume {volume} isn't recorded in the trace metadata because its full "
+        f"name is longer than {max_length} characters, so readers of the trace aren't granted "
+        "access to it automatically."
+    )
+
+
+def _find_referenced_volumes(value: Any) -> set[str]:
+    """
+    Return the full names of the Unity Catalog Volumes that ``mlflow-attachment://`` references
+    in ``value`` point to.
+    """
+    volumes = set()
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            if item.startswith("mlflow-attachment://") and (
+                (parsed := Attachment.parse_ref(item)) and parsed["volume_path"]
+            ):
+                volumes.add(_volume_full_name(parsed["volume_path"]))
+        elif isinstance(item, dict):
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+    return volumes
+
+
 def _format_size(num_bytes: int) -> str:
     if num_bytes < 1024 * 1024:
         return f"{round(num_bytes / 1024, 1):g} KiB"
@@ -863,6 +900,8 @@ class LiveSpan(Span):
         # budget being applied while one of them is processed.
         self._inline_media: dict[str, _InlineMediaBudget] = {}
         self._active_inline_media_budget: _InlineMediaBudget | None = None
+        # Unity Catalog Volumes that references in each attribute key (inputs, outputs) point to.
+        self._referenced_volumes: dict[str, set[str]] = {}
         self._attributes = _SpanAttributesRegistry(otel_span)
         self._attributes.set(SpanAttributeKey.REQUEST_ID, trace_id)
         self._attributes.set(SpanAttributeKey.SPAN_TYPE, span_type)
@@ -931,15 +970,59 @@ class LiveSpan(Span):
             self.set_attribute(attr_key, value)
             if extract_base64:
                 self._apply_uc_inline_media_budget(attr_key)
-            return
+        else:
+            value = self._extract_attachments(value, extract_base64)
+            self.set_attribute(attr_key, value)
+            # Second pass on the serialized form handles framework objects
+            # (e.g., Pydantic models, LangChain BaseMessage) that only become
+            # plain dicts after JSON serialization by set_attribute.
+            if extract_base64:
+                self._extract_attachments_from_serialized(attr_key)
+        self._update_referenced_volumes(attr_key)
 
-        value = self._extract_attachments(value, extract_base64)
-        self.set_attribute(attr_key, value)
-        # Second pass on the serialized form handles framework objects
-        # (e.g., Pydantic models, LangChain BaseMessage) that only become
-        # plain dicts after JSON serialization by set_attribute.
-        if extract_base64:
-            self._extract_attachments_from_serialized(attr_key)
+    def _update_referenced_volumes(self, attr_key: str):
+        """Record the Unity Catalog Volumes that references in the attribute point to."""
+        if not self._is_recording():
+            return
+        previous = self._referenced_volumes.pop(attr_key, set())
+        serialized = self._span.attributes.get(attr_key)
+        # Cheap check on the serialized text first, so values without Volume references aren't
+        # walked.
+        if isinstance(serialized, str) and "volume_path=" in serialized:
+            volumes = _find_referenced_volumes(self._attributes.get(attr_key))
+        else:
+            volumes = set()
+        if volumes:
+            self._referenced_volumes[attr_key] = volumes
+        if volumes != previous:
+            self._update_trace_referenced_volumes()
+
+    def _update_trace_referenced_volumes(self):
+        from mlflow.tracing.trace_manager import InMemoryTraceManager
+
+        with InMemoryTraceManager.get_instance().get_trace(self.trace_id) as trace:
+            if trace is None:
+                return
+            # A Volume stays listed while any span of the trace still references it.
+            other_spans = (span for span in trace.span_dict.values() if span is not self)
+            volumes = set()
+            for span in (self, *other_spans):
+                for span_volumes in getattr(span, "_referenced_volumes", {}).values():
+                    volumes |= span_volumes
+            metadata = trace.info.trace_metadata
+            keys = {TraceMetadataKey.REFERENCED_VOLUME_PREFIX + volume for volume in volumes}
+            for key in [
+                k for k in metadata if k.startswith(TraceMetadataKey.REFERENCED_VOLUME_PREFIX)
+            ]:
+                if key not in keys:
+                    del metadata[key]
+            for key in keys:
+                if len(key) <= MAX_CHARS_IN_TRACE_INFO_METADATA:
+                    metadata[key] = "1"
+                else:
+                    _warn_referenced_volume_name_too_long(
+                        key.removeprefix(TraceMetadataKey.REFERENCED_VOLUME_PREFIX)
+                    )
 
     def _apply_uc_inline_media_budget(self, attr_key: str):
         """Keep a Unity Catalog span's inline media within the span's inline media budget.
