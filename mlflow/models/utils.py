@@ -1159,6 +1159,45 @@ def _enforce_tensor_schema(pf_input: PyFuncInput, input_schema: Schema):
     return new_pf_input
 
 
+def _nesting_depth(value) -> int:
+    depth = 0
+    while isinstance(value, list):
+        depth += 1
+        if not value:
+            return depth
+        value = value[0]
+    return depth + value.ndim if isinstance(value, np.ndarray) else depth
+
+
+def _is_array_column_values(pf_input: list[Any], array_type: Array) -> bool:
+    """
+    Whether each item of `pf_input` is one value of `array_type` (e.g. `[[1, 2], [3]]` for
+    `Array(long)`), rather than a row holding one such value (e.g. `[[[1, 2]], [[3]]]`).
+    """
+    depth = 0
+    dtype = array_type
+    while isinstance(dtype, Array):
+        depth += 1
+        dtype = dtype.dtype
+    return all(
+        isinstance(row, (list, np.ndarray)) and _nesting_depth(row) <= depth for row in pf_input
+    )
+
+
+def _rename_string_index_columns(pf_input: pd.DataFrame, input_schema: Schema) -> pd.DataFrame:
+    """
+    Signatures inferred from `pd.DataFrame(X)` or a list of lists name their columns `0..n-1`.
+    JSON object keys (`dataframe_records`) and CSV headers can only carry these names as
+    strings, so map `"0".."n-1"` back to the integer names the signature declares.
+    """
+    if input_schema.is_tensor_spec():
+        return pf_input
+    names = [col_spec.name for col_spec in input_schema.inputs]
+    if names != list(range(len(names))) or not set(pf_input.columns).isdisjoint(names):
+        return pf_input
+    return pf_input.rename(columns={str(name): name for name in names})
+
+
 def _enforce_schema(pf_input: PyFuncInput, input_schema: Schema, flavor: str | None = None):
     """
     Enforces the provided input matches the model's input schema,
@@ -1241,6 +1280,18 @@ def _enforce_schema(pf_input: PyFuncInput, input_schema: Schema, flavor: str | N
                         " input. There was an error casting the input data to a DataFrame:"
                         f" {e}"
                     )
+        elif (
+            isinstance(pf_input, list)
+            and pf_input
+            and len(input_schema.inputs) == 1
+            and input_schema.inputs[0].name is None
+            and isinstance(input_schema.inputs[0].type, Array)
+            and _is_array_column_values(pf_input, input_schema.inputs[0].type)
+        ):
+            # A single unnamed Array column is inferred from a list of lists (see
+            # `mlflow.types.utils._infer_schema`), so each inner list is one row's array value
+            # rather than a row of scalar columns.
+            pf_input = pd.DataFrame({0: pf_input})
         elif isinstance(pf_input, (list, np.ndarray, pd.Series)):
             pf_input = pd.DataFrame(pf_input)
         elif HAS_PYSPARK and isinstance(pf_input, SparkDataFrame):
@@ -1254,6 +1305,12 @@ def _enforce_schema(pf_input: PyFuncInput, input_schema: Schema, flavor: str | N
             raise MlflowException(
                 f"Expected input to be DataFrame. Found: {type(pf_input).__name__}"
             )
+
+    # Spark column names are always strings, and the Spark input is returned with its own names.
+    if isinstance(pf_input, pd.DataFrame) and not (
+        HAS_PYSPARK and isinstance(original_pf_input, SparkDataFrame)
+    ):
+        pf_input = _rename_string_index_columns(pf_input, input_schema)
 
     if input_schema.has_input_names():
         # make sure there are no missing columns
