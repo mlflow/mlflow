@@ -1,0 +1,115 @@
+---
+title: Tracing Locus
+description: Trace Locus agents with MLflow via OpenTelemetry. Capture agent runs, model calls, tool calls, token usage, and sessions.
+sidebar_label: Locus
+keywords: [locus, tracing, mlflow, oracle, python, ai agent, multi-agent, opentelemetry]
+---
+
+import { OTelIntegrationCard } from "@site/src/components/TracingIntegrations/OTelIntegrationCard";
+import OTelIngest from "@site/docs/genai/tracing/opentelemetry/ingest-shared.mdx";
+
+# Tracing Locus
+
+<OTelIntegrationCard name="Locus" logoPath="/images/logos/locus-logo.svg" />
+
+[MLflow Tracing](/genai/tracing) supports [Locus](https://github.com/oracle/locus) (`locus-sdk`), Oracle's open-source Python SDK for AI agents and multi-agent workflows, through the [OpenTelemetry](/genai/tracing/opentelemetry) integration. Locus's `TelemetryHook` emits spans that follow the OpenTelemetry GenAI semantic conventions. MLflow reads them as agent, chat model and tool spans with token usage, so no adapter is needed.
+
+## Step 1: Start the MLflow server
+
+<OTelIngest />
+
+## Step 2: Install Locus
+
+```bash
+pip install "locus-sdk[openai,telemetry]"
+```
+
+The `telemetry` extra installs the OpenTelemetry SDK and the OTLP exporter. `openai` installs the client for the model used below.
+
+## Step 3: Configure the exporter and run an agent
+
+Point the OTLP exporter at the MLflow server and name the experiment:
+
+```bash
+export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://localhost:5000/v1/traces
+export OTEL_EXPORTER_OTLP_TRACES_HEADERS=x-mlflow-experiment-id=0
+export OTEL_SERVICE_NAME=support-agent
+export OPENAI_API_KEY=<your-api-key>
+```
+
+Set a `TracerProvider` before you create the agent, then add `TelemetryHook` to the agent:
+
+```python
+from opentelemetry import trace
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+tracer_provider = TracerProvider()
+tracer_provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
+trace.set_tracer_provider(tracer_provider)
+
+from locus.agent import Agent
+from locus.hooks.builtin import TelemetryHook
+from locus.tools import tool
+
+
+@tool
+def lookup_order(order_id: str) -> str:
+    """Look up the status of an order."""
+    return f"Order {order_id} shipped yesterday."
+
+
+agent = Agent(
+    model="openai:gpt-5.5",
+    name="support-agent",
+    system_prompt="You answer questions about orders. Use lookup_order.",
+    tools=[lookup_order],
+    hooks=[TelemetryHook(record_arguments=True, record_results=True)],
+)
+
+result = agent.run_sync("Where is order ord-4821?", thread_id="customer-42")
+print(result.message)
+
+tracer_provider.force_flush()
+```
+
+`record_arguments` and `record_results` add tool inputs and outputs to the tool spans. They are off by default because tool data can contain personal information. `force_flush()` sends buffered spans before a short script exits.
+
+## Step 4: View the trace
+
+Open the MLflow UI at `http://localhost:5000` and go to the **Traces** tab of the experiment.
+
+![Locus trace in MLflow: invoke_agent with two locus.iteration spans, each chat span with its token count, and the execute_tool lookup_order span with its input and output](/images/llms/tracing/locus/trace.png)
+
+- `invoke_agent` is an agent span, and the trace carries the run's total token usage.
+- Each `chat` span is a chat model span with its model and token usage.
+- Each `execute_tool` span is a tool span with its input and output.
+- The `thread_id` becomes the trace's session (`mlflow.trace.session`). Switch the **Traces** tab to its sessions view to see the runs on the same thread grouped together.
+
+## Troubleshooting
+
+**No traces appear in MLflow**
+
+- Start `mlflow server` with a SQL-based backend store. The default SQLite store works.
+- Set the `TracerProvider` before you construct the agent.
+- MLflow accepts OTLP over HTTP only. Use the `opentelemetry.exporter.otlp.proto.http` exporter, not gRPC.
+
+**Chat spans show no prompt or completion text**
+
+Locus does not record prompt or completion text on spans. The chat spans carry the model, token usage and latency.
+
+**Tool spans show no inputs or outputs**
+
+Pass `record_arguments=True` and `record_results=True` to `TelemetryHook`.
+
+## Next Steps
+
+- [Evaluate the Agent](/genai/eval-monitor/running-evaluation/traces/): Learn how to evaluate the agent's performance.
+- [Collect User Feedback](/genai/tracing/collect-user-feedback): Learn how to collect user feedback on traces for improving the agent.
+- [Search Traces](/genai/tracing/search-traces): Learn how to search and analyze traces for insights.
+
+## Reference
+
+- [Collect OpenTelemetry Traces into MLflow](/genai/tracing/opentelemetry/ingest): complete reference for sending OpenTelemetry traces to MLflow
+- [Locus observability guide](https://locusagents.ai/concepts/observability/): `TelemetryHook` and the spans Locus emits
