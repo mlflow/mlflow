@@ -69,6 +69,7 @@ def _mock_store(secret_value, auth_config, provider=None):
                 "OPENAI_API_BASE": "https://custom.example.com/v1",
                 # LiteLLM reads OPENAI_BASE_URL ahead of OPENAI_API_BASE.
                 "OPENAI_BASE_URL": "https://custom.example.com/v1",
+                "_MLFLOW_PROVIDER_API_BASE_SSRF_PROTECTION": "true",
                 **_OPENAI_REMOVED,
             },
         ),
@@ -118,6 +119,7 @@ def _mock_store(secret_value, auth_config, provider=None):
                 "AZURE_API_KEY": "test-key",
                 "AZURE_API_BASE": "https://my-resource.openai.azure.com",
                 "AZURE_API_VERSION": "2024-02-01",
+                "_MLFLOW_PROVIDER_API_BASE_SSRF_PROTECTION": "true",
                 **_AZURE_REMOVED,
             },
         ),
@@ -371,6 +373,7 @@ def test_fetch_provider_credentials_azure_partial_auth_config():
     assert credentials == {
         "AZURE_API_KEY": "test-key",
         "AZURE_API_BASE": "https://my-resource.openai.azure.com",
+        "_MLFLOW_PROVIDER_API_BASE_SSRF_PROTECTION": "true",
         **_AZURE_REMOVED,
     }
 
@@ -731,3 +734,23 @@ def test_invoke_issue_detection_job_fails_the_run_when_sampling_fails():
     mock_client.set_terminated.assert_called_once_with(
         "run-123", RunStatus.to_string(RunStatus.FAILED)
     )
+
+
+@pytest.mark.parametrize(
+    ("provider", "auth_config"),
+    [
+        ("openai", {"api_base": "https://custom.example.com/v1"}),
+        ("azure", {"api_base": "https://my-resource.openai.azure.com"}),
+    ],
+)
+def test_fetch_provider_credentials_protects_requests_to_secret_api_base(provider, auth_config):
+    mock_store = _mock_store({"api_key": "test-key"}, auth_config)
+    credentials = _fetch_provider_credentials(mock_store, provider, "secret-123")
+    assert credentials["_MLFLOW_PROVIDER_API_BASE_SSRF_PROTECTION"] == "true"
+
+
+@pytest.mark.parametrize("auth_config", [{}, {"api_base": ""}])
+def test_fetch_provider_credentials_without_api_base_leaves_requests_unprotected(auth_config):
+    mock_store = _mock_store({"api_key": "test-key"}, auth_config)
+    credentials = _fetch_provider_credentials(mock_store, "openai", "secret-123")
+    assert "_MLFLOW_PROVIDER_API_BASE_SSRF_PROTECTION" not in credentials

@@ -7,6 +7,7 @@ from mlflow.client import MlflowClient
 from mlflow.entities.run_status import RunStatus
 from mlflow.environment_variables import (
     _MLFLOW_INTERNAL_GATEWAY_AUTH_TOKEN,
+    _MLFLOW_PROVIDER_API_BASE_SSRF_PROTECTION,
     MLFLOW_SERVER_JUDGE_INVOKE_MAX_WORKERS,
     MLFLOW_SERVER_SCHEDULED_ISSUE_DETECTION_MAX_WORKERS,
 )
@@ -232,6 +233,12 @@ def _fetch_provider_credentials(
     # would otherwise override the secret's destination.
     if provider_name == "openai" and (api_base := credentials.get("OPENAI_API_BASE")):
         credentials["OPENAI_BASE_URL"] = api_base
+
+    # The secret chooses where the job sends its requests, so they follow the gateway's policy for
+    # that secret: the address is checked when connecting, which also covers secrets saved before
+    # ``api_base`` was validated and hosts that resolve elsewhere since, and redirects are refused.
+    if _non_empty_str(secret_dict, "api_base"):
+        credentials[_MLFLOW_PROVIDER_API_BASE_SSRF_PROTECTION.name] = "true"
 
     # The job's environment starts from the server's own ``os.environ``, so a credential variable
     # the secret omits would otherwise be inherited from the server. A secret that supplies a
