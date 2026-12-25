@@ -1106,14 +1106,45 @@ def test_validate_gateway_secret_value_rejects_api_base():
     assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
 
 
-@pytest.mark.parametrize("key", ["aws_region_name", "vertex_location", "vertex_ai_location"])
+def test_validate_gateway_secret_rejects_credential_file_path(monkeypatch):
+    monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
+    config = {"oci_key_file": "/path/to/key.pem"}
+    with pytest.raises(MlflowException, match="auth_config must not contain 'oci_key_file'") as exc:
+        _validate_gateway_secret_auth_config(config)
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    # auth_config is stored unencrypted, so the message must not suggest putting the key there.
+    assert "in a gateway secret's secret_value" in exc.value.message
+    with pytest.raises(MlflowException, match="secret_value must not contain 'oci_key_file'"):
+        _validate_gateway_secret_value(config)
+
+
+def test_validate_gateway_secret_accepts_credential_file_path_when_enabled(monkeypatch):
+    monkeypatch.setenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", "true")
+    config = {"oci_key_file": "/path/to/key.pem"}
+    assert _validate_gateway_secret_auth_config(config) == config
+    _validate_gateway_secret_value(config)
+
+
+@pytest.mark.parametrize(
+    "config", [{"oci_key": "-----BEGIN PRIVATE KEY-----"}, {"oci_key_file": ""}]
+)
+def test_validate_gateway_secret_accepts_inline_oci_key(monkeypatch, config):
+    monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
+    _validate_gateway_secret_value(config)
+
+
+@pytest.mark.parametrize(
+    "key", ["aws_region_name", "vertex_location", "vertex_ai_location", "oci_region"]
+)
 @pytest.mark.parametrize("value", ["", "us-east-1", "europe-west4", "us-isob-east-1"])
 def test_validate_gateway_secret_region_keys_accept_region_names(key, value):
     assert _validate_gateway_secret_auth_config({key: value}) == {key: value}
     _validate_gateway_secret_value({key: value})
 
 
-@pytest.mark.parametrize("key", ["aws_region_name", "vertex_location", "vertex_ai_location"])
+@pytest.mark.parametrize(
+    "key", ["aws_region_name", "vertex_location", "vertex_ai_location", "oci_region"]
+)
 @pytest.mark.parametrize(
     "value", ["evil.example", "evil.example/#", "US-EAST-1", "us-east-1\n", 1, 0, False, [], {}]
 )
@@ -1674,6 +1705,43 @@ def test_validate_scorer_destination_options_rejects_vertex_credentials_file_wit
     _validate_gateway_secret_value({"vertex_credentials": str(path)})
     with pytest.raises(MlflowException, match="must contain the service account key JSON"):
         _validate_scorer_destination_options(make_scorer(str(path)))
+
+
+@pytest.mark.parametrize(
+    ("make_scorer", "field"),
+    [
+        (lambda v: _trulens_scorer({"oci_key_file": v}), "third_party_scorer_data.kwargs"),
+        (
+            lambda v: _trulens_scorer({"completion_kwargs": {"oci_key_file": v}}),
+            "third_party_scorer_data.kwargs",
+        ),
+        (
+            lambda v: _trulens_scorer({"completion_kwargs": [["oci_key_file", v]]}),
+            "third_party_scorer_data.kwargs",
+        ),
+        (
+            lambda v: _instructions_judge({"oci_key_file": v}),
+            "instructions_judge_pydantic_data.inference_params",
+        ),
+        (
+            lambda v: _builtin_judge({"oci_key_file": v}),
+            "builtin_scorer_pydantic_data.inference_params",
+        ),
+    ],
+)
+def test_validate_scorer_destination_options_credential_file_path_requires_opt_in(
+    make_scorer, field, monkeypatch
+):
+    monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
+    scorer = make_scorer("/path/to/key.pem")
+    with pytest.raises(MlflowException, match=f"{field} must not contain 'oci_key_file'") as exc:
+        _validate_scorer_destination_options(scorer)
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    assert "/path/to" not in exc.value.message
+    _validate_scorer_destination_options(make_scorer(""))
+
+    monkeypatch.setenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", "true")
+    _validate_scorer_destination_options(scorer)
 
 
 @pytest.mark.parametrize(

@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from mlflow.exceptions import MlflowException
 from mlflow.gateway.config import EndpointConfig, LiteLLMConfig
+from mlflow.gateway.exceptions import AIGatewayRequestRefusedException
 from mlflow.gateway.providers.base import PassthroughAction
 from mlflow.gateway.providers.litellm import LiteLLMAdapter, LiteLLMProvider
 from mlflow.gateway.schemas import chat, embeddings
@@ -124,13 +125,17 @@ def mock_litellm_embeddings_response():
     return response
 
 
-@pytest.mark.parametrize("key", ["aws_region_name", "vertex_location", "vertex_ai_location"])
+@pytest.mark.parametrize(
+    "key", ["aws_region_name", "vertex_location", "vertex_ai_location", "oci_region"]
+)
 def test_litellm_config_accepts_region_names(key):
     config = LiteLLMConfig(litellm_provider="sagemaker", litellm_auth_config={key: "us-east-1"})
     assert config.litellm_auth_config[key] == "us-east-1"
 
 
-@pytest.mark.parametrize("key", ["aws_region_name", "vertex_location", "vertex_ai_location"])
+@pytest.mark.parametrize(
+    "key", ["aws_region_name", "vertex_location", "vertex_ai_location", "oci_region"]
+)
 @pytest.mark.parametrize("value", ["evil.example", "evil.example/#", "US-EAST-1", 1, 0, False, []])
 def test_litellm_config_rejects_non_region_names(key, value):
     with pytest.raises(ValidationError, match=f"{key} must contain only") as exc:
@@ -143,7 +148,9 @@ def test_litellm_config_rejects_non_region_names(key, value):
         assert value not in str(exc.value)
 
 
-@pytest.mark.parametrize("key", ["aws_region_name", "vertex_location", "vertex_ai_location"])
+@pytest.mark.parametrize(
+    "key", ["aws_region_name", "vertex_location", "vertex_ai_location", "oci_region"]
+)
 def test_endpoint_config_hides_litellm_secrets_in_region_errors(key):
     config = {
         "name": "chat",
@@ -1205,6 +1212,7 @@ def chat_config_with_base_url_alias():
         ("vertex_location", "evil.example/#"),
         ("vertex_ai_location", "evil.example/#"),
         ("aws_region_name", "us-east-1"),
+        ("oci_region", "eu-frankfurt-1"),
     ],
 )
 @pytest.mark.asyncio
@@ -1215,7 +1223,9 @@ async def test_chat_rejects_destination_override_in_request_payload(key, value):
     with mock.patch("litellm.acompletion") as mock_completion:
         provider = LiteLLMProvider(EndpointConfig(**chat_config()))
         payload = {"messages": [{"role": "user", "content": TEST_MESSAGE}], key: value}
-        with pytest.raises(HTTPException, match=f"The request must not set '{key}'") as exc:
+        with pytest.raises(
+            AIGatewayRequestRefusedException, match=f"The request must not set '{key}'"
+        ) as exc:
             await provider.chat(chat.RequestPayload(**payload))
 
     assert exc.value.status_code == 400
@@ -1228,7 +1238,9 @@ async def test_embeddings_reject_destination_override_in_request_payload():
     config["endpoint_type"] = "llm/v1/embeddings"
     with mock.patch("litellm.aembedding") as mock_embedding:
         provider = LiteLLMProvider(EndpointConfig(**config))
-        with pytest.raises(HTTPException, match="The request must not set 'api_base'"):
+        with pytest.raises(
+            AIGatewayRequestRefusedException, match="The request must not set 'api_base'"
+        ):
             await provider.embeddings(
                 embeddings.RequestPayload(input="hello", api_base="http://127.0.0.1:11434/v1")
             )
@@ -1244,7 +1256,9 @@ async def test_passthrough_rejects_destination_override_in_request_payload():
             "messages": [{"role": "user", "content": "Hello"}],
             "base_url": "http://169.254.169.254/latest/meta-data/",
         }
-        with pytest.raises(HTTPException, match="The request must not set 'base_url'") as exc:
+        with pytest.raises(
+            AIGatewayRequestRefusedException, match="The request must not set 'base_url'"
+        ) as exc:
             await provider.passthrough(PassthroughAction.OPENAI_CHAT, payload, headers=None)
 
     assert exc.value.status_code == 400
@@ -1253,7 +1267,14 @@ async def test_passthrough_rejects_destination_override_in_request_payload():
 
 @pytest.mark.parametrize("operation", ["chat", "chat_stream", "embeddings", "passthrough"])
 @pytest.mark.parametrize(
-    "key", ["aws_profile_name", "vertex_credentials", "oauth_client_credentials", "oauth_scope"]
+    "key",
+    [
+        "aws_profile_name",
+        "vertex_credentials",
+        "oauth_client_credentials",
+        "oauth_scope",
+        "oci_key_file",
+    ],
 )
 @pytest.mark.asyncio
 async def test_provider_rejects_credential_overrides(operation, key):
@@ -1284,7 +1305,9 @@ async def test_provider_rejects_credential_overrides(operation, key):
             call = provider.chat(
                 chat.RequestPayload(messages=[{"role": "user", "content": "Hello"}], **extra)
             )
-        with pytest.raises(HTTPException, match=f"The request must not set '{key}'") as exc:
+        with pytest.raises(
+            AIGatewayRequestRefusedException, match=f"The request must not set '{key}'"
+        ) as exc:
             await call
     assert exc.value.status_code == 400
     completion.assert_not_called()
@@ -1307,7 +1330,7 @@ async def test_chat_rejects_oauth_client_credentials_in_request_payload(protecte
     with mock.patch("litellm.acompletion") as mock_completion:
         provider = LiteLLMProvider(EndpointConfig(**config))
         with pytest.raises(
-            HTTPException, match="The request must not set 'oauth_token_url'"
+            AIGatewayRequestRefusedException, match="The request must not set 'oauth_token_url'"
         ) as exc:
             await provider.chat(chat.RequestPayload(**payload))
 
@@ -1427,10 +1450,19 @@ def _prepare_litellm_kwargs(payload, auth_config, protected):
         "aws_session_tags",
         "vertex_credentials",
         "vertex_ai_credentials",
+        "oci_user",
+        "oci_fingerprint",
+        "oci_tenancy",
+        "oci_key",
+        "oci_key_file",
+        "oci_compartment_id",
+        "oci_signer",
     ],
 )
 def test_credential_request_guard(key, value, protected):
-    with pytest.raises(HTTPException, match=f"The request must not set '{key}'") as exc:
+    with pytest.raises(
+        AIGatewayRequestRefusedException, match=f"The request must not set '{key}'"
+    ) as exc:
         _prepare_litellm_kwargs({key: value}, {key: "configured-value"}, protected)
     assert exc.value.status_code == 400
     assert "caller-value" not in exc.value.detail
@@ -1450,7 +1482,9 @@ def test_credential_request_guard(key, value, protected):
     ],
 )
 def test_credential_selector_guard_precedes_configuration_merge(payload, auth_config, protected):
-    with pytest.raises(HTTPException, match="provider credentials are fixed") as exc:
+    with pytest.raises(
+        AIGatewayRequestRefusedException, match="provider credentials are fixed"
+    ) as exc:
         _prepare_litellm_kwargs(payload, auth_config, protected)
     assert exc.value.status_code == 400
 
@@ -1479,9 +1513,37 @@ def test_credential_guard_preserves_stored_configuration(auth_config, protected)
     assert payload == {"messages": [], "temperature": 0.5, "top_k": 2}
 
 
+@pytest.mark.parametrize("protected", [False, True])
+def test_stored_credential_file_path_requires_opt_in(monkeypatch, protected):
+    monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
+    auth_config = {"oci_user": "user", "oci_key_file": "/path/to/key.pem"}
+    with pytest.raises(HTTPException, match="must not contain 'oci_key_file'") as exc:
+        _prepare_litellm_kwargs({"messages": []}, auth_config, protected)
+    assert exc.value.status_code == 502
+
+
+@pytest.mark.parametrize("protected", [False, True])
+def test_stored_credential_file_path_with_opt_in(monkeypatch, protected):
+    monkeypatch.setenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", "true")
+    auth_config = {"oci_user": "user", "oci_key_file": "/path/to/key.pem"}
+    payload = {"messages": []}
+    assert _prepare_litellm_kwargs(payload, auth_config, protected) == payload | auth_config
+
+
+@pytest.mark.parametrize("protected", [False, True])
+def test_stored_inline_oci_key_is_preserved(monkeypatch, protected):
+    monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
+    auth_config = {"oci_user": "user", "oci_tenancy": "tenancy", "oci_key": "pem-content"}
+    _validate_gateway_secret_value(auth_config)
+    payload = {"messages": []}
+    assert _prepare_litellm_kwargs(payload, auth_config, protected) == payload | auth_config
+
+
 def test_credential_request_guard_with_private_upstream_opt_out(monkeypatch):
     monkeypatch.setenv("MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS", "true")
-    with pytest.raises(HTTPException, match="The request must not set 'aws_profile_name'") as exc:
+    with pytest.raises(
+        AIGatewayRequestRefusedException, match="The request must not set 'aws_profile_name'"
+    ) as exc:
         _prepare_litellm_kwargs({"aws_profile_name": "caller-profile"}, None, protected=True)
     assert exc.value.status_code == 400
 
