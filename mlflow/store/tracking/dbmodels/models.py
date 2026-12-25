@@ -72,6 +72,7 @@ from mlflow.entities import (
     MCPTool,
     Metric,
     Param,
+    RoutingConfig,
     RoutingStrategy,
     Run,
     RunData,
@@ -3074,6 +3075,13 @@ class SqlGatewayEndpoint(Base):
     Fallback configuration as JSON: `Text`. Stores FallbackConfig proto as JSON.
     Example: {"strategy": "SEQUENTIAL", "max_attempts": 3, "model_definition_ids": ["d-1", "d-2"]}
     """
+    routing_config_json = Column(Text, nullable=True)
+    """
+    Rule-based routing configuration as JSON: `Text`. Stores RoutingConfig when
+    routing_strategy is RULE_BASED.
+    Example: {"default_group": "budget", "rules": [{"name": "long", "route_to": "frontier",
+    "conditions": [{"attribute": "MESSAGE_COUNT", "operator": "GT", "number_value": 8}]}]}
+    """
     experiment_id = Column(
         Integer, ForeignKey("experiments.experiment_id", ondelete="SET NULL"), nullable=True
     )
@@ -3130,6 +3138,11 @@ class SqlGatewayEndpoint(Base):
         except (json.JSONDecodeError, TypeError):
             return None
 
+    def get_routing_config(self) -> RoutingConfig | None:
+        if not self.routing_config_json:
+            return None
+        return RoutingConfig.from_dict(json.loads(self.routing_config_json))
+
     def to_mlflow_entity(self):
         model_mappings = [m.to_mlflow_entity() for m in self.model_mappings]
 
@@ -3148,6 +3161,7 @@ class SqlGatewayEndpoint(Base):
             usage_tracking=self.usage_tracking,
             exclude_content=self.exclude_content,
             workspace=self.workspace,
+            routing_config=self.get_routing_config(),
         )
 
 
@@ -3290,6 +3304,11 @@ class SqlGatewayEndpointModelMapping(Base):
     Fallback order: `Integer`. Specifies the order for fallback attempts.
     NULL for PRIMARY linkages. Lower values are tried first.
     """
+    routing_group = Column(String(64), nullable=True)
+    """
+    Routing group: `String` (limit 64 characters). Groups PRIMARY linkages of a RULE_BASED
+    endpoint; routing rules pick a group per request. NULL for other linkages and strategies.
+    """
     created_by = Column(String(255), nullable=True)
     """
     Creator user ID: `String` (limit 255 characters).
@@ -3345,6 +3364,7 @@ class SqlGatewayEndpointModelMapping(Base):
             fallback_order=self.fallback_order,
             created_at=self.created_at,
             created_by=self.created_by,
+            routing_group=self.routing_group,
         )
 
 

@@ -83,3 +83,6 @@ class GatewaySpanAttributeKey:
     STREAMING = "streaming"
     # The caller's path and query string, so it can carry request content
     PROXY_PATH = "proxy_path"
+    # Routing group and matching rule chosen by a RULE_BASED endpoint
+    ROUTING_GROUP = "routing_group"
+    ROUTING_RULE = "routing_rule"

@@ -18,6 +18,7 @@ from mlflow.entities import (
     GatewayEndpointTag,
     GatewayModelDefinition,
     GatewaySecretInfo,
+    RoutingConfig,
     RoutingStrategy,
 )
 from mlflow.entities.experiment_tag import ExperimentTag
@@ -36,6 +37,7 @@ from mlflow.entities.gateway_guardrail import (
     GuardrailStage,
 )
 from mlflow.exceptions import MlflowException
+from mlflow.gateway.rule_based_routing import get_routing_groups, validate_routing
 from mlflow.protos.databricks_pb2 import (
     INVALID_PARAMETER_VALUE,
     RESOURCE_ALREADY_EXISTS,
@@ -122,6 +124,21 @@ def _validate_endpoint_model_weights(
             for config in model_configs
             if config.linkage_type == GatewayModelLinkageType.PRIMARY
         ])
+
+
+def _validate_endpoint_routing(
+    model_configs: list[GatewayEndpointModelConfig | SqlGatewayEndpointModelMapping],
+    routing_strategy: RoutingStrategy | str | None,
+    routing_config: RoutingConfig | None,
+) -> None:
+    validate_routing(routing_strategy, routing_config, model_configs)
+    if routing_strategy == RoutingStrategy.RULE_BASED:
+        for models in get_routing_groups(model_configs).values():
+            _validate_gateway_traffic_weights([m.weight for m in models])
+
+
+def _serialize_routing_config(routing_config: RoutingConfig | None) -> str | None:
+    return json.dumps(routing_config.to_dict()) if routing_config else None
 
 
 def _validate_exclude_content(exclude_content: bool | None, usage_tracking: bool) -> None:
@@ -643,6 +660,7 @@ class SqlAlchemyGatewayStoreMixin:
         experiment_id: str | None = None,
         usage_tracking: bool = True,
         exclude_content: bool = False,
+        routing_config: RoutingConfig | None = None,
     ) -> GatewayEndpoint:
         """
         Create a new endpoint with references to existing model definitions.
@@ -664,6 +682,8 @@ class SqlAlchemyGatewayStoreMixin:
                             When True, prompts, messages, and model responses are dropped
                             from traces while usage metadata (token counts, latency,
                             status) is kept. Requires usage_tracking to be True.
+            routing_config: Rule-based routing configuration. Required when routing_strategy
+                           is RULE_BASED, and not allowed otherwise.
 
         Returns:
             Endpoint entity with model_mappings populated.
@@ -679,6 +699,7 @@ class SqlAlchemyGatewayStoreMixin:
                 error_code=INVALID_PARAMETER_VALUE,
             )
         _validate_endpoint_model_weights(model_configs, routing_strategy)
+        _validate_endpoint_routing(model_configs, routing_strategy, routing_config)
         _validate_exclude_content(exclude_content, usage_tracking)
 
         with self.ManagedSessionMaker(read_only=False) as session:
@@ -738,6 +759,7 @@ class SqlAlchemyGatewayStoreMixin:
                     last_updated_by=created_by,
                     routing_strategy=routing_strategy.value if routing_strategy else None,
                     fallback_config_json=fallback_config_json,
+                    routing_config_json=_serialize_routing_config(routing_config),
                     experiment_id=_parse_experiment_id(experiment_id)
                     if experiment_id is not None
                     else None,
@@ -757,6 +779,7 @@ class SqlAlchemyGatewayStoreMixin:
                     weight=config.weight,
                     linkage_type=config.linkage_type.value,
                     fallback_order=config.fallback_order,
+                    routing_group=config.routing_group,
                     created_at=current_time,
                     created_by=created_by,
                 )
@@ -812,6 +835,7 @@ class SqlAlchemyGatewayStoreMixin:
         experiment_id: str | None = None,
         usage_tracking: bool | None = None,
         exclude_content: bool | None = None,
+        routing_config: RoutingConfig | None = None,
     ) -> GatewayEndpoint:
         """
         Update an endpoint's configuration.
@@ -829,6 +853,10 @@ class SqlAlchemyGatewayStoreMixin:
                             traces while keeping usage metadata. Can only be True when
                             the endpoint ends up with usage tracking enabled; disabling
                             usage tracking clears it.
+            routing_config: Optional new rule-based routing configuration (replaces the
+                           existing one). Switching routing_strategy away from RULE_BASED
+                           clears the routing configuration and, unless model_configs is
+                           given, the routing groups of the existing models.
 
         Returns:
             Updated Endpoint entity.
@@ -845,6 +873,31 @@ class SqlAlchemyGatewayStoreMixin:
                     if routing_strategy is not None
                     else sql_endpoint.routing_strategy,
                 )
+
+            new_routing_strategy = (
+                routing_strategy if routing_strategy is not None else sql_endpoint.routing_strategy
+            )
+            leaves_rule_based = (
+                sql_endpoint.routing_strategy == RoutingStrategy.RULE_BASED
+                and new_routing_strategy != RoutingStrategy.RULE_BASED
+            )
+            if leaves_rule_based:
+                # Rule-based settings mean nothing under another strategy, so drop them
+                # rather than making the caller clear each one.
+                sql_endpoint.routing_config_json = None
+                if model_configs is None:
+                    for mapping in sql_endpoint.model_mappings:
+                        mapping.routing_group = None
+            if routing_config is not None or model_configs is not None or routing_strategy:
+                _validate_endpoint_routing(
+                    model_configs if model_configs is not None else sql_endpoint.model_mappings,
+                    new_routing_strategy,
+                    routing_config
+                    if routing_config is not None
+                    else sql_endpoint.get_routing_config(),
+                )
+            if routing_config is not None:
+                sql_endpoint.routing_config_json = _serialize_routing_config(routing_config)
 
             if name is not None:
                 sql_endpoint.name = name
@@ -905,6 +958,7 @@ class SqlAlchemyGatewayStoreMixin:
                         weight=config.weight,
                         linkage_type=config.linkage_type.value,
                         fallback_order=config.fallback_order,
+                        routing_group=config.routing_group,
                         created_at=get_current_time_millis(),
                         created_by=updated_by,
                     )
@@ -1040,6 +1094,11 @@ class SqlAlchemyGatewayStoreMixin:
             _validate_endpoint_model_weights(
                 [*sql_endpoint.model_mappings, model_config], sql_endpoint.routing_strategy
             )
+            _validate_endpoint_routing(
+                [*sql_endpoint.model_mappings, model_config],
+                sql_endpoint.routing_strategy,
+                sql_endpoint.get_routing_config(),
+            )
 
             mapping_id = f"m-{uuid.uuid4().hex}"
             current_time = get_current_time_millis()
@@ -1051,6 +1110,7 @@ class SqlAlchemyGatewayStoreMixin:
                 weight=model_config.weight,
                 linkage_type=model_config.linkage_type.value,
                 fallback_order=model_config.fallback_order,
+                routing_group=model_config.routing_group,
                 created_at=current_time,
                 created_by=created_by,
             )
@@ -1125,14 +1185,16 @@ class SqlAlchemyGatewayStoreMixin:
             sql_endpoint = self._get_entity_or_raise(
                 session, SqlGatewayEndpoint, {"endpoint_id": endpoint_id}, "GatewayEndpoint"
             )
+            remaining_mappings = [
+                mapping for mapping in sql_endpoint.model_mappings if mapping not in sql_mappings
+            ]
             if sql_endpoint.routing_strategy == RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT:
-                _validate_endpoint_model_weights(
-                    [
-                        mapping
-                        for mapping in sql_endpoint.model_mappings
-                        if mapping not in sql_mappings
-                    ],
+                _validate_endpoint_model_weights(remaining_mappings, sql_endpoint.routing_strategy)
+            elif sql_endpoint.routing_strategy == RoutingStrategy.RULE_BASED:
+                _validate_endpoint_routing(
+                    remaining_mappings,
                     sql_endpoint.routing_strategy,
+                    sql_endpoint.get_routing_config(),
                 )
 
             for sql_mapping in sql_mappings:
