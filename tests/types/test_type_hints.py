@@ -2,6 +2,9 @@ import datetime
 import os
 import subprocess
 import sys
+import threading
+from dataclasses import dataclass
+from functools import cached_property
 from typing import Any, Dict, List, Optional, Union, get_args
 from unittest import mock
 
@@ -365,6 +368,428 @@ def test_pydantic_model_validation(type_hint, example):
             _validate_data_against_type_hint(data=example.model_dump(), type_hint=type_hint)
             == example
         )
+
+
+@pytest.mark.parametrize(
+    ("field_kwargs", "example"),
+    [
+        ({"alias": "external_value"}, {"external_value": 1}),
+        (
+            {"validation_alias": "input_value", "serialization_alias": "output_value"},
+            {"input_value": 1},
+        ),
+        (
+            {"validation_alias": pydantic.AliasChoices("first_value", "second_value")},
+            {"second_value": 1},
+        ),
+        (
+            {"validation_alias": pydantic.AliasPath("payload", "value")},
+            {"payload": {"value": 1}},
+        ),
+    ],
+)
+def test_pydantic_model_validation_with_aliases(field_kwargs, example):
+    class Model(pydantic.BaseModel):
+        value: int = pydantic.Field(**field_kwargs)
+
+    instance = Model(**example)
+    assert _validate_data_against_type_hint(instance, Model) is instance
+    assert _validate_data_against_type_hint(example, Model) == instance
+    with pytest.raises(MlflowException, match="Data doesn't match type hint"):
+        _validate_data_against_type_hint({"value": 1}, Model)
+
+
+def test_pydantic_model_validation_with_nested_aliases():
+    class Inner(pydantic.BaseModel):
+        value: int = pydantic.Field(alias="external_value")
+
+    class Outer(pydantic.BaseModel):
+        inner: Inner
+
+    inner = Inner(external_value=1)
+    outer = Outer(inner=inner)
+    assert _validate_data_against_type_hint(outer, Outer) is outer
+    assert _validate_data_against_type_hint([inner], list[Inner])[0] is inner
+    assert _validate_data_against_type_hint({"item": inner}, dict[str, Inner])["item"] is inner
+
+
+@pytest.mark.parametrize(
+    ("revalidate_instances", "subclass_instance", "should_revalidate"),
+    [
+        ("never", False, False),
+        ("never", True, False),
+        ("always", False, True),
+        ("always", True, True),
+        ("subclass-instances", False, False),
+        ("subclass-instances", True, True),
+    ],
+)
+def test_pydantic_model_instance_revalidation(
+    revalidate_instances, subclass_instance, should_revalidate
+):
+    class Model(pydantic.BaseModel):
+        model_config = pydantic.ConfigDict(
+            revalidate_instances=revalidate_instances, populate_by_name=True
+        )
+        value: int = pydantic.Field(alias="external_value")
+
+    class Subclass(Model):
+        pass
+
+    model_class = Subclass if subclass_instance else Model
+    instance = model_class.model_construct(value="invalid")
+    if should_revalidate:
+        with pytest.raises(MlflowException, match="Data doesn't match type hint"):
+            _validate_data_against_type_hint(instance, Model)
+    else:
+        assert _validate_data_against_type_hint(instance, Model) is instance
+
+
+def test_pydantic_model_instance_validation_runs_model_validators():
+    class Model(pydantic.BaseModel):
+        value: int
+
+        @pydantic.model_validator(mode="after")
+        def check_positive(self):
+            if self.value < 0:
+                raise ValueError("value must be positive")
+            return self
+
+    with pytest.raises(MlflowException, match="value must be positive"):
+        _validate_data_against_type_hint(Model.model_construct(value=-1), Model)
+
+
+def test_pydantic_model_instance_validation_does_not_mutate_nested_fields():
+    class Model(pydantic.BaseModel):
+        values: list[str]
+
+        @pydantic.model_validator(mode="after")
+        def append_value(self):
+            self.values.append("validated")
+            return self
+
+    instance = Model(values=["hello"])
+    for _ in range(2):
+        assert _validate_data_against_type_hint(instance, Model) is instance
+        assert instance.values == ["hello", "validated"]
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_pydantic_model_instance_validation_with_private_lock(nested):
+    class Inner(pydantic.BaseModel):
+        value: str = pydantic.Field(alias="input_value")
+        _lock: Any = pydantic.PrivateAttr(default_factory=threading.Lock)
+
+        @pydantic.model_validator(mode="after")
+        def prepend_prefix(self):
+            self.value = f"prefix: {self.value}"
+            return self
+
+    class Outer(pydantic.BaseModel):
+        inner: Inner
+
+        @pydantic.model_validator(mode="after")
+        def prepend_prefix(self):
+            self.inner.value = f"outer: {self.inner.value}"
+            return self
+
+    inner = Inner(input_value="hello")
+    instance = Outer(inner=inner) if nested else inner
+    original_value = inner.value
+    for _ in range(2):
+        assert _validate_data_against_type_hint(instance, type(instance)) is instance
+        assert inner.value == original_value
+        assert not inner._lock.locked()
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_pydantic_model_instance_validation_preserves_cached_field_references(nested, wrapped):
+    created_locks = []
+
+    class Inner(pydantic.BaseModel):
+        values: list[str] = pydantic.Field(alias="input_values")
+
+        @cached_property
+        def cached_values(self):
+            return {"values": self.values} if wrapped else self.values
+
+        @cached_property
+        def cached_lock(self):
+            lock = threading.Lock()
+            created_locks.append(lock)
+            return lock
+
+        @pydantic.model_validator(mode="after")
+        def append_value(self):
+            with self.cached_lock:
+                values = self.cached_values["values"] if wrapped else self.cached_values
+                values.append("validated")
+            return self
+
+    class Outer(pydantic.BaseModel):
+        inner: Inner
+
+        @pydantic.model_validator(mode="after")
+        def append_value(self):
+            values = self.inner.cached_values["values"] if wrapped else self.inner.cached_values
+            values.append("outer")
+            return self
+
+    inner = Inner(input_values=["hello"])
+    instance = Outer(inner=inner) if nested else inner
+    original_values = inner.values.copy()
+    for _ in range(2):
+        assert _validate_data_against_type_hint(instance, type(instance)) is instance
+        assert inner.values == original_values
+        cached_values = inner.cached_values["values"] if wrapped else inner.cached_values
+        assert cached_values is inner.values
+        assert not inner.cached_lock.locked()
+    assert created_locks == [inner.cached_lock]
+
+
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_pydantic_model_instance_validation_preserves_private_field_references(wrapped):
+    unrelated_state = []
+
+    class Model(pydantic.BaseModel):
+        values: list[str]
+        _cache: Any = pydantic.PrivateAttr()
+        _cache_alias: Any = pydantic.PrivateAttr()
+        _lock: Any = pydantic.PrivateAttr(default_factory=threading.Lock)
+        _unrelated: Any = pydantic.PrivateAttr(default_factory=lambda: unrelated_state)
+
+        def model_post_init(self, context):
+            self._cache = (
+                {"values": self.values, "state": unrelated_state} if wrapped else self.values
+            )
+            if wrapped:
+                self._cache["self"] = self._cache
+            self._cache_alias = self._cache
+
+        @pydantic.model_validator(mode="after")
+        def append_value(self):
+            if self._unrelated is not unrelated_state or self._cache_alias is not self._cache:
+                raise ValueError("private state identity was lost")
+            if wrapped and (
+                self._cache["state"] is not unrelated_state
+                or self._cache["self"] is not self._cache
+            ):
+                raise ValueError("private cache reference was lost")
+            with self._lock:
+                values = self._cache["values"] if wrapped else self._cache
+                values.append("validated")
+            return self
+
+    instance = Model(values=["hello"])
+    for _ in range(2):
+        assert _validate_data_against_type_hint(instance, Model) is instance
+        assert instance.values == ["hello", "validated"]
+        assert not instance._lock.locked()
+
+
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_pydantic_model_instance_validation_with_noncopyable_any_value(wrapped):
+    lock = threading.Lock()
+
+    class Model(pydantic.BaseModel):
+        value: Any
+
+        @pydantic.model_validator(mode="after")
+        def check_lock(self):
+            value = self.value["lock"] if wrapped else self.value
+            if value is not lock:
+                raise ValueError("opaque field identity was lost")
+            return self
+
+    value = {"lock": lock} if wrapped else lock
+    instance = Model(value=value)
+    Model.model_validate(instance.model_dump(), strict=True)
+    assert _validate_data_against_type_hint(instance, Model) is instance
+    assert instance.value is value
+    assert not lock.locked()
+
+
+@pytest.mark.parametrize("dataclass_value", [False, True])
+def test_pydantic_model_instance_validation_copies_mutable_objects(dataclass_value):
+    @dataclass
+    class DataclassValue:
+        values: list[str]
+
+    class Box:
+        def __init__(self, values):
+            self.values = values
+
+    value_class = DataclassValue if dataclass_value else Box
+    value_type = DataclassValue if dataclass_value else Any
+
+    class Model(pydantic.BaseModel):
+        value: value_type
+
+        @pydantic.model_validator(mode="after")
+        def append_value(self):
+            self.value.values.append("validated")
+            return self
+
+    instance = Model(value=value_class(values=["hello"]))
+    for _ in range(2):
+        assert _validate_data_against_type_hint(instance, Model) is instance
+        assert instance.value.values == ["hello", "validated"]
+
+
+def test_pydantic_model_instance_validation_discards_failed_copy_memo():
+    @dataclass
+    class Resource:
+        values: list[Any]
+
+    lock = threading.Lock()
+
+    class Model(pydantic.BaseModel):
+        resource: Any
+        values: list[Any]
+
+        @pydantic.model_validator(mode="after")
+        def append_value(self):
+            if self.values != [lock]:
+                raise ValueError("failed copy leaked a partially copied field")
+            self.values.append("validated")
+            return self
+
+    values = [lock]
+    resource = Resource(values=values)
+    instance = Model.model_construct(resource=resource, values=values)
+    assert _validate_data_against_type_hint(instance, Model) is instance
+    assert instance.values == [lock]
+    assert instance.resource is resource
+
+
+@pytest.mark.parametrize("slots", [False, True])
+def test_pydantic_model_instance_validation_with_dataclass_wrapped_models(slots):
+    class Inner(pydantic.BaseModel):
+        values: list[str] = pydantic.Field(alias="input_values")
+        _lock: Any = pydantic.PrivateAttr(default_factory=threading.Lock)
+
+    @dataclass(slots=slots)
+    class Wrapper:
+        first: Inner
+        second: Inner
+        cycle: Any | None = None
+
+    class Model(pydantic.BaseModel):
+        wrapper: Any
+
+        @pydantic.model_validator(mode="after")
+        def append_value(self):
+            if self.wrapper.first is not self.wrapper.second:
+                raise ValueError("shared nested model reference was lost")
+            if self.wrapper.cycle is not self.wrapper:
+                raise ValueError("dataclass cycle was lost")
+            with self.wrapper.first._lock:
+                self.wrapper.first.values.append("validated")
+            return self
+
+    inner = Inner(input_values=["hello"])
+    wrapper = Wrapper(first=inner, second=inner)
+    wrapper.cycle = wrapper
+    instance = Model(wrapper=wrapper)
+    for _ in range(2):
+        assert _validate_data_against_type_hint(instance, Model) is instance
+        assert inner.values == ["hello", "validated"]
+        assert wrapper.first is wrapper.second is inner
+        assert wrapper.cycle is wrapper
+        assert not inner._lock.locked()
+
+
+def test_pydantic_model_instance_validation_with_large_datetime_list():
+    class Model(pydantic.BaseModel):
+        timestamps: list[datetime.datetime]
+
+        @pydantic.model_validator(mode="after")
+        def reverse_values(self):
+            self.timestamps.reverse()
+            return self
+
+    values = [
+        datetime.datetime(2024, 1, 1) + datetime.timedelta(microseconds=i) for i in range(4096)
+    ]
+    instance = Model(timestamps=values)
+    expected = list(reversed(values))
+    for _ in range(2):
+        assert _validate_data_against_type_hint(instance, Model) is instance
+        assert instance.timestamps == expected
+
+
+def test_pydantic_model_instance_validation_preserves_field_cycles():
+    class Model(pydantic.BaseModel):
+        values: list[Any]
+
+        @pydantic.model_validator(mode="after")
+        def append_value(self):
+            if self.values[0] is not self.values:
+                raise ValueError("cyclic field reference was lost")
+            self.values.append("validated")
+            return self
+
+    values = []
+    values.append(values)
+    instance = Model.model_construct(values=values)
+    assert _validate_data_against_type_hint(instance, Model) is instance
+    assert len(instance.values) == 1
+    assert instance.values[0] is instance.values
+
+
+def test_pydantic_model_instance_validation_preserves_shared_nested_models():
+    class Inner(pydantic.BaseModel):
+        values: list[str]
+        _lock: Any = pydantic.PrivateAttr(default_factory=threading.Lock)
+
+    class Outer(pydantic.BaseModel):
+        first: Inner
+        second: Inner
+
+        @pydantic.model_validator(mode="after")
+        def append_value(self):
+            if self.first is not self.second:
+                raise ValueError("shared model reference was lost")
+            self.first.values.append("validated")
+            return self
+
+    inner = Inner(values=["hello"])
+    instance = Outer.model_construct(first=inner, second=inner)
+    assert _validate_data_against_type_hint(instance, Outer) is instance
+    assert inner.values == ["hello"]
+    assert instance.first is instance.second is inner
+
+
+def test_pydantic_model_instance_validation_does_not_serialize():
+    class Model(pydantic.BaseModel):
+        value: int
+
+        @pydantic.field_serializer("value")
+        def serialize_value(self, value):
+            return str(value)
+
+    instance = Model(value=1)
+    assert _validate_data_against_type_hint(instance, Model) is instance
+
+
+def test_pydantic_model_validation_preserves_cross_model_input():
+    class Source(pydantic.BaseModel):
+        value: int
+
+    class Target(pydantic.BaseModel):
+        value: int
+
+    instance = Source(value=1)
+    assert _validate_data_against_type_hint(instance, Target) is instance
+
+
+def test_pydantic_model_validation_with_alias_is_strict():
+    class Model(pydantic.BaseModel):
+        value: int = pydantic.Field(alias="external_value")
+
+    with pytest.raises(MlflowException, match="Data doesn't match type hint"):
+        _validate_data_against_type_hint({"external_value": "1"}, Model)
 
 
 @pytest.mark.parametrize(

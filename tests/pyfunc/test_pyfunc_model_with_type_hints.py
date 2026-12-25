@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+from functools import cached_property
 from typing import Any, Dict, List, NamedTuple, Optional, Union
 from unittest import mock
 
@@ -592,6 +593,66 @@ def test_python_model_local_testing():
     assert model2.predict([{"x": "a"}, {"x": "b"}]) == ["a", "b"]
     with pytest.raises(MlflowException, match=r"Expected dict, but got str"):
         model2.predict(["a"])
+
+
+@pytest.mark.parametrize("use_instance", [True, False])
+def test_python_model_local_testing_with_pydantic_aliases(use_instance):
+    class Request(pydantic.BaseModel):
+        text: str = pydantic.Field(alias="input_text")
+
+    class Model(mlflow.pyfunc.PythonModel):
+        def predict(self, model_input: list[Request]) -> list[str]:
+            return [request.text.upper() for request in model_input]
+
+    request = Request(input_text="hello") if use_instance else {"input_text": "hello"}
+    assert Model().predict([request]) == ["HELLO"]
+
+
+@pytest.mark.parametrize("use_alias", [False, True])
+def test_python_model_local_testing_does_not_mutate_pydantic_instances(use_alias):
+    class Request(pydantic.BaseModel):
+        text: str = pydantic.Field(alias="input_text" if use_alias else None)
+
+        @pydantic.model_validator(mode="after")
+        def prepend_prefix(self):
+            self.text = f"prefix: {self.text}"
+            return self
+
+    class Model(mlflow.pyfunc.PythonModel):
+        def predict(self, model_input: list[Request]) -> list[str]:
+            return [request.text for request in model_input]
+
+    request = Request(**{"input_text" if use_alias else "text": "hello"})
+    model = Model()
+    for _ in range(2):
+        assert model.predict([request]) == ["prefix: hello"]
+        assert request.text == "prefix: hello"
+
+
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_python_model_local_testing_does_not_mutate_cached_pydantic_fields(wrapped):
+    class Request(pydantic.BaseModel):
+        values: list[str] = pydantic.Field(alias="input_values")
+
+        @cached_property
+        def cached_values(self):
+            return {"values": self.values} if wrapped else self.values
+
+        @pydantic.model_validator(mode="after")
+        def append_value(self):
+            values = self.cached_values["values"] if wrapped else self.cached_values
+            values.append("validated")
+            return self
+
+    class Model(mlflow.pyfunc.PythonModel):
+        def predict(self, model_input: list[Request]) -> list[list[str]]:
+            return [request.values for request in model_input]
+
+    request = Request(input_values=["hello"])
+    model = Model()
+    for _ in range(2):
+        assert model.predict([request]) == [["hello", "validated"]]
+        assert request.values == ["hello", "validated"]
 
 
 def test_python_model_with_optional_input_local_testing():

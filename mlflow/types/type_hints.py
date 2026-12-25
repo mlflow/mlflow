@@ -1,5 +1,8 @@
 import base64
 import logging
+from copy import deepcopy
+from dataclasses import fields as dataclass_fields
+from dataclasses import is_dataclass
 from datetime import datetime
 from functools import lru_cache
 from types import UnionType
@@ -389,6 +392,101 @@ def _infer_schema_from_type_hint(type_hint: type[Any]) -> Schema:
     return Schema([ColSpec(type=col_spec_type.dtype, required=col_spec_type.required)])
 
 
+def _copy_pydantic_model_for_validation(model: pydantic.BaseModel) -> pydantic.BaseModel:
+    memo = {}
+    models = []
+    visited = set()
+    opaque_values = []
+
+    def children(value):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                yield key
+                yield item
+        elif isinstance(value, (list, tuple, set, frozenset)):
+            yield from value
+
+    def collect(value):
+        if id(value) in visited:
+            return
+        visited.add(id(value))
+        if isinstance(value, pydantic.BaseModel):
+            copied = value.model_copy()
+            memo[id(value)] = copied
+            fields = {
+                name: value.__dict__[name]
+                for name in model_fields(type(value))
+                if name in value.__dict__
+            }
+            models.append((value, copied, fields))
+            collect(fields)
+            collect(value.__pydantic_extra__)
+        elif isinstance(value, (dict, list, tuple, set, frozenset)):
+            for item in children(value):
+                collect(item)
+        elif is_dataclass(value) and not isinstance(value, type):
+            opaque_values.append(value)
+            for field in dataclass_fields(value):
+                collect(getattr(value, field.name, None))
+        elif type(value) not in (NONE_TYPE, bool, int, float, str, bytes):
+            opaque_values.append(value)
+
+    collect(model)
+    for value in opaque_values:
+        if id(value) in memo:
+            continue
+        keep_alive = memo.setdefault(id(memo), [])
+        memo_size = len(memo)
+        keep_alive_size = len(keep_alive)
+        try:
+            deepcopy(value, memo)
+        except TypeError:
+            # Resource copies can fail after leaving partially copied objects in the memo.
+            while len(memo) > memo_size:
+                memo.popitem()
+            del keep_alive[keep_alive_size:]
+            memo[id(value)] = value
+    for original, copied, fields in models:
+        # Private attributes and cached properties can hold non-copyable runtime resources.
+        copied.__dict__.update(deepcopy(fields, memo))
+        copied.__pydantic_extra__ = deepcopy(original.__pydantic_extra__, memo)
+
+    def references_copied_field(value, seen):
+        if id(value) in memo:
+            return memo[id(value)] is not value
+        if id(value) in seen:
+            return False
+        seen.add(id(value))
+        return any(references_copied_field(item, seen) for item in children(value))
+
+    prepared = set()
+
+    def prepare_runtime(value):
+        if id(value) in memo or id(value) in prepared:
+            return
+        prepared.add(id(value))
+        if not references_copied_field(value, set()):
+            memo[id(value)] = value
+        else:
+            for item in children(value):
+                prepare_runtime(item)
+
+    # Rebind only runtime containers that lead to copied fields, retaining opaque resources.
+    runtime_attributes = []
+    for original, copied, fields in models:
+        for name, value in original.__dict__.items():
+            if name not in fields:
+                runtime_attributes.append((copied.__dict__, name, value))
+        if original.__pydantic_private__ is not None:
+            for name, value in original.__pydantic_private__.items():
+                runtime_attributes.append((copied.__pydantic_private__, name, value))
+    for _, _, value in runtime_attributes:
+        prepare_runtime(value)
+    for target, name, value in runtime_attributes:
+        target[name] = deepcopy(value, memo)
+    return memo[id(model)]
+
+
 def _validate_data_against_type_hint(data: Any, type_hint: type[Any]) -> Any:
     """
     Validate the data against provided type hint.
@@ -401,27 +499,29 @@ def _validate_data_against_type_hint(data: Any, type_hint: type[Any]) -> Any:
         type_hint: The type hint to validate against
     """
     if _is_pydantic_type_hint(type_hint):
-        # if data is a pydantic model instance, convert it to a dictionary for validation
-        if isinstance(data, pydantic.BaseModel):
-            data_dict = data.model_dump()
+        if isinstance(data, type_hint):
+            # Avoid serialization changing aliases or values, and validators mutating the input.
+            data_to_validate = _copy_pydantic_model_for_validation(data)
+        elif isinstance(data, pydantic.BaseModel):
+            data_to_validate = data.model_dump()
         elif isinstance(data, dict):
-            data_dict = data
+            data_to_validate = data
         else:
             raise MlflowException.invalid_parameter_value(
                 "Expecting example to be a dictionary or pydantic model instance for "
                 f"Pydantic type hint, got {type(data)}"
             )
         try:
-            model_validate(type_hint, data_dict)
+            model_validate(type_hint, data_to_validate)
         except pydantic.ValidationError as e:
             raise MlflowException.invalid_parameter_value(
                 message=f"Data doesn't match type hint, error: {e}. Expected fields in the "
-                f"type hint: {model_fields(type_hint)}; passed data: {data_dict}. Check "
+                f"type hint: {model_fields(type_hint)}; passed data: {data_to_validate}. Check "
                 "https://mlflow.org/docs/latest/model/python_model.html#pydantic-model-type-hints-data-conversion"
                 " for more details.",
             ) from e
         else:
-            return type_hint(**data_dict) if isinstance(data, dict) else data
+            return type_hint(**data_to_validate) if isinstance(data, dict) else data
     elif type_hint == Any:
         return data
     elif type_hint in TYPE_HINTS_TO_DATATYPE_MAPPING:
