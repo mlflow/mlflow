@@ -5,10 +5,12 @@ import os
 import shutil
 import sys
 import warnings
+from collections.abc import Container, Iterator
 from pathlib import Path
 from typing import Any
 
 import yaml
+from packaging.version import InvalidVersion, Version
 
 from mlflow.environment_variables import (
     MLFLOW_ALLOW_MODEL_CODE_EXECUTION,
@@ -431,6 +433,167 @@ def _check_model_code_loading_allowed(model_description: str) -> None:
             f"Loading {model_description} is disallowed because it runs code supplied by the "
             "model. If you trust this model, set environment variable "
             f"'{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to 'true' to load it."
+        )
+
+
+def _transformers_config_can_enable_remote_code() -> bool:
+    # In transformers 4.54.0 through 5.4.x, `LightGlueConfig` reads `trust_remote_code` from the
+    # model's own configuration and uses it to load a nested configuration, with its code, from
+    # the repository that configuration names. The `trust_remote_code` argument passed to
+    # `from_pretrained` does not override it, so a model with a built-in class can still run code.
+    try:
+        import transformers
+    except ImportError:
+        return False
+
+    # Use the version of the imported module, which loads the model. It can differ from the
+    # installed distribution's metadata, such as when a source tree shadows it. Assume an affected
+    # version if it is unknown.
+    try:
+        version = Version(transformers.__version__)
+    except (AttributeError, TypeError, InvalidVersion):
+        return True
+    return Version("4.54.0") <= version < Version("5.5.0")
+
+
+def _registered_transformers_model_types() -> Container[str]:
+    from transformers.models.auto.configuration_auto import CONFIG_MAPPING
+
+    return CONFIG_MAPPING
+
+
+def _remote_code_reason(content: Any, registered_model_types: Container[str]) -> str | None:
+    stack = [content]
+    while stack:
+        match stack.pop():
+            case dict() as mapping:
+                if mapping.get("trust_remote_code"):
+                    return "sets 'trust_remote_code'"
+                # `LightGlueConfig` downloads the keypoint detector configuration from the
+                # repository named by `_name_or_path` when its `model_type` is not registered,
+                # and that configuration can set `trust_remote_code` itself.
+                keypoint_config = mapping.get("keypoint_detector_config")
+                if isinstance(keypoint_config, dict):
+                    model_type = keypoint_config.get("model_type", "superpoint")
+                    if not isinstance(model_type, str) or model_type not in registered_model_types:
+                        return "names a keypoint detector configuration that is downloaded"
+                stack.extend(mapping.values())
+            case list() as items:
+                stack.extend(items)
+    return None
+
+
+def _iter_json_files(root: str | os.PathLike[str]) -> Iterator[Path]:
+    # transformers reads a configuration file passed in place of a model directory whatever its
+    # suffix, so inspect a file root itself.
+    if os.path.isfile(root):
+        yield Path(root)
+        return
+    # transformers follows symlinked directories, which `Path.rglob` does not descend into, so
+    # walk them as well and skip directories already visited to avoid symlink cycles.
+    visited = set()
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=True):
+        real_dirpath = os.path.realpath(dirpath)
+        if real_dirpath in visited:
+            dirnames.clear()
+            continue
+        visited.add(real_dirpath)
+        for filename in filenames:
+            if filename.endswith(".json"):
+                yield Path(dirpath, filename)
+
+
+def _check_transformers_config_remote_code_allowed(*model_paths: str | os.PathLike[str]) -> None:
+    """
+    Refuses a model whose configuration files can enable remote code, on the transformers
+    versions that honor that setting from a model's configuration.
+    """
+    if _is_model_code_loading_allowed() or not _transformers_config_can_enable_remote_code():
+        return
+    registered_model_types = _registered_transformers_model_types()
+    for model_path in model_paths:
+        for json_path in _iter_json_files(model_path):
+            try:
+                content = json.loads(json_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                # transformers reads configuration files the same way, so it cannot load a file
+                # that fails to parse here either.
+                continue
+            if reason := _remote_code_reason(content, registered_model_types):
+                raise MlflowException(
+                    f"Loading this model is disallowed because its configuration file "
+                    f"'{json_path.name}' {reason}, which the installed `transformers` version "
+                    "can use to download and run code. If you trust this model, set environment "
+                    f"variable '{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to 'true' to load it. "
+                    "Otherwise, upgrade to `transformers` >= 5.5.0."
+                )
+
+
+def _check_transformers_adapter_redirect_allowed(model_path: str | os.PathLike[str]) -> None:
+    """
+    Applies the remote code checks to the base model that a PEFT adapter configuration in the
+    model directory makes transformers load instead, on the transformers versions that honor
+    remote code settings from a model's configuration.
+    """
+    if _is_model_code_loading_allowed() or not _transformers_config_can_enable_remote_code():
+        return
+    visited = set()
+    while (adapter_config_path := Path(model_path, "adapter_config.json")).is_file():
+        real_model_path = os.path.realpath(model_path)
+        if real_model_path in visited:
+            return
+        visited.add(real_model_path)
+        try:
+            base_model = json.loads(adapter_config_path.read_text(encoding="utf-8")).get(
+                "base_model_name_or_path"
+            )
+        except (OSError, ValueError, AttributeError):
+            # transformers cannot read the base model from this file either.
+            return
+        if not base_model or not isinstance(base_model, str):
+            return
+        if not os.path.isdir(base_model):
+            _check_transformers_hub_config_allowed()
+        _check_transformers_config_remote_code_allowed(base_model)
+        model_path = base_model
+
+
+def _check_sentence_transformers_remote_code_allowed(model_path: str | os.PathLike[str]) -> None:
+    """
+    Applies the remote code checks to a sentence-transformers model directory and to the module
+    directories that its ``modules.json`` makes sentence-transformers load.
+    """
+    if _is_model_code_loading_allowed() or not _transformers_config_can_enable_remote_code():
+        return
+    module_paths = [os.path.normpath(model_path)]
+    try:
+        modules = json.loads(Path(model_path, "modules.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        # sentence-transformers loads the directory itself as a transformers model, or cannot
+        # read this file either.
+        modules = []
+    if isinstance(modules, list):
+        # Module paths come from the saved model, and an absolute or `..` path resolves outside
+        # the model directory.
+        module_paths.extend(
+            os.path.normpath(os.path.join(model_path, module["path"]))
+            for module in modules
+            if isinstance(module, dict) and isinstance(module.get("path"), str)
+        )
+    module_paths = list(dict.fromkeys(module_paths))
+    _check_transformers_config_remote_code_allowed(*module_paths)
+    for module_path in module_paths:
+        _check_transformers_adapter_redirect_allowed(module_path)
+
+
+def _check_transformers_hub_config_allowed() -> None:
+    if not _is_model_code_loading_allowed() and _transformers_config_can_enable_remote_code():
+        raise MlflowException(
+            "Loading a model from the Hugging Face Hub is disallowed with the installed "
+            "`transformers` version, because the model's configuration can enable remote code "
+            "and cannot be checked before it is loaded. If you trust this model, set environment "
+            f"variable '{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to 'true' to load it. "
+            "Otherwise, upgrade to `transformers` >= 5.5.0."
         )
 
 

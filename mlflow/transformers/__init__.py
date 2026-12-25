@@ -131,6 +131,9 @@ from mlflow.utils.huggingface_utils import (
 from mlflow.utils.logging_utils import suppress_logs
 from mlflow.utils.model_utils import (
     _add_code_from_conf_to_system_path,
+    _check_transformers_adapter_redirect_allowed,
+    _check_transformers_config_remote_code_allowed,
+    _check_transformers_hub_config_allowed,
     _download_artifact_from_uri,
     _get_flavor_configuration,
     _get_flavor_configuration_from_uri,
@@ -1449,7 +1452,20 @@ def _load_model(
     # 1. MODEL_LOCAL_BASE: PEFT model with local base model path reference
     # 2. MODEL_REVISION: Model saved with save_pretrained=False (HuggingFace Hub reference)
     # 3. Otherwise: Model saved locally in the MLflow artifact
+    # Saved component names are resolved as paths and can point outside the artifact.
+    component_paths = [
+        pathlib.Path(path, _COMPONENTS_BINARY_DIR_NAME, component)
+        for component in [
+            *flavor_config.get(FlavorKey.COMPONENTS, []),
+            *(["processor"] if FlavorKey.PROCESSOR_TYPE in flavor_config else []),
+        ]
+    ]
     if flavor_config.get(FlavorKey.MODEL_LOCAL_BASE):
+        local_base = base_model_path or flavor_config[FlavorKey.MODEL_LOCAL_BASE]
+        if not os.path.isdir(local_base):
+            _check_transformers_hub_config_allowed()
+        _check_transformers_config_remote_code_allowed(path, local_base, *component_paths)
+        _check_transformers_adapter_redirect_allowed(local_base)
         model_and_components = load_model_and_components_from_local_base_path(
             path=pathlib.Path(path),
             flavor_conf=flavor_config,
@@ -1458,6 +1474,12 @@ def _load_model(
             base_model_path=base_model_path,
         )
     elif FlavorKey.MODEL_REVISION not in flavor_config:
+        # `model_binary` comes from the saved model and can point outside the artifact.
+        model_binary_path = pathlib.Path(path).joinpath(
+            flavor_config.get(FlavorKey.MODEL_BINARY, "pipeline")
+        )
+        _check_transformers_config_remote_code_allowed(path, model_binary_path, *component_paths)
+        _check_transformers_adapter_redirect_allowed(model_binary_path)
         model_and_components = load_model_and_components_from_local(
             path=pathlib.Path(path),
             flavor_conf=flavor_config,
@@ -1465,6 +1487,7 @@ def _load_model(
             device=device,
         )
     else:
+        _check_transformers_hub_config_allowed()
         model_and_components = load_model_and_components_from_huggingface_hub(
             flavor_conf=flavor_config, accelerate_conf=accelerate_model_conf, device=device
         )
