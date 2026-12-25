@@ -90,35 +90,56 @@ _logger = logging.getLogger(__name__)
 TraceLocationsInput = list[str] | list[UnityCatalog] | list[str | UnityCatalog]
 
 
-def _normalize_locations(locations: TraceLocationsInput | None) -> list[str] | None:
+def _normalize_locations(
+    locations: TraceLocationsInput | None, client: "TracingClient"
+) -> list[str] | None:
     """
     Convert ``UnityCatalog`` locations to the ``catalog.schema.prefix`` strings stores read.
 
-    A missing ``table_prefix`` defaults to the active experiment ID, as in ``set_experiment``.
+    A missing ``table_prefix`` is taken from the trace location of the selected experiment,
+    so search reads the tables that experiment's traces are written to.
     """
     if locations is None:
         return None
+    selected_location = None  # resolved once, so one search never mixes experiments
     normalized = []
     for loc in locations:
         if isinstance(loc, UnityCatalog):
-            table_prefix = loc.table_prefix or _get_active_experiment_id_for_uc_location(loc)
-            loc = uc_location_to_str(loc.catalog_name, loc.schema_name, table_prefix)
+            if loc.table_prefix is None:
+                selected_location = selected_location or _resolve_selected_uc_location(client)
+                if not selected_location.startswith(f"{loc.catalog_name}.{loc.schema_name}."):
+                    raise MlflowException.invalid_parameter_value(
+                        f"UnityCatalog location '{loc.catalog_name}.{loc.schema_name}' has no "
+                        f"table_prefix, and the selected experiment stores its traces in "
+                        f"'{selected_location}'. Pass table_prefix explicitly."
+                    )
+                loc = selected_location
+            else:
+                loc = uc_location_to_str(loc.catalog_name, loc.schema_name, loc.table_prefix)
         normalized.append(loc)
     return normalized
 
 
-def _get_active_experiment_id_for_uc_location(location: UnityCatalog) -> str:
-    from mlflow.environment_variables import MLFLOW_EXPERIMENT_ID
+def _resolve_selected_uc_location(client: "TracingClient") -> str:
     from mlflow.tracking import fluent
 
-    # Only an explicitly chosen experiment counts, never the default experiment.
-    if experiment_id := fluent._active_experiment_id or MLFLOW_EXPERIMENT_ID.get():
-        return experiment_id
-    raise MlflowException(
-        f"UnityCatalog location '{location.catalog_name}.{location.schema_name}' has no "
-        "table_prefix and there is no active experiment to default it to. Pass table_prefix "
-        "explicitly or call mlflow.set_experiment() first.",
-        error_code=INVALID_PARAMETER_VALUE,
+    # Same order as trace writes, minus the implicit default experiment.
+    run = fluent._get_latest_active_run()
+    experiment_id = (
+        run.info.experiment_id
+        if run
+        else fluent._active_experiment_id or fluent._get_experiment_id_from_env()
+    )
+    if not experiment_id:
+        raise MlflowException.invalid_parameter_value(
+            "A UnityCatalog location has no table_prefix and there is no active experiment to "
+            "take it from. Pass table_prefix explicitly or call mlflow.set_experiment() first."
+        )
+    if location := client._resolve_uc_trace_location(experiment_id):
+        return location
+    raise MlflowException.invalid_parameter_value(
+        f"A UnityCatalog location has no table_prefix, and experiment {experiment_id} has no "
+        "Unity Catalog trace location on this tracking server. Pass table_prefix explicitly."
     )
 
 
@@ -386,7 +407,7 @@ class TracingClient:
             some store implementations may not support pagination and thus the returned token would
             not be meaningful in such cases.
         """
-        locations = _normalize_locations(locations)
+        locations = _normalize_locations(locations, self)
         if model_id is not None:
             if filter_string:
                 raise MlflowException(

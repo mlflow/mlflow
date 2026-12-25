@@ -1199,7 +1199,7 @@ def search_traces(
             )
 
     _validate_list_param("locations", locations, allow_none=True)
-    locations = _normalize_locations(locations)
+    locations = _normalize_locations(locations, TracingClient())
 
     if flush:
         _flush_pending_async_trace_writes()
@@ -1313,6 +1313,8 @@ def search_sessions(
         mlflow.genai.evaluate(data=all_traces)
     """
     _validate_list_param("locations", locations, allow_none=True)
+    # Normalize once so every page and session fetch searches the same tables.
+    locations = _normalize_locations(locations, TracingClient())
 
     if not locations:
         _logger.debug("Searching sessions in the current active experiment")
