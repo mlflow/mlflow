@@ -425,6 +425,7 @@ def _end_span_on_success(
         result.close = _close
         result.response.close = _response_close
     elif isinstance(result, AsyncStream):
+        closing = False
 
         async def _stream_output_logging_hook(stream: AsyncIterator) -> AsyncIterator:
             try:
@@ -438,10 +439,15 @@ def _end_span_on_success(
                 _finish_stream(e)
                 raise
             finally:
-                _finish_stream()
+                # `AsyncStream.close()` closes this iterator before re-raising a close error.
+                # Let `_close` finish the span so that the error is recorded.
+                if not closing:
+                    _finish_stream()
 
         @functools.wraps(original_close)
         async def _close():
+            nonlocal closing
+            closing = True
             try:
                 close_result = await original_close()
             except BaseException as e:
