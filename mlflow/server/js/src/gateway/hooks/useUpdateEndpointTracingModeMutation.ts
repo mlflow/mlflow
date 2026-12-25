@@ -2,7 +2,11 @@ import { useCallback, useMemo } from 'react';
 import { useIsMutating, useMutation, useQueryClient } from '@mlflow/mlflow/src/common/utils/reactQueryHooks';
 import { GatewayApi } from '../api';
 import type { GetEndpointResponse, UpdateEndpointResponse } from '../types';
-import { getUsageTrackingFlags, type UsageTrackingMode } from '../utils/gatewayUtils';
+import {
+  CONTENT_REDACTION_NOT_CONFIRMED_MESSAGE,
+  getUsageTrackingFlags,
+  type UsageTrackingMode,
+} from '../utils/gatewayUtils';
 import { GatewayQueryKeys } from './queryKeys';
 
 /**
@@ -44,6 +48,10 @@ export const useUpdateEndpointTracingModeMutation = (endpointId: string) => {
       if (usageTracking && !excludeContent && !sendExcludeContent && response?.endpoint?.exclude_content) {
         // The cached endpoint was stale and the server still redacts: clear it explicitly.
         return GatewayApi.updateEndpoint({ endpoint_id: endpointId, usage_tracking: true, exclude_content: false });
+      }
+      if (excludeContent && response?.endpoint?.exclude_content !== true) {
+        queryClient.invalidateQueries(GatewayQueryKeys.endpoints);
+        throw new Error(CONTENT_REDACTION_NOT_CONFIRMED_MESSAGE);
       }
       return response;
     },

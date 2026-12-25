@@ -18,15 +18,16 @@ const CreateEndpointPage = () => {
   const location = useLocation();
   const prefill = parsePrefillState(location.state);
 
-  const { form, isLoading, error, resetErrors, handleSubmit, handleCancel, handleNameBlur } = useCreateEndpointForm({
-    defaultProvider: prefill?.provider,
-    defaultModel: prefill?.model,
-    defaultName: prefill?.endpointName,
-    defaultSecretName: prefill?.secretName,
-    codingAgent: prefill?.codingAgent,
-    onSuccess: (endpoint) => navigate(GatewayRoutes.getEndpointDetailsRoute(endpoint.endpoint_id)),
-    onCancel: () => navigate(GatewayRoutes.gatewayPageRoute),
-  });
+  const { form, isLoading, error, createdEndpoint, resetErrors, handleSubmit, handleCancel, handleNameBlur } =
+    useCreateEndpointForm({
+      defaultProvider: prefill?.provider,
+      defaultModel: prefill?.model,
+      defaultName: prefill?.endpointName,
+      defaultSecretName: prefill?.secretName,
+      codingAgent: prefill?.codingAgent,
+      onSuccess: (endpoint) => navigate(GatewayRoutes.getEndpointDetailsRoute(endpoint.endpoint_id)),
+      onCancel: () => navigate(GatewayRoutes.gatewayPageRoute),
+    });
 
   return (
     <ScrollablePageWrapper css={{ overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
@@ -62,6 +63,7 @@ const CreateEndpointPage = () => {
         </div>
         <EndpointFormRenderer
           mode="create"
+          endpointCreated={Boolean(createdEndpoint)}
           isSubmitting={isLoading}
           error={error}
           errorMessage={getReadableErrorMessage(error)}

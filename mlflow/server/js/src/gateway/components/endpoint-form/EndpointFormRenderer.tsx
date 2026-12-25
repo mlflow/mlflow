@@ -27,6 +27,8 @@ export type EndpointFormData = CreateEndpointFormData;
 export interface EndpointFormRendererProps {
   /** Whether this is editing an existing endpoint (affects button labels, etc.) */
   mode: 'create' | 'edit';
+  /** Open the endpoint already created when the server cannot confirm redaction. */
+  endpointCreated?: boolean;
   /** Whether the form is submitting */
   isSubmitting: boolean;
   /** Error to display */
@@ -68,6 +70,7 @@ export interface EndpointFormRendererProps {
 
 export const EndpointFormRenderer = ({
   mode,
+  endpointCreated = false,
   isSubmitting,
   error,
   errorMessage,
@@ -296,6 +299,7 @@ export const EndpointFormRenderer = ({
 
       <EndpointFormActions
         mode={mode}
+        endpointCreated={endpointCreated}
         isSubmitting={isSubmitting}
         hasChanges={hasChanges}
         codingAgent={codingAgent}
@@ -518,6 +522,7 @@ function EndpointSummary() {
 
 function EndpointFormActions({
   mode,
+  endpointCreated,
   isSubmitting,
   hasChanges,
   codingAgent,
@@ -527,24 +532,26 @@ function EndpointFormActions({
   embedded,
 }: Pick<
   EndpointFormRendererProps,
-  'mode' | 'isSubmitting' | 'hasChanges' | 'codingAgent' | 'onSubmit' | 'onCancel' | 'embedded'
+  'mode' | 'endpointCreated' | 'isSubmitting' | 'hasChanges' | 'codingAgent' | 'onSubmit' | 'onCancel' | 'embedded'
 > & { componentId: string }) {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const form = useFormContext<EndpointFormData>();
   const isFormComplete = useCreateEndpointFormComplete(form.control, codingAgent);
-  const isButtonDisabled = mode === 'edit' ? !isFormComplete || !hasChanges : !isFormComplete;
-  const buttonTooltip = !isFormComplete
-    ? intl.formatMessage({
-        defaultMessage: 'Please complete all required fields',
-        description: 'Tooltip shown when submit button is disabled due to incomplete form',
-      })
-    : mode === 'edit' && !hasChanges
+  const isButtonDisabled = !endpointCreated && (mode === 'edit' ? !isFormComplete || !hasChanges : !isFormComplete);
+  const buttonTooltip = endpointCreated
+    ? undefined
+    : !isFormComplete
       ? intl.formatMessage({
-          defaultMessage: 'No changes to save',
-          description: 'Tooltip shown when save button is disabled due to no changes',
+          defaultMessage: 'Please complete all required fields',
+          description: 'Tooltip shown when submit button is disabled due to incomplete form',
         })
-      : undefined;
+      : mode === 'edit' && !hasChanges
+        ? intl.formatMessage({
+            defaultMessage: 'No changes to save',
+            description: 'Tooltip shown when save button is disabled due to no changes',
+          })
+        : undefined;
 
   return (
     <AssistantAwareActionBar
@@ -564,11 +571,13 @@ function EndpointFormActions({
         <Button
           componentId={`${componentId}.submit`}
           type="primary"
-          onClick={form.handleSubmit(onSubmit)}
+          onClick={endpointCreated ? () => onSubmit(form.getValues()) : form.handleSubmit(onSubmit)}
           loading={isSubmitting}
           disabled={isButtonDisabled}
         >
-          {mode === 'create' ? (
+          {endpointCreated ? (
+            <FormattedMessage defaultMessage="Open endpoint" description="Open an endpoint that was already created" />
+          ) : mode === 'create' ? (
             <FormattedMessage defaultMessage="Create" description="Create button" />
           ) : (
             <FormattedMessage defaultMessage="Save changes" description="Save changes button" />

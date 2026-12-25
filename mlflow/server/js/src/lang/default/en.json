@@ -4947,6 +4947,10 @@
     "defaultMessage": "{count, plural, one {# improvement} other {# improvements}} for {column} in {run} compared with baseline",
     "description": "Explanation of an improvement comparison filter"
   },
+  "DTU3dC": {
+    "defaultMessage": "Open endpoint",
+    "description": "Open an endpoint that was already created"
+  },
   "DTu1X9": {
     "defaultMessage": "Permission denied",
     "description": "Title for Skill detail permission-denied state"

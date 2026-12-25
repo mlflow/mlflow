@@ -106,6 +106,45 @@ describe('useCreateEndpointForm', () => {
       );
     },
   );
+  test.each([false, undefined, true])('handles server redaction confirmation (%s)', async (excludeContent) => {
+    const onSuccess = jest.fn();
+    const endpoint = { endpoint_id: 'created-once', usage_tracking: true, exclude_content: excludeContent };
+    const createModelDefinition = mockMutation();
+    createModelDefinition.mutateAsync.mockResolvedValue({ model_definition: { model_definition_id: 'md-1' } });
+    const createEndpoint = mockMutation();
+    createEndpoint.mutateAsync.mockResolvedValue({ endpoint });
+    jest.mocked(useCreateModelDefinitionMutation).mockReturnValue(createModelDefinition);
+    jest.mocked(useCreateEndpointMutation).mockReturnValue(createEndpoint);
+    const { result } = renderHook(() => useCreateEndpointForm({ onSuccess }));
+    const values = {
+      ...result.current.form.getValues(),
+      name: 'created-once',
+      provider: 'openai',
+      modelName: 'gpt-4o',
+      secretMode: 'existing' as const,
+      existingSecretId: 's-1',
+      tracingMode: 'metadata_only' as const,
+    };
+
+    await act(() => result.current.handleSubmit(values));
+
+    if (excludeContent) {
+      expect(result.current.error).toBeNull();
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+      expect(onSuccess).toHaveBeenCalledWith(endpoint);
+      expect(createEndpoint.mutateAsync).toHaveBeenCalledTimes(1);
+      return;
+    }
+    expect(result.current.error?.message).toContain('did not enable message content redaction');
+    expect(onSuccess).not.toHaveBeenCalled();
+    await act(() => result.current.handleSubmit(values));
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+    expect(onSuccess).toHaveBeenCalledWith(endpoint);
+    expect(createEndpoint.mutateAsync).toHaveBeenCalledTimes(1);
+    expect(createModelDefinition.mutateAsync).toHaveBeenCalledTimes(1);
+    expect(jest.mocked(useCreateSecret)().mutateAsync).not.toHaveBeenCalled();
+  });
+
   test('refreshes completeness when switching between new and existing credentials', () => {
     const { result } = renderHook(() => {
       const state = useCreateEndpointForm({ defaultProvider: 'openai', defaultModel: 'model-1' });

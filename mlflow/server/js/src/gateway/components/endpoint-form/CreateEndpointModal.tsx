@@ -27,19 +27,20 @@ interface CreateEndpointModalProps {
 export const CreateEndpointModal = ({ open, onClose, onSuccess, provider, zIndex }: CreateEndpointModalProps) => {
   const intl = useIntl();
 
-  const { form, isLoading, error, resetErrors, handleSubmit, handleCancel, handleNameBlur } = useCreateEndpointForm({
-    defaultProvider: provider,
-    onSuccess: (endpoint) => {
-      form.reset();
-      onSuccess?.(endpoint);
-      onClose();
-    },
-    onCancel: () => {
-      form.reset();
-      resetErrors();
-      onClose();
-    },
-  });
+  const { form, isLoading, error, createdEndpoint, resetErrors, handleSubmit, handleCancel, handleNameBlur } =
+    useCreateEndpointForm({
+      defaultProvider: provider,
+      onSuccess: (endpoint) => {
+        form.reset();
+        onSuccess?.(endpoint);
+        onClose();
+      },
+      onCancel: () => {
+        form.reset();
+        resetErrors();
+        onClose();
+      },
+    });
 
   return (
     <Modal
@@ -58,6 +59,7 @@ export const CreateEndpointModal = ({ open, onClose, onSuccess, provider, zIndex
       <FormProvider {...form}>
         <EndpointFormRenderer
           mode="create"
+          endpointCreated={Boolean(createdEndpoint)}
           providerDisabled={Boolean(provider)}
           isSubmitting={isLoading}
           error={error}

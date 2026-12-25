@@ -48,7 +48,13 @@ describe('useUpdateEndpointTracingModeMutation', () => {
     ['full', true, { usage_tracking: true, exclude_content: false }],
     ['metadata_only', false, { usage_tracking: true, exclude_content: true }],
   ] as const)('sends the flags for %s (stored exclude_content=%s)', async (mode, storedExclude, flags) => {
-    const updateEndpoint = jest.spyOn(GatewayApi, 'updateEndpoint').mockResolvedValue(endpointResponse);
+    const updateEndpoint = jest.spyOn(GatewayApi, 'updateEndpoint').mockResolvedValue({
+      endpoint: {
+        ...endpointResponse.endpoint,
+        usage_tracking: mode !== 'off',
+        exclude_content: mode === 'metadata_only',
+      },
+    });
     const { queryClient, result } = setup();
     if (storedExclude !== undefined) {
       queryClient.setQueryData(GatewayQueryKeys.endpoint('ep-1'), {
@@ -59,6 +65,25 @@ describe('useUpdateEndpointTracingModeMutation', () => {
     await act(() => result.current.mutateAsync(mode));
 
     expect(updateEndpoint).toHaveBeenCalledWith({ endpoint_id: 'ep-1', ...flags });
+  });
+
+  test.each([false, undefined])('reports unconfirmed server redaction (%s)', async (excludeContent) => {
+    const updateEndpoint = jest.spyOn(GatewayApi, 'updateEndpoint').mockResolvedValue({
+      endpoint: { ...endpointResponse.endpoint, exclude_content: excludeContent },
+    });
+    const { queryClient, result } = setup();
+    queryClient.setQueryData(GatewayQueryKeys.endpoints, []);
+
+    await act(async () => {
+      await expect(result.current.mutateAsync('metadata_only')).rejects.toThrow(
+        'did not enable message content redaction',
+      );
+    });
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(result.current.error).toEqual(expect.objectContaining({ message: expect.stringContaining('full content') }));
+    expect(queryClient.getQueryState(GatewayQueryKeys.endpoints)?.isInvalidated).toBe(true);
+    expect(updateEndpoint).toHaveBeenCalledTimes(1);
   });
 
   test('puts the saved endpoint in the cache instead of refetching it', async () => {

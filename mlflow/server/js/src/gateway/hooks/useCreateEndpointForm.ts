@@ -1,5 +1,5 @@
 import { useForm, useWatch, type Control } from 'react-hook-form';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useCreateEndpointMutation } from './useCreateEndpointMutation';
 import { useCreateSecret } from './useCreateSecret';
 import { useCreateModelDefinitionMutation } from './useCreateModelDefinitionMutation';
@@ -9,7 +9,12 @@ import { useProviderConfigQuery } from './useProviderConfigQuery';
 import { useSecretsQuery } from './useSecretsQuery';
 import type { Endpoint, CodingAgentType } from '../types';
 import type { SecretMode } from '../components/model-configuration/types';
-import { getUsageTrackingFlags, isValidEndpointName, type UsageTrackingMode } from '../utils/gatewayUtils';
+import {
+  CONTENT_REDACTION_NOT_CONFIRMED_MESSAGE,
+  getUsageTrackingFlags,
+  isValidEndpointName,
+  type UsageTrackingMode,
+} from '../utils/gatewayUtils';
 import { hasNonAsciiApiKey } from '../utils/secretUtils';
 import { telemetryClient } from '../../telemetry/TelemetryClient';
 
@@ -68,6 +73,7 @@ export interface UseCreateEndpointFormResult {
   form: ReturnType<typeof useForm<CreateEndpointFormData>>;
   isLoading: boolean;
   error: Error | null;
+  createdEndpoint: Endpoint | null;
   resetErrors: () => void;
   existingEndpoints: ReturnType<typeof useEndpointsQuery>['data'];
   handleSubmit: (values: CreateEndpointFormData) => Promise<void>;
@@ -85,6 +91,7 @@ export function useCreateEndpointForm({
   codingAgent,
 }: UseCreateEndpointFormOptions = {}): UseCreateEndpointFormResult {
   const agentConfig = codingAgent ? CODING_AGENT_CONFIG[codingAgent] : undefined;
+  const [createdEndpoint, setCreatedEndpoint] = useState<Endpoint | null>(null);
 
   const form = useForm<CreateEndpointFormData>({
     defaultValues: {
@@ -134,9 +141,16 @@ export function useCreateEndpointForm({
   }, [resetEndpointError, resetSecretError, resetModelDefinitionError]);
 
   const isLoading = isCreatingEndpoint || isCreatingSecret || isCreatingModelDefinition;
-  const error = (createEndpointError || createSecretError || createModelDefinitionError) as Error | null;
+  const error = createdEndpoint
+    ? new Error(`Endpoint created. ${CONTENT_REDACTION_NOT_CONFIRMED_MESSAGE}`)
+    : ((createEndpointError || createSecretError || createModelDefinitionError) as Error | null);
 
   const handleSubmit = async (values: CreateEndpointFormData) => {
+    if (createdEndpoint) {
+      setCreatedEndpoint(null);
+      onSuccess?.(createdEndpoint);
+      return;
+    }
     try {
       let secretId = values.existingSecretId;
 
@@ -226,6 +240,10 @@ export function useCreateEndpointForm({
         },
       );
 
+      if (excludeContent && endpointResponse.endpoint.exclude_content !== true) {
+        setCreatedEndpoint(endpointResponse.endpoint);
+        return;
+      }
       onSuccess?.(endpointResponse.endpoint);
     } catch {
       // Errors are handled by mutation error state
@@ -233,6 +251,7 @@ export function useCreateEndpointForm({
   };
 
   const handleCancel = () => {
+    setCreatedEndpoint(null);
     onCancel?.();
   };
 
@@ -288,6 +307,7 @@ export function useCreateEndpointForm({
     form,
     isLoading,
     error,
+    createdEndpoint,
     resetErrors,
     existingEndpoints,
     handleSubmit,

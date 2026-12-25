@@ -85,6 +85,9 @@ export const generateCopyName = (originalName: string, existingNames: string[]):
 export const USAGE_TRACKING_MODES = ['off', 'metadata_only', 'full'] as const;
 export type UsageTrackingMode = (typeof USAGE_TRACKING_MODES)[number];
 
+export const CONTENT_REDACTION_NOT_CONFIRMED_MESSAGE =
+  'The server did not enable message content redaction. Requests may log full content. Check server support before sending sensitive data.';
+
 /** Inverse of {@link getEndpointUsageTrackingMode}: the endpoint flags to persist for a mode. */
 export const getUsageTrackingFlags = (
   mode: UsageTrackingMode,
