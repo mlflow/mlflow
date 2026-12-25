@@ -24,6 +24,7 @@ def autolog(
     Enables (or disables) and configures autologging from Gemini to MLflow.
     Currently, both legacy SDK google-generativeai and new SDK google-genai are supported.
     Both synchronous and asynchronous calls are supported for the new SDK.
+    The Interactions API is supported for google-genai >= 2.9.0.
 
     Args:
         log_traces: If ``True``, traces are logged for Gemini models.
@@ -102,6 +103,32 @@ def autolog(
                 async_patched_class_call,
                 return_patch_result=method.endswith("_stream"),
             )
+    except ImportError:
+        pass
+
+    try:
+        # The SDK does not export these classes publicly. google-genai < 2.9 has an experimental
+        # version of the Interactions API in a different module, which is not supported.
+        from google.genai._gaos.google_genai import (
+            AsyncGeminiNextGenInteractions,
+            GeminiNextGenInteractions,
+        )
+
+        # `create` returns a stream if called with `stream=True`
+        safe_patch(
+            FLAVOR_NAME,
+            GeminiNextGenInteractions,
+            "create",
+            patched_class_call,
+            return_patch_result=True,
+        )
+        safe_patch(
+            FLAVOR_NAME,
+            AsyncGeminiNextGenInteractions,
+            "create",
+            async_patched_class_call,
+            return_patch_result=True,
+        )
     except ImportError:
         pass
 

@@ -978,7 +978,11 @@ _VALIDATION_EXEMPT_ARGUMENTS = [
     ValidationExemptArgument(
         "groq", "create", lambda x: x is None or isinstance(x, Mapping), None, "extra_headers"
     ),
-    # Gemini header injection goes through config.http_options.headers. Config can be
+    # Gemini header injection goes through extra_headers for the Interactions API.
+    ValidationExemptArgument(
+        "gemini", "create", lambda x: x is None or isinstance(x, Mapping), None, "extra_headers"
+    ),
+    # For the other Gemini APIs, it goes through config.http_options.headers. Config can be
     # None, a dict, or a Pydantic-style object with an http_options attribute.
     ValidationExemptArgument(
         "gemini",
