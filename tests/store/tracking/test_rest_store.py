@@ -44,6 +44,8 @@ from mlflow.entities.assessment import (
 )
 from mlflow.entities.assessment_error import AssessmentError
 from mlflow.entities.assessment_source import AssessmentSource, AssessmentSourceType
+from mlflow.entities.dataset_record import DatasetRecord
+from mlflow.entities.dataset_record_source import DatasetRecordSource, DatasetRecordSourceType
 from mlflow.entities.model_registry import PromptVersion
 from mlflow.entities.span import LiveSpan
 from mlflow.entities.trace import Trace
@@ -2574,6 +2576,57 @@ def test_evaluation_dataset_merge_records():
 
                 sent_records = json.loads(upsert_req_dict["records"])
                 assert len(sent_records) == 2
+
+
+@pytest.mark.parametrize("source_type", list(DatasetRecordSourceType))
+def test_evaluation_dataset_merge_exported_dataframe(source_type):
+    store = RestStore(lambda: MlflowHostCreds("http://localhost"))
+    dataset = EvaluationDataset(
+        dataset_id="dataset123",
+        name="test_dataset",
+        digest="abc123",
+        created_time=1234567890,
+        last_update_time=1234567890,
+    )
+    source = DatasetRecordSource(
+        source_type=source_type,
+        source_data={"trace_id": "tr-test", "metadata": {"version": 1}},
+    )
+    dataset._records = [
+        DatasetRecord(
+            dataset_id=dataset.dataset_id,
+            dataset_record_id="record123",
+            inputs={"number": 7},
+            expectations={"double": 14},
+            source=source,
+            created_time=1234567890,
+            last_update_time=1234567890,
+        )
+    ]
+    df = dataset.to_df()
+    df.at[0, "expectations"] = {"triple": 21}
+
+    with (
+        mock.patch("mlflow.tracking._tracking_service.utils._get_store", return_value=store),
+        mock.patch.object(store, "get_dataset", return_value=dataset),
+        mock.patch("mlflow.tracking.context.registry.resolve_tags", return_value={}),
+        mock.patch.object(
+            store, "_call_endpoint", return_value=UpsertDatasetRecords.Response(updated_count=1)
+        ) as mock_call,
+    ):
+        assert dataset.merge_records(df) is dataset
+
+    mock_call.assert_called_once()
+    assert mock_call.call_args.args[0] == UpsertDatasetRecords
+    assert mock_call.call_args.kwargs["endpoint"] == (
+        f"/api/3.0/mlflow/datasets/{dataset.dataset_id}/records"
+    )
+    sent_records = json.loads(json.loads(mock_call.call_args.args[1])["records"])
+    assert len(sent_records) == 1
+    assert sent_records[0]["inputs"] == {"number": 7}
+    assert sent_records[0]["expectations"] == {"triple": 21}
+    assert sent_records[0]["source"] == source.to_dict()
+    assert df.at[0, "source"] is source
 
 
 def test_evaluation_dataset_get_records():
