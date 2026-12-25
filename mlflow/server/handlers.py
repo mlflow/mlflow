@@ -378,6 +378,7 @@ from mlflow.server.artifact_transfer import (
     reject_proxied_artifact_download,
     reject_proxied_artifact_upload,
 )
+from mlflow.server.constants import ARTIFACT_ROOT_ENV_VAR, ARTIFACTS_DESTINATION_ENV_VAR
 from mlflow.server.validation import _validate_content_type
 from mlflow.server.workspace_helpers import (
     _get_workspace_store,
@@ -3341,11 +3342,12 @@ def _validate_source_run(source: str, run_id: str) -> None:
     if is_local_uri(source):
         if run_id:
             run = _get_source_run(run_id, source)
+            artifact_root = _resolve_artifact_root_for_model_version_source(
+                source, run.info.artifact_uri
+            )
             source = pathlib.Path(local_file_uri_to_path(source)).resolve()
-            if is_local_uri(run.info.artifact_uri):
-                run_artifact_dir = pathlib.Path(
-                    local_file_uri_to_path(run.info.artifact_uri)
-                ).resolve()
+            if is_local_uri(artifact_root):
+                run_artifact_dir = pathlib.Path(local_file_uri_to_path(artifact_root)).resolve()
                 if run_artifact_dir in [source, *source.parents]:
                     return
 
@@ -3375,10 +3377,13 @@ def _validate_source_run(source: str, run_id: str) -> None:
         if _parse_model_version_source(source).model_id is not None:
             _raise_invalid_model_version_source(source, "model_id")
 
-    if _is_mlflow_artifact_source(source):
+    if _is_mlflow_artifact_source(source) or _is_server_managed_artifact_source(source):
         if run_id:
             run = _get_source_run(run_id, source)
-            if _is_uri_within_root(source, run.info.artifact_uri):
+            artifact_root = _resolve_artifact_root_for_model_version_source(
+                source, run.info.artifact_uri
+            )
+            if _is_uri_within_root(source, artifact_root):
                 return
         _raise_invalid_model_version_source(source, "run_id")
 
@@ -3387,11 +3392,12 @@ def _validate_source_model(source: str, model_id: str) -> None:
     if is_local_uri(source):
         if model_id:
             model = _get_source_model(model_id, source)
+            artifact_root = _resolve_artifact_root_for_model_version_source(
+                source, model.artifact_location
+            )
             source = pathlib.Path(local_file_uri_to_path(source)).resolve()
-            if is_local_uri(model.artifact_location):
-                run_artifact_dir = pathlib.Path(
-                    local_file_uri_to_path(model.artifact_location)
-                ).resolve()
+            if is_local_uri(artifact_root):
+                run_artifact_dir = pathlib.Path(local_file_uri_to_path(artifact_root)).resolve()
                 if run_artifact_dir in [source, *source.parents]:
                     return
 
@@ -3418,12 +3424,28 @@ def _validate_source_model(source: str, model_id: str) -> None:
     if parsed_source.scheme == "runs":
         _raise_invalid_model_version_source(source, "model_id")
 
-    if _is_mlflow_artifact_source(source):
+    if _is_mlflow_artifact_source(source) or _is_server_managed_artifact_source(source):
         if model_id:
             model = _get_source_model(model_id, source)
-            if _is_uri_within_root(source, model.artifact_location):
+            artifact_root = _resolve_artifact_root_for_model_version_source(
+                source, model.artifact_location
+            )
+            if _is_uri_within_root(source, artifact_root):
                 return
         _raise_invalid_model_version_source(source, "model_id")
+
+
+def _resolve_artifact_root_for_model_version_source(source: str, root: str) -> str:
+    if (
+        not _is_mlflow_artifact_source(source)
+        and _is_mlflow_artifact_source(root)
+        and _is_servable_proxied_run_artifact_root(root)
+        and (destination := os.environ.get(ARTIFACTS_DESTINATION_ENV_VAR))
+    ):
+        path = _get_proxied_run_artifact_destination_path(root)
+        path = _get_workspace_scoped_repo_path_if_enabled(path)
+        return append_to_uri_path(destination, path)
+    return root
 
 
 def _iteratively_unquote(value: str) -> str:
@@ -3458,6 +3480,46 @@ def _is_mlflow_artifact_source(source: str) -> bool:
         path_parts[i : i + len(route_parts)] == route_parts
         for i in range(len(path_parts) - len(route_parts) + 1)
     )
+
+
+def _server_managed_artifact_roots() -> list[str]:
+    roots = [os.environ.get(ARTIFACT_ROOT_ENV_VAR), os.environ.get(ARTIFACTS_DESTINATION_ENV_VAR)]
+    if MLFLOW_ENABLE_WORKSPACES.get():
+        roots.extend(_get_workspace_store().list_artifact_roots())
+    return [root for root in roots if root]
+
+
+def _is_server_managed_artifact_source(source: str) -> bool:
+    """
+    Whether ``source`` lies in storage where this server keeps run and logged model artifacts.
+    The server reads model version artifacts with its own credentials, so such a source must be
+    bound to the declared run or logged model, or any caller could register and then download
+    another resource's artifacts. Ports are ignored so that an omitted default port, or another
+    port on the same host, cannot slip a source past the check.
+    """
+    scheme, authority, parts = _normalized_uri_parts(source)
+    # Classification includes decoded separators; resource containment stays strict.
+    parts = tuple(p for part in parts for p in part.split("/") if p)
+    for root in _server_managed_artifact_roots():
+        root_scheme, root_authority, root_parts = _normalized_uri_parts(root)
+        root_parts = tuple(p for part in root_parts for p in part.split("/") if p)
+        if (
+            scheme == root_scheme
+            and _server_storage_authority(scheme, authority)
+            == _server_storage_authority(root_scheme, root_authority)
+            and parts[: len(root_parts)] == root_parts
+        ):
+            return True
+    return False
+
+
+def _server_storage_authority(scheme: str, authority: str) -> str:
+    if scheme in {"hdfs", "viewfs"}:
+        authority = authority.rsplit("@", 1)[-1]
+    elif scheme == "wasbs" and "AZURE_STORAGE_CONNECTION_STRING" in os.environ:
+        # The connection string selects the account; only the container comes from the URI.
+        authority = authority.partition("@")[0]
+    return re.sub(r":\d*$", "", authority)
 
 
 def _parse_model_version_source(source: str):
