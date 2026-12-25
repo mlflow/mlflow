@@ -70,6 +70,22 @@ def test_load_provider_returns_empty_for_unknown(monkeypatch):
     assert _load_provider("nonexistent_provider_xyz") == {}
 
 
+def test_unknown_provider_does_not_evict_bundled_catalogs(monkeypatch):
+    monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
+    _load_bundled_provider.cache_clear()
+
+    def look_up_unknown_model():
+        assert cost_per_token("no-such-model", 1, 1, custom_llm_provider="no-such-provider") is None
+        assert cost_per_token("no-such-model", 1, 1) is None
+
+    look_up_unknown_model()
+    look_up_unknown_model()
+
+    # Each bundled catalog is parsed once, and the unknown provider takes no cache entry.
+    cache_info = _load_bundled_provider.cache_info()
+    assert cache_info.misses == cache_info.currsize == len(_list_provider_names())
+
+
 def test_typesafe_models_and_credentials(monkeypatch):
     monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
     assert "typesafe" in get_all_providers()
