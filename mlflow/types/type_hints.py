@@ -3,7 +3,17 @@ import logging
 from datetime import datetime
 from functools import lru_cache
 from types import UnionType
-from typing import Any, NamedTuple, Optional, TypeVar, Union, get_args, get_origin
+from typing import (
+    Annotated,
+    Any,
+    Literal,
+    NamedTuple,
+    Optional,
+    TypeVar,
+    Union,
+    get_args,
+    get_origin,
+)
 
 import pydantic
 import pydantic.fields
@@ -603,7 +613,7 @@ def _convert_data_to_type_hint(data: Any, type_hint: type[Any]) -> Any:
             else:
                 result = data.to_dict(orient="records")
                 if not is_dict_element:
-                    return _drop_missing_fields_with_default(_sanitize_data(result), element_type)
+                    result = _drop_missing_fields_with_default(result, element_type)
         else:
             if len(data.columns) != 1:
                 # TODO: remove the warning and raise Exception once the bug about evaluate
@@ -622,58 +632,61 @@ def _convert_data_to_type_hint(data: Any, type_hint: type[Any]) -> Any:
     return data
 
 
+def _annotation_accepts_none(annotation: Any) -> bool:
+    if annotation in (Any, object, NONE_TYPE):
+        return True
+    if isinstance(annotation, TypeVar):
+        if annotation.__constraints__:
+            return any(_annotation_accepts_none(c) for c in annotation.__constraints__)
+        if annotation.__bound__ is not None:
+            return _annotation_accepts_none(annotation.__bound__)
+        return True
+    origin = get_origin(annotation)
+    if origin is Annotated:
+        return _annotation_accepts_none(get_args(annotation)[0])
+    if origin in UNION_TYPES:
+        return any(_annotation_accepts_none(arg) for arg in get_args(annotation))
+    if origin is Literal:
+        return None in get_args(annotation)
+    return False
+
+
 def _drop_missing_fields_with_default(
     records: list[dict[str, Any]], model: type[pydantic.BaseModel]
 ) -> list[dict[str, Any]]:
     """
-    Convert missing values (None, NaN, NaT, NA) of fields that have a default to None in records
-    converted from a pandas DataFrame, and drop the ones that the model rejects so that pydantic
-    applies the default. pandas fills in a missing value when a record omits a field. A None that
-    the model accepts, through its annotation or a validator, is kept since it may be explicit.
+    Drop missing values (None, NaN, NaT, NA) of non-nullable fields that have a default from
+    records converted from a pandas DataFrame, so that pydantic applies the default. pandas fills
+    in a missing value when a record omits a field. Fields whose annotation accepts None are kept
+    as is, since a DataFrame cannot distinguish an omitted value from an explicit None.
     """
     import pandas as pd
 
-    keys_with_default = set()
+    droppable_keys = set()
     for name, field in model_fields(model).items():
-        if field_required(field):
+        if field_required(field) or _annotation_accepts_none(field.annotation):
             continue
-        keys_with_default.add(name)
-        # `alias` is also stored as `validation_alias`
+        droppable_keys.add(name)
+        # `alias` (and `alias_generator`) is also stored as `validation_alias`
         if isinstance(field.validation_alias, str):
-            keys_with_default.add(field.validation_alias)
+            droppable_keys.add(field.validation_alias)
+        elif isinstance(field.validation_alias, pydantic.AliasChoices):
+            droppable_keys.update(
+                choice for choice in field.validation_alias.choices if isinstance(choice, str)
+            )
 
-    result = []
-    for record in records:
-        # A list, not a set, so that the keys are tried in a deterministic order below
-        missing_keys = [
-            key
+    if not droppable_keys:
+        return records
+
+    return [
+        {
+            key: value
             for key, value in record.items()
             # pd.isna returns an array for list-like values
-            if key in keys_with_default and pd.api.types.is_scalar(value) and pd.isna(value)
-        ]
-        if missing_keys:
-            record = record | dict.fromkeys(missing_keys)
-            if not _is_valid_record(record, model):
-                # Drop all missing values, then add back each None that the model accepts
-                record = {k: v for k, v in record.items() if k not in missing_keys}
-                for key in missing_keys:
-                    candidate = record | {key: None}
-                    if _is_valid_record(candidate, model):
-                        record = candidate
-        result.append(record)
-    return result
-
-
-def _is_valid_record(record: dict[str, Any], model: type[pydantic.BaseModel]) -> bool:
-    try:
-        # A before-validator may mutate its input, so use _sanitize_data to copy nested lists and
-        # dicts. deepcopy would fail on values that can't be copied and reject a valid record.
-        model_validate(model, _sanitize_data(record))
-    # pydantic only wraps ValueError and AssertionError, so a validator that doesn't expect None
-    # can raise anything, e.g. AttributeError from `value.strip()`
-    except Exception:
-        return False
-    return True
+            if not (key in droppable_keys and pd.api.types.is_scalar(value) and pd.isna(value))
+        }
+        for record in records
+    ]
 
 
 def _sanitize_data(data: Any) -> Any:
