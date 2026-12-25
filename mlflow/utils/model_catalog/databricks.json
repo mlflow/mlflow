@@ -601,7 +601,8 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-12-10"
+      "deprecation_date": "2027-02-19",
+      "last_updated_at": "2026-12-25"
     },
     "databricks-deepseek-v4-1-flash-1017-fast": {
       "mode": "chat",
@@ -622,7 +623,8 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-22",
+      "last_updated_at": "2026-12-25"
     },
     "databricks-deepseek-v4-1-flash-1214": {
       "mode": "chat",
