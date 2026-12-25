@@ -22,7 +22,7 @@ export const MlflowSidebarWorkflowSwitch = ({
   const viewId = useMemo(() => uuidv4(), []);
 
   const isGenAi = workflowType === WorkflowType.GENAI;
-  const borderColor = isGenAi ? theme.gradients.aiBorderGradient : theme.colors.actionDefaultBorderDefault;
+  const borderColor = isGenAi ? theme.gradients.aiBorderGradient : theme.colors.border;
 
   const logTelemetryEvent = useLogTelemetryEvent();
   const handleChangeWorkflowType = useCallback(
@@ -60,7 +60,7 @@ export const MlflowSidebarWorkflowSwitch = ({
           alignItems: 'center',
           background: theme.colors.backgroundSecondary,
           borderRadius: theme.borders.borderRadiusFull,
-          border: `1px solid ${theme.colors.actionDefaultBorderDefault}`,
+          border: `1px solid ${theme.colors.border}`,
         }}
       >
         {/* Sliding thumb indicator */}

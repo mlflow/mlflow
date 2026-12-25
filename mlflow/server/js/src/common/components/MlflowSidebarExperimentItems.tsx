@@ -54,7 +54,7 @@ export const MlflowSidebarExperimentItems = ({
   return (
     <>
       <MlflowSidebarLink
-        css={{ border: `1px solid ${theme.colors.actionDefaultBorderDefault}`, marginBottom: theme.spacing.sm }}
+        css={{ border: `1px solid ${theme.colors.border}`, marginBottom: theme.spacing.sm }}
         to={ExperimentTrackingRoutes.experimentsObservatoryRoute}
         componentId="mlflow.experiment-sidebar.back-button"
         isActive={isExperimentsActive}
@@ -76,7 +76,7 @@ export const MlflowSidebarExperimentItems = ({
                 paddingLeft: theme.spacing.lg,
                 marginTop: theme.spacing.sm,
                 marginBottom: theme.spacing.sm,
-                borderBottom: `1px solid ${theme.colors.actionDefaultBorderDefault}`,
+                borderBottom: `1px solid ${theme.colors.border}`,
               }}
             />
           ) : (
@@ -131,7 +131,7 @@ export const MlflowSidebarExperimentItems = ({
       ))}
       <div
         css={{
-          borderBottom: `1px solid ${theme.colors.actionDefaultBorderDefault}`,
+          borderBottom: `1px solid ${theme.colors.border}`,
           width: '100%',
           paddingTop: theme.spacing.sm,
           marginBottom: theme.spacing.sm,
