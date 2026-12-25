@@ -576,6 +576,17 @@ def test_parse_inputs_to_str(input_data, expected):
             ],
             "An ML platform.",
         ),
+        (
+            [
+                {"role": "system", "content": "Be concise."},
+                {"role": "developer", "content": "Use the tools."},
+                {"role": "user", "content": "What is MLflow?"},
+                {"role": "function", "content": "Function result"},
+                {"role": "tool", "content": "Tool result"},
+                {"role": "assistant", "content": "An ML platform."},
+            ],
+            "An ML platform.",
+        ),
         # Assistant-only messages, such as n > 1 choices, are separate outputs
         (
             [
@@ -589,6 +600,10 @@ def test_parse_inputs_to_str(input_data, expected):
         (
             [{"content": "doc 1"}, {"content": "doc 2"}],
             '{"content": "doc 1"}\n{"content": "doc 2"}',
+        ),
+        (
+            [{"role": "admin", "content": "note 1"}, {"role": "user", "content": "note 2"}],
+            '{"role": "admin", "content": "note 1"}\n{"role": "user", "content": "note 2"}',
         ),
         # ChatAgent response with multiple messages
         (

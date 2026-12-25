@@ -68,6 +68,8 @@ _CHOICES_KEY = "choices"
 _CONTENT_KEY = "content"
 _OUTPUT_KEY = "output"
 
+_CHAT_ROLES = ("system", "developer", "user", "assistant", "tool", "function")
+
 
 def extract_request_from_trace(trace: Trace) -> str | None:
     """
@@ -751,9 +753,12 @@ def parse_outputs_to_str(value: Any) -> str:
                 items = _to_dict(value)
                 # A list of chat messages is one conversation, so judge its last message, as for
                 # {"messages": [...]}. Other lists, including assistant-only messages such as
-                # n > 1 choices, are separate outputs that must all be judged.
-                has_roles = all(isinstance(m, dict) and "role" in m for m in items)
-                is_conversation = has_roles and any(m["role"] != "assistant" for m in items)
+                # n > 1 choices, or records whose "role" isn't a chat role, are separate outputs
+                # that must all be judged.
+                has_chat_roles = all(
+                    isinstance(m, dict) and m.get("role") in _CHAT_ROLES for m in items
+                )
+                is_conversation = has_chat_roles and any(m["role"] != "assistant" for m in items)
                 if is_conversation and _is_chat_messages(items):
                     return _extract_chat_content(items[-1][_CONTENT_KEY])
                 return "\n".join(parse_outputs_to_str(item) for item in value)
