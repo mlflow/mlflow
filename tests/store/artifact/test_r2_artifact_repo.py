@@ -89,3 +89,19 @@ def test_get_r2_client_region_name_set_correctly(r2_artifact_root):
             aws_session_token=None,
             region_name=region_name,
         )
+
+
+def test_upload_archived_trace_data_file_passes_string_path(r2_artifact_root, tmp_path):
+    archive_file = tmp_path / "traces.pb"
+    archive_file.write_bytes(b"protobuf-bytes")
+    with mock.patch("boto3.client") as mock_get_s3_client:
+        repo = get_artifact_repository(posixpath.join(r2_artifact_root, "some/path"))
+        repo._upload_archived_trace_data_file(archive_file)
+
+    # Older boto3 versions reject path-like filenames.
+    mock_get_s3_client.return_value.upload_file.assert_called_once_with(
+        Filename=str(archive_file),
+        Bucket="mock-r2-bucket",
+        Key="some/path/traces.pb",
+        ExtraArgs=ANY,
+    )

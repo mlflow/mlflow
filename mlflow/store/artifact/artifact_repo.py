@@ -628,7 +628,7 @@ class ArtifactRepository:
         ):
             self.upload_archived_trace_data_bytes(local_file.read_bytes())
         else:
-            self.log_artifact(local_file)
+            self.log_artifact(str(local_file))
 
     def upload_attachment(self, attachment_id: str, content_bytes: bytes) -> None:
         _validate_attachment_path(attachment_id)
