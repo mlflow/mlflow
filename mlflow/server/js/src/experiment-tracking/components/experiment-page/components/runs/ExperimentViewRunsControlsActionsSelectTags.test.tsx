@@ -245,7 +245,7 @@ describe('ExperimentViewRunsControlsActionsSelectTags', () => {
     await userEvent.click(screen.getByTestId('runs-add-new-tag-button'));
     await userEvent.type(screen.getByTestId('add-new-tag-key-input'), tag.key);
     await userEvent.type(screen.getByTestId('add-new-tag-value-input'), tag.value);
-    await userEvent.click(screen.getByRole('button', { name: 'Add', exact: true }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add' }));
     expect(screen.getByRole('option', { name: 'project: phase: test: value' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
 
@@ -263,6 +263,6 @@ describe('ExperimentViewRunsControlsActionsSelectTags', () => {
     await userEvent.type(screen.getByTestId('add-new-tag-value-input'), 'new value');
 
     expect(screen.getByText(/Tag key already exists/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Add', exact: true })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Add' })).toBeDisabled();
   });
 });
