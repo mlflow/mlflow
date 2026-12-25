@@ -232,8 +232,8 @@ def _serve_pyfunc(model, env_manager):
 
     signal.signal(signal.SIGTERM, lambda a, b: _sigterm_handler(pids=[p.pid for p in procs]))
     # If either subprocess exits, so do we.
-    awaited_pids = _await_subprocess_exit_any(procs=procs)
-    _sigterm_handler(awaited_pids)
+    awaited_pids, exit_code = _await_subprocess_exit_any(procs=procs)
+    _sigterm_handler(awaited_pids, exit_code=exit_code)
 
 
 def _container_includes_mlflow_source():
@@ -247,24 +247,25 @@ def _train():
 def _await_subprocess_exit_any(procs):
     pids = [proc.pid for proc in procs]
     while True:
-        pid, _ = os.wait()
+        pid, status = os.wait()
         if pid in pids:
-            break
-    return pids
+            exit_code = os.waitstatus_to_exitcode(status)
+            # Use the shell convention for a child terminated by a signal.
+            return pids, exit_code if exit_code >= 0 else 128 - exit_code
 
 
-def _sigterm_handler(pids):
+def _sigterm_handler(pids, exit_code=0):
     """
     Cleanup when terminating.
 
     Attempt to kill all launched processes and exit.
 
     """
-    _logger.info("Got sigterm signal, exiting.")
+    _logger.info("Stopping serving processes, exiting with code %s.", exit_code)
     for pid in pids:
         try:
             os.kill(pid, signal.SIGTERM)
         except OSError:
             pass
 
-    sys.exit(0)
+    sys.exit(exit_code)
