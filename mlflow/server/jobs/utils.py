@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -35,6 +36,11 @@ from mlflow.environment_variables import (
     MLFLOW_WORKSPACE,
 )
 from mlflow.exceptions import MlflowException
+from mlflow.genai.discovery.constants import (
+    ISSUE_DETECTION_JOB_NAMES,
+    ISSUE_DETECTION_WORKER,
+    ISSUE_DETECTION_WORKER_STOPPED,
+)
 from mlflow.server.constants import HUEY_STORAGE_PATH_ENV_VAR, MLFLOW_SERVER_UP_TIME
 from mlflow.tracing.trace_archival_service import (
     _get_trace_archival_scheduler_settings,
@@ -491,22 +497,91 @@ def _compute_job_lock_key(
 
 def _finalize_issue_detection_job(
     job_store: "AbstractJobStore", job_id: str, job_name: str | None = None
-) -> None:
-    if job_name is not None and job_name not in (
-        "invoke_issue_detection",
-        "scheduled_issue_detection",
-    ):
-        return
+) -> bool:
+    if job_name is not None and job_name not in ISSUE_DETECTION_JOB_NAMES:
+        return True
     try:
         job = job_store.get_job(job_id)
-        if job.job_name not in ("invoke_issue_detection", "scheduled_issue_detection"):
-            return
+        if job.job_name not in ISSUE_DETECTION_JOB_NAMES:
+            return True
         # Imported here because detection jobs import this module during registration.
         from mlflow.genai.discovery.job import finalize_detection_job
 
-        finalize_detection_job(job)
+        if not JobStatus.is_finalized(job.status):
+            return False
+        if not (job.status_details or {}).get(ISSUE_DETECTION_WORKER_STOPPED):
+            job_store.mark_issue_detection_worker_stopped(job_id)
+        if not finalize_detection_job(job):
+            return False
+        job_store.complete_issue_detection_reconciliation(job_id)
+        return True
     except Exception:
         _logger.warning("Could not finalize issue detection job %s", job_id, exc_info=True)
+        return False
+
+
+def _local_issue_detection_worker_stopped(job: "Job") -> bool:
+    if (job.status_details or {}).get(ISSUE_DETECTION_WORKER_STOPPED):
+        return True
+    worker = (job.status_details or {}).get(ISSUE_DETECTION_WORKER)
+    # Every new local detection worker registers before checking its job state. A child that
+    # has not registered yet cannot execute after cancellation.
+    if worker is None:
+        return True
+    if worker["host"] != socket.gethostname():
+        _logger.warning("Cannot confirm shutdown of detection job %s on another host", job.job_id)
+        return False
+    pid = worker["pid"]
+    if not is_process_alive(pid):
+        return True
+    if sys.platform == "linux" and Path("/proc/self/stat").is_file():
+        try:
+            state = Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1].split()[0]
+        except FileNotFoundError:
+            return True
+        # An orphan can remain a zombie if its new parent does not reap it. Signal zero
+        # still succeeds, but the exited worker cannot make any more run updates.
+        return state in ("Z", "X")
+    return False
+
+
+def _for_each_pending_detection_reconciliation(
+    job_store: "AbstractJobStore",
+    handler: "Callable[[Job, str | None], None]",
+    end_timestamp: int | None = None,
+) -> None:
+    for workspace_ctx in _workspace_contexts_for_recovery():
+        with workspace_ctx as workspace:
+            for job_name in sorted(ISSUE_DETECTION_JOB_NAMES):
+                for job in list(
+                    job_store.list_jobs(
+                        job_name=job_name,
+                        statuses=[
+                            JobStatus.CANCELED,
+                            JobStatus.SUCCEEDED,
+                            JobStatus.FAILED,
+                            JobStatus.TIMEOUT,
+                        ],
+                        end_timestamp=end_timestamp,
+                        reconciliation_pending=True,
+                    )
+                ):
+                    handler(job, workspace)
+
+
+def _reconcile_huey_detection_jobs() -> None:
+    from mlflow.server.handlers import _get_job_store
+
+    job_store = _get_job_store()
+
+    def reconcile(job: "Job", workspace: str | None) -> None:
+        try:
+            if _local_issue_detection_worker_stopped(job):
+                _finalize_issue_detection_job(job_store, job.job_id, job.job_name)
+        except Exception:
+            _logger.exception("Could not reconcile detection job %s; will retry", job.job_id)
+
+    _for_each_pending_detection_reconciliation(job_store, reconcile)
 
 
 def _exec_job(
@@ -554,7 +629,10 @@ def _exec_job(
                 lock.acquire()
             except TaskLockedException:
                 _logger.info(f"Skipping job {job_id} - exclusive lock {lock_key} already held")
-                job_store.cancel_job(job_id)
+                try:
+                    job_store.cancel_job(job_id)
+                finally:
+                    _finalize_issue_detection_job(job_store, job_id, job_name)
                 return
         else:
             lock = None
@@ -986,6 +1064,7 @@ def _enqueue_unfinished_jobs(server_launching_timestamp: int) -> None:
         server_launching_timestamp,
         _reset_and_enqueue,
     )
+    _reconcile_huey_detection_jobs()
 
 
 def _validate_function_parameters(function: Callable[..., Any], params: dict[str, Any]) -> None:

@@ -8,6 +8,7 @@ from types import FunctionType
 from typing import Any, Callable, ParamSpec, TypeVar
 
 from mlflow.entities._job import Job as JobEntity
+from mlflow.entities._job_status import JobStatus
 from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES, MLFLOW_GATEWAY_URI
 from mlflow.exceptions import MlflowException
 from mlflow.genai.discovery.constants import (
@@ -490,19 +491,17 @@ def cancel_job(job_id: str) -> JobEntity:
         MlflowException: If job with the given ID is not found
     """
     job_store = _get_job_store()
-    # Imported here: the detection job module imports this one.
-    from mlflow.genai.discovery.job import (
-        _ISSUE_DETECTION_JOB_NAMES,
-        end_cancelled_detection_run,
+    from mlflow.genai.discovery.constants import (
+        ISSUE_DETECTION_CANCELED_FROM,
+        ISSUE_DETECTION_JOB_NAMES,
     )
+    from mlflow.server.jobs.utils import _finalize_issue_detection_job
 
-    if job_store.get_job(job_id).job_name in _ISSUE_DETECTION_JOB_NAMES:
-        # This conditional transition excludes a concurrent claim: no worker can create or
-        # finish a run after a pending cancellation is reconciled here.
-        if job := job_store.cancel_job(job_id, pending_only=True):
-            record_issue_detection_cancellation(job)
-            end_cancelled_detection_run(job)
-            return job
     job = job_store.cancel_job(job_id)
     record_issue_detection_cancellation(job)
+    if (
+        job.job_name in ISSUE_DETECTION_JOB_NAMES
+        and (job.status_details or {}).get(ISSUE_DETECTION_CANCELED_FROM) == JobStatus.PENDING.value
+    ):
+        _finalize_issue_detection_job(job_store, job_id, job.job_name)
     return job

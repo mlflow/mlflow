@@ -654,10 +654,11 @@ def _runs_of_job(client: MlflowClient, job: Job) -> list[str]:
     return [run.info.run_id for run in runs]
 
 
-def end_cancelled_detection_run(job: Job) -> None:
+def end_cancelled_detection_run(job: Job) -> bool:
     """Finalize a cancellation only after its worker has stopped, or before it started."""
     if job.status == JobStatus.CANCELED:
-        finalize_detection_job(job, only_active=True)
+        return finalize_detection_job(job, only_active=True)
+    return True
 
 
 def detection_job_needs_reconciliation(job: Job) -> bool:
@@ -671,12 +672,14 @@ def detection_job_needs_reconciliation(job: Job) -> bool:
     )
 
 
-def finalize_detection_job(job: Job, *, only_active: bool = False) -> None:
+def finalize_detection_job(job: Job, *, only_active: bool = False) -> bool:
     """Reconcile an active detection run after its worker has stopped."""
-    if job.job_name not in _ISSUE_DETECTION_JOB_NAMES or not JobStatus.is_finalized(job.status):
-        return
+    if job.job_name not in _ISSUE_DETECTION_JOB_NAMES:
+        return True
+    if not JobStatus.is_finalized(job.status):
+        return False
     if not _uses_backend_store():
-        return
+        return True
     try:
         client = MlflowClient(tracking_uri=os.environ[BACKEND_STORE_URI_ENV_VAR])
         for run_id in _runs_of_job(client, job):
@@ -692,3 +695,5 @@ def finalize_detection_job(job: Job, *, only_active: bool = False) -> None:
                     )
     except Exception:
         _logger.warning("Could not finalize the detection run of job %s", job.job_id, exc_info=True)
+        return False
+    return True

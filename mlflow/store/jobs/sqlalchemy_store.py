@@ -1,6 +1,7 @@
 import json
 import logging
 import math
+import socket
 import threading
 import uuid
 from typing import Any, Iterator, NoReturn
@@ -14,6 +15,13 @@ from mlflow.environment_variables import (
     MLFLOW_SERVER_JOB_TRANSIENT_ERROR_RETRY_MAX_DELAY,
 )
 from mlflow.exceptions import MlflowException
+from mlflow.genai.discovery.constants import (
+    ISSUE_DETECTION_CANCELED_FROM,
+    ISSUE_DETECTION_JOB_NAMES,
+    ISSUE_DETECTION_RECONCILIATION_PENDING,
+    ISSUE_DETECTION_WORKER,
+    ISSUE_DETECTION_WORKER_STOPPED,
+)
 from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST
 from mlflow.store.db.utils import (
     _get_managed_session_maker,
@@ -255,6 +263,9 @@ class SqlAlchemyJobStore(AbstractJobStore):
                     last_update_time=creation_time,
                     creator=creator,
                     executor_backend=executor_backend,
+                    status_details={ISSUE_DETECTION_RECONCILIATION_PENDING: True}
+                    if job_name in ISSUE_DETECTION_JOB_NAMES
+                    else None,
                 )
             )
 
@@ -631,6 +642,7 @@ class SqlAlchemyJobStore(AbstractJobStore):
         begin_timestamp: int | None = None,
         end_timestamp: int | None = None,
         params: dict[str, Any] | None = None,
+        reconciliation_pending: bool = False,
     ) -> Iterator[Job]:
         """
         List jobs based on the provided filters.
@@ -644,6 +656,8 @@ class SqlAlchemyJobStore(AbstractJobStore):
                 e.g., if `params` is ``{'a': 3, 'b': 4}``, it can match the following job params:
                 ``{'a': 3, 'b': 4}``, ``{'a': 3, 'b': 4, 'c': 5}``, but it does not match the
                 following job params: ``{'a': 3, 'b': 6}``, ``{'a': 3, 'c': 5}``.
+
+            reconciliation_pending: Restrict to jobs whose detection runs still need reconciliation.
 
         Returns:
             Iterator of Job entities that match the filters, ordered by creation time (oldest first)
@@ -671,6 +685,14 @@ class SqlAlchemyJobStore(AbstractJobStore):
                 if statuses:
                     query = query.filter(
                         SqlJob.status.in_([status.to_int() for status in statuses])
+                    )
+
+                if reconciliation_pending:
+                    query = query.filter(
+                        SqlJob
+                        .status_details[ISSUE_DETECTION_RECONCILIATION_PENDING]
+                        .as_boolean()
+                        .is_(True)
                     )
 
                 if begin_timestamp is not None:
@@ -708,8 +730,12 @@ class SqlAlchemyJobStore(AbstractJobStore):
                 # Move to next page
                 offset += _LIST_JOB_PAGE_SIZE
 
-    def _get_sql_job(self, session, job_id, *, populate_existing: bool = False) -> SqlJob:
+    def _get_sql_job(
+        self, session, job_id, *, populate_existing: bool = False, for_update: bool = False
+    ) -> SqlJob:
         query = self._get_query(session, SqlJob).filter(SqlJob.id == job_id)
+        if for_update:
+            query = query.with_for_update()
         if populate_existing:
             query = query.populate_existing()
         job = query.one_or_none()
@@ -718,6 +744,18 @@ class SqlAlchemyJobStore(AbstractJobStore):
                 f"Job with ID {job_id} not found", error_code=RESOURCE_DOES_NOT_EXIST
             )
         return job
+
+    def _status_details_unchanged(self, job: SqlJob) -> tuple[Any, ...]:
+        # SQLite ignores SELECT FOR UPDATE. Include the read JSON in its conditional update
+        # so a concurrent worker registration or status update cannot lose another's fields.
+        if self.db_type != "sqlite":
+            return ()
+        unchanged = SqlJob.status_details == sqlalchemy.bindparam(
+            "previous_status_details", job.status_details, type_=SqlJob.status_details.type
+        )
+        if job.status_details is None:
+            unchanged = sqlalchemy.or_(SqlJob.status_details.is_(None), unchanged)
+        return (unchanged,)
 
     def get_job(self, job_id: str) -> Job:
         """
@@ -802,55 +840,125 @@ class SqlAlchemyJobStore(AbstractJobStore):
             MlflowException: If job with the given ID is not found
         """
         with self.ManagedSessionMaker(read_only=False) as session:
-            update_time = get_current_time_millis()
-            if (
-                self._conditional_status_update(
-                    session,
-                    job_id,
+            while True:
+                job = self._get_sql_job(session, job_id, populate_existing=True, for_update=True)
+                previous_status = JobStatus.from_int(job.status)
+                allowed = (
                     (JobStatus.PENDING,)
                     if pending_only
-                    else (JobStatus.PENDING, JobStatus.RUNNING, JobStatus.NEEDS_RECOVERY),
-                    self._terminal_update_values(JobStatus.CANCELED, None, update_time),
+                    else (JobStatus.PENDING, JobStatus.RUNNING, JobStatus.NEEDS_RECOVERY)
                 )
-                != JobUpdateStatus.APPLIED
-            ):
-                if pending_only:
-                    return None
-                self._raise_invalid_transition(
-                    session,
-                    job_id,
-                    "cancel",
-                    (JobStatus.PENDING, JobStatus.RUNNING, JobStatus.NEEDS_RECOVERY),
+                if previous_status not in allowed:
+                    if pending_only:
+                        return None
+                    self._raise_invalid_transition(session, job_id, "cancel", allowed)
+                values = self._terminal_update_values(
+                    JobStatus.CANCELED, None, get_current_time_millis()
                 )
-            return self._get_sql_job(session, job_id).to_mlflow_entity()
+                if job.job_name in ISSUE_DETECTION_JOB_NAMES:
+                    values[SqlJob.status_details] = {
+                        **(job.status_details or {}),
+                        ISSUE_DETECTION_RECONCILIATION_PENDING: True,
+                        ISSUE_DETECTION_CANCELED_FROM: previous_status.value,
+                    }
+                if (
+                    self._conditional_status_update(
+                        session,
+                        job_id,
+                        (previous_status,),
+                        values,
+                        additional_filters=self._status_details_unchanged(job),
+                    )
+                    == JobUpdateStatus.APPLIED
+                ):
+                    return self._get_sql_job(
+                        session, job_id, populate_existing=True
+                    ).to_mlflow_entity()
+
+    def register_issue_detection_worker(self, job_id: str, pid: int) -> bool:
+        with self.ManagedSessionMaker(read_only=False) as session:
+            while True:
+                job = self._get_sql_job(session, job_id, populate_existing=True, for_update=True)
+                if (
+                    job.job_name not in ISSUE_DETECTION_JOB_NAMES
+                    or JobStatus.from_int(job.status) != JobStatus.RUNNING
+                ):
+                    return False
+                if (
+                    self._conditional_status_update(
+                        session,
+                        job_id,
+                        (JobStatus.RUNNING,),
+                        {
+                            SqlJob.status_details: {
+                                **(job.status_details or {}),
+                                ISSUE_DETECTION_RECONCILIATION_PENDING: True,
+                                ISSUE_DETECTION_WORKER: {"host": socket.gethostname(), "pid": pid},
+                                ISSUE_DETECTION_WORKER_STOPPED: False,
+                            }
+                        },
+                        additional_filters=self._status_details_unchanged(job),
+                    )
+                    == JobUpdateStatus.APPLIED
+                ):
+                    return True
+
+    def mark_issue_detection_worker_stopped(self, job_id: str) -> None:
+        self._update_issue_detection_reconciliation(job_id, {ISSUE_DETECTION_WORKER_STOPPED: True})
+
+    def complete_issue_detection_reconciliation(self, job_id: str) -> None:
+        self._update_issue_detection_reconciliation(
+            job_id, {ISSUE_DETECTION_RECONCILIATION_PENDING: False}
+        )
+
+    def _update_issue_detection_reconciliation(self, job_id: str, details: dict[str, Any]) -> None:
+        with self.ManagedSessionMaker(read_only=False) as session:
+            while True:
+                job = self._get_sql_job(session, job_id, populate_existing=True, for_update=True)
+                status = JobStatus.from_int(job.status)
+                if job.job_name not in ISSUE_DETECTION_JOB_NAMES or not JobStatus.is_finalized(
+                    status
+                ):
+                    return
+                if (
+                    self._conditional_status_update(
+                        session,
+                        job_id,
+                        (status,),
+                        {
+                            SqlJob.status_details: {
+                                **(job.status_details or {}),
+                                **details,
+                            }
+                        },
+                        additional_filters=self._status_details_unchanged(job),
+                    )
+                    == JobUpdateStatus.APPLIED
+                ):
+                    return
 
     def update_status_details(self, job_id: str, status_details: dict[str, Any]) -> None:
-        """
-        Update job status details.
-
-        Merges the provided status details with existing job status details. For the same
-        key, the new value will overwrite the existing value.
-
-        Args:
-            job_id: The ID of the job to update
-            status_details: Status details to merge into existing job status details
-        """
+        """Merge status details without overwriting concurrent worker registration."""
         with self.ManagedSessionMaker(read_only=False) as session:
-            job = self._get_sql_job(session, job_id)
-            current_details = dict(job.status_details or {})
-            current_details.update(status_details)
-            status = self._conditional_status_update(
-                session,
-                job_id,
-                (JobStatus.PENDING, JobStatus.RUNNING, JobStatus.NEEDS_RECOVERY),
-                {
-                    SqlJob.status_details: current_details,
-                    SqlJob.last_update_time: get_current_time_millis(),
-                },
-            )
-            if status != JobUpdateStatus.APPLIED:
-                job = self._get_sql_job(session, job_id, populate_existing=True)
-                raise JobTerminalStateUpdateException(job_id, JobStatus.from_int(job.status))
+            while True:
+                job = self._get_sql_job(session, job_id, populate_existing=True, for_update=True)
+                current_status = JobStatus.from_int(job.status)
+                if JobStatus.is_finalized(current_status):
+                    raise JobTerminalStateUpdateException(job_id, current_status)
+                if (
+                    self._conditional_status_update(
+                        session,
+                        job_id,
+                        (JobStatus.PENDING, JobStatus.RUNNING, JobStatus.NEEDS_RECOVERY),
+                        {
+                            SqlJob.status_details: {**(job.status_details or {}), **status_details},
+                            SqlJob.last_update_time: get_current_time_millis(),
+                        },
+                        additional_filters=self._status_details_unchanged(job),
+                    )
+                    == JobUpdateStatus.APPLIED
+                ):
+                    return
 
     def update_job_progress(
         self,
