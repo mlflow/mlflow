@@ -643,37 +643,161 @@ def test_dataframe_missing_value_preserves_validator_rejection_on_nullable_field
         _validate_data_against_type_hint(data, list[Model])
 
 
-def test_dataframe_missing_value_does_not_invoke_validators_during_conversion():
-    calls = []
+def test_dataframe_null_in_column_not_read_by_model_is_kept():
+    class Model(pydantic.BaseModel):
+        model_config = pydantic.ConfigDict(extra="forbid")
+        content: str
+        value: float = pydantic.Field(default=0.5, alias="aliased")
 
+    records = [{"content": "a", "value": None}]
+
+    data = _convert_data_to_type_hint(pd.DataFrame(records), list[Model])
+
+    assert data == records
+    with pytest.raises(MlflowException, match="Extra inputs are not permitted"):
+        _validate_data_against_type_hint(data, list[Model])
+
+
+def test_dataframe_null_is_kept_when_field_name_is_alias_of_another_field():
+    class Model(pydantic.BaseModel):
+        first: float | None = pydantic.Field(default=0.1, alias="second")
+        second: float = pydantic.Field(default=0.5, alias="third")
+
+    # The `second` column is the input of `first`. The missing `third` makes the row invalid.
+    df = pd.DataFrame({"second": [None, 0.2], "third": [None, 0.3]})
+
+    data = _convert_data_to_type_hint(df, list[Model])
+
+    assert data == [{"second": None}, {"second": 0.2, "third": 0.3}]
+    assert [(m.first, m.second) for m in _validate_data_against_type_hint(data, list[Model])] == [
+        (None, 0.5),
+        (0.2, 0.3),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("config", "dropped_keys"),
+    [
+        ({}, {"aliased"}),
+        ({"populate_by_name": True}, {"value", "aliased"}),
+        ({"validate_by_name": True}, {"value", "aliased"}),
+        ({"validate_by_name": True, "validate_by_alias": False}, {"value"}),
+    ],
+)
+def test_dataframe_missing_value_is_dropped_only_from_keys_read_by_model(config, dropped_keys):
+    class Model(pydantic.BaseModel):
+        model_config = pydantic.ConfigDict(**config)
+        value: float = pydantic.Field(default=0.5, alias="aliased")
+        # Always missing, so that the row is invalid unless its missing values are dropped
+        other: float = 0.5
+
+    for key in ["value", "aliased"]:
+        df = pd.DataFrame({key: [None], "other": [None]})
+        expected = {} if key in dropped_keys else {key: None}
+        assert _convert_data_to_type_hint(df, list[Model]) == [expected]
+
+
+def _none_to_zero(value):
+    return 0.0 if value is None else value
+
+
+class FieldValidatorModel(pydantic.BaseModel):
+    content: str
+    value: float = 0.5
+
+    @pydantic.field_validator("value", mode="before")
+    @classmethod
+    def _validate_value(cls, value):
+        return _none_to_zero(value)
+
+
+class AnnotatedValidatorModel(pydantic.BaseModel):
+    content: str
+    value: Annotated[float, pydantic.BeforeValidator(_none_to_zero)] = 0.5
+
+
+class ModelValidatorModel(pydantic.BaseModel):
+    content: str
+    value: float = 0.5
+
+    @pydantic.model_validator(mode="before")
+    @classmethod
+    def _validate_model(cls, data):
+        # Raises KeyError if the missing value is dropped
+        return {**data, "value": _none_to_zero(data["value"])}
+
+
+@pytest.mark.parametrize(
+    "model", [FieldValidatorModel, AnnotatedValidatorModel, ModelValidatorModel]
+)
+def test_dataframe_missing_value_is_kept_when_validator_accepts_none(model):
+    records = [{"content": "a", "value": None}, {"content": "b", "value": 0.1}]
+
+    data = _convert_data_to_type_hint(pd.DataFrame(records), list[model])
+
+    assert data == records
+    assert [m.value for m in _validate_data_against_type_hint(data, list[model])] == [0.0, 0.1]
+
+
+class StripValidatorModel(pydantic.BaseModel):
+    nullable: str | None = "default"
+    value: str = "user"
+
+    @pydantic.field_validator("value", mode="before")
+    @classmethod
+    def _validate_value(cls, value):
+        # Raises AttributeError, which pydantic doesn't wrap, if `value` is None
+        return value.strip()
+
+
+class RejectingModelValidatorModel(pydantic.BaseModel):
+    nullable: str | None = "default"
+    value: str = "user"
+
+    @pydantic.model_validator(mode="before")
+    @classmethod
+    def _validate_model(cls, data):
+        if data.get("value", "") is None:
+            raise ValueError("value must not be None")
+        return data
+
+
+@pytest.mark.parametrize("model", [StripValidatorModel, RejectingModelValidatorModel])
+def test_dataframe_missing_value_uses_default_when_validator_raises_on_none(model):
+    records = [{"nullable": None}, {"nullable": "a", "value": "bot"}]
+
+    data = _convert_data_to_type_hint(pd.DataFrame(records), list[model])
+
+    assert data == records
+    assert [(m.nullable, m.value) for m in _validate_data_against_type_hint(data, list[model])] == [
+        (None, "user"),
+        ("a", "bot"),
+    ]
+
+
+def test_dataframe_missing_value_does_not_leak_validator_mutation():
     class Model(pydantic.BaseModel):
         tags: list[str]
-        role: str = "user"
-        nullable: float | None = 0.5
+        options: dict[str, str]
+        value: float = 0.5
 
-        @pydantic.field_validator("role", mode="before")
+        @pydantic.model_validator(mode="before")
         @classmethod
-        def _strip_role(cls, value):
-            calls.append(value)
-            return value.strip()
+        def _validate_model(cls, data):
+            data["tags"].append("added")
+            data["options"]["added"] = "added"
+            return data
 
     df = pd.DataFrame({
         # spark_udf converts lists to numpy arrays
         "tags": [np.array(["a"]), np.array(["b"])],
-        "role": [None, " bot "],
-        "nullable": [None, 0.2],
+        "options": [{}, {}],
+        "value": [None, 0.1],
     })
 
-    data = _convert_data_to_type_hint(df, list[Model])
-
-    assert calls == []
-    assert data == [
-        {"tags": ["a"], "nullable": None},
-        {"tags": ["b"], "role": " bot ", "nullable": 0.2},
-    ]
-    assert _validate_data_against_type_hint(data, list[Model]) == [
-        Model(tags=["a"], role="user", nullable=None),
-        Model(tags=["b"], role="bot", nullable=0.2),
+    assert _convert_data_to_type_hint(df, list[Model]) == [
+        {"tags": ["a"], "options": {}},
+        {"tags": ["b"], "options": {}, "value": 0.1},
     ]
 
 

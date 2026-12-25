@@ -651,42 +651,74 @@ def _annotation_accepts_none(annotation: Any) -> bool:
     return False
 
 
+def _get_droppable_keys(model: type[pydantic.BaseModel]) -> set[str]:
+    """
+    Get the input keys of the fields that have a default and whose annotation rejects None. Only the
+    keys that pydantic reads are included, since any other key may be an extra or belong to another
+    field.
+    """
+    config = model.model_config
+    use_name = config.get("validate_by_name") or config.get("populate_by_name")
+    use_alias = config.get("validate_by_alias") is not False
+
+    keys = set()
+    for name, field in model_fields(model).items():
+        if field_required(field) or _annotation_accepts_none(field.annotation):
+            continue
+        # `alias` (and `alias_generator`) is also stored as `validation_alias`
+        alias = field.validation_alias
+        if alias is None or use_name:
+            keys.add(name)
+        if use_alias:
+            if isinstance(alias, str):
+                keys.add(alias)
+            elif isinstance(alias, pydantic.AliasChoices):
+                keys.update(choice for choice in alias.choices if isinstance(choice, str))
+    return keys
+
+
 def _drop_missing_fields_with_default(
     records: list[dict[str, Any]], model: type[pydantic.BaseModel]
 ) -> list[dict[str, Any]]:
     """
     Drop missing values (None, NaN, NaT, NA) of non-nullable fields that have a default from
     records converted from a pandas DataFrame, so that pydantic applies the default. pandas fills
-    in a missing value when a record omits a field. Fields whose annotation accepts None are kept
-    as is, since a DataFrame cannot distinguish an omitted value from an explicit None.
+    in a missing value when a record omits a field. A None that the model accepts, through its
+    annotation or a validator, is kept, since a DataFrame cannot distinguish an omitted value from
+    an explicit None.
     """
     import pandas as pd
 
-    droppable_keys = set()
-    for name, field in model_fields(model).items():
-        if field_required(field) or _annotation_accepts_none(field.annotation):
-            continue
-        droppable_keys.add(name)
-        # `alias` (and `alias_generator`) is also stored as `validation_alias`
-        if isinstance(field.validation_alias, str):
-            droppable_keys.add(field.validation_alias)
-        elif isinstance(field.validation_alias, pydantic.AliasChoices):
-            droppable_keys.update(
-                choice for choice in field.validation_alias.choices if isinstance(choice, str)
-            )
-
+    droppable_keys = _get_droppable_keys(model)
     if not droppable_keys:
         return records
 
-    return [
-        {
-            key: value
+    result = []
+    for record in records:
+        missing_keys = {
+            key
             for key, value in record.items()
             # pd.isna returns an array for list-like values
-            if not (key in droppable_keys and pd.api.types.is_scalar(value) and pd.isna(value))
+            if key in droppable_keys and pd.api.types.is_scalar(value) and pd.isna(value)
         }
-        for record in records
-    ]
+        if missing_keys:
+            record = record | dict.fromkeys(missing_keys)
+            # The annotation rejects None, but a validator may still accept it
+            if not _is_valid_record(record, model):
+                record = {k: v for k, v in record.items() if k not in missing_keys}
+        result.append(record)
+    return result
+
+
+def _is_valid_record(record: dict[str, Any], model: type[pydantic.BaseModel]) -> bool:
+    try:
+        # _sanitize_data rebuilds nested lists and dicts, so a validator can't mutate the record
+        model_validate(model, _sanitize_data(record))
+    # pydantic only wraps ValueError and AssertionError, so a validator that doesn't expect None
+    # can raise anything, e.g. AttributeError from `value.strip()`
+    except Exception:
+        return False
+    return True
 
 
 def _sanitize_data(data: Any) -> Any:
