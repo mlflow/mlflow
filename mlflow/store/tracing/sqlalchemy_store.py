@@ -4697,6 +4697,33 @@ def _get_session_scoped_trace_ids(scoped_trace_query: Query, assessment_filters)
     )
 
 
+def _scope_assessment_value_filter(scoped_trace_query: Query, value_filter):
+    """Restrict an assessment value filter to assessments of traces in `scoped_trace_query`.
+
+    The database may evaluate the value filter on every assessment it scans, before the
+    assessments are joined to the scoped traces, so the filter must not run on assessments
+    outside the active workspace and requested experiments. Unlike `AND` or a join, `CASE`
+    evaluates its conditions in order, so the value filter is never evaluated on those rows.
+    """
+    # Correlate only `SqlAssessments`, so that the session-scoped query, which also selects
+    # from `SqlTraceInfo`, keeps its own trace table in this subquery.
+    scoped_trace_exists = (
+        scoped_trace_query
+        .with_entities(SqlTraceInfo.request_id)
+        .filter(SqlTraceInfo.request_id == SqlAssessments.trace_id)
+        .correlate(SqlAssessments)
+        .exists()
+    )
+    return (
+        sqlalchemy.case(
+            (~scoped_trace_exists, 0),
+            (value_filter, 1),
+            else_=0,
+        )
+        == 1
+    )
+
+
 def _get_filter_clauses_for_search_traces(filter_string, session, dialect, scoped_trace_query):
     """
     Creates trace attribute filters and subqueries that will be inner-joined
@@ -4987,6 +5014,11 @@ def _get_filter_clauses_for_search_traces(filter_string, session, dialect, scope
                     value_filter = SearchTraceUtils._get_sql_json_comparison_func(
                         comparator, dialect
                     )(SqlAssessments.value, value)
+                # On SQLite, `RLIKE` runs Python's `re` through the `REGEXP` function. The other
+                # predicates, and all predicates on other databases, are native and cheap, and the
+                # guard's per-assessment lookup would make large searches much slower.
+                if dialect == SQLITE and comparator == "RLIKE":
+                    value_filter = _scope_assessment_value_filter(scoped_trace_query, value_filter)
                 assessment_filters_with_value = [*assessment_filters, value_filter]
                 direct_matches = (
                     session

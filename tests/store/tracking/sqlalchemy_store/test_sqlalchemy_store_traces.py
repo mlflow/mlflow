@@ -107,8 +107,10 @@ from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME, WORKSPACES_DIR_
 
 from tests.store.tracking.sqlalchemy_store.conftest import (
     IS_MSSQL,
+    IS_SQLITE,
     _create_experiments,
     _create_trace,
+    _record_sqlite_regexp_inputs,
     create_mock_span_context,
     create_test_otel_span,
     create_test_span,
@@ -2792,6 +2794,62 @@ def test_search_traces_session_scoped_assessment_is_limited_to_requested_experim
     traces, _ = store.search_traces([searched_experiment_id], filter_string=filter_string)
 
     assert {trace.request_id for trace in traces} == expected_trace_ids
+
+
+@pytest.mark.skipif(not IS_SQLITE, reason="Records the inputs of the SQLite REGEXP function.")
+@pytest.mark.parametrize(
+    "filter_string",
+    [
+        "feedback.quality RLIKE '^other'",
+        "expectation.expected_response RLIKE '^other'",
+    ],
+)
+def test_search_traces_assessment_value_filters_only_evaluate_requested_experiments(
+    store: SqlAlchemyStore, filter_string: str
+):
+    searched_experiment_id = store.create_experiment("searched-experiment")
+    other_experiment_id = store.create_experiment("other-experiment")
+    session_metadata = {TraceMetadataKey.TRACE_SESSION: "shared-session"}
+    source = AssessmentSource(source_type="HUMAN", source_id="user@example.com")
+    for trace_id, experiment_id in [
+        ("searched-trace", searched_experiment_id),
+        ("other-trace", other_experiment_id),
+        ("other-session-trace", other_experiment_id),
+    ]:
+        _create_trace(store, trace_id, experiment_id, trace_metadata=session_metadata)
+    store.create_assessment(
+        Feedback(trace_id="searched-trace", name="quality", value="searched", source=source)
+    )
+    store.create_assessment(
+        Expectation(
+            trace_id="searched-trace", name="expected_response", value="searched", source=source
+        )
+    )
+    store.create_assessment(
+        Feedback(trace_id="other-trace", name="quality", value="other", source=source)
+    )
+    store.create_assessment(
+        Expectation(trace_id="other-trace", name="expected_response", value="other", source=source)
+    )
+    store.create_assessment(
+        Feedback(
+            trace_id="other-session-trace",
+            name="quality",
+            value="other-session",
+            source=source,
+            metadata=session_metadata,
+        )
+    )
+    regexp_inputs = _record_sqlite_regexp_inputs(store)
+
+    traces, _ = store.search_traces([searched_experiment_id], filter_string=filter_string)
+
+    assert traces == []
+    assert set(regexp_inputs) <= {"searched"}
+
+    traces, _ = store.search_traces([other_experiment_id], filter_string=filter_string)
+
+    assert "other-trace" in {trace.request_id for trace in traces}
 
 
 def test_search_traces_with_expectation_like_filters(store: SqlAlchemyStore):
