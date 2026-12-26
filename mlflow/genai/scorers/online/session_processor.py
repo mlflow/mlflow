@@ -271,6 +271,7 @@ class OnlineSessionScoringProcessor:
 
         Finds and deletes previous assessments from the same session/scorers to avoid
         duplicates when a session is re-scored (e.g., when new traces are added).
+        Human assessments are kept.
 
         Args:
             trace: The Trace object containing all assessments.
@@ -288,18 +289,16 @@ class OnlineSessionScoringProcessor:
         for assessment in trace.info.assessments:
             metadata = assessment.metadata or {}
             online_session_id = metadata.get(AssessmentMetadataKey.ONLINE_SCORING_SESSION_ID)
+            source_type = assessment.source.source_type if assessment.source else None
 
             if (
                 online_session_id == session_id
                 and assessment.name in new_assessment_names
                 and assessment.assessment_id not in new_assessment_ids
-                and (
-                    not only_replace_code_assessments
-                    or (
-                        assessment.source
-                        and assessment.source.source_type == AssessmentSourceType.CODE
-                    )
-                )
+                # Overriding a judge's assessment in the UI copies its metadata, including the
+                # session ID, so the metadata alone doesn't identify automatic results.
+                and source_type != AssessmentSourceType.HUMAN
+                and (not only_replace_code_assessments or source_type == AssessmentSourceType.CODE)
             ):
                 self._tracking_store.delete_assessment(
                     trace_id=trace.info.trace_id, assessment_id=assessment.assessment_id

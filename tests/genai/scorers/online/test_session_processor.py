@@ -111,10 +111,16 @@ def make_processor(loader, checkpoint_mgr, sampler, store):
     )
 
 
-def make_assessment(assessment_id: str, name: str, session_id: str | None = None):
+def make_assessment(
+    assessment_id: str,
+    name: str,
+    session_id: str | None = None,
+    source_type: str = AssessmentSourceType.LLM_JUDGE,
+):
     assessment = MagicMock(spec=Assessment)
     assessment.assessment_id = assessment_id
     assessment.name = name
+    assessment.source = AssessmentSource(source_type=source_type, source_id="source")
     assessment.metadata = (
         {AssessmentMetadataKey.ONLINE_SCORING_SESSION_ID: session_id} if session_id else {}
     )
@@ -1089,6 +1095,27 @@ def test_custom_session_scorers_run_in_containers_and_the_host_logs_their_result
             source_type=AssessmentSourceType.CODE, source_id="turns"
         )
         assert error_feedback.metadata[TraceMetadataKey.TRACE_SESSION] == "s1"
+
+
+def test_clean_up_old_assessments_preserves_human_overrides(
+    mock_trace_loader, mock_checkpoint_manager, mock_tracking_store, empty_sampler
+):
+    processor = make_processor(
+        mock_trace_loader, mock_checkpoint_manager, empty_sampler, mock_tracking_store
+    )
+    judge = make_assessment("a-judge", "quality", session_id="s1")
+    # The UI copies the overridden assessment's metadata, including the session ID.
+    override = make_assessment(
+        "a-human", "quality", session_id="s1", source_type=AssessmentSourceType.HUMAN
+    )
+    trace = make_trace("tr-1", assessments=[judge, override])
+    new = make_assessment("a-new", "quality", session_id="s1")
+
+    processor._clean_up_old_assessments(trace, "s1", [new])
+
+    mock_tracking_store.delete_assessment.assert_called_once_with(
+        trace_id="tr-1", assessment_id="a-judge"
+    )
 
 
 def test_container_results_only_replace_assessments_code_scorers_logged(
