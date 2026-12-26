@@ -379,6 +379,7 @@ from google import genai
 client = genai.Client(
     api_key="dummy",
     http_options={
+        "api_version": "v1beta",
         "base_url": "http://localhost:5000/gateway/gemini",
     },
 )
