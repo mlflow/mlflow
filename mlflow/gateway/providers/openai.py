@@ -570,8 +570,12 @@ class OpenAIProvider(BaseProvider):
         if not usage:
             return None
 
-        # Tell the formats apart by their keys, because the raw proxy has no action.
-        if "input_tokens" in usage:
+        # The raw proxy has no action, so tell the formats apart by their keys. Some relays send
+        # both key styles and leave the unused one at 0.
+        if action in (
+            PassthroughAction.OPENAI_RESPONSES,
+            PassthroughAction.OPENAI_RESPONSES_COMPACT,
+        ) or (action is None and "input_tokens" in usage and not usage.get("prompt_tokens")):
             return self._extract_token_usage_from_dict(
                 usage,
                 "input_tokens",

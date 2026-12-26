@@ -1438,6 +1438,32 @@ def test_extract_passthrough_token_usage_responses_api_with_cached_tokens():
     }
 
 
+_CHAT_USAGE = {"prompt_tokens": 20, "completion_tokens": 10}
+_RESPONSES_USAGE = {"input_tokens": 20, "output_tokens": 10}
+
+
+@pytest.mark.parametrize(
+    ("action", "usage"),
+    [
+        (PassthroughAction.OPENAI_CHAT, {**_CHAT_USAGE, "input_tokens": 0, "output_tokens": 0}),
+        (None, {**_CHAT_USAGE, "input_tokens": 0, "output_tokens": 0}),
+        (
+            PassthroughAction.OPENAI_RESPONSES,
+            {**_RESPONSES_USAGE, "prompt_tokens": 0, "completion_tokens": 0},
+        ),
+        (None, {**_RESPONSES_USAGE, "prompt_tokens": 0, "completion_tokens": 0}),
+    ],
+)
+def test_extract_passthrough_token_usage_ignores_zeroed_keys_of_other_format(action, usage):
+    provider = OpenAIProvider(EndpointConfig(**chat_config()))
+    result = {"usage": {**usage, "total_tokens": 30}}
+    assert provider._extract_passthrough_token_usage(action, result) == {
+        "input_tokens": 20,
+        "output_tokens": 10,
+        "total_tokens": 30,
+    }
+
+
 def test_extract_streaming_token_usage_with_cached_tokens():
     provider = OpenAIProvider(EndpointConfig(**chat_config()))
     chunk = (
