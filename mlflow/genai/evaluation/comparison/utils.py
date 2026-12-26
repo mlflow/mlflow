@@ -14,6 +14,7 @@ from mlflow.entities.assessment import Feedback
 from mlflow.entities.metric import Metric
 from mlflow.entities.trace import Trace
 from mlflow.genai.evaluation.comparison.entities import ComparisonResult, ScorerComparison
+from mlflow.genai.evaluation.constant import PREDICT_ERROR_COUNT_METRIC
 from mlflow.tracing.constant import AssessmentMetadataKey, TraceTagKey
 from mlflow.tracking.client import MlflowClient
 from mlflow.utils.time import get_current_time_millis
@@ -61,6 +62,11 @@ class _EvalRow:
     # ``_scorer_identities``. They are moved into ``errored_scorers`` by
     # ``_attribute_scorer_failures``.
     scorer_failures: dict[str, list[tuple[str, str]]]
+    timestamp_ms: int
+    # Whether the run being compared logged feedback, valid or errored, on the trace.
+    scored: bool
+    # Whether ``predict_fn`` raised for the row, so that no scorer ran on it.
+    predict_failed: bool = False
 
 
 @dataclass
@@ -94,13 +100,16 @@ def _hash_inputs(trace: Trace) -> tuple[str | None, bool]:
 
 
 def _load_eval_rows(run_id: str) -> list[_EvalRow]:
-    experiment_id = MlflowClient().get_run(run_id).info.experiment_id
-    traces = mlflow.search_traces(locations=[experiment_id], run_id=run_id, return_type="list")
+    run = MlflowClient().get_run(run_id)
+    traces = mlflow.search_traces(
+        locations=[run.info.experiment_id], run_id=run_id, return_type="list"
+    )
     rows = []
     for trace in traces:
         feedbacks = collections.defaultdict(list)
         errored_scorers = set()
         scorer_failures = {}
+        scored = False
         for assessment in trace.info.assessments:
             if (
                 isinstance(assessment, Feedback)
@@ -109,6 +118,7 @@ def _load_eval_rows(run_id: str) -> list[_EvalRow]:
                 # A trace can be evaluated by several runs. Exclude feedback from other runs.
                 and _feedback_run_id(assessment) in (None, run_id)
             ):
+                scored = scored or _feedback_run_id(assessment) == run_id
                 if assessment.error is None:
                     feedbacks[assessment.name].append(assessment)
                 elif assessment.error.error_code == _SCORER_INVOCATION_ERROR_CODE and (
@@ -127,9 +137,41 @@ def _load_eval_rows(run_id: str) -> list[_EvalRow]:
                 feedbacks=dict(feedbacks),
                 errored_scorers=errored_scorers,
                 scorer_failures=scorer_failures,
+                timestamp_ms=trace.info.timestamp_ms,
+                scored=scored,
             )
         )
+    has_predict_errors = bool(run.data.metrics.get(PREDICT_ERROR_COUNT_METRIC))
+    rows = _drop_superseded_attempts(rows, has_predict_errors)
+    if has_predict_errors:
+        for row in rows:
+            # The trace state does not tell, since `predict_fn` can raise after its trace ended.
+            row.predict_failed = row.eval_request_id is not None and not row.scored
     return rows
+
+
+def _drop_superseded_attempts(rows: list[_EvalRow], has_predict_errors: bool) -> list[_EvalRow]:
+    """
+    Drop the traces of the ``predict_fn`` attempts that were retried after a rate limit error.
+
+    All attempts for a row share its eval request ID, and only the trace of the last one is
+    scored. If no attempt succeeded, none is scored and the latest trace is kept. Duplicate rows
+    of a static dataset also share an eval request ID, but each of them is scored, so they are
+    all kept.
+    """
+    rows_by_request_id = collections.defaultdict(list)
+    for row in rows:
+        if row.eval_request_id is not None:
+            rows_by_request_id[row.eval_request_id].append(row)
+    superseded_trace_ids = set()
+    for attempts in rows_by_request_id.values():
+        kept = [row for row in attempts if row.scored]
+        if not kept:
+            kept = [max(attempts, key=lambda r: r.timestamp_ms)] if has_predict_errors else attempts
+        superseded_trace_ids.update(
+            {row.trace_id for row in attempts} - {row.trace_id for row in kept}
+        )
+    return [row for row in rows if row.trace_id not in superseded_trace_ids]
 
 
 def _feedback_run_id(feedback: Feedback) -> str | None:
@@ -178,6 +220,30 @@ def _attribute_scorer_failures(rows: list[_EvalRow]) -> None:
                 (names_by_identity[i] for i in identities if i in names_by_identity), {name}
             )
             row.errored_scorers.update(names)
+
+
+def _attribute_predict_errors(
+    baseline_rows: list[_EvalRow], candidate_rows: list[_EvalRow]
+) -> None:
+    """
+    Count each row whose ``predict_fn`` raised as an error of every scorer of its run.
+
+    The scorers of a run are those with feedback on its other rows. A run whose predictions all
+    failed has none, so its rows count as errors of the scorers of the other run.
+    """
+    baseline_scorers = _scorer_names(baseline_rows)
+    candidate_scorers = _scorer_names(candidate_rows)
+    for rows, names in (
+        (baseline_rows, baseline_scorers or candidate_scorers),
+        (candidate_rows, candidate_scorers or baseline_scorers),
+    ):
+        for row in rows:
+            if row.predict_failed:
+                row.errored_scorers.update(names)
+
+
+def _scorer_names(rows: list[_EvalRow]) -> set[str]:
+    return {name for row in rows for name in (*row.feedbacks, *row.errored_scorers)}
 
 
 def _mean_feedback_value(feedbacks: list[Feedback]) -> float | None:
@@ -303,11 +369,12 @@ def _warn_scorer_errors(comparisons: dict[str, ScorerComparison]) -> None:
         for c in errored
     )
     _logger.warning(
-        "Scorers returned errors on paired rows, which are excluded from their comparison: "
-        f"{counts}. Errors are often not random, e.g. judge timeouts on long inputs, so the "
-        "remaining rows can be biased. These scorers are reported with status "
-        "'scorer_errors' and fail `assert_improved()`; inspect the error of the feedback on "
-        "the traces of the runs, fix its cause and evaluate again."
+        "Scorers have errors on paired rows, because the scorer or `predict_fn` raised. These "
+        f"rows are excluded from the comparison: {counts}. Errors are often not random, e.g. "
+        "judge timeouts on long inputs, so the remaining rows can be biased. These scorers are "
+        "reported with status 'scorer_errors' and fail `assert_improved()`; inspect the errors of "
+        "the feedback and of `predict_fn` on the traces of the runs, fix their cause and evaluate "
+        "again."
     )
 
 

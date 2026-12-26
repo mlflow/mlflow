@@ -1164,3 +1164,121 @@ def test_compare_evaluations_rejects_invalid_arguments():
         mlflow.genai.compare_evaluations("run", "run")
     with pytest.raises(MlflowException, match="`confidence_level` must be between 0 and 1"):
         mlflow.genai.compare_evaluations("candidate", "baseline", confidence_level=95)
+
+
+class RateLimitError(Exception):
+    pass
+
+
+@mlflow.trace
+def _traced_model_call(i: int) -> dict[str, float]:
+    return {"score": i / 20}
+
+
+def _evaluate_predict_fn(predict_fn, scorers=(score,)) -> str:
+    data = [{"inputs": {"i": i}} for i in range(10)]
+    return mlflow.genai.evaluate(data=data, predict_fn=predict_fn, scorers=list(scorers)).run_id
+
+
+def _raise_before_output(i: int) -> dict[str, float]:
+    if i >= 7:
+        raise TimeoutError("context too long")
+    return {"score": i / 20 + 0.1}
+
+
+def _raise_after_traced_call(i: int) -> dict[str, float]:
+    # The trace ends successfully before the error, so its state is OK.
+    output = _traced_model_call(i)
+    if i >= 7:
+        raise ValueError("cannot parse the response")
+    return {"score": output["score"] + 0.1}
+
+
+def _raise_rate_limit_error(i: int) -> dict[str, float]:
+    # Fails on every retry, which leaves one trace per attempt.
+    if i >= 7:
+        raise RateLimitError("429")
+    return {"score": i / 20 + 0.1}
+
+
+@pytest.mark.parametrize(
+    "predict_fn", [_raise_before_output, _raise_after_traced_call, _raise_rate_limit_error]
+)
+def test_compare_evaluations_counts_predict_errors_as_errors_of_each_scorer(
+    predict_fn, monkeypatch
+):
+    monkeypatch.setenv("MLFLOW_GENAI_EVAL_MAX_RETRIES", "1")
+    baseline_run_id = _evaluate_predict_fn(_traced_model_call, [score, not_failing])
+    candidate_run_id = _evaluate_predict_fn(predict_fn, [score, not_failing])
+
+    with mock.patch(f"{_COMPARISON_PACKAGE}.utils._logger.warning") as mock_warning:
+        result = mlflow.genai.compare_evaluations(candidate_run_id, baseline_run_id)
+
+    assert list(result.scorers) == ["failing", "score"]
+    for comparison in result.scorers.values():
+        assert comparison.status == "scorer_errors"
+        assert comparison.n_paired == 7
+        assert comparison.n_baseline_errors == 0
+        assert comparison.n_candidate_errors == 3
+    assert result.unpaired_baseline_trace_ids == []
+    assert result.unpaired_candidate_trace_ids == []
+    mock_warning.assert_called_once()
+    assert "'score' (0 baseline and 3 candidate row(s))" in mock_warning.call_args[0][0]
+    with pytest.raises(AssertionError, match="n_candidate_errors=3"):
+        result.assert_improved(["score"])
+
+
+@pytest.mark.parametrize("failed_run", ["baseline", "candidate"])
+def test_compare_evaluations_reports_scorers_when_every_prediction_failed(failed_run, monkeypatch):
+    # The validation calls `predict_fn` once and rejects one that fails on the first row.
+    monkeypatch.setenv("MLFLOW_GENAI_EVAL_SKIP_TRACE_VALIDATION", "true")
+
+    @mlflow.trace
+    def failing_predict_fn(i: int) -> dict[str, float]:
+        raise TimeoutError("endpoint is down")
+
+    failed_run_id = _evaluate_predict_fn(failing_predict_fn)
+    other_run_id = _evaluate_predict_fn(_traced_model_call)
+    baseline_run_id, candidate_run_id = (
+        (failed_run_id, other_run_id) if failed_run == "baseline" else (other_run_id, failed_run_id)
+    )
+
+    result = mlflow.genai.compare_evaluations(candidate_run_id, baseline_run_id)
+
+    assert result.scorers["score"].status == "scorer_errors"
+    assert result.scorers["score"].n_paired == 0
+    assert getattr(result.scorers["score"], f"n_{failed_run}_errors") == 10
+
+
+def test_compare_evaluations_does_not_count_predict_errors_for_scorers_of_the_other_run():
+    baseline_run_id = _evaluate_predict_fn(_traced_model_call, [score, not_failing])
+    candidate_run_id = _evaluate_predict_fn(_raise_before_output, [score])
+
+    result = mlflow.genai.compare_evaluations(candidate_run_id, baseline_run_id)
+
+    assert list(result.scorers) == ["score"]
+
+
+def test_compare_evaluations_pairs_rows_that_succeeded_on_a_retry(monkeypatch):
+    monkeypatch.setenv("MLFLOW_GENAI_EVAL_MAX_RETRIES", "1")
+    throttled = set()
+
+    def throttled_predict_fn(i: int) -> dict[str, float]:
+        if i >= 7 and i not in throttled:
+            throttled.add(i)
+            raise RateLimitError("429")
+        return {"score": i / 20 + 0.1}
+
+    baseline_run_id = _evaluate_predict_fn(_traced_model_call)
+    candidate_run_id = _evaluate_predict_fn(throttled_predict_fn)
+    assert len(mlflow.search_traces(run_id=candidate_run_id, return_type="list")) == 13
+
+    with mock.patch(f"{_COMPARISON_PACKAGE}.utils._logger.warning") as mock_warning:
+        result = mlflow.genai.compare_evaluations(candidate_run_id, baseline_run_id)
+
+    mock_warning.assert_not_called()
+    assert result.scorers["score"].status == "ok"
+    assert result.scorers["score"].n_paired == 10
+    assert result.scorers["score"].diff == pytest.approx(0.1)
+    assert result.unpaired_candidate_trace_ids == []
+    result.assert_improved(["score"])
