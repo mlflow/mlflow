@@ -8,12 +8,16 @@ from mlflow.entities import LiveSpan, Trace, TraceData, TraceInfo
 from mlflow.entities.model_registry import PromptVersion
 from mlflow.environment_variables import MLFLOW_TRACE_TIMEOUT_SECONDS
 from mlflow.tracing.constant import TraceTagKey
+from mlflow.tracing.provider import get_context_api
 from mlflow.tracing.utils.prompt import update_linked_prompts_tag
 from mlflow.tracing.utils.timeout import get_trace_cache_with_timeout
 from mlflow.tracing.utils.truncation import set_request_response_preview
 from mlflow.utils.workspace_context import get_request_workspace
 
 _logger = logging.getLogger(__name__)
+
+# Key of the OpenTelemetry context entry that holds the workspace of a distributed tracing context.
+REMOTE_WORKSPACE_CONTEXT_KEY = "mlflow_remote_workspace"
 
 
 # Internal representation to keep the state of a trace.
@@ -27,6 +31,12 @@ class _Trace:
     workspace: str | None = None
     # Number of active distributed tracing contexts that share this remote trace.
     remote_context_count: int = 0
+    # Workspace of each span in a remote trace, keyed by span ID. Overlapping requests can share the
+    # remote trace but belong to different workspaces.
+    remote_span_workspaces: dict[str, str | None] = field(default_factory=dict)
+
+    def get_span_workspace(self, span_id: str) -> str | None:
+        return self.remote_span_workspaces.get(span_id, self.workspace)
 
     def to_mlflow_trace(self) -> Trace:
         trace_data = TraceData()
@@ -156,8 +166,17 @@ class InMemoryTraceManager:
             return
 
         with self._lock:
-            trace_data_dict = self._traces[span.request_id].span_dict
-            trace_data_dict[span.span_id] = span
+            trace = self._traces[span.request_id]
+            trace.span_dict[span.span_id] = span
+            if trace.is_remote_trace:
+                context = get_context_api().get_current()
+                # The context is missing if the span is started in another thread with an explicit
+                # parent, so use the parent's workspace.
+                trace.remote_span_workspaces[span.span_id] = (
+                    context[REMOTE_WORKSPACE_CONTEXT_KEY]
+                    if REMOTE_WORKSPACE_CONTEXT_KEY in context
+                    else trace.get_span_workspace(span.parent_id)
+                )
 
     def register_prompt(self, trace_id: str, prompt: PromptVersion):
         """

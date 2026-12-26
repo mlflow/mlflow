@@ -196,7 +196,7 @@ class MlflowV3SpanExporter(SpanExporter):
                     # Remote traces have trace_location=None if the caller's experiment is unknown
                     experiment_id = None
                 if trace is not None:
-                    workspace = trace.workspace
+                    workspace = trace.get_span_workspace(span_id)
                     if trace.is_remote_trace:
                         remote_trace_ids.add(mlflow_trace_id)
             if experiment_id is None:

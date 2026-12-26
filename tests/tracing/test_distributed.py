@@ -23,6 +23,7 @@ from mlflow.tracing.distributed import (
 )
 from mlflow.tracing.provider import _get_trace_exporter
 from mlflow.tracing.trace_manager import InMemoryTraceManager
+from mlflow.utils.workspace_context import ServerWorkspaceContext, get_request_workspace
 
 from tests.helper_functions import get_safe_port
 from tests.tracing.helper import skip_when_testing_trace_sdk
@@ -365,6 +366,54 @@ def test_overlapping_requests_in_same_remote_trace(
 
     trace = _wait_for_trace(client_span.trace_id, expected_span_count=3)
     assert {s.name for s in trace.data.spans} == {"client-root", "slow", "fast"}
+
+
+@skip_when_testing_trace_sdk
+def test_overlapping_requests_in_same_remote_trace_keep_their_workspaces(async_logging_enabled):
+    with mlflow.start_span("client-root"):
+        headers = get_tracing_context_headers_for_http_request()
+    mlflow.flush_trace_async_logging()
+
+    workspace_by_span_name = {}
+
+    def record_workspace(self, experiment_id, spans):
+        for span in spans:
+            workspace_by_span_name[span.name] = get_request_workspace()
+
+    first_started = threading.Event()
+    second_finished = threading.Event()
+
+    def handle_first_request():
+        with ServerWorkspaceContext("team-a"):
+            with set_tracing_context_from_http_request_headers(headers):
+                with mlflow.start_span("first"):
+                    first_started.set()
+                    assert second_finished.wait(REQUEST_TIMEOUT)
+
+    def start_child_without_context(parent):
+        mlflow.start_span_no_context("second-child", parent_span=parent).end()
+
+    with (
+        mock.patch("mlflow.tracing.client.TracingClient.log_spans", record_workspace),
+        ThreadPoolExecutor(max_workers=2, thread_name_prefix="workspace-request") as executor,
+    ):
+        future = executor.submit(handle_first_request)
+        assert first_started.wait(REQUEST_TIMEOUT)
+        try:
+            with ServerWorkspaceContext("team-b"):
+                with set_tracing_context_from_http_request_headers(headers):
+                    with mlflow.start_span("second") as second:
+                        executor.submit(start_child_without_context, second).result()
+        finally:
+            second_finished.set()
+        future.result()
+        mlflow.flush_trace_async_logging()
+
+    assert workspace_by_span_name == {
+        "first": "team-a",
+        "second": "team-b",
+        "second-child": "team-b",
+    }
 
 
 @skip_when_testing_trace_sdk

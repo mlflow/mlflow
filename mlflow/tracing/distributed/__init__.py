@@ -2,6 +2,7 @@ import logging
 from collections.abc import Mapping
 from contextlib import contextmanager
 
+from opentelemetry.context import set_value
 from opentelemetry.trace import SpanContext, TraceState, get_current_span
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
@@ -10,6 +11,7 @@ from mlflow.entities.span import LiveSpan
 from mlflow.telemetry.events import TracingContextPropagation
 from mlflow.telemetry.track import record_usage_event
 from mlflow.tracing.provider import get_context_api, get_current_context, get_current_otel_span
+from mlflow.utils.workspace_context import get_request_workspace
 
 _logger = logging.getLogger(__name__)
 
@@ -173,7 +175,7 @@ def set_tracing_context_from_http_request_headers(headers: dict[str, str]):
     from mlflow.entities.trace_info import TraceInfo
     from mlflow.entities.trace_location import TraceLocation
     from mlflow.entities.trace_state import TraceState as MlflowTraceState
-    from mlflow.tracing.trace_manager import InMemoryTraceManager
+    from mlflow.tracing.trace_manager import REMOTE_WORKSPACE_CONTEXT_KEY, InMemoryTraceManager
     from mlflow.tracing.utils import generate_mlflow_trace_id_from_otel_trace_id
 
     token = None
@@ -198,6 +200,7 @@ def set_tracing_context_from_http_request_headers(headers: dict[str, str]):
                 "API."
             )
         ctx = TraceContextTextMapPropagator().extract(headers)
+        ctx = set_value(REMOTE_WORKSPACE_CONTEXT_KEY, get_request_workspace(), ctx)
         token = get_context_api().attach(ctx)
 
         extracted_span = get_current_otel_span()
