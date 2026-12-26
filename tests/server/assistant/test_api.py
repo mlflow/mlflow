@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import contextlib
 import os
@@ -12,6 +13,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
 from packaging.version import Version
 from starlette.requests import Request
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
@@ -27,7 +29,7 @@ from mlflow.assistant.providers.base import (
     ProviderNotConfiguredError,
 )
 from mlflow.assistant.providers.tool_executor import tool_workspace_env
-from mlflow.assistant.types import Event, Message, ToolUseBlock
+from mlflow.assistant.types import Event, EventType, Message, ToolUseBlock
 from mlflow.entities.workspace import Workspace
 from mlflow.environment_variables import (
     _MLFLOW_INTERNAL_GATEWAY_AUTH_TOKEN,
@@ -409,6 +411,72 @@ def test_stream_returns_sse_events(client):
     assert "event: message" in content
     assert "event: done" in content
     assert "Hello from mock" in content
+
+
+@pytest.mark.parametrize("event_type", [EventType.DONE, EventType.ERROR])
+@pytest.mark.parametrize("include_session_id", [False, True])
+@pytest.mark.asyncio
+async def test_stream_preserves_followup_message(event_type, include_session_id):
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    calls = []
+
+    class PausedProvider(MockProvider):
+        async def astream(self, **kwargs):
+            calls.append(kwargs)
+            if len(calls) == 1:
+                entered.set()
+                await release.wait()
+            data = {"session_id": "provider-session"} if include_session_id else {}
+            yield Event(type=event_type, data=data)
+
+    app = FastAPI()
+    app.include_router(assistant_router)
+    with _serving_provider(PausedProvider()):
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://127.0.0.1:20082"
+        ) as client:
+            first = await client.post(
+                "/ajax-api/3.0/mlflow/assistant/message", json={"message": "First message"}
+            )
+            assert first.status_code == 200
+            session_id = first.json()["session_id"]
+            stream = asyncio.create_task(client.get(first.json()["stream_url"]))
+            try:
+                await asyncio.wait_for(entered.wait(), timeout=10)
+                followup = await client.post(
+                    "/ajax-api/3.0/mlflow/assistant/message",
+                    json={
+                        "session_id": session_id,
+                        "message": "Follow-up message",
+                        "context": {"trace_id": "synthetic-trace"},
+                    },
+                )
+                assert followup.status_code == 200
+                accepted = SessionManager.load(session_id).to_dict()
+                assert [m["content"] for m in accepted["messages"]] == [
+                    "First message",
+                    "Follow-up message",
+                ]
+                assert accepted["pending_message"]["content"] == "Follow-up message"
+
+                release.set()
+                response = await asyncio.wait_for(stream, timeout=10)
+                assert response.status_code == 200
+                assert f"event: {event_type.value}\n" in response.text
+                accepted["provider_session_id"] = "provider-session" if include_session_id else None
+                assert SessionManager.load(session_id).to_dict() == accepted
+
+                response = await client.get(followup.json()["stream_url"])
+                assert response.status_code == 200
+                assert [call["prompt"] for call in calls] == ["First message", "Follow-up message"]
+                assert calls[1]["session_id"] == accepted["provider_session_id"]
+                assert calls[1]["context"] == {"trace_id": "synthetic-trace"}
+                assert SessionManager.load(session_id).pending_message is None
+            finally:
+                release.set()
+                stream.cancel()
+                await asyncio.gather(stream, return_exceptions=True)
 
 
 def test_stream_uses_default_provider_when_none_selected():
