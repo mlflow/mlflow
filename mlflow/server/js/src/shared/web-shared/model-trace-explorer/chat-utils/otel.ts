@@ -2,11 +2,13 @@ import { get, has, isArray, isNil, isObject, isString } from 'lodash';
 
 import type { ModelTraceChatMessage, ModelTraceContentParts, ModelTraceToolCall } from '../ModelTrace.types';
 import { prettyPrintChatMessage } from '../ModelTraceExplorer.utils';
+import { getAudioFormat } from './gemini';
 
 // This file normalizes OpenTelemetry GenAI semantic convention input messages
 // Schema reference: https://opentelemetry.io/docs/specs/semconv/gen-ai/gen-ai-input-messages.json
-// Supported parts: TextPart, ToolCallRequestPart, ToolCallResponsePart
-// Not supported (rejected): BlobPart, FilePart, UriPart, ReasoningPart, GenericPart
+// Supported parts: TextPart, ToolCallRequestPart, ToolCallResponsePart, BlobPart, UriPart, FilePart,
+// TranscriptionPart
+// Not supported (rejected): ReasoningPart, GenericPart
 
 type OtelBasePart = { type: string } & Record<string, unknown>;
 
@@ -25,7 +27,24 @@ type OtelToolCallResponsePart = OtelBasePart & {
   response: unknown;
 };
 
-type OTelGenAIPart = OtelTextPart | OtelToolCallRequestPart | OtelToolCallResponsePart;
+// BlobPart carries base64 `content`, UriPart a `uri` and FilePart a provider `file_id`.
+type OtelMediaPart = OtelBasePart & {
+  type: 'blob' | 'uri' | 'file';
+  modality: string;
+  mime_type?: string | null;
+  content?: string;
+  uri?: string;
+  file_id?: string;
+};
+
+type OtelTranscriptionPart = OtelBasePart & { type: 'transcription'; content: string };
+
+type OTelGenAIPart =
+  | OtelTextPart
+  | OtelToolCallRequestPart
+  | OtelToolCallResponsePart
+  | OtelMediaPart
+  | OtelTranscriptionPart;
 
 type OtelGenAIMessage = {
   role: string;
@@ -51,8 +70,31 @@ const isOtelToolCallResponsePart = (obj: unknown): obj is OtelToolCallResponsePa
   return has(obj, 'response');
 };
 
+const MEDIA_PART_PAYLOAD_KEYS = { blob: 'content', uri: 'uri', file: 'file_id' } as const;
+
+const isOtelMediaPart = (obj: unknown): obj is OtelMediaPart => {
+  const type = get(obj, 'type');
+  if (!isObject(obj) || !isString(type) || !has(MEDIA_PART_PAYLOAD_KEYS, type)) return false;
+  if (!isString(get(obj, 'modality'))) return false;
+  const mimeType = get(obj, 'mime_type');
+  if (!(isNil(mimeType) || isString(mimeType))) return false;
+  // A blob may omit its content (e.g. when the instrumentation doesn't record media).
+  const payload = get(obj, MEDIA_PART_PAYLOAD_KEYS[type as OtelMediaPart['type']]);
+  return type === 'blob' ? isNil(payload) || isString(payload) : isString(payload);
+};
+
+const isOtelTranscriptionPart = (obj: unknown): obj is OtelTranscriptionPart => {
+  return isObject(obj) && get(obj, 'type') === 'transcription' && isString(get(obj, 'content'));
+};
+
 const isSupportedOtelPart = (obj: unknown): obj is OTelGenAIPart => {
-  return isOtelTextPart(obj) || isOtelToolCallRequestPart(obj) || isOtelToolCallResponsePart(obj);
+  return (
+    isOtelTextPart(obj) ||
+    isOtelToolCallRequestPart(obj) ||
+    isOtelToolCallResponsePart(obj) ||
+    isOtelMediaPart(obj) ||
+    isOtelTranscriptionPart(obj)
+  );
 };
 
 export const isOtelGenAIChatMessage = (obj: unknown): obj is OtelGenAIMessage => {
@@ -98,6 +140,41 @@ const normalizeToolCallResponsePart = (part: OtelToolCallResponsePart): ModelTra
   };
 };
 
+const describeMediaPart = (part: OtelMediaPart, detail?: string): string => {
+  const kind = part.mime_type ? `${part.modality}, ${part.mime_type}` : part.modality;
+  return detail ? `[${kind}: ${detail}]` : `[${kind}]`;
+};
+
+// Images and wav/mp3 audio reuse the chat view's image and audio players; other media shows as a label.
+const normalizeMediaPart = (part: OtelMediaPart): ModelTraceContentParts => {
+  const mimeType = part.mime_type ?? '';
+  const isImage = part.modality === 'image' || mimeType.startsWith('image/');
+  if (part.type === 'blob' && part.content) {
+    const isAttachment = part.content.startsWith('mlflow-attachment://');
+    if (isImage && (isAttachment || mimeType)) {
+      return {
+        type: 'image_url',
+        image_url: { url: isAttachment ? part.content : `data:${mimeType};base64,${part.content}` },
+      };
+    }
+    const audioFormat = getAudioFormat(mimeType);
+    if (audioFormat) {
+      return { type: 'input_audio', input_audio: { data: part.content, format: audioFormat } };
+    }
+    return { type: 'text', text: describeMediaPart(part) };
+  }
+  if (part.type === 'uri' && part.uri) {
+    if (isImage) {
+      return { type: 'image_url', image_url: { url: part.uri } };
+    }
+    return { type: 'text', text: describeMediaPart(part, part.uri) };
+  }
+  if (part.type === 'file' && part.file_id) {
+    return { type: 'text', text: describeMediaPart(part, `file ${part.file_id}`) };
+  }
+  return { type: 'text', text: describeMediaPart(part, 'content not recorded') };
+};
+
 // Convert a single OTEL GenAI message into a single UI message.
 export const normalizeOtelGenAIChatMessage = (obj: OtelGenAIMessage): ModelTraceChatMessage | null => {
   if (!isOtelGenAIChatMessage(obj)) return null;
@@ -108,8 +185,12 @@ export const normalizeOtelGenAIChatMessage = (obj: OtelGenAIMessage): ModelTrace
   let toolResultMessage: ModelTraceChatMessage | null = null;
 
   for (const part of obj.parts) {
-    if (isOtelTextPart(part)) {
+    if (isOtelTextPart(part) || isOtelTranscriptionPart(part)) {
       contentParts.push({ type: 'text', text: part.content });
+      continue;
+    }
+    if (isOtelMediaPart(part)) {
+      contentParts.push(normalizeMediaPart(part));
       continue;
     }
     if (isOtelToolCallRequestPart(part)) {
