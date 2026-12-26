@@ -3050,6 +3050,29 @@ def test_search_runs(client: MlflowClient, monkeypatch: pytest.MonkeyPatch):
         assert len(returned_inaccessible) == 0
 
 
+@pytest.mark.parametrize("error", [RuntimeError("boom"), AttributeError("boom")])
+def test_filter_experiment_ids_denies_when_filtering_fails(monkeypatch, error):
+    monkeypatch.setattr(auth_module, "_auth_initialized", True)
+    monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
+    monkeypatch.setattr(
+        auth_module, "authenticate_request", lambda: SimpleNamespace(username="alice")
+    )
+    predicate = mock.Mock(side_effect=error)
+    monkeypatch.setattr(auth_module, "_role_based_read_predicate", predicate)
+
+    assert auth_module.filter_experiment_ids(["1", "2", "3"]) == []
+    predicate.assert_called_once()
+
+
+def test_filter_experiment_ids_skips_filtering_when_auth_disabled(monkeypatch):
+    monkeypatch.setattr(auth_module, "_auth_initialized", False)
+    authenticate = mock.Mock()
+    monkeypatch.setattr(auth_module, "authenticate_request", authenticate)
+
+    assert auth_module.filter_experiment_ids(["1", "2"]) == ["1", "2"]
+    authenticate.assert_not_called()
+
+
 def test_log_inputs_authorization(client: MlflowClient, monkeypatch: pytest.MonkeyPatch):
     username1, password1 = create_user(client.tracking_uri)
     username2, password2 = create_user(client.tracking_uri)
