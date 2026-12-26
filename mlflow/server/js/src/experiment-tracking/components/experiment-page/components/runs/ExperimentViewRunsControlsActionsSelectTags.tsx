@@ -23,12 +23,15 @@ import Utils from '@mlflow/mlflow/src/common/utils/Utils';
 import { ErrorWrapper } from '@mlflow/mlflow/src/common/utils/ErrorWrapper';
 
 const convertTagToString = (tag: KeyValueEntity) => {
-  return `${tag.key}: ${tag.value}`;
+  return JSON.stringify([tag.key, tag.value]);
 };
 const convertStringToTag = (tagString: string) => {
-  const sep = ': ';
-  const [key, ...splits] = tagString.split(sep);
-  return { key, value: splits.join(sep) };
+  const [key, value] = JSON.parse(tagString) as [string, string];
+  return { key, value };
+};
+const getTagLabel = (tagString: string) => {
+  const { key, value } = convertStringToTag(tagString);
+  return `${key}: ${value}`;
 };
 
 const getRunsTagsSelection = (
@@ -55,7 +58,7 @@ const getRunsTagsSelection = (
         .filter(isUserFacingTag)
         .map((tagKey) => convertTagToString(tags[tagKey]));
     }),
-  ).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true }));
+  ).sort((a, b) => getTagLabel(a).localeCompare(getTagLabel(b), undefined, { sensitivity: 'base', numeric: true }));
 
   const selectedRunsAllSelectedTags: string[] = allRunsTags.filter((tag) =>
     selectedRunsTagArray.every((selectedTags) => selectedTags.includes(tag)),
@@ -194,7 +197,9 @@ export const ExperimentViewRunsControlsActionsSelectTags = ({
           <DialogComboboxOptionList>
             {/* Sort keys alphabetically so the dropdown list is always ordered consistently */}
             {Object.keys(selectedTags)
-              .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true }))
+              .sort((a, b) =>
+                getTagLabel(a).localeCompare(getTagLabel(b), undefined, { sensitivity: 'base', numeric: true }),
+              )
               .map((tagString) => {
                 const isIndeterminate = selectedTags[tagString] === undefined;
                 return (
@@ -204,7 +209,9 @@ export const ExperimentViewRunsControlsActionsSelectTags = ({
                     onChange={handleChange}
                     checked={selectedTags[tagString]}
                     indeterminate={isIndeterminate}
-                  />
+                  >
+                    {getTagLabel(tagString)}
+                  </DialogComboboxOptionListCheckboxItem>
                 );
               })}
           </DialogComboboxOptionList>
