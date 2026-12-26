@@ -1,6 +1,9 @@
+import hashlib
 import logging
+import re
 from collections.abc import Mapping
 from contextlib import contextmanager
+from urllib.parse import urlsplit
 
 from opentelemetry.context import set_value
 from opentelemetry.trace import SpanContext, TraceState, get_current_span
@@ -11,30 +14,65 @@ from mlflow.entities.span import LiveSpan
 from mlflow.telemetry.events import TracingContextPropagation
 from mlflow.telemetry.track import record_usage_event
 from mlflow.tracing.provider import get_context_api, get_current_context, get_current_otel_span
+from mlflow.utils.uri import is_http_uri
 from mlflow.utils.workspace_context import get_request_workspace
 
 _logger = logging.getLogger(__name__)
 
 # Key of the W3C `tracestate` entry that carries the ID of the experiment that stores the trace.
 _EXPERIMENT_ID_TRACESTATE_KEY = "mlflow_experiment_id"
+# Key of the entry that identifies the tracking server the experiment ID belongs to.
+_TRACKING_SERVER_TRACESTATE_KEY = "mlflow_tracking_server"
+
+
+def _hash_server_address(netloc: str, path: str) -> str:
+    # Hashed because autologging also sends these headers to third-party model providers.
+    netloc = re.sub(r"^(127\.0\.0\.1|\[::1\])(?=:|$)", "localhost", netloc.lower())
+    return hashlib.sha256(f"{netloc}{path.rstrip('/')}".encode()).hexdigest()[:16]
+
+
+def _get_tracking_server_id() -> str | None:
+    """
+    Get an identifier of the tracking server that stores the traces of this process. None if they
+    aren't sent to a server over HTTP(S), e.g. because they are stored in a local database.
+    """
+    tracking_uri = mlflow.get_tracking_uri()
+    if not is_http_uri(tracking_uri):
+        return None
+    uri = urlsplit(tracking_uri)
+    # HTTP clients leave the credentials and the default port out of the `Host` header.
+    netloc = uri.netloc.rpartition("@")[2]
+    netloc = netloc.removesuffix(":443" if uri.scheme == "https" else ":80")
+    return _hash_server_address(netloc, uri.path)
 
 
 def _get_tracestate_header(span_context: SpanContext) -> dict[str, str]:
     """
-    Get the `tracestate` header that tells the receiver which experiment stores the trace, so that
-    it logs its spans there. Empty if there is nothing to propagate, e.g. because the trace isn't
-    stored in an experiment.
+    Get the `tracestate` header that tells the receiver which experiment, on which tracking server,
+    stores the trace, so that it logs its spans there. Empty if there is nothing to propagate, e.g.
+    because the trace isn't stored in an experiment.
     """
     from mlflow.tracing.trace_manager import InMemoryTraceManager
 
     trace_state = span_context.trace_state or TraceState()
+    if _EXPERIMENT_ID_TRACESTATE_KEY in trace_state:
+        # Received from the caller that started the trace. Its experiment ID belongs to its own
+        # tracking server, which may not be the one that this process uses.
+        return {"tracestate": trace_state.to_header()}
     trace_manager = InMemoryTraceManager.get_instance()
     trace_id = trace_manager.get_mlflow_trace_id_from_otel_id(span_context.trace_id)
     with trace_manager.get_trace(trace_id) as trace:
         if trace is not None and trace.info.trace_location is not None:
             if experiment_id := trace.info.experiment_id:
                 trace_state = trace_state.update(_EXPERIMENT_ID_TRACESTATE_KEY, str(experiment_id))
+                if server_id := _get_tracking_server_id():
+                    trace_state = trace_state.update(_TRACKING_SERVER_TRACESTATE_KEY, server_id)
     return {"tracestate": trace_state.to_header()} if trace_state else {}
+
+
+def _get_trace_state_from_headers(headers: Mapping[str, str]) -> TraceState:
+    context = TraceContextTextMapPropagator().extract({k.lower(): v for k, v in headers.items()})
+    return get_current_span(context).get_span_context().trace_state
 
 
 def _get_experiment_id_from_headers(headers: Mapping[str, str]) -> str | None:
@@ -42,9 +80,25 @@ def _get_experiment_id_from_headers(headers: Mapping[str, str]) -> str | None:
     Get the ID of the experiment that stores the caller's trace from the http request headers. None
     if the caller didn't send it, e.g. because it uses an older MLflow version.
     """
-    context = TraceContextTextMapPropagator().extract({k.lower(): v for k, v in headers.items()})
-    trace_state = get_current_span(context).get_span_context().trace_state
-    return trace_state.get(_EXPERIMENT_ID_TRACESTATE_KEY)
+    return _get_trace_state_from_headers(headers).get(_EXPERIMENT_ID_TRACESTATE_KEY)
+
+
+def _is_caller_tracking_to_requested_server(headers: Mapping[str, str], path_prefix: str) -> bool:
+    """
+    Check whether the caller stores its trace on the server that it sent this request to. False if
+    the caller didn't identify its tracking server.
+
+    Args:
+        headers: The http request headers.
+        path_prefix: The path under which this server serves its APIs.
+    """
+    server_id = _get_trace_state_from_headers(headers).get(_TRACKING_SERVER_TRACESTATE_KEY)
+    if server_id is None:
+        return False
+    headers = {k.lower(): v for k, v in headers.items()}
+    # A proxy may replace `Host` with the address of the upstream server.
+    host = headers.get("x-forwarded-host") or headers.get("host") or ""
+    return server_id == _hash_server_address(host.split(",")[0].strip(), path_prefix)
 
 
 @record_usage_event(TracingContextPropagation)
@@ -53,7 +107,8 @@ def get_tracing_context_headers_for_http_request() -> dict[str, str]:
     Get the http request headers that hold information of the tracing context.
     The trace context is serialized as the traceparent header which is defined
     in the W3C TraceContext specification. The tracestate header, defined in the same
-    specification, carries the ID of the experiment that stores the trace.
+    specification, carries the ID of the experiment that stores the trace and a hash of the
+    tracking server's address.
     For details, you can refer to
     https://opentelemetry.io/docs/concepts/context-propagation/
     and

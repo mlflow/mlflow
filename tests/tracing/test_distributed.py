@@ -168,6 +168,25 @@ def test_remote_span_exported_first_is_logged_to_caller_experiment(header_case):
     assert {s.name for s in trace.data.spans} == {"client-root", "server-handler"}
 
 
+@pytest.mark.parametrize("caller_tracking_uri", ["http://caller:5000", "sqlite:///caller.db"])
+def test_nested_service_forwards_tracking_server_of_original_caller(caller_tracking_uri):
+    client_span = mlflow.start_span_no_context("client-root", experiment_id="0")
+    with mock.patch("mlflow.get_tracking_uri", return_value=caller_tracking_uri):
+        headers = _get_tracing_headers_from_span(client_span)
+    InMemoryTraceManager.get_instance().pop_trace(client_span._span.get_span_context().trace_id)
+
+    with set_tracing_context_from_http_request_headers(headers):
+        with mlflow.start_span("server-handler"):
+            with mock.patch("mlflow.get_tracking_uri", return_value="http://service:5000"):
+                nested_headers = get_tracing_context_headers_for_http_request()
+
+    assert "mlflow_experiment_id=0" in headers["tracestate"]
+    assert ("mlflow_tracking_server" in headers["tracestate"]) is caller_tracking_uri.startswith(
+        "http"
+    )
+    assert nested_headers["tracestate"] == headers["tracestate"]
+
+
 @skip_when_testing_trace_sdk
 @pytest.mark.parametrize("caller_sends_experiment", [True, False])
 def test_cross_experiment_call_keeps_spans_of_other_traces_in_batch(

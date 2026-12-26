@@ -11,7 +11,7 @@ When a client calls a remotely hosted agent, the client and agent run in separat
 
 MLflow is OpenTelemetry-compatible and propagates trace context using the HTTP `traceparent` header defined by the [W3C TraceContext](https://www.w3.org/TR/trace-context/) specification. For each request:
 
-1. The **client** starts a root span and calls <APILink fn="mlflow.tracing.get_tracing_context_headers_for_http_request">get_tracing_context_headers_for_http_request</APILink> while that span is active. The returned headers contain the trace ID and current span ID, and a `tracestate` header with the ID of the client's experiment.
+1. The **client** starts a root span and calls <APILink fn="mlflow.tracing.get_tracing_context_headers_for_http_request">get_tracing_context_headers_for_http_request</APILink> while that span is active. The returned headers contain the trace ID and current span ID, and a `tracestate` header with the ID of the client's experiment and a hash of its MLflow server's address.
 2. The client sends these headers with its HTTP request to the **agent service**.
 3. The service enters <APILink fn="mlflow.tracing.set_tracing_context_from_http_request_headers">set_tracing_context_from_http_request_headers</APILink> before invoking the instrumented agent. Spans created inside this context use the same trace ID and descend from the client's active span. This applies to both manually created spans and spans captured by [autologging](/genai/tracing/app-instrumentation/automatic).
 
@@ -195,6 +195,8 @@ with mlflow.start_span("my-agent"):
 
 :::note
 The gateway endpoint must have [usage tracking](/genai/governance/ai-gateway/usage-tracking) enabled for both the gateway trace and the distributed span to be created. The distributed span is skipped if the request has no `tracestate` header with the agent's experiment ID, or if the caller isn't allowed to create traces in that experiment.
+
+The agent must also log its traces to the server that hosts the gateway, using the same address for both. For example, use `http://localhost:5000` as the tracking URI and `http://localhost:5000/gateway/openai/v1` as the base URL. Otherwise, the distributed span is skipped, because the agent's experiment ID could belong to another server. If a reverse proxy changes the `Host` header, configure it to send the original one in `X-Forwarded-Host`.
 :::
 
 ## Databricks Tracking
