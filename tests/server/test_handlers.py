@@ -81,8 +81,9 @@ from mlflow.genai.review_queues.review_queues import (
     ReviewQueueItem,
     ReviewStatus,
 )
-from mlflow.genai.scorers import Completeness
+from mlflow.genai.scorers import Completeness, ConversationCompleteness
 from mlflow.genai.scorers.base import _UnexecutedDecoratorScorer
+from mlflow.genai.scorers.job import run_online_trace_scorer_job
 from mlflow.genai.scorers.online.entities import OnlineScoringConfig
 from mlflow.protos.databricks_pb2 import (
     INTERNAL_ERROR,
@@ -14459,3 +14460,150 @@ def test_issue_handlers_accept_int64_timestamps_and_omitted_optional_fields(oper
         else:
             assert method.call_args.kwargs["last_seen_timestamp"] == int(timestamp)
         assert "metadata" not in method.call_args.kwargs
+
+
+def _dry_run_store(mock_tracking_store, serialized_scorer, latest_version=1):
+    def get_scorer(experiment_id, name, version=None):
+        return ScorerVersion(
+            experiment_id="exp-123",
+            scorer_name="quality",
+            scorer_version=version or latest_version,
+            serialized_scorer=serialized_scorer,
+            creation_time=0,
+            scorer_id="scorer-id",
+        )
+
+    mock_tracking_store.get_scorer.side_effect = get_scorer
+    mock_tracking_store.batch_get_trace_infos.return_value = [
+        TraceInfo(
+            trace_id=trace_id,
+            trace_location=EntityTraceLocation.from_experiment_id("exp-123"),
+            request_time=0,
+            state=TraceState.OK,
+        )
+        for trace_id in ["tr-1", "tr-2"]
+    ]
+
+
+def _post_dry_run(client, **overrides):
+    return client.post(
+        "/ajax-api/3.0/mlflow/scorer/invoke",
+        json={
+            "experiment_id": "exp-123",
+            "serialized_scorer": json.dumps({"name": "quality"}),
+            "scorer_name": "quality",
+            "scorer_version": 1,
+            "trace_ids": ["tr-1", "tr-2"],
+            "run_as_online_job": True,
+            **overrides,
+        },
+    )
+
+
+_GATEWAY_JUDGE = json.dumps(
+    make_judge(
+        name="quality", instructions="Is {{ outputs }} good?", model="gateway:/ep"
+    ).model_dump()
+)
+
+
+def test_invoke_scorer_dry_run_submits_the_stored_scorer_at_sample_rate_one(mock_tracking_store):
+    _dry_run_store(mock_tracking_store, _GATEWAY_JUDGE)
+
+    with (
+        mock.patch("mlflow.server.handlers._get_job_store") as job_store,
+        mock.patch("mlflow.server.jobs.submit_job") as submit_job,
+        app.test_client() as c,
+    ):
+        job_store.return_value.list_jobs.return_value = iter([])
+        submit_job.return_value.job_id = "job-1"
+        response = _post_dry_run(c)
+
+    assert response.status_code == 200, response.get_json()
+    assert response.get_json() == {"jobs": [{"job_id": "job-1", "trace_ids": ["tr-1", "tr-2"]}]}
+    assert submit_job.call_args.kwargs["function"] is run_online_trace_scorer_job
+    assert submit_job.call_args.kwargs["timeout"] == 300
+    params = submit_job.call_args.kwargs["params"]
+    assert params["experiment_id"] == "exp-123"
+    assert params["dry_run"] is True
+    assert params["trace_ids"] == ["tr-1", "tr-2"]
+    [online_scorer] = params["online_scorers"]
+    assert online_scorer["serialized_scorer"] == _GATEWAY_JUDGE
+    assert online_scorer["scorer_version"] == 1
+    assert online_scorer["online_config"]["sample_rate"] == 1.0
+    assert online_scorer["online_config"]["filter_string"] is None
+
+
+@pytest.mark.parametrize(
+    ("serialized_scorer", "latest_version", "overrides", "message"),
+    [
+        (_GATEWAY_JUDGE, 2, {}, "Automatic evaluation runs version 2 of scorer 'quality', not"),
+        (
+            json.dumps(
+                make_judge(
+                    name="quality", instructions="Is {{ outputs }} good?", model="openai:/gpt-4"
+                ).model_dump()
+            ),
+            1,
+            {},
+            "Scorer 'quality' does not use a gateway model",
+        ),
+        (
+            json.dumps(ConversationCompleteness(name="quality", model="gateway:/ep").model_dump()),
+            1,
+            {},
+            "session-level scorer, which dry runs don't support yet",
+        ),
+        (_GATEWAY_JUDGE, 1, {"trace_ids": [f"tr-{i}" for i in range(21)]}, "at most 20 traces"),
+        (_GATEWAY_JUDGE, 1, {"log_assessments": True}, "can't be used with log_assessments"),
+        (
+            _GATEWAY_JUDGE,
+            1,
+            {"scorer_name": None, "scorer_version": None},
+            "needs scorer_name and scorer_version",
+        ),
+    ],
+    ids=[
+        "older_version",
+        "judge_without_gateway_model",
+        "session_level",
+        "too_many_traces",
+        "log_assessments",
+        "unregistered_scorer",
+    ],
+)
+def test_invoke_scorer_dry_run_refuses_what_automatic_evaluation_would_not_run(
+    mock_tracking_store, serialized_scorer, latest_version, overrides, message
+):
+    _dry_run_store(mock_tracking_store, serialized_scorer, latest_version)
+
+    with mock.patch("mlflow.server.jobs.submit_job") as submit_job, app.test_client() as c:
+        response = _post_dry_run(c, **overrides)
+
+    assert response.status_code == 400
+    assert message in response.get_json()["message"]
+    submit_job.assert_not_called()
+
+
+def test_invoke_scorer_dry_run_conflicts_with_a_running_dry_run_of_the_experiment(
+    mock_tracking_store,
+):
+    _dry_run_store(mock_tracking_store, _GATEWAY_JUDGE)
+
+    with (
+        mock.patch("mlflow.server.handlers._get_job_store") as job_store,
+        mock.patch("mlflow.server.jobs.submit_job") as submit_job,
+        app.test_client() as c,
+    ):
+        job_store.return_value.list_jobs.return_value = iter([mock.Mock(job_id="job-0")])
+        response = _post_dry_run(c)
+
+    assert response.status_code == 409
+    assert response.get_json()["error_code"] == "RESOURCE_CONFLICT"
+    assert "still running (job ID: job-0)" in response.get_json()["message"]
+    # Only the experiment's dry runs count, not its scheduled runs.
+    assert job_store.return_value.list_jobs.call_args.kwargs["params"] == {
+        "experiment_id": "exp-123",
+        "dry_run": True,
+    }
+    submit_job.assert_not_called()

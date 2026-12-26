@@ -12,8 +12,10 @@ import pytest
 import requests
 
 import mlflow
+from mlflow.entities.gateway_endpoint import GatewayEndpointModelConfig, GatewayModelLinkageType
 from mlflow.genai.judges import make_judge
 from mlflow.tracing.assessment import log_expectation
+from mlflow.tracking._tracking_service.utils import _get_store
 
 pytestmark = pytest.mark.skipif(
     os.name == "nt", reason="MLflow job execution is not supported on Windows"
@@ -145,12 +147,14 @@ class Client:
         serialized_scorer: str,
         trace_ids: list[str],
         log_assessments: bool = False,
+        **extra: Any,
     ) -> dict[str, Any]:
         payload = {
             "experiment_id": experiment_id,
             "serialized_scorer": serialized_scorer,
             "trace_ids": trace_ids,
             "log_assessments": log_assessments,
+            **extra,
         }
         response = requests.post(
             f"{self.server_url}/ajax-api/3.0/mlflow/scorer/invoke",
@@ -562,3 +566,56 @@ def test_invoke_scorer_fails_if_any_trace_missing(client: Client, experiment_wit
     job_result = client.wait_job(response["jobs"][0]["job_id"])
     assert job_result["status"] == "FAILED"
     assert "Traces not found" in job_result["result"]
+
+
+def test_invoke_scorer_dry_run_scores_as_automatic_evaluation_without_writing(
+    client: Client, experiment_with_traces
+):
+    experiment_id, trace_ids = experiment_with_traces
+    # Automatic evaluation runs only scorers that use a gateway endpoint, which must exist when
+    # the scorer is registered. Its calls go to the mock gateway (MLFLOW_GATEWAY_URI).
+    store = _get_store()
+    secret = store.create_gateway_secret(
+        secret_name="dry-run-secret", secret_value={"api_key": "test-key"}, provider="openai"
+    )
+    model_definition = store.create_gateway_model_definition(
+        name="dry-run-model", secret_id=secret.secret_id, provider="openai", model_name="gpt-4"
+    )
+    store.create_gateway_endpoint(
+        name="mock-safety",
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_definition.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            )
+        ],
+    )
+    judge = make_judge(
+        name="safety_check",
+        instructions="Input: {{ inputs }}\nOutput: {{ outputs }}",
+        model="gateway:/mock-safety",
+        feedback_value_type=Literal["yes", "no"],
+    )
+    judge.register(experiment_id=experiment_id)
+
+    response = client.invoke_scorer(
+        experiment_id=experiment_id,
+        serialized_scorer=json.dumps(judge.model_dump()),
+        trace_ids=trace_ids,
+        scorer_name="safety_check",
+        scorer_version=1,
+        run_as_online_job=True,
+    )
+
+    [job] = response["jobs"]
+    assert job["trace_ids"] == trace_ids
+    result = client.wait_job_succeeded(job["job_id"])["result"]
+    for trace_id in trace_ids:
+        assert result[trace_id]["status"] == "OK"
+        [assessment] = result[trace_id]["assessments"]
+        assert assessment["assessment_name"] == "safety_check"
+        assert assessment["feedback"]["value"] == "yes"
+        # Only the expectation the fixture logged.
+        names = [a.name for a in mlflow.get_trace(trace_id).info.assessments]
+        assert names == ["expected_answer"]
