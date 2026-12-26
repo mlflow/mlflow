@@ -24,7 +24,7 @@
     "codestral-2508": {
       "mode": "chat",
       "context_window": {
-        "max_input": 128000,
+        "max_input": 256000,
         "max_output": 128000
       },
       "pricing": {
@@ -47,7 +47,7 @@
         "response_schema": true
       },
       "deprecation_date": "2026-12-31",
-      "last_updated_at": "2026-12-23"
+      "last_updated_at": "2026-12-26"
     },
     "codestral-embed": {
       "mode": "embedding",
@@ -100,7 +100,7 @@
     "codestral-latest": {
       "mode": "chat",
       "context_window": {
-        "max_input": 128000,
+        "max_input": 256000,
         "max_output": 128000
       },
       "pricing": {
@@ -123,7 +123,7 @@
         "response_schema": true
       },
       "deprecation_date": "2026-12-31",
-      "last_updated_at": "2026-12-23"
+      "last_updated_at": "2026-12-26"
     },
     "codestral-mamba-latest": {
       "mode": "chat",
@@ -730,7 +730,7 @@
     "ministral-3b-2512": {
       "mode": "chat",
       "context_window": {
-        "max_input": 262144,
+        "max_input": 131072,
         "max_output": 131072
       },
       "pricing": {
@@ -752,12 +752,12 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-23"
+      "last_updated_at": "2026-12-26"
     },
     "ministral-3b-latest": {
       "mode": "chat",
       "context_window": {
-        "max_input": 262144,
+        "max_input": 131072,
         "max_output": 131072
       },
       "pricing": {
@@ -779,7 +779,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-23"
+      "last_updated_at": "2026-12-26"
     },
     "ministral-8b-2512": {
       "mode": "chat",
@@ -973,7 +973,7 @@
     "mistral-code-fim-latest": {
       "mode": "chat",
       "context_window": {
-        "max_input": 128000,
+        "max_input": 256000,
         "max_output": 128000
       },
       "pricing": {
@@ -996,12 +996,12 @@
         "response_schema": true
       },
       "deprecation_date": "2026-12-31",
-      "last_updated_at": "2026-12-23"
+      "last_updated_at": "2026-12-26"
     },
     "mistral-code-latest": {
       "mode": "chat",
       "context_window": {
-        "max_input": 128000,
+        "max_input": 256000,
         "max_output": 128000
       },
       "pricing": {
@@ -1024,7 +1024,7 @@
         "response_schema": true
       },
       "deprecation_date": "2026-12-31",
-      "last_updated_at": "2026-12-23"
+      "last_updated_at": "2026-12-26"
     },
     "mistral-embed": {
       "mode": "embedding",
@@ -1193,7 +1193,7 @@
       "mode": "chat",
       "context_window": {
         "max_input": 1048576,
-        "max_output": 1048576
+        "max_output": 262144
       },
       "pricing": {
         "input_per_million_tokens": 0.7,
@@ -1214,13 +1214,13 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-23"
+      "last_updated_at": "2026-12-26"
     },
     "mistral-large-4-0": {
       "mode": "chat",
       "context_window": {
         "max_input": 1048576,
-        "max_output": 1048576
+        "max_output": 262144
       },
       "pricing": {
         "input_per_million_tokens": 0.7,
@@ -1241,13 +1241,13 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-23"
+      "last_updated_at": "2026-12-26"
     },
     "mistral-large-latest": {
       "mode": "chat",
       "context_window": {
         "max_input": 1048576,
-        "max_output": 1048576
+        "max_output": 262144
       },
       "pricing": {
         "input_per_million_tokens": 0.7,
@@ -1268,7 +1268,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-23"
+      "last_updated_at": "2026-12-26"
     },
     "mistral-medium": {
       "mode": "chat",

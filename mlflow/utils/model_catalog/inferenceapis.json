@@ -147,9 +147,9 @@
         "max_output": 1048576
       },
       "pricing": {
-        "input_per_million_tokens": 1.72,
-        "output_per_million_tokens": 5.15,
-        "cache_read_per_million_tokens": 0.17
+        "input_per_million_tokens": 1.7,
+        "output_per_million_tokens": 3.4,
+        "cache_read_per_million_tokens": 0.13
       },
       "capabilities": {
         "function_calling": true,
@@ -158,7 +158,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-26"
     },
     "deepseek-ai/DeepSeek-V4-Pro-0813": {
       "mode": "chat",
@@ -167,9 +167,9 @@
         "max_output": 1048576
       },
       "pricing": {
-        "input_per_million_tokens": 1.72,
-        "output_per_million_tokens": 5.15,
-        "cache_read_per_million_tokens": 0.17
+        "input_per_million_tokens": 1.7,
+        "output_per_million_tokens": 3.4,
+        "cache_read_per_million_tokens": 0.13
       },
       "capabilities": {
         "function_calling": true,
@@ -178,7 +178,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-26"
     },
     "deepseek-ai/DeepSeek-V4.1-Flash": {
       "mode": "chat",
@@ -187,18 +187,18 @@
         "max_output": 1048576
       },
       "pricing": {
-        "input_per_million_tokens": 0.4,
-        "output_per_million_tokens": 1.6,
-        "cache_read_per_million_tokens": 0.01
+        "input_per_million_tokens": 0.13,
+        "output_per_million_tokens": 0.39,
+        "cache_read_per_million_tokens": 0.004
       },
       "capabilities": {
         "function_calling": true,
-        "vision": false,
+        "vision": true,
         "reasoning": true,
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-26"
     },
     "deepseek-chat": {
       "mode": "chat",
@@ -227,18 +227,18 @@
         "max_output": 1048576
       },
       "pricing": {
-        "input_per_million_tokens": 0.4,
-        "output_per_million_tokens": 1.6,
-        "cache_read_per_million_tokens": 0.01
+        "input_per_million_tokens": 0.13,
+        "output_per_million_tokens": 0.39,
+        "cache_read_per_million_tokens": 0.004
       },
       "capabilities": {
         "function_calling": true,
-        "vision": false,
+        "vision": true,
         "reasoning": true,
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-26"
     },
     "deepseek-reasoner": {
       "mode": "chat",
@@ -307,9 +307,9 @@
         "max_output": 1048576
       },
       "pricing": {
-        "input_per_million_tokens": 1.72,
-        "output_per_million_tokens": 5.15,
-        "cache_read_per_million_tokens": 0.17
+        "input_per_million_tokens": 1.7,
+        "output_per_million_tokens": 3.4,
+        "cache_read_per_million_tokens": 0.13
       },
       "capabilities": {
         "function_calling": true,
@@ -318,7 +318,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-26"
     },
     "deepseek-v4.1-flash": {
       "mode": "chat",
@@ -327,18 +327,18 @@
         "max_output": 1048576
       },
       "pricing": {
-        "input_per_million_tokens": 0.4,
-        "output_per_million_tokens": 1.6,
-        "cache_read_per_million_tokens": 0.01
+        "input_per_million_tokens": 0.13,
+        "output_per_million_tokens": 0.39,
+        "cache_read_per_million_tokens": 0.004
       },
       "capabilities": {
         "function_calling": true,
-        "vision": false,
+        "vision": true,
         "reasoning": true,
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-26"
     },
     "glm-5.3": {
       "mode": "chat",
@@ -347,8 +347,8 @@
         "max_output": 1048575
       },
       "pricing": {
-        "input_per_million_tokens": 1.82,
-        "output_per_million_tokens": 5.72,
+        "input_per_million_tokens": 1.64,
+        "output_per_million_tokens": 5.15,
         "cache_read_per_million_tokens": 0.34
       },
       "capabilities": {
@@ -358,7 +358,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-26"
     },
     "glm-5.3-flash": {
       "mode": "chat",
@@ -387,17 +387,18 @@
         "max_output": 131072
       },
       "pricing": {
-        "input_per_million_tokens": 0.2,
-        "output_per_million_tokens": 0.8
+        "input_per_million_tokens": 0.05,
+        "output_per_million_tokens": 0.22,
+        "cache_read_per_million_tokens": 0.03
       },
       "capabilities": {
         "function_calling": true,
         "vision": false,
         "reasoning": true,
-        "prompt_caching": false,
+        "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-26"
     },
     "gpt-oss-20b": {
       "mode": "chat",
@@ -658,17 +659,18 @@
         "max_output": 131072
       },
       "pricing": {
-        "input_per_million_tokens": 0.2,
-        "output_per_million_tokens": 0.8
+        "input_per_million_tokens": 0.05,
+        "output_per_million_tokens": 0.22,
+        "cache_read_per_million_tokens": 0.03
       },
       "capabilities": {
         "function_calling": true,
         "vision": false,
         "reasoning": true,
-        "prompt_caching": false,
+        "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-26"
     },
     "openai/gpt-oss-20b": {
       "mode": "chat",
@@ -754,8 +756,8 @@
         "max_output": 1048575
       },
       "pricing": {
-        "input_per_million_tokens": 1.82,
-        "output_per_million_tokens": 5.72,
+        "input_per_million_tokens": 1.64,
+        "output_per_million_tokens": 5.15,
         "cache_read_per_million_tokens": 0.34
       },
       "capabilities": {
@@ -765,7 +767,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-26"
     },
     "zai-org/GLM-5.3-Flash": {
       "mode": "chat",
