@@ -1,0 +1,7 @@
+# Used instead of the repository's .dockerignore, which hides tests/ and dev/ that this build needs.
+# Only host-local paths are left out, so the image matches a fresh clone.
+**/node_modules
+.venv
+**/__pycache__
+*.pyc
+mlruns
