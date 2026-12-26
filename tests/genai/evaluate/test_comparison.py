@@ -1,4 +1,5 @@
 import inspect
+import uuid
 from types import SimpleNamespace
 from typing import Any
 from unittest import mock
@@ -9,6 +10,7 @@ from scipy import stats
 
 import mlflow
 from mlflow.entities.assessment import Feedback
+from mlflow.entities.trace_state import TraceState
 from mlflow.exceptions import MlflowException
 from mlflow.genai.evaluation.comparison import ComparisonResult, ScorerComparison
 from mlflow.genai.evaluation.comparison.paired_comparison import _compare_paired_values
@@ -1228,6 +1230,34 @@ def test_compare_evaluations_counts_predict_errors_as_errors_of_each_scorer(
         result.assert_improved(["score"])
 
 
+@pytest.mark.parametrize("first_failed_row", [0, 7])
+def test_compare_evaluations_counts_predict_errors_on_rows_with_other_feedback(
+    first_failed_row, monkeypatch
+):
+    # The validation calls `predict_fn` once and rejects one that fails on the first row.
+    monkeypatch.setenv("MLFLOW_GENAI_EVAL_SKIP_TRACE_VALIDATION", "true")
+
+    @mlflow.trace
+    def predict_fn(i: int) -> dict[str, float]:
+        if i >= first_failed_row:
+            raise TimeoutError("context too long")
+        return {"score": i / 20 + 0.1}
+
+    baseline_run_id = _evaluate_predict_fn(_traced_model_call, [score, not_failing])
+    candidate_run_id = _evaluate_predict_fn(predict_fn, [score, not_failing])
+    for trace in mlflow.search_traces(run_id=candidate_run_id, return_type="list"):
+        if trace.info.state == TraceState.ERROR:
+            mlflow.log_feedback(trace_id=trace.info.trace_id, name="score", value=1.0)
+
+    result = mlflow.genai.compare_evaluations(candidate_run_id, baseline_run_id)
+
+    assert list(result.scorers) == ["failing", "score"]
+    for comparison in result.scorers.values():
+        assert comparison.status == "scorer_errors"
+        assert comparison.n_paired == first_failed_row
+        assert comparison.n_candidate_errors == 10 - first_failed_row
+
+
 def _raise_before_traced_call(i: int) -> dict[str, float]:
     # `evaluate` does not trace a `predict_fn` that does its own tracing, so the row has no trace.
     if i >= 7:
@@ -1344,10 +1374,14 @@ def skips_empty(outputs) -> float | None:
     return outputs.get("score")
 
 
-def test_compare_evaluations_keeps_duplicate_static_rows_without_feedback():
+@pytest.mark.parametrize("has_request_id", [False, True])
+def test_compare_evaluations_keeps_duplicate_static_rows_without_feedback(has_request_id):
     rows = _rows([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7])
-    # Same inputs as the first row, but the scorer returns no feedback for it.
-    duplicate_row = {"inputs": rows[0]["inputs"], "outputs": {"answer": "n/a"}}
+    if has_request_id:
+        # The same kind of ID as `evaluate` generates for the rows of a `predict_fn`.
+        rows = [{**row, "request_id": str(uuid.uuid4())} for row in rows]
+    # Same inputs and ID as the first row, but the scorer returns no feedback for it.
+    duplicate_row = {**rows[0], "outputs": {"answer": "n/a"}}
     baseline_run_id = _evaluate(rows, scorers=[skips_empty])
     candidate_run_id = _evaluate([*rows, duplicate_row], scorers=[skips_empty])
 
