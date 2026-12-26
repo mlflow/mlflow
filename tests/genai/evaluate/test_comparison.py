@@ -1282,3 +1282,56 @@ def test_compare_evaluations_pairs_rows_that_succeeded_on_a_retry(monkeypatch):
     assert result.scorers["score"].diff == pytest.approx(0.1)
     assert result.unpaired_candidate_trace_ids == []
     result.assert_improved(["score"])
+
+
+@scorer
+def skips_empty(outputs) -> float | None:
+    return outputs.get("score")
+
+
+def test_compare_evaluations_keeps_duplicate_static_rows_without_feedback():
+    rows = _rows([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7])
+    # Same inputs as the first row, but the scorer returns no feedback for it.
+    duplicate_row = {"inputs": rows[0]["inputs"], "outputs": {"answer": "n/a"}}
+    baseline_run_id = _evaluate(rows, scorers=[skips_empty])
+    candidate_run_id = _evaluate([*rows, duplicate_row], scorers=[skips_empty])
+
+    with mock.patch(f"{_COMPARISON_PACKAGE}.utils._logger.warning") as mock_warning:
+        result = mlflow.genai.compare_evaluations(candidate_run_id, baseline_run_id)
+
+    assert result.scorers["skips_empty"].n_paired == 6
+    assert len(result.unpaired_baseline_trace_ids) == 1
+    assert len(result.unpaired_candidate_trace_ids) == 2
+    mock_warning.assert_called_once()
+    assert (
+        "2 row(s) share their eval request ID or inputs with another row"
+        in mock_warning.call_args[0][0]
+    )
+
+
+def test_compare_evaluations_keeps_static_rows_that_are_attempts_of_another_run(monkeypatch):
+    monkeypatch.setenv("MLFLOW_GENAI_EVAL_MAX_RETRIES", "1")
+    throttled = set()
+
+    def throttled_predict_fn(i: int) -> dict[str, float]:
+        if i >= 7 and i not in throttled:
+            throttled.add(i)
+            raise RateLimitError("429")
+        return {"score": i / 20}
+
+    @scorer
+    def skips_failed(outputs) -> float | None:
+        return outputs["score"] if outputs else None
+
+    traces = mlflow.search_traces(
+        run_id=_evaluate_predict_fn(throttled_predict_fn), return_type="list"
+    )
+    assert len(traces) == 13
+    baseline_run_id = _evaluate(traces, scorers=[skips_failed])
+    candidate_run_id = _evaluate(traces, scorers=[skips_failed])
+
+    result = mlflow.genai.compare_evaluations(candidate_run_id, baseline_run_id)
+
+    assert result.scorers["skips_failed"].n_paired == 7
+    assert len(result.unpaired_baseline_trace_ids) == 6
+    assert len(result.unpaired_candidate_trace_ids) == 6
