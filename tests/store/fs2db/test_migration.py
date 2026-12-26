@@ -6,7 +6,7 @@ from unittest import mock
 import pytest
 from sqlalchemy import create_engine, text
 
-from mlflow.entities import Expectation, Experiment, Feedback, Run, ViewType
+from mlflow.entities import Expectation, Experiment, Feedback, Metric, Run, ViewType
 from mlflow.store.fs2db import migrate
 from mlflow.store.fs2db._tracking import (
     _migrate_assessments_for_experiment,
@@ -229,6 +229,44 @@ def test_migrate_reads_files_as_utf8_regardless_of_locale(
     assert dst_run.info.run_name == "ラン"
     assert dst_run.data.params == {"lr": "パラメータ値"}
     assert dst_run.data.tags["note"] == "résumé 🚀"
+
+
+@pytest.mark.parametrize("value", [1, 0.95, math.nan, math.inf])
+def test_migrate_deduplicates_metrics_relogged_by_log_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: float
+) -> None:
+    monkeypatch.setenv("MLFLOW_ALLOW_FILE_STORE", "true")
+    source = tmp_path / "mlruns"
+    src = MlflowClient(tracking_uri=source.as_uri())
+    exp_id = src.create_experiment("exp")
+    run_id = src.create_run(exp_id).info.run_id
+    src.log_metric(run_id, "accuracy", value, timestamp=1, step=0)
+    src.log_metric(run_id, "accuracy", 0.5, timestamp=2, step=1)
+    model_ids = [src.create_logged_model(exp_id, name=n).model_id for n in ("m1", "m2")]
+    # `log_model` re-logs the run's metric history with the model ID, so the second model's metric
+    # file also contains duplicates
+    for model_id in model_ids:
+        src.log_batch(
+            run_id,
+            metrics=[
+                Metric(m.key, m.value, m.timestamp, m.step, model_id=model_id)
+                for m in src.get_metric_history(run_id, "accuracy")
+            ],
+        )
+    assert len(src.get_metric_history(run_id, "accuracy")) == 8
+
+    target_uri = f"sqlite:///{tmp_path / 'target.db'}"
+    migrate(source, target_uri, progress=False)
+
+    dst = MlflowClient(tracking_uri=target_uri)
+    history = dst.get_metric_history(run_id, "accuracy")
+    assert sorted((m.timestamp, m.step) for m in history) == [(1, 0), (2, 1)]
+    assert dst.get_run(run_id).data.metrics == {"accuracy": 0.5}
+    with create_engine(target_uri).connect() as conn:
+        rows = conn.execute(
+            text("SELECT model_id, metric_timestamp_ms, metric_step FROM logged_model_metrics")
+        ).all()
+    assert sorted(rows) == sorted((m, ts, step) for m in model_ids for ts, step in [(1, 0), (2, 1)])
 
 
 def test_migrate_traces_truncates_legacy_promoted_dimensions(tmp_path: Path) -> None:

@@ -258,10 +258,16 @@ def _migrate_run_metrics(
         # Track the "latest" metric for this key: max by (step, timestamp, value)
         latest: tuple[int, int, float] | None = None  # (step, timestamp, value)
         latest_is_nan = False
+        # FileStore appends a duplicate line when `log_model` re-logs the run's metrics
+        seen: set[tuple[int, int, bool, float]] = set()
 
         for line in lines:
             ts, raw_val, step = _parse_metric_line(line)
             is_nan, db_val = _sanitize_metric_value(raw_val)
+            metric_id = (ts, step, is_nan, db_val)
+            if metric_id in seen:
+                continue
+            seen.add(metric_id)
 
             session.add(
                 SqlMetric(
@@ -755,6 +761,7 @@ def _migrate_logged_model_metrics(
     all_metrics = read_metric_lines(metrics_dir)
 
     for key, lines in all_metrics.items():
+        seen: set[tuple[Any, ...]] = set()
         for line in lines:
             # Format: timestamp value step run_id [dataset_name dataset_digest]
             match line.strip().split(" "):
@@ -769,13 +776,20 @@ def _migrate_logged_model_metrics(
                     )
                     continue
 
+            # Normalize NaN to None because NaN != NaN
+            value = None if math.isnan(float(val)) else float(val)
+            metric_id = (int(ts), int(step), run_id, value, dataset_name, dataset_digest)
+            if metric_id in seen:
+                continue
+            seen.add(metric_id)
+
             session.add(
                 SqlLoggedModelMetric(
                     model_id=model_id,
                     metric_name=key,
                     metric_timestamp_ms=int(ts),
                     metric_step=int(step),
-                    metric_value=float(val),
+                    metric_value=value,
                     experiment_id=exp_id,
                     run_id=run_id,
                     dataset_uuid=None,
