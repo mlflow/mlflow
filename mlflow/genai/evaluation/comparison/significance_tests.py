@@ -25,6 +25,17 @@ _BOOTSTRAP_RESAMPLES = 10_000
 _BOOTSTRAP_MAX_BATCH_ELEMENTS = 1_000_000
 
 
+def _paired_deltas(baseline: "np.ndarray", candidate: "np.ndarray") -> "np.ndarray":
+    import numpy as np
+
+    deltas = candidate - baseline
+    # Per-trace values are means of same-name feedbacks, so an unchanged score can differ from
+    # its baseline by floating point noise (e.g. mean(0.1, 0.2) vs 0.15). Such pairs are ties.
+    # The tolerance is relative to the values so the result does not depend on their scale.
+    deltas[np.isclose(candidate, baseline, rtol=1e-9, atol=0.0)] = 0.0
+    return deltas
+
+
 def _bootstrap_mean_ci(deltas: "np.ndarray", confidence_level: float) -> tuple[float, float]:
     """
     BCa bootstrap confidence interval of the mean of ``deltas``, which must not be constant
@@ -103,3 +114,16 @@ def _wilcoxon(
         else 1.0
     )
     return method, p_value
+
+
+def _signed_rank_sum(deltas: "np.ndarray") -> float:
+    """
+    Sum of the signed ranks of the non-zero ``deltas`` (R+ - R-). Its sign is the direction in
+    which the two-sided signed-rank test found a change, which can differ from the sign of the
+    mean when a few large deltas oppose many small ones.
+    """
+    import numpy as np
+    from scipy import stats
+
+    nonzero = deltas[deltas != 0]
+    return float(np.sum(np.sign(nonzero) * stats.rankdata(np.abs(nonzero))))

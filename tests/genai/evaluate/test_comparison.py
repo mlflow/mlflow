@@ -876,6 +876,61 @@ def test_assert_improved():
         result.assert_improved(["missing"])
 
 
+@pytest.mark.parametrize("greater_is_better", [True, False])
+@pytest.mark.parametrize(
+    ("n_worse", "method"), [(20, "wilcoxon_exact"), (60, "wilcoxon_asymptotic")]
+)
+def test_assert_improved_rejects_significance_in_the_worse_direction(
+    n_worse: int, method: str, greater_is_better: bool
+):
+    # One large improvement outweighs many small regressions in the mean, but not in the ranks.
+    sign = 1 if greater_is_better else -1
+    baseline = np.full(n_worse + 1, 5.0)
+    candidate = baseline + sign * np.array([4.0] + [-0.03] * n_worse)
+
+    def compare(candidate: np.ndarray, baseline: np.ndarray) -> ComparisonResult:
+        comparison = _compare_paired_values(
+            "score",
+            baseline,
+            candidate,
+            value_type="numeric",
+            greater_is_better=greater_is_better,
+        )
+        paired_rows = [
+            {"scores": {"score": {"baseline": b, "candidate": c, "delta": c - b}}}
+            for b, c in zip(baseline, candidate)
+        ]
+        # A row without a value for the scorer is ignored.
+        paired_rows.append({"scores": {}})
+        return ComparisonResult("candidate", "baseline", {"score": comparison}, paired_rows)
+
+    result = compare(candidate, baseline)
+    assert result.scorers["score"].method == method
+    assert sign * result.scorers["score"].diff > 0
+    assert result.scorers["score"].p_value < 0.05
+    with pytest.raises(AssertionError, match="significant in the worse direction"):
+        result.assert_improved()
+
+    # The ranks favor the reverse comparison, but its mean got worse.
+    with pytest.raises(AssertionError, match="score: diff="):
+        compare(baseline, candidate).assert_improved()
+
+    # Many small improvements plus a large one agree in both the mean and the ranks.
+    compare(baseline + sign * np.abs(candidate - baseline), baseline).assert_improved()
+
+
+def test_compare_evaluations_assert_improved_rejects_mean_driven_by_one_row():
+    baseline_run_id = _evaluate(_rows([0.0] + [0.8] * 20), scorers=[score])
+    candidate_run_id = _evaluate(_rows([0.9] + [0.77] * 20), scorers=[score])
+
+    result = mlflow.genai.compare_evaluations(candidate_run_id, baseline_run_id)
+
+    assert result.scorers["score"].diff > 0
+    assert result.scorers["score"].p_value < 0.001
+    with pytest.raises(AssertionError, match="significant in the worse direction"):
+        result.assert_improved()
+
+
 def test_assert_improved_raises_when_no_scorers_were_compared():
     result = ComparisonResult("candidate", "baseline", scorers={})
 

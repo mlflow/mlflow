@@ -106,7 +106,7 @@ result = mlflow.genai.compare_evaluations(
 
 ### When the interval and the p-value disagree
 
-The confidence interval and the p-value answer related but different questions, so they can disagree near the significance threshold. The interval is a bootstrap of the **mean** delta over all `n_paired` rows. The p-value comes from the **signed ranks** of the deltas (or, for binary scorers, from the discordant pairs), computed on the `n_nonzero` rows whose values differ: the tests ignore tied rows, the interval does not. An interval that excludes zero with a p-value above `alpha`, or the reverse, is therefore possible, in particular with many ties or a skewed delta distribution. `assert_improved` uses only `p_value` (and the sign of `diff`); the interval is reported for reading the size of the effect.
+The confidence interval and the p-value answer related but different questions, so they can disagree near the significance threshold. The interval is a bootstrap of the **mean** delta over all `n_paired` rows. The p-value comes from the **signed ranks** of the deltas (or, for binary scorers, from the discordant pairs), computed on the `n_nonzero` rows whose values differ: the tests ignore tied rows, the interval does not. An interval that excludes zero with a p-value above `alpha`, or the reverse, is therefore possible, in particular with many ties or a skewed delta distribution. The mean and the signed ranks can even point in opposite directions, when a few large improvements outweigh many small regressions in the mean; `assert_improved` then fails. `assert_improved` uses only `p_value` and these two directions; the interval is reported for reading the size of the effect.
 
 ## Small samples
 
@@ -114,7 +114,7 @@ A scorer with fewer than **6** paired rows is reported with `status="insufficien
 
 ## Gating a release in CI
 
-`assert_improved` raises an `AssertionError` unless every listed scorer moved in its better direction with `p_value < alpha`. A scorer with insufficient pairs or scorer errors counts as not improved. When `scorers` is omitted, every compared scorer is checked, and `assert_improved` also raises if no scorers were compared at all (for example, when the two runs share no scorer), so a CI gate cannot pass on an empty comparison.
+`assert_improved` raises an `AssertionError` unless every listed scorer moved in its better direction with `p_value < alpha`. For the signed-rank test, both the mean difference and the signed ranks must point in the better direction, so a significant regression on most rows does not pass because one row improved a lot. A scorer with insufficient pairs or scorer errors counts as not improved. When `scorers` is omitted, every compared scorer is checked, and `assert_improved` also raises if no scorers were compared at all (for example, when the two runs share no scorer), so a CI gate cannot pass on an empty comparison.
 
 ```python
 def test_candidate_beats_baseline():
