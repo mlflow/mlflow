@@ -258,6 +258,7 @@ class BaseMlflowSpanProcessor(OtelMetricsMixin, SimpleSpanProcessor):
             self.record_metrics_for_span(span)
 
         trace_id = get_otel_attribute(span, SpanAttributeKey.REQUEST_ID)
+        is_remote_trace = False
 
         # Acquire lock before accessing and modifying trace data to prevent race conditions
         # during concurrent span endings. This ensures span name deduplication happens
@@ -265,6 +266,7 @@ class BaseMlflowSpanProcessor(OtelMetricsMixin, SimpleSpanProcessor):
         with self._deduplication_lock:
             with self._trace_manager.get_trace(trace_id) as trace:
                 if trace is not None:
+                    is_remote_trace = trace.is_remote_trace
                     if span._parent is None:
                         self._update_trace_info(trace, span)
                         # Set the last active trace ID immediately so that
@@ -274,8 +276,15 @@ class BaseMlflowSpanProcessor(OtelMetricsMixin, SimpleSpanProcessor):
                     _logger.debug(f"Trace data with request ID {trace_id} not found.")
 
         # During evaluation, bypass batch mode to ensure traces are available
-        # synchronously for the evaluation harness.
-        if self._batch_delegate is not None and not maybe_get_request_id(is_evaluate=True):
+        # synchronously for the evaluation harness. Spans of remote traces also bypass it, because
+        # the in-memory trace that the exporter reads is removed when the distributed tracing
+        # context exits, which is usually before the batch is exported. The exporter still logs
+        # them through its async queue, so this does not block the caller on the backend.
+        if (
+            self._batch_delegate is not None
+            and not is_remote_trace
+            and not maybe_get_request_id(is_evaluate=True)
+        ):
             self._batch_delegate.on_end(span)
         else:
             super().on_end(span)

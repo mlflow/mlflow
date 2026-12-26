@@ -2,11 +2,14 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
+import pytest
 import requests
 
 import mlflow
@@ -16,6 +19,7 @@ from mlflow.tracing.distributed import (
     get_tracing_context_headers_for_http_request,
     set_tracing_context_from_http_request_headers,
 )
+from mlflow.tracing.trace_manager import InMemoryTraceManager
 
 from tests.helper_functions import get_safe_port
 from tests.tracing.helper import skip_when_testing_trace_sdk
@@ -210,11 +214,43 @@ def test_distributed_tracing_e2e_nested_call(tmp_path):
 
 
 @skip_when_testing_trace_sdk
-def test_remote_span_attachments_are_uploaded(async_logging_enabled, monkeypatch):
-    # The batch span processor can export the server span after the remote context has exited,
-    # which drops the whole span, so the async path is tested with the async export queue only.
-    monkeypatch.setenv("MLFLOW_USE_BATCH_SPAN_PROCESSOR", "false")
+@pytest.mark.parametrize("use_batch_processor", [True, False])
+def test_overlapping_requests_in_same_remote_trace(
+    async_logging_enabled, use_batch_processor, monkeypatch
+):
+    monkeypatch.setenv("MLFLOW_USE_BATCH_SPAN_PROCESSOR", str(use_batch_processor))
 
+    with mlflow.start_span("client-root") as client_span:
+        headers = get_tracing_context_headers_for_http_request()
+    mlflow.flush_trace_async_logging()
+
+    slow_started = threading.Event()
+    fast_finished = threading.Event()
+
+    def handle_slow_request():
+        with set_tracing_context_from_http_request_headers(headers):
+            with mlflow.start_span("slow"):
+                slow_started.set()
+                assert fast_finished.wait(REQUEST_TIMEOUT)
+
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="slow-request") as executor:
+        future = executor.submit(handle_slow_request)
+        assert slow_started.wait(REQUEST_TIMEOUT)
+        with set_tracing_context_from_http_request_headers(headers):
+            with mlflow.start_span("fast"):
+                pass
+        fast_finished.set()
+        future.result()
+
+    with InMemoryTraceManager.get_instance().get_trace(client_span.trace_id) as in_memory_trace:
+        assert in_memory_trace is None
+
+    trace = _wait_for_trace(client_span.trace_id, expected_span_count=3)
+    assert {s.name for s in trace.data.spans} == {"client-root", "slow", "fast"}
+
+
+@skip_when_testing_trace_sdk
+def test_remote_span_attachments_are_uploaded(async_logging_enabled):
     with mlflow.start_span("client-root") as client_span:
         client_span.set_inputs({
             "image": Attachment(content_type="image/png", content_bytes=b"client image")

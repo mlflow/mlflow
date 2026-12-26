@@ -25,6 +25,8 @@ class _Trace:
     prompts: list[PromptVersion] = field(default_factory=list)
     is_remote_trace: bool = False
     workspace: str | None = None
+    # Number of active distributed tracing contexts that share this remote trace.
+    remote_context_count: int = 0
 
     def to_mlflow_trace(self) -> Trace:
         trace_data = TraceData()
@@ -98,6 +100,42 @@ class InMemoryTraceManager:
                 workspace=get_request_workspace(),
             )
             self._otel_id_to_mlflow_trace_id[otel_trace_id] = trace_info.trace_id
+
+    def acquire_remote_trace(self, otel_trace_id: int, trace_info: TraceInfo) -> bool:
+        """
+        Register a remote trace for a distributed tracing context, or share the one already
+        registered by an overlapping context (e.g. concurrent requests from the same client trace).
+
+        Args:
+            otel_trace_id: The OpenTelemetry trace ID of the remote trace.
+            trace_info: The placeholder trace info to register if the trace is not in memory.
+
+        Returns:
+            True if the caller must call `release_remote_trace` when its context exits. False if
+            the trace was started in this process, in which case it is left untouched.
+        """
+        with self._lock:
+            trace = self._traces.get(trace_info.trace_id)
+            if trace is None:
+                self.register_trace(otel_trace_id, trace_info, is_remote_trace=True)
+                trace = self._traces[trace_info.trace_id]
+            elif not trace.is_remote_trace:
+                return False
+            trace.remote_context_count += 1
+            return True
+
+    def release_remote_trace(self, otel_trace_id: int) -> None:
+        """
+        Release a remote trace acquired by `acquire_remote_trace`, and remove it from memory once
+        no other context uses it.
+        """
+        with self._lock:
+            trace = self._traces.get(self._otel_id_to_mlflow_trace_id.get(otel_trace_id))
+            if trace is not None:
+                trace.remote_context_count -= 1
+                if trace.remote_context_count > 0:
+                    return
+            self.pop_trace(otel_trace_id)
 
     def register_span(self, span: LiveSpan):
         """
