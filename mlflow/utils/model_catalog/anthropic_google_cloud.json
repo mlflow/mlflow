@@ -131,6 +131,13 @@
             "cache_write_per_million_tokens": 0.625,
             "cache_read_per_million_tokens": 0.05
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.01,
+            "search_context_size_low": 0.01,
+            "search_context_size_medium": 0.01
+          }
         }
       },
       "capabilities": {
@@ -140,7 +147,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-17"
+      "last_updated_at": "2026-12-24"
     },
     "claude-haiku-5-5": {
       "mode": "chat",
@@ -522,6 +529,43 @@
       },
       "last_updated_at": "2026-12-17"
     },
+    "claude-opus-5-6": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 4.0,
+        "output_per_million_tokens": 20.0,
+        "cache_read_per_million_tokens": 0.2,
+        "cache_write_per_million_tokens": 5.0,
+        "cache_write_1hr_per_million_tokens": 8.0,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 2.0,
+            "output_per_million_tokens": 10.0,
+            "cache_write_per_million_tokens": 2.5,
+            "cache_read_per_million_tokens": 0.1
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.01,
+            "search_context_size_low": 0.01,
+            "search_context_size_medium": 0.01
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-23"
+    },
     "claude-sonnet-4-6": {
       "mode": "chat",
       "context_window": {
@@ -632,6 +676,43 @@
         "response_schema": true
       },
       "last_updated_at": "2026-12-17"
+    },
+    "claude-sonnet-5-6": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 2.0,
+        "output_per_million_tokens": 10.0,
+        "cache_read_per_million_tokens": 0.1,
+        "cache_write_per_million_tokens": 2.5,
+        "cache_write_1hr_per_million_tokens": 4.0,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.0,
+            "output_per_million_tokens": 5.0,
+            "cache_write_per_million_tokens": 1.25,
+            "cache_read_per_million_tokens": 0.05
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.01,
+            "search_context_size_low": 0.01,
+            "search_context_size_medium": 0.01
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-23"
     }
   }
 }

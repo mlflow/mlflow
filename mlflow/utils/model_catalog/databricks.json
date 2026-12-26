@@ -601,7 +601,8 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-12-10"
+      "deprecation_date": "2027-02-19",
+      "last_updated_at": "2026-12-25"
     },
     "databricks-deepseek-v4-1-flash-1017-fast": {
       "mode": "chat",
@@ -622,7 +623,8 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-22",
+      "last_updated_at": "2026-12-25"
     },
     "databricks-deepseek-v4-1-flash-1214": {
       "mode": "chat",
@@ -2376,7 +2378,7 @@
     "databricks-kimi-k3": {
       "mode": "chat",
       "context_window": {
-        "max_input": 1000000,
+        "max_input": 1048576,
         "max_output": 1048576
       },
       "pricing": {
@@ -2400,7 +2402,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-12-10"
+      "last_updated_at": "2026-12-23"
     },
     "databricks-kimi-k3-1-pro": {
       "mode": "chat",
@@ -2796,6 +2798,50 @@
       },
       "last_updated_at": "2026-11-12"
     },
+    "system.ai.claude-opus-5-6": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 4.00001,
+        "output_per_million_tokens": 19.99998,
+        "cache_read_per_million_tokens": 0.19999,
+        "cache_write_per_million_tokens": 5.00003,
+        "cache_write_1hr_per_million_tokens": 8.00002
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-24"
+    },
+    "system.ai.claude-sonnet-5-6": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.99997,
+        "output_per_million_tokens": 9.99999,
+        "cache_read_per_million_tokens": 0.10003,
+        "cache_write_per_million_tokens": 2.49998,
+        "cache_write_1hr_per_million_tokens": 4.00001
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-24"
+    },
     "system.ai.deepseek-v4-flash-0731": {
       "mode": "chat",
       "capabilities": {
@@ -2894,6 +2940,35 @@
         "response_schema": false
       },
       "last_updated_at": "2026-12-10"
+    },
+    "system.ai.gemini-helium": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.50002,
+        "output_per_million_tokens": 7.50002,
+        "cache_read_per_million_tokens": 0.07498,
+        "cache_write_per_million_tokens": 1.50002,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 2.69998,
+            "output_per_million_tokens": 13.49998,
+            "cache_write_per_million_tokens": 2.69998,
+            "cache_read_per_million_tokens": 0.13502
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-24"
     },
     "system.ai.gpt-6-2-astra": {
       "mode": "chat",
@@ -3012,7 +3087,7 @@
     "system.ai.kimi-k3": {
       "mode": "chat",
       "context_window": {
-        "max_input": 1000000,
+        "max_input": 1048576,
         "max_output": 1048576
       },
       "pricing": {
@@ -3036,7 +3111,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-12-10"
+      "last_updated_at": "2026-12-23"
     }
   }
 }

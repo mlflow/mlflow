@@ -263,23 +263,10 @@ required-version = ">=0.13.6"
 constraint-dependencies = [
   # pandas 3 is incompatible with the pyspark<4.1 used by tests and documentation.
   "pandas<3",
-  # Keep the scikit-learn 1.7 test baseline compatible with xgboost<3.1.
-  "scikit-learn<1.8",
-  # The released MLflow package used by the migration check currently requires pyarrow<26.
-  # TODO: Remove once the latest released MLflow version supports pyarrow>=26.
-  # Then run `uv lock --upgrade-package pyarrow` to update only PyArrow.
-  "pyarrow<26",
-  # xgboost 3.1.0 changed base_score format to vector for multi-output models, breaking shap compatibility
-  # https://xgboost.readthedocs.io/en/latest/changes/v3.1.0.html#multi-target-class-intercept
-  "xgboost<3.1.0",
   # pyspark 4.1.0 causes issues with documentation build
   "pyspark<4.1.0",
   # setuptools 82.0.0 removed pkg_resources, breaking packages that depend on it (e.g., sphinx)
   "setuptools<82",
-  # torch 2.16.0 is on the PyTorch CPU index but not on PyPI yet, so the `torch==2.16.0` pin
-  # that models log can't be installed.
-  # TODO: Remove once torch 2.16.0 is available on PyPI.
-  "torch<2.16",
 ]
 # Prevent third-party libraries from installing uv to avoid conflicts with uv installed
 # by the standalone installer

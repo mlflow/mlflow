@@ -433,6 +433,25 @@ export const getTraceV3Data = (traceId: string, signal?: AbortSignal, options?: 
   return fetchTraceJSON(uri, signal, options);
 };
 
+export const getTraceSpanOutline = async (traceId: string, signal?: AbortSignal): Promise<ModelTraceSpanV3[]> => {
+  const endpointPath = getAjaxUrl('ajax-api/3.0/mlflow/get-trace-artifact');
+  const params = new URLSearchParams({ request_id: traceId, span_projection: 'outline' });
+  const response = await fetchAPI(`${endpointPath}?${params}`, 'GET', undefined, signal);
+  return response.span_outline ?? [];
+};
+
+export const getTraceSpanContent = async (
+  traceId: string,
+  spanIds: string[],
+  signal: AbortSignal,
+): Promise<ModelTraceSpan[]> => {
+  const endpointPath = getAjaxUrl('ajax-api/3.0/mlflow/get-trace-artifact');
+  const params = new URLSearchParams({ request_id: traceId, span_projection: 'content' });
+  spanIds.forEach((spanId) => params.append('span_id', spanId));
+  const response = await fetchTraceJSON(`${endpointPath}?${params}`, signal, { compactPayloads: true });
+  return response.spans ?? [];
+};
+
 export const getTraceV3Info = (traceId: string, signal?: AbortSignal) => {
   const endpointPath = getAjaxUrl(`ajax-api/3.0/mlflow/traces/${traceId}`);
   return fetchAPI(endpointPath, 'GET', undefined, signal);

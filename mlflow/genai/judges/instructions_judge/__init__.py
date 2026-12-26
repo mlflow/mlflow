@@ -50,6 +50,7 @@ from mlflow.genai.scorers.base import (
 )
 from mlflow.genai.utils.gateway_utils import gateway_caller
 from mlflow.genai.utils.trace_utils import (
+    fill_empty_response,
     resolve_conversation_from_session,
     resolve_expectations_from_session,
     resolve_expectations_from_trace,
@@ -588,6 +589,8 @@ class InstructionsJudge(Judge):
                 trace,
                 extract_if_none=self._TEMPLATE_VARIABLE_OUTPUTS in self.template_variables,
             )
+            if self._TEMPLATE_VARIABLE_OUTPUTS in self.template_variables:
+                outputs = fill_empty_response(outputs, trace)
             expectations = resolve_expectations_from_trace(
                 expectations,
                 trace,
@@ -897,7 +900,8 @@ class InstructionsJudge(Judge):
             f"InstructionsJudge(name='{self.name}', model='{self._model}', "
             f"instructions='{instructions_preview}', "
             f"template_variables={sorted(self.template_variables)}"
-            f"{inference_params_str}{base_url_str}{extra_headers_str})"
+            f"{inference_params_str}{base_url_str}{extra_headers_str}, "
+            f"sample_rate={self.sample_rate}, filter_string={self.filter_string!r})"
         )
 
     @staticmethod

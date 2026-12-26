@@ -954,6 +954,15 @@ CREATE TABLE issue_categories (
 )
 
 
+CREATE TABLE review_queue_item_assignees (
+	queue_id VARCHAR(36) NOT NULL,
+	item_id VARCHAR(50) NOT NULL,
+	user_id VARCHAR(250) NOT NULL,
+	CONSTRAINT review_queue_item_assignees_pk PRIMARY KEY (queue_id, item_id, user_id),
+	CONSTRAINT fk_review_queue_item_assignees_item FOREIGN KEY(queue_id, item_id) REFERENCES review_queue_items (queue_id, item_id) ON DELETE CASCADE
+)
+
+
 CREATE TABLE span_metrics (
 	trace_id VARCHAR(50) NOT NULL,
 	span_id VARCHAR(50) NOT NULL,

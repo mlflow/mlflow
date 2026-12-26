@@ -1056,7 +1056,7 @@ MLFLOW_GENAI_OPTIMIZE_MAX_WORKERS = _EnvironmentVariable(
 #: Default LLM judge model URI used by built-in judges and scorers (e.g.
 #: ``Guidelines``, ``Safety``) when no ``model`` is passed explicitly. When unset,
 #: MLflow falls back to the Databricks managed judge on Databricks tracking URIs
-#: and ``openai:/gpt-4.1-mini`` otherwise. Set this to point every default judge
+#: and ``openai:/gpt-6-luna`` otherwise. Set this to point every default judge
 #: at a single model URI, e.g. ``openai:/gpt-5-mini``. (default: unset)
 MLFLOW_GENAI_JUDGE_DEFAULT_MODEL = _EnvironmentVariable(
     "MLFLOW_GENAI_JUDGE_DEFAULT_MODEL", str, None
@@ -2047,8 +2047,11 @@ MLFLOW_ALLOW_PICKLE_DESERIALIZATION = _BooleanEnvironmentVariable(
 #: Keras models loaded with ``mlflow.tensorflow.load_model`` or ``load_checkpoint`` (Keras 2
 #: models saved in the H5 or SavedModel format, H5 models loaded with Keras earlier than 3.11.3,
 #: and models loaded with Keras 3 earlier than 3.11.0, which can contain ``Lambda`` layer
-#: bytecode; ``mlflow.keras.load_model`` with Keras 3 is not checked), H2O binary models, which H2O
-#: reads with Java deserialization, and all PyFunc models,
+#: bytecode; ``mlflow.keras.load_model`` with Keras 3 is not checked), PyTorch Lightning
+#: checkpoints loaded with ``mlflow.pytorch.load_checkpoint`` that need pickle or name an
+#: ``_instantiator`` function, as checkpoints saved through ``LightningCLI`` can (every checkpoint
+#: is refused with Lightning earlier than 2.6.6 or torch earlier than 2.10), H2O binary models,
+#: which H2O reads with Java deserialization, and all PyFunc models,
 #: because a PyFunc model names the Python module that loads it. Set it to ``false`` to refuse
 #: such models. Only set it to ``true`` for models you trust.
 #: (default: ``True``)

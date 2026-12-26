@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import {
   Button,
   ChevronDownIcon,
@@ -58,6 +58,10 @@ const renderFieldOption = (field: FilterFieldDef) => (
   </SimpleSelectOption>
 );
 
+export interface TraceFilterButtonHandle {
+  openForField: (fieldId: string, key?: string) => void;
+}
+
 export interface TraceFilterButtonProps {
   /** Filterable fields; fields sharing a group are listed together at its first member's position. */
   fields: FilterFieldDef[];
@@ -69,6 +73,7 @@ export interface TraceFilterButtonProps {
    */
   onClearAll: () => void;
   activeCount: number;
+  filterButtonRef?: Ref<TraceFilterButtonHandle>;
   /**
    * Replaces the default trigger with a consumer-rendered anchor, such as a search box that shows the
    * applied clauses as pills. `openEditor()` opens the editor with a new blank clause after the applied
@@ -484,6 +489,7 @@ export const TraceFilterButton: React.FC<TraceFilterButtonProps> = ({
   onChange,
   onClearAll,
   activeCount,
+  filterButtonRef,
   renderTrigger,
   description,
   validateFilters,
@@ -503,31 +509,70 @@ export const TraceFilterButton: React.FC<TraceFilterButtonProps> = ({
   const [editIndex, setEditIndex] = useState<number>();
   const hasCustomTrigger = Boolean(renderTrigger);
 
-  // Seed the draft from the applied model whenever the popover opens, so it reflects the current
-  // filters (and a fresh blank row when nothing is applied yet). A custom trigger seeds it in `openEditor`.
-  useEffect(() => {
-    if (open && !hasCustomTrigger) {
-      setDraft(filterModel.length > 0 ? filterModel.map((clause) => ({ ...clause })) : [makeEmptyClause(fields)]);
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (nextOpen && !hasCustomTrigger) {
+      setDraft(filterModel.length > 0 ? filterModel : [makeEmptyClause(fields)]);
     }
-  }, [open, filterModel, fields, hasCustomTrigger]);
+    setOpen(nextOpen);
+  };
 
   const openTimerRef = useRef<ReturnType<typeof setTimeout>>();
   useEffect(() => () => clearTimeout(openTimerRef.current), []);
+  const scheduleOpen = () => {
+    clearTimeout(openTimerRef.current);
+    // Let the header menu or search suggestions finish dismissing before opening this editor.
+    openTimerRef.current = setTimeout(() => {
+      openTimerRef.current = undefined;
+      setOpen(true);
+    }, 0);
+  };
+
   const openEditor = (filterIndex?: number) => {
     if (filterIndex !== undefined && !filterModel[filterIndex]) return;
-    clearTimeout(openTimerRef.current);
     setEditIndex(filterIndex);
     setDraft(
       filterIndex === undefined
         ? [...filterModel.map((clause) => ({ ...clause })), makeEmptyClause(fields)]
         : [{ ...filterModel[filterIndex] }],
     );
-    // Let the caller's suggestions popup close and restore focus before this editor opens.
-    openTimerRef.current = setTimeout(() => {
-      openTimerRef.current = undefined;
-      setOpen(true);
-    }, 0);
+    scheduleOpen();
   };
+
+  const editorRef = useRef<HTMLDivElement>(null);
+  const focusAppendedField = useRef(false);
+  const focusAppended = useCallback(() => {
+    if (!focusAppendedField.current) return false;
+    const field = editorRef.current?.querySelector<HTMLElement>(
+      `[id="${COMPONENT_ID}-filter-field-${draft.length - 1}"]`,
+    );
+    if (!field) return false;
+    focusAppendedField.current = false;
+    field.focus();
+    return true;
+  }, [draft.length]);
+  useEffect(() => {
+    if (open) focusAppended();
+  }, [open, focusAppended]);
+
+  useImperativeHandle(filterButtonRef, () => ({
+    openForField: (fieldId, key) => {
+      const field = fields.find(({ id }) => id === fieldId);
+      if (!field) return;
+
+      const clause = makeEmptyClause([field]);
+      if (field.requiresKey) clause.key = key ?? '';
+      const preserveDraft = open || openTimerRef.current !== undefined;
+      focusAppendedField.current = true;
+      setDraft((current) => {
+        if (!preserveDraft) return [...filterModel, clause];
+        const existing =
+          editIndex === undefined ? current : filterModel.map((applied, i) => (i === editIndex ? current[0] : applied));
+        return [...existing, clause];
+      });
+      setEditIndex(undefined);
+      scheduleOpen();
+    },
+  }));
 
   const hasActiveFilters = activeCount > 0;
   const anchorRef = useRef<HTMLDivElement>(null);
@@ -537,7 +582,7 @@ export const TraceFilterButton: React.FC<TraceFilterButtonProps> = ({
   // triggers Radix's outside-interaction auto-close, then our toggle reopens it — a close→reopen
   // flicker. `onInteractOutside` below preventDefaults interactions that land on the anchor pill, so
   // our toggle is the single source of truth for those clicks.
-  const toggleOpen = () => setOpen((prev) => !prev);
+  const toggleOpen = () => handleOpenChange(!open);
 
   const changeClause = (index: number, next: FilterClause) =>
     setDraft((prev) => prev.map((clause, i) => (i === index ? next : clause)));
@@ -577,14 +622,14 @@ export const TraceFilterButton: React.FC<TraceFilterButtonProps> = ({
     setOpen(false);
   };
 
-  // Clear everything and close. Draft is intentionally not reset here because the open-effect reseeds it.
+  // The next open seeds a draft from the newly applied model.
   const clearAll = () => {
     onClearAll();
     setOpen(false);
   };
 
   return (
-    <Popover.Root componentId={`${COMPONENT_ID}.filter.popover`} open={open} onOpenChange={setOpen}>
+    <Popover.Root componentId={`${COMPONENT_ID}.filter.popover`} open={open} onOpenChange={handleOpenChange}>
       {/* Two states share one bordered wrapper so the visible border is owned in one place (the child DS
           Buttons are borderless tertiary). Inactive: an icon-only funnel with a tooltip, matching the
           Columns control. Active: a pill reading funnel + "Filters" (N), then the clear (×), then the
@@ -693,6 +738,10 @@ export const TraceFilterButton: React.FC<TraceFilterButtonProps> = ({
         </div>
       </Popover.Anchor>
       <Popover.Content
+        ref={editorRef}
+        onOpenAutoFocus={(event) => {
+          if (focusAppended()) event.preventDefault();
+        }}
         align={renderTrigger ? 'start' : 'end'}
         css={{ padding: theme.spacing.md }}
         // Clicks on the anchor pill (the toggle buttons) must not trigger Radix's outside-close, or the
@@ -700,7 +749,9 @@ export const TraceFilterButton: React.FC<TraceFilterButtonProps> = ({
         // custom trigger holds a search input, and focusing it should close the editor.
         onInteractOutside={(event) => {
           const target = event.detail.originalEvent.target;
-          if (!renderTrigger && target instanceof Node && anchorRef.current?.contains(target)) {
+          // Keep the draft open while a column menu is appending another clause.
+          const isColumnMenu = target instanceof Element && target.closest('[data-trace-column-filter-menu]');
+          if (isColumnMenu || (!renderTrigger && target instanceof Node && anchorRef.current?.contains(target))) {
             event.preventDefault();
           }
         }}

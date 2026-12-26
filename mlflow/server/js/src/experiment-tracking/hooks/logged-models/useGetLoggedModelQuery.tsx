@@ -17,6 +17,13 @@ const queryFn = async ({
 }: QueryFunctionContext<UseGetLoggedModelQueryKey>): Promise<UseGetLoggedModelQueryResponseType> =>
   fetchAPI(getAjaxUrl(`ajax-api/2.0/mlflow/logged-models/${encodeLoggedModelIdPathSegment(loggedModelId)}`));
 
+export const getLoggedModelQueryOptions = (loggedModelId: string) => ({
+  queryKey: getQueryKey(loggedModelId),
+  queryFn,
+  refetchOnWindowFocus: false as const,
+  retry: false as const,
+});
+
 /**
  * Retrieve logged model from API based on its ID
  */
@@ -33,11 +40,8 @@ export const useGetLoggedModelQuery = ({
     UseGetLoggedModelQueryResponseType,
     UseGetLoggedModelQueryKey
   >({
-    queryKey: getQueryKey(loggedModelId ?? ''),
-    queryFn,
+    ...getLoggedModelQueryOptions(loggedModelId ?? ''),
     cacheTime: 0,
-    refetchOnWindowFocus: false,
-    retry: false,
     enabled,
   });
 
@@ -59,25 +63,4 @@ export const useGetLoggedModelLazyQuery = () => {
     (modelId: string) => client.ensureQueryData({ queryKey: getQueryKey(modelId), queryFn }),
     [client],
   );
-};
-
-/**
- * A non-hook version of useGetLoggedModelQuery that can be used in async functions.
- * @deprecated Use useGetLoggedModelQuery instead. This function is provided for backward compatibility for legacy class-based components.
- */
-export const asyncGetLoggedModel = async (
-  loggedModelId: string,
-  failSilently = false,
-): Promise<UseGetLoggedModelQueryResponseType | undefined> => {
-  try {
-    const data = await fetchAPI(
-      getAjaxUrl(`ajax-api/2.0/mlflow/logged-models/${encodeLoggedModelIdPathSegment(loggedModelId)}`),
-    );
-    return data;
-  } catch (error) {
-    if (failSilently) {
-      return undefined;
-    }
-    throw error;
-  }
 };

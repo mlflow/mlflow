@@ -1,0 +1,185 @@
+{
+  "schema_version": "1.0",
+  "models": {
+    "deepseek-v4-flash-0731": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 393216
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.447414,
+        "output_per_million_tokens": 1.34224,
+        "cache_read_per_million_tokens": 0.0149138
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-25"
+    },
+    "deepseek-v4-pro-0813": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 393216
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.34224,
+        "output_per_million_tokens": 4.02673,
+        "cache_read_per_million_tokens": 0.0447414
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-25"
+    },
+    "deepseek-v4.1-flash": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 393216
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.298276,
+        "output_per_million_tokens": 1.1931,
+        "cache_read_per_million_tokens": 0.00596552
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-25"
+    },
+    "deepseek-v4.1-flash-1017": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 393216
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.298276,
+        "output_per_million_tokens": 1.1931,
+        "cache_read_per_million_tokens": 0.00596552
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-25"
+    },
+    "ernie-5.5-flash-preview": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 1000000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.149138,
+        "output_per_million_tokens": 0.596552,
+        "cache_read_per_million_tokens": 0.0149138
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-25"
+    },
+    "glm-5.1": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 200000,
+        "max_output": 131072
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.894828,
+        "output_per_million_tokens": 3.57931,
+        "cache_read_per_million_tokens": 0.0894828
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-25"
+    },
+    "glm-5.2": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 131072
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.1931,
+        "output_per_million_tokens": 4.17586,
+        "cache_read_per_million_tokens": 0.298276
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-25"
+    },
+    "glm-5.3": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.1931,
+        "output_per_million_tokens": 4.17586,
+        "cache_read_per_million_tokens": 0.298276
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-25"
+    },
+    "glm-5.3-flash": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 131072
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.11931,
+        "output_per_million_tokens": 0.417586,
+        "cache_read_per_million_tokens": 0.0343017
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-25"
+    }
+  }
+}

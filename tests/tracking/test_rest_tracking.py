@@ -28,6 +28,7 @@ from mlflow.data.pandas_dataset import from_pandas
 from mlflow.entities import (
     Dataset,
     DatasetInput,
+    Expectation,
     FallbackConfig,
     FallbackStrategy,
     Feedback,
@@ -3726,6 +3727,33 @@ def test_assessments_end_to_end(mlflow_client):
         assert delete_resp.status_code == 200
 
 
+@pytest.mark.parametrize("value", [42, 2**53 + 1])
+def test_int_expectation_keeps_its_value_through_tracking_server(mlflow_client, value):
+    mlflow.set_tracking_uri(mlflow_client.tracking_uri)
+    experiment_id = mlflow_client.create_experiment("int_expectation_test")
+    trace_info = mlflow_client.start_trace(name="test_trace", experiment_id=experiment_id)
+    mlflow_client.end_trace(request_id=trace_info.request_id)
+    mlflow.flush_trace_async_logging()
+    trace_id = trace_info.request_id
+
+    logged = mlflow.log_expectation(trace_id=trace_id, name="expected_count", value=value)
+    assert logged.value == value
+    assert isinstance(logged.value, int)
+
+    [assessment] = mlflow.get_trace(trace_id).info.assessments
+    assert assessment.value == value
+    assert isinstance(assessment.value, int)
+
+    mlflow.update_assessment(
+        trace_id=trace_id,
+        assessment_id=logged.assessment_id,
+        assessment=Expectation(name="expected_count", value=value + 1),
+    )
+    [assessment] = mlflow.get_trace(trace_id).info.assessments
+    assert assessment.value == value + 1
+    assert isinstance(assessment.value, int)
+
+
 def test_int_feedback_keeps_its_value_through_tracking_server(mlflow_client):
     mlflow.set_tracking_uri(mlflow_client.tracking_uri)
     experiment_id = mlflow_client.create_experiment("int_feedback_test")
@@ -3950,6 +3978,25 @@ def test_evaluation_dataset_tag_operations(mlflow_client, store_type, key):
     assert key not in final.tags
     assert final.tags["initial"] == "value"
     assert final.tags["env"] == "staging"  # Other tags preserved
+
+
+def test_set_evaluation_dataset_tags_none_removes_tag(mlflow_client, store_type):
+    if store_type == "file":
+        pytest.skip("Evaluation datasets not supported for FileStore")
+
+    experiment_id = mlflow_client.create_experiment("eval_tags_none_test")
+    dataset = mlflow_client.create_dataset(
+        name="tag_none_dataset",
+        experiment_id=experiment_id,
+        tags={"initial": "value", "env": "dev"},
+    )
+
+    mlflow_client.set_dataset_tags(dataset.dataset_id, {"env": None, "team": "ml"})
+
+    updated = mlflow_client.get_dataset(dataset.dataset_id)
+    assert "env" not in updated.tags
+    assert updated.tags["initial"] == "value"
+    assert updated.tags["team"] == "ml"
 
 
 def test_evaluation_dataset_tag_deletion_preserves_distinct_keys(mlflow_client, store_type):

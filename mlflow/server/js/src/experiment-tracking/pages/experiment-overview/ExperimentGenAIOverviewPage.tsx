@@ -19,6 +19,7 @@ import {
 import { MonitoringConfigProvider, useMonitoringConfig } from '../../hooks/useMonitoringConfig';
 import { useGetExperimentQuery } from '../../hooks/useExperimentQuery';
 import { LazyTraceRequestsChart } from './components/LazyTraceRequestsChart';
+import { LazyTraceTagValuesChart } from './components/LazyTraceTagValuesChart';
 import { LazyTraceLatencyChart } from './components/LazyTraceLatencyChart';
 import { LazyTraceErrorsChart } from './components/LazyTraceErrorsChart';
 import { LazyTraceTokenUsageChart } from './components/LazyTraceTokenUsageChart';
@@ -323,6 +324,7 @@ const ExperimentGenAIOverviewPageImpl = () => {
             <TabContentContainer>
               {/* Requests chart - full width */}
               <LazyTraceRequestsChart />
+              <LazyTraceTagValuesChart />
 
               {/* Latency and Errors charts - side by side (latency requires UC) */}
               <ChartGrid>

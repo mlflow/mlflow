@@ -372,6 +372,7 @@ from mlflow.server.auth.routes import (
     ADD_ROLE_PERMISSION,
     AJAX_ADD_ROLE_PERMISSION,
     AJAX_ASSIGN_ROLE,
+    AJAX_AUTO_ASSIGN_REVIEW_QUEUE_ITEMS,
     AJAX_CREATE_ROLE,
     AJAX_CREATE_USER,
     AJAX_DELETE_ROLE,
@@ -392,6 +393,7 @@ from mlflow.server.auth.routes import (
     AJAX_ONLINE_SCORING_CONFIGS,
     AJAX_REMOVE_ROLE_PERMISSION,
     AJAX_REVOKE_USER_PERMISSION,
+    AJAX_SET_REVIEW_QUEUE_ITEM_ASSIGNEES,
     AJAX_UNASSIGN_ROLE,
     AJAX_UPDATE_ROLE,
     AJAX_UPDATE_ROLE_PERMISSION,
@@ -399,6 +401,7 @@ from mlflow.server.auth.routes import (
     AJAX_UPDATE_USER_ADMIN,
     AJAX_UPDATE_USER_PASSWORD,
     ASSIGN_ROLE,
+    AUTO_ASSIGN_REVIEW_QUEUE_ITEMS,
     CREATE_PROMPTLAB_RUN,
     CREATE_ROLE,
     CREATE_USER,
@@ -442,6 +445,7 @@ from mlflow.server.auth.routes import (
     REVOKE_USER_PERMISSION,
     SEARCH_DATASETS,
     SERVER_VERSION,
+    SET_REVIEW_QUEUE_ITEM_ASSIGNEES,
     SIGNUP,
     SYNC_ISSUE_DETECTION_SCHEDULE_STATE,
     UI_TELEMETRY,
@@ -3233,6 +3237,18 @@ def validate_can_view_request_workspace() -> bool:
 
 
 # Scorers
+def _scorer_experiment_not_denied(experiment_id: str, name: str) -> Requirement:
+    # The scorer tier decides the level, but a DENY on its experiment still vetoes, as it does
+    # for the scorer listing and the experiment's runs and traces. With no experiment grant, the
+    # scorer grant answers, so a DENY default_permission does not override it.
+    return Requirement(
+        RESOURCE_TYPE_EXPERIMENT,
+        experiment_id,
+        ACTION_NOT_DENIED,
+        fallback_if_no_grant=((RESOURCE_TYPE_SCORER, store._scorer_pattern(experiment_id, name)),),
+    )
+
+
 def _scorer_version_not_denied() -> bool:
     experiment_id = _get_request_param("experiment_id")
     name = _get_request_param("name")
@@ -3241,12 +3257,13 @@ def _scorer_version_not_denied() -> bool:
         authenticate_request().username,
         (RESOURCE_TYPE_EXPERIMENT, experiment_id),
         [
+            _scorer_experiment_not_denied(experiment_id, name),
             Requirement(
                 RESOURCE_TYPE_SCORER_VERSION,
                 "*",
                 ACTION_NOT_DENIED,
                 fallback_if_no_grant=(scorer,),
-            )
+            ),
         ],
     )
 
@@ -3256,7 +3273,13 @@ def validate_can_read_scorer():
 
 
 def validate_can_update_scorer():
-    return _get_permission_from_scorer_name().can_update
+    experiment_id = _get_request_param("experiment_id")
+    name = _get_request_param("name")
+    return _get_permission_from_scorer_name().can_update and authorize(
+        authenticate_request().username,
+        (RESOURCE_TYPE_EXPERIMENT, experiment_id),
+        [_scorer_experiment_not_denied(experiment_id, name)],
+    )
 
 
 def validate_can_update_scorer_tags():
@@ -3272,6 +3295,7 @@ def _scorer_version_delete_allowed() -> bool:
         authenticate_request().username,
         (RESOURCE_TYPE_EXPERIMENT, experiment_id),
         [
+            _scorer_experiment_not_denied(experiment_id, name),
             Requirement(
                 RESOURCE_TYPE_SCORER_VERSION,
                 "*",
@@ -5801,6 +5825,12 @@ def validate_can_view_review_queue_by_name():
     )
 
 
+def validate_can_set_review_queue_item_assignees():
+    username = authenticate_request().username
+    queue = _get_tracking_store().get_review_queue(_get_request_param("queue_id"))
+    return _can_own_or_manage_review_queue(queue, username)
+
+
 def validate_can_review_queue_item():
     # Submitting / reopening review work: EDIT on the queue plus membership in its
     # assigned-user pool (even a manager must assign themselves first).
@@ -6182,6 +6212,10 @@ BEFORE_REQUEST_VALIDATORS.update({
     (INVOKE_SCORER, "POST"): validate_can_invoke_scorer,
     (UPDATE_SCORER_TAGS, "POST"): validate_can_update_scorer_tags,
     (AJAX_UPDATE_SCORER_TAGS, "POST"): validate_can_update_scorer_tags,
+    (AUTO_ASSIGN_REVIEW_QUEUE_ITEMS, "POST"): validate_can_set_review_queue_item_assignees,
+    (AJAX_AUTO_ASSIGN_REVIEW_QUEUE_ITEMS, "POST"): validate_can_set_review_queue_item_assignees,
+    (SET_REVIEW_QUEUE_ITEM_ASSIGNEES, "POST"): validate_can_set_review_queue_item_assignees,
+    (AJAX_SET_REVIEW_QUEUE_ITEM_ASSIGNEES, "POST"): validate_can_set_review_queue_item_assignees,
     # The schedule dialog calls this right after writing the schedule as experiment tags, and
     # it writes the schedule state back as tags, so it takes the same check as SetExperimentTag.
     (SYNC_ISSUE_DETECTION_SCHEDULE_STATE, "POST"): validate_can_update_experiment,
@@ -10991,7 +11025,9 @@ def add_fastapi_permission_middleware(app: FastAPI) -> None:
         # Authenticate using either the custom authorization_function (via Flask
         # request context bridge) or the native FastAPI Basic Auth path.
         try:
-            auth_result = authenticate_fastapi_request_user(request)
+            # Off the event loop: password verification is CPU-bound and would otherwise
+            # stall every request on this worker.
+            auth_result = await asyncio.to_thread(authenticate_fastapi_request_user, request)
             if isinstance(auth_result, StarletteResponse):
                 return auth_result
             user = auth_result

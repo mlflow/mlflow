@@ -63,7 +63,7 @@ from mlflow.tracking._tracking_service.utils import _resolve_tracking_uri
 from mlflow.tracking._uc_upsell import show_existing_experiment_upsell, show_new_experiment_upsell
 from mlflow.utils import get_results_from_paginated_fn
 from mlflow.utils.annotations import experimental
-from mlflow.utils.async_logging.run_operations import RunOperations
+from mlflow.utils.async_logging.run_operations import RunOperations, get_combined_run_operations
 from mlflow.utils.autologging_utils import (
     AUTOLOGGING_CONF_KEY_IS_GLOBALLY_CONFIGURED,
     AUTOLOGGING_INTEGRATIONS,
@@ -1306,8 +1306,9 @@ def log_metric(
         if model_id is not None
         else (_get_model_ids_for_new_metric_if_exist(run, step) or [None])
     )
-    for model_id in model_ids:
-        return MlflowClient().log_metric(
+    client = MlflowClient()
+    run_operations_list = [
+        client.log_metric(
             run_id,
             key,
             value,
@@ -1318,6 +1319,10 @@ def log_metric(
             dataset_name=dataset.name if dataset is not None else None,
             dataset_digest=dataset.digest if dataset is not None else None,
         )
+        for model_id in model_ids
+    ]
+    if not synchronous:
+        return get_combined_run_operations(run_operations_list)
 
 
 def _log_inputs_for_metrics_if_necessary(

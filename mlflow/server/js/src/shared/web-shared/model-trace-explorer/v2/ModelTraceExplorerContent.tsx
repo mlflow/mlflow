@@ -22,6 +22,7 @@ export const ModelTraceExplorerContent = ({
   modelTraceInfo,
   className,
   selectedSpanId,
+  isSpanContentLoading,
   onSelectSpan,
   enableGraphView = true,
   showSpanTree = true,
@@ -30,6 +31,7 @@ export const ModelTraceExplorerContent = ({
   modelTraceInfo: ModelTrace['info'];
   className?: string;
   selectedSpanId?: string;
+  isSpanContentLoading?: (spanId: string) => boolean;
   onSelectSpan?: (selectedSpanId?: string) => void;
   enableGraphView?: boolean;
   showSpanTree?: boolean;
@@ -42,11 +44,11 @@ export const ModelTraceExplorerContent = ({
   const { openAssistant } = useCustomViewAssistantConnector();
   const isCustomViewEnabled = shouldEnableModelTraceExplorerCustomTraceView() && Boolean(openAssistant);
 
-  if (traceExplorerDisplayMode === 'default' && activeView === 'prompts') {
+  if (!isSpanContentLoading && traceExplorerDisplayMode === 'default' && activeView === 'prompts') {
     return <ModelTraceExplorerLinkedPromptsView modelTraceInfo={modelTraceInfo} />;
   }
 
-  if (isCustomViewEnabled && activeView === 'custom') {
+  if (!isSpanContentLoading && isCustomViewEnabled && activeView === 'custom') {
     return (
       <React.Suspense fallback={<GenericSkeleton css={{ height: '100%', width: '100%' }} />}>
         <LazyModelTraceExplorerCustomView modelTraceInfo={modelTraceInfo} />
@@ -54,7 +56,7 @@ export const ModelTraceExplorerContent = ({
     );
   }
 
-  if (isCustomViewEnabled && traceExplorerDisplayMode === 'custom') {
+  if (!isSpanContentLoading && isCustomViewEnabled && traceExplorerDisplayMode === 'custom') {
     return (
       <React.Suspense fallback={<GenericSkeleton css={{ height: '100%', width: '100%' }} />}>
         <LazyModelTraceExplorerCustomView modelTraceInfo={modelTraceInfo} />
@@ -67,6 +69,7 @@ export const ModelTraceExplorerContent = ({
       modelTraceInfo={modelTraceInfo}
       className={className}
       selectedSpanId={selectedSpanId}
+      isSpanContentLoading={isSpanContentLoading}
       onSelectSpan={onSelectSpan}
       enableGraphView={enableGraphView}
       showSpanTree={showSpanTree}

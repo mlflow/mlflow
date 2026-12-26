@@ -37,7 +37,14 @@ import { useUpdateReviewQueueMutation } from './hooks/useUpdateReviewQueueMutati
 import { useRemoveItemsFromReviewQueueMutation } from './hooks/useRemoveItemsFromReviewQueueMutation';
 import { DEFAULT_REVIEWER, displayUser, useIsReviewerResolved, useReviewer } from './hooks/useReviewer';
 import { useSetReviewQueueItemStatusMutation } from './hooks/useSetReviewQueueItemStatusMutation';
-import { canDeleteQueue, canManageQueue, canRemoveQueueItems, isQueueMember, sameUser } from './queuePermissions';
+import {
+  canDeleteQueue,
+  canManageQueue,
+  canRemoveQueueItems,
+  isQueueMember,
+  isReviewItemAvailable,
+  sameUser,
+} from './queuePermissions';
 import { getReviewQueueCreateCustomViewUrl } from './reviewQueueCustomViewNavigation';
 import { useHeaderVisibility } from '../experiment-page-tabs/ExperimentPageHeaderVisibilityContext';
 import type { ReviewQueueItem, ReviewStatus } from './types';
@@ -86,6 +93,8 @@ const ExperimentReviewQueuePage = () => {
     openItemId,
     startReviewRequested,
     reviewSource,
+    queueSearch,
+    setQueueSearch,
     selectQueue,
     selectMyReviews,
     setReviewSource,
@@ -164,6 +173,7 @@ const ExperimentReviewQueuePage = () => {
   const personalReview = usePersonalReviewItems({
     queues: personalQueues,
     reviewer,
+    authAvailable,
     enabled: myReviewsSelected,
   });
   useEffect(() => {
@@ -199,6 +209,10 @@ const ExperimentReviewQueuePage = () => {
   // isn't assigned gets a view-only pane with a self-assign affordance.
   const isAssignedToSelectedQueue = !!selectedQueue && (selectedQueue.users ?? []).some((u) => sameUser(u, reviewer));
   const canReviewSelectedQueue = !authAvailable || (canEdit && isAssignedToSelectedQueue);
+  const isAvailableForReview = useCallback(
+    (item: ReviewQueueItem) => isReviewItemAvailable(item, reviewer, authAvailable),
+    [authAvailable, reviewer],
+  );
   const handleAssignSelf =
     authAvailable && canManageSelectedQueue && !canReviewSelectedQueue && selectedQueue
       ? async () => {
@@ -232,7 +246,11 @@ const ExperimentReviewQueuePage = () => {
     }
   };
 
-  const { items: traces, isLoading: itemsLoading } = useListReviewQueueItemsQuery({
+  const {
+    items: traces,
+    isLoading: itemsLoading,
+    refetch: refetchQueueItems,
+  } = useListReviewQueueItemsQuery({
     queueId: selectedQueueId ?? '',
     enabled: Boolean(selectedQueueId),
   });
@@ -288,14 +306,23 @@ const ExperimentReviewQueuePage = () => {
   // the selected queue's items are in, jump to the first to-do trace (or stay
   // on the list when there's none) and drop the one-shot intent param.
   useEffect(() => {
-    if (!startReviewRequested || (!selectedQueue && !myReviewsSelected) || activeItemsLoading) {
+    if (!startReviewRequested || (!selectedQueue && !myReviewsSelected) || activeItemsLoading || !reviewerResolved) {
       return;
     }
-    const firstToDo = orderedTraces.find((t) => t.status === 'PENDING');
+    const firstToDo = orderedTraces.find((t) => t.status === 'PENDING' && isAvailableForReview(t));
     consumeStartReview(
       firstToDo ? (myReviewsSelected ? getPersonalReviewItemKey(firstToDo) : firstToDo.item_id) : null,
     );
-  }, [startReviewRequested, selectedQueue, myReviewsSelected, activeItemsLoading, orderedTraces, consumeStartReview]);
+  }, [
+    startReviewRequested,
+    selectedQueue,
+    myReviewsSelected,
+    activeItemsLoading,
+    reviewerResolved,
+    orderedTraces,
+    consumeStartReview,
+    isAvailableForReview,
+  ]);
 
   // A user queue inherits all of the experiment's schemas; a custom queue uses
   // its explicit subset.
@@ -473,13 +500,20 @@ const ExperimentReviewQueuePage = () => {
     ],
     onChange: changePersonalSource,
   };
-  const resolveNextPersonalItem = async (candidates: ReviewQueueItem[]) => {
-    const latestRows = await personalReview.refetchRows();
-    const latestByKey = new Map(latestRows.map((row) => [row.key, row.item]));
-    const next = candidates.find(
-      (candidate) => latestByKey.get(getPersonalReviewItemKey(candidate))?.status === 'PENDING',
-    );
-    return { nextItemKey: next ? getPersonalReviewItemKey(next) : undefined };
+  const resolveNextPendingItem = async (candidates: ReviewQueueItem[]) => {
+    if (candidates.length === 0) {
+      return {};
+    }
+    const getKey = myReviewsSelected ? getPersonalReviewItemKey : (item: ReviewQueueItem) => item.item_id;
+    const latestItems = myReviewsSelected
+      ? (await personalReview.refetchRows()).map((row) => row.item)
+      : ((await refetchQueueItems({ cancelRefetch: false, throwOnError: true })).data?.items ?? []);
+    const latestByKey = new Map(latestItems.map((item) => [getKey(item), item]));
+    const next = candidates.find((candidate) => {
+      const latest = latestByKey.get(getKey(candidate));
+      return latest?.status === 'PENDING' && isAvailableForReview(latest);
+    });
+    return { nextItemKey: next ? getKey(next) : undefined };
   };
 
   let rightContent: React.ReactNode;
@@ -551,6 +585,7 @@ const ExperimentReviewQueuePage = () => {
       />
     );
   } else if (openItemId && openItem) {
+    const assignedToAnotherReviewer = !isAvailableForReview(openItem);
     const openCustomViewCreation =
       canEdit && experimentId
         ? () =>
@@ -576,11 +611,15 @@ const ExperimentReviewQueuePage = () => {
             // Treat an unresolved reviewer like an in-flight write so the complete /
             // decline controls stay disabled until `completed_by` is trustworthy.
             isSettingStatus={isSettingStatus || !reviewerResolved}
-            canReview={myReviewsSelected ? !authAvailable || canEdit : canReviewSelectedQueue}
+            canReview={
+              !assignedToAnotherReviewer && (myReviewsSelected ? !authAvailable || canEdit : canReviewSelectedQueue)
+            }
+            assignedToAnotherReviewer={assignedToAnotherReviewer}
+            isAvailableForReview={isAvailableForReview}
             traceViewDisplayMode={traceViewDisplayMode}
             onTraceViewDisplayModeChange={setTraceViewDisplayMode}
             onCreateCustomView={openCustomViewCreation}
-            onAssignSelf={myReviewsSelected ? undefined : handleAssignSelf}
+            onAssignSelf={myReviewsSelected || assignedToAnotherReviewer ? undefined : handleAssignSelf}
             isAssigningSelf={isUpdatingQueue}
             onBack={() => setOpenItemId(null)}
             onSelect={(itemId) => setOpenItemId(itemId)}
@@ -595,7 +634,7 @@ const ExperimentReviewQueuePage = () => {
                   })
                 : undefined
             }
-            resolveNextPendingItem={myReviewsSelected ? resolveNextPersonalItem : undefined}
+            resolveNextPendingItem={resolveNextPendingItem}
           />
         </LazyExperimentCustomViewDefinitionProvider>
       </React.Suspense>
@@ -644,6 +683,11 @@ const ExperimentReviewQueuePage = () => {
             : undefined
         }
         isRemovingItems={isRemovingItems}
+        queueReviewers={
+          !myReviewsSelected && selectedQueue?.queue_type === 'CUSTOM' ? (selectedQueue.users ?? []) : undefined
+        }
+        canAssignItems={canManageSelectedQueue}
+        isAvailableForReview={isAvailableForReview}
         // Gear menu: "Manage queue" (settings) only for editable CUSTOM queues;
         // "Delete queue" is separate — a manager can delete a USER queue too.
         // Copying a share link is permission-free.
@@ -711,6 +755,8 @@ const ExperimentReviewQueuePage = () => {
               <div css={{ width: '100%', height: '100%', minHeight: 0, overflow: 'hidden' }}>
                 <ReviewQueueSidebar
                   queues={reviewQueues}
+                  search={queueSearch}
+                  onSearchChange={setQueueSearch}
                   selectedQueueId={selectedQueueId}
                   canManage={canManage}
                   canEdit={canEdit}

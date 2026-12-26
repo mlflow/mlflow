@@ -38,6 +38,8 @@ const makeItem = (itemId: string, queueId = 'rq-1'): ReviewQueueItem => ({
   last_update_time_ms: 1,
 });
 
+let mockReviewItems: ReviewQueueItem[];
+const mockRefetchQueueItems = jest.fn<() => Promise<{ data: { items: ReviewQueueItem[] } }>>();
 let mockReviewQueues: ReviewQueue[] = [queue];
 let mockLabelSchemas: LabelSchema[] = [];
 let mockPersonalReview: {
@@ -50,7 +52,11 @@ jest.mock('./hooks/useListReviewQueuesQuery', () => ({
   useListReviewQueuesQuery: () => ({ reviewQueues: mockReviewQueues, isLoading: false }),
 }));
 jest.mock('./hooks/useListReviewQueueItemsQuery', () => ({
-  useListReviewQueueItemsQuery: () => ({ items: [makeItem('tr-1'), makeItem('tr-2')], isLoading: false }),
+  useListReviewQueueItemsQuery: () => ({
+    items: mockReviewItems,
+    isLoading: false,
+    refetch: mockRefetchQueueItems,
+  }),
 }));
 jest.mock('../../components/label-schemas', () => ({
   ...jest.requireActual<typeof import('../../components/label-schemas')>('../../components/label-schemas'),
@@ -124,6 +130,7 @@ jest.mock('./FocusedReview', () => ({
     onCreateCustomView,
     onSelect,
     onBack,
+    resolveNextPendingItem,
   }: {
     item: ReviewQueueItem;
     traceViewDisplayMode?: ModelTraceExplorerDisplayMode;
@@ -131,12 +138,21 @@ jest.mock('./FocusedReview', () => ({
     onCreateCustomView?: () => void;
     onSelect: (itemId: string) => void;
     onBack: () => void;
+    resolveNextPendingItem: (candidates: ReviewQueueItem[]) => Promise<{ nextItemKey?: string }>;
   }) => (
     <div>
       <div>{`focused ${item.item_id} in ${traceViewDisplayMode} mode`}</div>
       <button onClick={() => onTraceViewDisplayModeChange?.('custom')}>Choose saved view</button>
       <button onClick={() => onSelect('tr-2')}>Go to next item</button>
       <button onClick={onBack}>Back to list</button>
+      <button
+        onClick={async () => {
+          const { nextItemKey } = await resolveNextPendingItem(mockReviewItems.slice(1));
+          if (nextItemKey) onSelect(nextItemKey);
+        }}
+      >
+        Check next pending item
+      </button>
       {onCreateCustomView && <button onClick={onCreateCustomView}>Create custom view</button>}
     </div>
   ),
@@ -161,14 +177,34 @@ describe('ExperimentReviewQueuePage', () => {
   beforeEach(() => {
     mockCanEdit = true;
     mockReviewQueues = [queue];
+    mockReviewItems = [makeItem('tr-1'), makeItem('tr-2')];
     mockLabelSchemas = [];
     mockPersonalReview = { sourceQueues: [], rows: [], isLoading: false, failedSourceNames: [] };
     windowOpen.mockClear();
     mockProviderMounts.mockClear();
+    mockRefetchQueueItems.mockReset();
   });
 
   afterEach(() => {
     windowOpen.mockClear();
+  });
+
+  it('skips newly reassigned or completed candidates when the queue refreshes after a review', async () => {
+    mockReviewItems = ['tr-1', 'tr-2', 'tr-3', 'tr-4', 'tr-5'].map((id) => makeItem(id));
+    mockRefetchQueueItems.mockResolvedValue({
+      data: {
+        items: [
+          { ...makeItem('tr-2'), assignees: ['bob'] },
+          { ...makeItem('tr-3'), status: 'COMPLETE' },
+          // tr-4 was removed from the queue.
+          { ...makeItem('tr-5'), assignees: ['alice'] },
+        ],
+      },
+    });
+
+    renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: 'Check next pending item' }));
+    expect(await screen.findByText('focused tr-5 in default mode')).toBeInTheDocument();
   });
 
   it('mounts the experiment saved views and keeps the selected mode across item navigation', async () => {
@@ -185,6 +221,21 @@ describe('ExperimentReviewQueuePage', () => {
     // The provider (and the chosen saved view it holds) is not remounted by item navigation.
     expect(mockProviderMounts).toHaveBeenCalledTimes(1);
   });
+
+  it.each([false, true])(
+    'skips items assigned to another reviewer when starting review (deep link: %s)',
+    async (deepLink) => {
+      mockReviewItems = [
+        { ...makeItem('tr-1'), assignees: ['bob'] },
+        { ...makeItem('tr-2'), assignees: ['alice'] },
+      ];
+      renderPage(`?selectedQueueId=rq-1${deepLink ? '&startReview=true' : ''}`);
+      if (!deepLink) {
+        await userEvent.click(await screen.findByRole('button', { name: 'Start review' }));
+      }
+      expect(await screen.findByText('focused tr-2 in default mode')).toBeInTheDocument();
+    },
+  );
 
   it('does not load saved views for the queue list', async () => {
     renderPage('?selectedQueueId=rq-1');

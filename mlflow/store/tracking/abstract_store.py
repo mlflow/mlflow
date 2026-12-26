@@ -1181,7 +1181,7 @@ class AbstractStore(
 
         Args:
             dataset_id: The ID of the dataset to update.
-            tags: Dictionary of tags to update.
+            tags: Dictionary of tags to update. Setting a value to None removes the tag.
 
         Raises:
             MlflowException: If dataset not found or invalid parameters.
@@ -1873,4 +1873,38 @@ class AbstractStore(
                 attached item doesn't exist.
             MlflowException(INVALID_PARAMETER_VALUE): on validation failure.
         """
+        raise NotImplementedError(self.__class__.__name__)
+
+    @requires_sql_backend
+    def set_review_queue_item_assignees(
+        self, queue_id: str, *, item_id: str, assignees: list[str]
+    ) -> "ReviewQueueItem":
+        """Replace the item's assignees with members of the queue's reviewer pool."""
+        raise NotImplementedError(self.__class__.__name__)
+
+    @requires_sql_backend
+    def auto_assign_review_queue_items(
+        self,
+        queue_id: str,
+        *,
+        strategy: Literal["round_robin", "least_assigned"],
+        assignees_per_item: int,
+        candidates: list[str] | None = None,
+        item_ids: list[str] | None = None,
+        validate_only: bool = False,
+        expected_assignments: list[dict[str, Any]] | None = None,
+    ) -> list["ReviewQueueItem"]:
+        """Assign pending, unassigned items or preview the same assignment without writing."""
+        raise NotImplementedError(self.__class__.__name__)
+
+    @requires_sql_backend
+    def modify_review_queue_item_assignees(
+        self,
+        queue_id: str,
+        *,
+        item_ids: list[str],
+        assignees: list[str],
+        operation: Literal["add", "remove"],
+    ) -> list["ReviewQueueItem"]:
+        """Add or remove assignees on all the selected items in a single transaction."""
         raise NotImplementedError(self.__class__.__name__)

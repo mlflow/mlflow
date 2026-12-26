@@ -542,6 +542,7 @@ module.exports = {
   "web-shared.genai-traces-table.key-value-tag.full-view-tooltip": "",
   "web-shared.time-ago": "",
   "web-shared.traces-table.column-reorder.handle": "",
+  "web-shared.traces-table.header-menu.filter-by-column": "",
   "workspace_selector": "",
   "workspace_selector.tooltip": "",
 
@@ -553,6 +554,13 @@ module.exports = {
   "mlflow.ai-filter.open-tooltip": "",
   "mlflow.ai-filter.request": "",
 
+  // -- mlflow.artifact-browser --
+  "mlflow.artifact-browser.file-link": "",
+  "mlflow.artifact-browser.source": "",
+
+  // -- mlflow.artifact-logged-model --
+  "mlflow.artifact-logged-model.show-raw": "",
+
   // -- mlflow.artifact_view --
   "mlflow.artifact_view.download_artifact": "",
   "mlflow.artifact_view.markdown_render_mode": "",
@@ -560,7 +568,6 @@ module.exports = {
   "mlflow.artifact_view.markdown_source_tooltip": "",
 
   // -- mlflow.artifacts --
-  "mlflow.artifacts.logged_model_fallback_info": "",
   "mlflow.artifacts.model_version.link": "",
   "mlflow.artifacts.model_version.status": "",
 
@@ -693,6 +700,7 @@ module.exports = {
   "mlflow.compare-model-versions.plots-tabs": "",
 
   // -- mlflow.compare-runs --
+  "mlflow.compare-runs.bar-chart.value-selector": "",
   "mlflow.compare-runs.visualizations-tabs": "",
 
   // -- mlflow.compare_runs --
@@ -961,6 +969,11 @@ module.exports = {
   "mlflow.eval-runs.run-name-cell.truncation-tooltip": "",
   "mlflow.eval-runs.runs-delete-modal": "",
   "mlflow.eval-runs.select-all-checkbox": "",
+  "mlflow.eval-runs.setup": "",
+  "mlflow.eval-runs.setup.copy-code": "",
+  "mlflow.eval-runs.setup.dismiss": "",
+  "mlflow.eval-runs.setup.evaluate-traces": "",
+  "mlflow.eval-runs.setup.use-code": "",
   "mlflow.eval-runs.start-run-button": "",
   "mlflow.eval-runs.start-run-modal": "",
   "mlflow.eval-runs.start-run-modal.error": "",
@@ -1196,10 +1209,33 @@ module.exports = {
   "mlflow.experiment-page.header.docs-link-button": "",
 
   // -- mlflow.experiment-review-queue --
+  "mlflow.experiment-review-queue.add-to-queue.assign-reviewers": "",
+  "mlflow.experiment-review-queue.add-to-queue.assignment-limit": "",
+  "mlflow.experiment-review-queue.auto-assign.error": "",
+  "mlflow.experiment-review-queue.auto-assign.modal": "",
+  "mlflow.experiment-review-queue.auto-assign.preview": "",
+  "mlflow.experiment-review-queue.auto-assign.reviewers": "",
+  "mlflow.experiment-review-queue.auto-assign.reviewers-per-item": "",
+  "mlflow.experiment-review-queue.auto-assign.strategy": "",
   "mlflow.experiment-review-queue.delete-queue-confirm": "",
   "mlflow.experiment-review-queue.empty-state-manage-questions": "",
   "mlflow.experiment-review-queue.empty-state-new-queue": "",
   "mlflow.experiment-review-queue.focused-review.custom-view-selector": "",
+  "mlflow.experiment-review-queue.item-assignees.error": "",
+  "mlflow.experiment-review-queue.item-assignees.modal": "",
+  "mlflow.experiment-review-queue.item-assignees.reviewers": "",
+  "mlflow.experiment-review-queue.list.assignee-filter": "",
+  "mlflow.experiment-review-queue.list.assignees-header": "",
+  "mlflow.experiment-review-queue.list.auto-assign": "",
+  "mlflow.experiment-review-queue.list.auto-assign-limit": "",
+  "mlflow.experiment-review-queue.list.auto-assign-selected": "",
+  "mlflow.experiment-review-queue.list.bulk-add-assignees": "",
+  "mlflow.experiment-review-queue.list.bulk-assign": "",
+  "mlflow.experiment-review-queue.list.bulk-assign-limit": "",
+  "mlflow.experiment-review-queue.list.bulk-remove-assignees": "",
+  "mlflow.experiment-review-queue.list.edit-assignees": "",
+  "mlflow.experiment-review-queue.queue-settings.removing-reviewers": "",
+  "mlflow.experiment-review-queue.sidebar.search": "",
 
   // -- mlflow.experiment-scorers --
   "mlflow.experiment-scorers.add-tag": "",
@@ -1248,6 +1284,7 @@ module.exports = {
   "mlflow.experiment-scorers.name-input": "",
   "mlflow.experiment-scorers.new-scorer-button": "",
   "mlflow.experiment-scorers.output-type-select": "",
+  "mlflow.experiment-scorers.read-only-version": "",
   "mlflow.experiment-scorers.remove-tag": "",
   "mlflow.experiment-scorers.scorer-status-tag": "",
   "mlflow.experiment-scorers.selected-scorer-not-found": "",
@@ -1265,6 +1302,7 @@ module.exports = {
   "mlflow.experiment-scorers.traces-view-judge-select-modal": "",
   "mlflow.experiment-scorers.traces-view-judge-template": "",
   "mlflow.experiment-scorers.traces-view-rerun-scorer": "",
+  "mlflow.experiment-scorers.version-history": "",
 
   // -- mlflow.experiment-side-nav --
   "mlflow.experiment-side-nav.classic-ml.models": "",
@@ -1308,6 +1346,10 @@ module.exports = {
   "mlflow.experiment-tracking.runs-filters.toggle-sidepane": "",
   "mlflow.experiment-tracking.runs-group-selector.aggregation": "",
 
+  // -- mlflow.experiment-trash --
+  "mlflow.experiment-trash.restore": "",
+  "mlflow.experiment-trash.restore-error": "",
+
   // -- mlflow.experiment_list --
   "mlflow.experiment_list.demo_badge": "",
   "mlflow.experiment_list.demo_tooltip": "",
@@ -1320,10 +1362,18 @@ module.exports = {
   "mlflow.experiment_list_view.check_all_box": "",
   "mlflow.experiment_list_view.check_box": "",
   "mlflow.experiment_list_view.compare_experiments_button": "",
+  "mlflow.experiment_list_view.edit_description": "",
+  "mlflow.experiment_list_view.edit_experiment": "",
+  "mlflow.experiment_list_view.edit_experiment_error": "",
+  "mlflow.experiment_list_view.edit_name": "",
   "mlflow.experiment_list_view.error": "",
   "mlflow.experiment_list_view.max_traces.tooltip": "",
   "mlflow.experiment_list_view.new_experiment_button": "",
   "mlflow.experiment_list_view.pagination": "",
+  "mlflow.experiment_list_view.row_actions": "",
+  "mlflow.experiment_list_view.row_actions.delete": "",
+  "mlflow.experiment_list_view.row_actions.description": "",
+  "mlflow.experiment_list_view.row_actions.rename": "",
   "mlflow.experiment_list_view.sampled_badge.tooltip": "",
   "mlflow.experiment_list_view.search": "",
   "mlflow.experiment_list_view.table.header": "",
@@ -1393,7 +1443,6 @@ module.exports = {
   "mlflow.experiment_side_nav.assistant_tooltip": "",
 
   // -- mlflow.experiment_tracking --
-  "mlflow.experiment_tracking.artifacts.logged_model_fallback_link": "",
   "mlflow.experiment_tracking.artifacts.model_version_link": "",
   "mlflow.experiment_tracking.charts.tooltip_run_link": "",
   "mlflow.experiment_tracking.common.line_smooth_slider": "",
@@ -2111,6 +2160,8 @@ module.exports = {
   "mlflow.overview.usage.trace_cost_over_time": "",
   "mlflow.overview.usage.trace_cost_over_time.dimension": "",
   "mlflow.overview.usage.trace_cost_over_time.item_selector": "",
+  "mlflow.overview.usage.trace_tag_values": "",
+  "mlflow.overview.usage.trace_tag_values.tag_key": "",
   "mlflow.overview.usage.traces.view_traces_link": "",
 
   // -- mlflow.playground --
@@ -2304,6 +2355,7 @@ module.exports = {
   "mlflow.run_page.overview.registered_model_link": "",
   "mlflow.run_page.overview.registered_prompt_link": "",
   "mlflow.run_page.overview.user_link": "",
+  "mlflow.run_page.overview.view_all_artifacts": "",
 
   // -- mlflow.runs_chart --
   "mlflow.runs_chart.tooltip.hide_run": "",
@@ -2476,6 +2528,23 @@ module.exports = {
 
   // -- mlflow.telemetry --
   "mlflow.telemetry.info_alert.documentation_link": "",
+
+  // -- mlflow.trace-analysis --
+  "mlflow.trace-analysis.analyze": "",
+  "mlflow.trace-analysis.error": "",
+  "mlflow.trace-analysis.track-issue": "",
+  "mlflow.trace-analysis.view-issue": "",
+  "mlflow.trace-analysis.view-span": "",
+
+  // -- mlflow.trace-assessment-schema --
+  "mlflow.trace-assessment-schema.answer": "",
+  "mlflow.trace-assessment-schema.comment": "",
+  "mlflow.trace-assessment-schema.create-question": "",
+  "mlflow.trace-assessment-schema.load-error": "",
+  "mlflow.trace-assessment-schema.picker": "",
+  "mlflow.trace-assessment-schema.reset": "",
+  "mlflow.trace-assessment-schema.save": "",
+  "mlflow.trace-assessment-schema.save-error": "",
 
   // -- mlflow.trace-comparison --
   "mlflow.trace-comparison.review": "",
@@ -2762,6 +2831,8 @@ module.exports = {
   "shared.model-trace-explorer.header-metadata-pill": "",
   "shared.model-trace-explorer.hide-timeline-info-tooltip": "",
   "shared.model-trace-explorer.image-preview": "",
+  "shared.model-trace-explorer.json-field-chevron": "",
+  "shared.model-trace-explorer.json-field-toggle": "",
   "shared.model-trace-explorer.key-value-tag": "",
   "shared.model-trace-explorer.key-value-tag.hover-tooltip": "",
   "shared.model-trace-explorer.key-value-tag.link": "",

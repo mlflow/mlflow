@@ -4,6 +4,7 @@ import React, { useCallback, useMemo, useState } from 'react';
 
 import { Empty, Tabs, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from '@databricks/i18n';
+import { TraceAnalysis } from '@mlflow/mlflow/src/experiment-tracking/components/TraceAnalysis';
 
 import { ModelTraceExplorerAttributesTab, normalizeSpanAttributes } from './ModelTraceExplorerAttributesTab';
 import { ModelTraceExplorerContentTab } from './ModelTraceExplorerContentTab';
@@ -14,7 +15,13 @@ import { ModelTraceExplorerRightPaneHeader } from './ModelTraceExplorerRightPane
 import { ModelTraceExplorerPayloadCacheProvider } from './ModelTraceExplorerPayloadCache';
 import { SimplifiedAssessmentView } from './SimplifiedAssessmentView';
 import type { ModelTrace, ModelTraceExplorerTab, ModelTraceSpanNode, SearchMatch } from '../ModelTrace.types';
-import { getSpanExceptionCount, getTraceLevelAssessments, hasSpanContent } from '../ModelTraceExplorer.utils';
+import {
+  getAssessmentMap,
+  getSpanExceptionCount,
+  getTraceLevelAssessments,
+  hasSpanContent,
+  isV3ModelTraceInfo,
+} from '../ModelTraceExplorer.utils';
 import { ModelTraceExplorerBadge } from '../../ModelTraceExplorerBadge';
 import ModelTraceExplorerResizablePane from '../ModelTraceExplorerResizablePane';
 import { useModelTraceExplorerViewState } from '../ModelTraceExplorerViewStateContext';
@@ -114,6 +121,10 @@ function ModelTraceExplorerRightPaneTabsImpl({
   const displayedAssessments = useMemo(
     () => getTraceLevelAssessments(activeSpan?.assessments),
     [activeSpan?.assessments],
+  );
+  const traceAssessments = useMemo(
+    () => getTraceLevelAssessments(modelTraceInfo ? getAssessmentMap(modelTraceInfo)[''] : undefined),
+    [modelTraceInfo],
   );
 
   const onSizeRatioChange = useCallback(
@@ -318,14 +329,30 @@ function ModelTraceExplorerRightPaneTabsImpl({
     </Tabs.Root>
   );
 
-  const AssessmentsPaneComponent = (
+  const renderAssessments = (traceAnalysis?: React.ReactNode) => (
     <AssessmentsPane
       key={activeSpan.key}
       assessments={displayedAssessments}
       traceId={activeSpan.traceId}
       activeSpanId={activeSpan.parentId ? String(activeSpan.key) : undefined}
+      traceAnalysis={traceAnalysis}
     />
   );
+  const traceInfo = isV3ModelTraceInfo(modelTraceInfo) ? modelTraceInfo : undefined;
+  const location = traceInfo?.trace_location;
+  const assessmentsPane =
+    displayReadOnlyAssessments || selectedNodeComparisonRole ? (
+      renderAssessments()
+    ) : (
+      <TraceAnalysis
+        traceId={activeSpan.traceId}
+        experimentId={location?.type === 'MLFLOW_EXPERIMENT' ? location.mlflow_experiment.experiment_id : undefined}
+        spans={nodeMap}
+        assessments={traceAssessments}
+        onSelectSpan={onSelectSpan}
+        renderAssessments={renderAssessments}
+      />
+    );
 
   return !hideAssessments && assessmentsPaneEnabled && assessmentsPaneExpanded ? (
     <ModelTraceExplorerResizablePane
@@ -334,7 +361,7 @@ function ModelTraceExplorerRightPaneTabsImpl({
       setPaneWidth={setPaneWidth}
       leftChild={tabContent}
       leftMinWidth={CONTENT_PANE_MIN_WIDTH}
-      rightChild={AssessmentsPaneComponent}
+      rightChild={assessmentsPane}
       rightMinWidth={ASSESSMENT_PANE_MIN_WIDTH + 2 * theme.spacing.sm}
       onRatioChange={onSizeRatioChange}
     />

@@ -52,6 +52,7 @@ from mlflow.tracking import _get_store
 from mlflow.tracking._model_registry.utils import _get_store as _get_registry_store
 from mlflow.tracking._tracking_service.utils import (
     _get_default_tracking_uri,
+    _resolve_tracking_uri,
     is_tracking_uri_set,
     set_tracking_uri,
 )
@@ -873,7 +874,7 @@ def _find_model_versions_using_logged_models(registry_store, logged_models):
     Returns:
         A tuple of a dict mapping the ID of each used logged model to the versions (as
         ``"<name>/<version>"``) that use it, and the set of IDs of runs that must be kept so that
-        ``runs:/<run_id>/<model_name>`` version sources still resolve to these logged models.
+        ``runs:/<run_id>/<model_name>`` URIs still resolve to these logged models.
     """
     locations = {
         m.model_id: _normalize_artifact_location(m.artifact_location) for m in logged_models
@@ -894,34 +895,35 @@ def _find_model_versions_using_logged_models(registry_store, logged_models):
                     pass
             if model_id := mv.model_id or (parsed.model_id if parsed else None):
                 matched = [model_id] if model_id in locations else []
-            elif RunsArtifactRepository.is_runs_uri(mv.source):
-                # ``RunsArtifactRepository`` resolves ``runs:/<run_id>/<name>`` to the logged model
-                # with that name and source run.
-                try:
-                    run_id, artifact_path = RunsArtifactRepository.parse_runs_uri(mv.source)
-                except MlflowException:
-                    continue
-                name = artifact_path.split("/", 1)[0] if artifact_path else None
-                matched = [
-                    m.model_id
-                    for m in logged_models
-                    if m.source_run_id == run_id and m.name == name
-                ]
-                if matched:
-                    run_ids_to_keep.add(run_id)
             else:
-                # The version was registered from an artifact path (directly or via a copied
-                # version), so compare where its artifacts are stored instead.
-                location = _normalize_artifact_location(
+                # A copied version's download URI can still be a runs:/ URI.
+                source = (
                     registry_store.get_model_version_download_uri(mv.name, mv.version)
                     if parsed
                     else mv.source
                 )
-                matched = [
-                    m_id
-                    for m_id, m_location in locations.items()
-                    if location == m_location or location.startswith(m_location + "/")
-                ]
+                if RunsArtifactRepository.is_runs_uri(source):
+                    # ``RunsArtifactRepository`` resolves ``runs:/<run_id>/<name>`` to the logged
+                    # model with that name and source run.
+                    try:
+                        run_id, artifact_path = RunsArtifactRepository.parse_runs_uri(source)
+                    except MlflowException:
+                        continue
+                    name = artifact_path.split("/", 1)[0] if artifact_path else None
+                    matched = [
+                        m.model_id
+                        for m in logged_models
+                        if m.source_run_id == run_id and m.name == name
+                    ]
+                    if matched:
+                        run_ids_to_keep.add(run_id)
+                else:
+                    location = _normalize_artifact_location(source)
+                    matched = [
+                        m_id
+                        for m_id, m_location in locations.items()
+                        if location == m_location or location.startswith(m_location + "/")
+                    ]
             for m_id in matched:
                 references.setdefault(m_id, []).append(f"{mv.name}/{mv.version}")
         page_token = page.token
@@ -1330,7 +1332,8 @@ def _resolve_gc_workspaces(
     default=None,
     help="Optional comma separated list of job IDs to be permanently deleted."
     " Can be used with or without --jobs flag."
-    " If --older-than is also specified, only jobs matching both filters are deleted.",
+    " If --older-than is also specified, only jobs matching both filters are deleted."
+    " If no other ID option is specified, only jobs are deleted.",
 )
 @click.option(
     "--tracking-uri",
@@ -1396,8 +1399,8 @@ def gc(
     - **Logged models**: Logged models in the `deleted` lifecycle stage or in a deleted
       experiment, with their artifacts. Logged models whose artifacts are still used by a
       registered model version are kept and reported.
-    - **Job records**: When using the --jobs flag, removes historical job records from the
-      jobs table
+    - **Job records**: When using the --jobs flag or --job-ids, removes historical job records
+      from the jobs table. If --job-ids is the only ID option, nothing else is deleted.
 
     .. note::
 
@@ -1428,7 +1431,7 @@ def gc(
         # Delete all finalized jobs older than 7 days (requires --jobs flag)
         mlflow gc --jobs --older-than 7d
 
-        # Delete specific jobs by ID
+        # Delete specific jobs by ID (runs, experiments, and logged models are not deleted)
         mlflow gc --job-ids 'job1,job2,job3'
 
     """
@@ -1437,6 +1440,8 @@ def gc(
     backend_store = _get_store(
         backend_store_uri, artifacts_destination, trace_store_uri=trace_store_uri
     )
+    # The URI the tracking store resolved, before --tracking-uri can change it below.
+    tracking_store_uri = _resolve_tracking_uri(backend_store_uri)
     # Only error if --workspace was explicitly provided on CLI (not from env var)
     workspace_from_cli = ctx.get_parameter_source("workspace") == ParameterSource.COMMANDLINE
     if workspace_from_cli and all_workspaces:
@@ -1504,26 +1509,32 @@ def gc(
     job_store = None
     job_ids_list = None
     if jobs or job_ids:
-        from mlflow.utils.uri import extract_db_type_from_uri
+        from mlflow.store.jobs.registry import JobStoreRegistry
 
-        store_uri = backend_store_uri or os.environ.get("MLFLOW_BACKEND_STORE_URI")
+        store_uri = (
+            backend_store_uri or os.environ.get("MLFLOW_BACKEND_STORE_URI") or tracking_store_uri
+        )
         try:
-            extract_db_type_from_uri(store_uri)
+            store_builder = JobStoreRegistry().get_store_builder(store_uri)
         except MlflowException:
-            # Not a database backend - skip job cleanup silently
-            pass
-        else:
-            if MLFLOW_ENABLE_WORKSPACES.get():
-                from mlflow.store.jobs.sqlalchemy_workspace_store import (
-                    WorkspaceAwareSqlAlchemyJobStore,
+            # No job store for this backend - skip job cleanup
+            if job_ids:
+                click.echo(
+                    click.style(
+                        "No jobs were deleted because the backend store does not support jobs.",
+                        fg="yellow",
+                    )
                 )
+        else:
+            job_store = store_builder(store_uri)
+            if MLFLOW_ENABLE_WORKSPACES.get():
+                from mlflow.server.handlers import _verify_job_store_workspace_support
 
-                job_store = WorkspaceAwareSqlAlchemyJobStore(store_uri)
-            else:
-                from mlflow.store.jobs.sqlalchemy_store import SqlAlchemyJobStore
-
-                job_store = SqlAlchemyJobStore(store_uri)
+                _verify_job_store_workspace_support(job_store)
             job_ids_list = job_ids.split(",") if job_ids else None
+
+    # Naming only jobs must not purge every deleted run, experiment, and logged model.
+    only_job_ids = job_ids and not (run_ids or experiment_ids or logged_model_ids)
 
     for workspace_name in _resolve_gc_workspaces(
         backend_store=backend_store,
@@ -1537,20 +1548,21 @@ def gc(
             else contextlib.nullcontext()
         )
         with workspace_ctx:
-            _gc_tracking_resources(
-                backend_store=backend_store,
-                run_ids=run_ids_list,
-                experiment_ids=experiment_ids_list,
-                logged_model_ids=logged_model_ids_list,
-                older_than=older_than,
-                time_delta=time_delta,
-                skip_experiments=skip_experiments,
-                skip_logged_models=skip_logged_models,
-                ignore_not_found=all_workspaces,
-                registry_store_uri=(
-                    registry_store_uri or MLFLOW_REGISTRY_URI.get() or backend_store_uri
-                ),
-            )
+            if not only_job_ids:
+                _gc_tracking_resources(
+                    backend_store=backend_store,
+                    run_ids=run_ids_list,
+                    experiment_ids=experiment_ids_list,
+                    logged_model_ids=logged_model_ids_list,
+                    older_than=older_than,
+                    time_delta=time_delta,
+                    skip_experiments=skip_experiments,
+                    skip_logged_models=skip_logged_models,
+                    ignore_not_found=all_workspaces,
+                    registry_store_uri=(
+                        registry_store_uri or MLFLOW_REGISTRY_URI.get() or backend_store_uri
+                    ),
+                )
 
             # Clean up jobs within the same workspace context
             if job_store is not None:

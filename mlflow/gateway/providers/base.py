@@ -1,3 +1,4 @@
+import asyncio
 from abc import ABC, abstractmethod
 from enum import Enum
 from typing import Any, AsyncIterable
@@ -263,6 +264,17 @@ class BaseProvider(ABC):
             detail=f"The proxy endpoint is not implemented for {self.DISPLAY_NAME} models.",
         )
 
+    def _set_stream_usage_default(self, payload: dict[str, Any]) -> None:
+        if self._enable_tracing or self.config._include_stream_usage:
+            payload["stream_options"] = {
+                "include_usage": True,
+                **(payload.get("stream_options") or {}),
+            }
+
+    @property
+    def supports_chat_streaming(self) -> bool:
+        return type(self)._chat_stream is not BaseProvider._chat_stream
+
     def _supports_cache_control(self) -> bool:
         """Whether the chat routes forward `cache_control` markers on content parts.
 
@@ -358,13 +370,15 @@ class BaseProvider(ABC):
                     return result
 
                 return await passthrough()
-        except Exception as e:
+        except (Exception, asyncio.CancelledError) as e:
             with mlflow.start_span(span_type=SpanType.LLM, name=self._get_span_name()) as span:
                 span.set_attributes({
                     **self._get_provider_attributes(),
                     GatewaySpanAttributeKey.ACTION: action.value,
                 })
-                raise e
+                if isinstance(e, asyncio.CancelledError):
+                    span.set_status("ERROR")
+                raise
 
     async def proxy(
         self,
@@ -404,13 +418,15 @@ class BaseProvider(ABC):
                     return result
 
                 return await proxy()
-        except Exception as e:
+        except (Exception, asyncio.CancelledError) as e:
             with mlflow.start_span(span_type=SpanType.LLM, name=self._get_span_name()) as span:
                 span.set_attributes({
                     **self._get_provider_attributes(),
                     GatewaySpanAttributeKey.PROXY_PATH: path,
                 })
-                raise e
+                if isinstance(e, asyncio.CancelledError):
+                    span.set_status("ERROR")
+                raise
 
     # -------------------------------------------------------------------------
     # Tracing helper methods
@@ -582,7 +598,12 @@ class BaseProvider(ABC):
                 GatewaySpanAttributeKey.METHOD: method_name,
             })
 
-            result = await method(*args, **kwargs)
+            try:
+                result = await method(*args, **kwargs)
+            except asyncio.CancelledError:
+                # Cancellation bypasses start_span's Exception handler.
+                span.set_status("ERROR")
+                raise
 
             if token_usage := self._extract_token_usage(result):
                 span.set_attribute(SpanAttributeKey.CHAT_USAGE, token_usage)
@@ -758,6 +779,10 @@ class TrafficRouteProvider(BaseProvider):
         self._indices = np.arange(len(self._providers))
         self._enable_tracing = enable_tracing
 
+    @property
+    def supports_chat_streaming(self) -> bool:
+        return all(provider.supports_chat_streaming for provider in self._providers)
+
     def _get_provider(self):
         import numpy as np
 
@@ -836,6 +861,10 @@ class FallbackProvider(BaseProvider):
         max_attempts = max_attempts if max_attempts is not None else len(self._providers)
         self._max_attempts = min(max_attempts, len(self._providers))
         self._strategy = strategy
+
+    @property
+    def supports_chat_streaming(self) -> bool:
+        return all(provider.supports_chat_streaming for provider in self._providers)
 
     async def _execute_with_fallback(self, method_name: str, *args, **kwargs):
         """

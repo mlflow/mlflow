@@ -36,6 +36,7 @@ import { useTemplateOptions } from '../experiment-scorers/llmScorerUtils';
 import { TEMPLATE_INSTRUCTIONS_MAP } from '../experiment-scorers/prompts';
 import { LLM_TEMPLATE, type LLMScorer, type ScheduledScorer } from '../experiment-scorers/types';
 import { transformScheduledScorer } from '../experiment-scorers/utils/scorerTransformUtils';
+import { EvaluationSetupDialog } from './EvaluationSetupDialog';
 import { useInvokeGenAIEvaluation } from './hooks/useInvokeGenAIEvaluation';
 
 type JudgeSelectionMode = 'llm' | 'template';
@@ -56,6 +57,8 @@ export const RunEvaluationButton = ({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { displayMap, templateOptions } = useTemplateOptions(ScorerEvaluationScope.TRACES);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [showSetup, setShowSetup] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
   const [selectedTraceIds, setSelectedTraceIds] = useState<string[]>([]);
   const [isSelectTracesModalOpen, setIsSelectTracesModalOpen] = useState(false);
@@ -195,10 +198,11 @@ export const RunEvaluationButton = ({
   return (
     <>
       <Button
+        ref={triggerRef}
         componentId="mlflow.eval-runs.start-run-button"
         {...(isPageAction ? {} : { icon: <ChartLineIcon /> })}
         type="primary"
-        onClick={() => setIsOpen(true)}
+        onClick={isPageAction ? () => setShowSetup(true) : () => setIsOpen(true)}
       >
         {isPageAction ? (
           <FormattedMessage
@@ -212,6 +216,19 @@ export const RunEvaluationButton = ({
           />
         )}
       </Button>
+      {showSetup && (
+        <EvaluationSetupDialog
+          experimentId={experimentId}
+          onClose={() => {
+            setShowSetup(false);
+            triggerRef.current?.focus();
+          }}
+          onEvaluateTraces={() => {
+            setShowSetup(false);
+            setIsOpen(true);
+          }}
+        />
+      )}
       <Modal
         componentId="mlflow.eval-runs.start-run-modal"
         title={

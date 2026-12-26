@@ -6,6 +6,8 @@ import { setupServer } from '@mlflow/mlflow/src/common/utils/setup-msw';
 import { setupTestRouter } from '@mlflow/mlflow/src/common/utils/RoutingTestUtils';
 import type { ModelTraceSpan, ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
 import { TracesV4TraceDrawer } from './TracesV4TraceDrawer';
+import { getDrawerTraceQueryKey } from '../hooks/useGetTrace';
+import type { QueryClient } from '@mlflow/mlflow/src/common/utils/reactQueryHooks';
 import { renderTracesV4Page } from '../test-utils/renderTracesV4Page';
 import { makeTaggedTrace, makeTrace } from '../test-utils/mockTraces';
 
@@ -71,9 +73,20 @@ const LocationSpy = () => {
 // which test runs first.
 const findDrawer = () => screen.findByRole('dialog', {}, { timeout: 10000 });
 
-const renderDrawer = ({ traceId, initialUrl = URL }: { traceId?: string; initialUrl?: string }) =>
+const renderDrawer = ({
+  traceId,
+  initialUrl = URL,
+  trace = ON_PAGE_TRACE,
+  queryClient,
+}: {
+  traceId?: string;
+  initialUrl?: string;
+  trace?: ModelTraceInfoV3;
+  queryClient?: QueryClient;
+}) =>
   renderTracesV4Page({
     initialUrl,
+    queryClient,
     routes: [
       {
         path: PATH,
@@ -84,7 +97,7 @@ const renderDrawer = ({ traceId, initialUrl = URL }: { traceId?: string; initial
               traceId={traceId}
               onClose={noop}
               experimentId={EXPERIMENT_ID}
-              traces={[ON_PAGE_TRACE]}
+              traces={[trace]}
               onSelectTrace={noop}
             />
           </>
@@ -96,6 +109,174 @@ const renderDrawer = ({ traceId, initialUrl = URL }: { traceId?: string; initial
   });
 
 describe('TracesV4TraceDrawer', () => {
+  test('shows row previews while spans load and replaces them with the span explorer', async () => {
+    let releaseTrace = noop;
+    const pendingTrace = new Promise<void>((resolve) => {
+      releaseTrace = resolve;
+    });
+    server.use(
+      rest.get(TRACE_INFO_V3_ENDPOINT, async (_req, res, ctx) => {
+        await pendingTrace;
+        return res(
+          ctx.json({
+            trace: {
+              trace_info: state.trace,
+              spans: [
+                {
+                  name: 'loaded root span',
+                  context: { span_id: 'root', trace_id: ON_PAGE_TRACE.trace_id },
+                  parent_id: null,
+                  start_time: 0,
+                  end_time: 10_000_000,
+                  status: { status_code: 1, description: 'OK' },
+                  attributes: {},
+                  events: [],
+                },
+              ],
+            },
+          }),
+        );
+      }),
+    );
+
+    renderDrawer({ traceId: ON_PAGE_LONG_ID });
+    try {
+      const drawer = within(await findDrawer());
+      expect(drawer.getByText('Input preview')).toBeVisible();
+      expect(drawer.getByText('request for tr-000')).toBeVisible();
+      expect(drawer.getByText('Output preview')).toBeVisible();
+      expect(drawer.getByText('response for tr-000')).toBeVisible();
+      expect(drawer.queryByTestId('timeline-tree-node-root')).not.toBeInTheDocument();
+    } finally {
+      releaseTrace();
+    }
+
+    const drawer = within(await findDrawer());
+    expect(await drawer.findByTestId('timeline-tree-node-root')).toBeVisible();
+    expect(drawer.queryByText('Output preview')).not.toBeInTheDocument();
+  });
+
+  test('waits for fresh data when reopening an invalidated trace', async () => {
+    const root: ModelTraceSpan = {
+      name: 'cached root',
+      context: { span_id: 'root', trace_id: ON_PAGE_TRACE.trace_id },
+      parent_id: null,
+      start_time: 0,
+      end_time: 10_000_000,
+      status: { status_code: 1, description: 'OK' },
+      attributes: {},
+      events: [],
+    };
+    state.spans = [root];
+    const { queryClient, unmount } = renderDrawer({ traceId: ON_PAGE_LONG_ID });
+    expect(await within(await findDrawer()).findByTestId('timeline-tree-node-root')).toBeVisible();
+
+    let releaseTrace = noop;
+    const pendingTrace = new Promise<void>((resolve) => {
+      releaseTrace = resolve;
+    });
+    server.use(
+      rest.get(TRACE_INFO_V3_ENDPOINT, async (_req, res, ctx) => {
+        await pendingTrace;
+        return res(ctx.json({ trace: { trace_info: state.trace, spans: [{ ...root, name: 'fresh root' }] } }));
+      }),
+    );
+    const queryKey = getDrawerTraceQueryKey(ON_PAGE_LONG_ID);
+    void queryClient.invalidateQueries({ queryKey, exact: true });
+    unmount();
+
+    renderDrawer({ traceId: ON_PAGE_LONG_ID, queryClient });
+    const drawer = within(await findDrawer());
+    try {
+      expect(drawer.getByText('Input preview')).toBeVisible();
+      expect(drawer.queryByTestId('timeline-tree-node-root')).not.toBeInTheDocument();
+    } finally {
+      releaseTrace();
+    }
+    const span = await drawer.findByTestId('timeline-tree-node-root', {}, { timeout: 10000 });
+    expect(span).toHaveTextContent('fresh root');
+
+    await queryClient.invalidateQueries({ queryKey, exact: true, refetchType: 'none' });
+    expect(drawer.getByTestId('timeline-tree-node-root')).toBeVisible();
+  }, 30000);
+
+  async function expectPrioritizedSpan(validLink: boolean) {
+    const rootSpan = {
+      trace_id: ON_PAGE_TRACE.trace_id,
+      trace_state: '',
+      span_id: '0000000000000001',
+      parent_span_id: null,
+      name: 'outline root',
+      start_time_unix_nano: '1000000',
+      end_time_unix_nano: '10000000',
+      status: { code: 'STATUS_CODE_OK' as const },
+      attributes: {},
+    };
+    const childSpan = {
+      ...rootSpan,
+      span_id: '0000000000000002',
+      parent_span_id: rootSpan.span_id,
+      name: 'outline child',
+    };
+    let releaseTrace = noop;
+    let releaseBackground = noop;
+    const contentRequests: string[][] = [];
+    const fullTraceRequest = jest.fn();
+    const pendingTrace = new Promise<void>((resolve) => {
+      releaseTrace = resolve;
+    });
+    const pendingBackground = new Promise<void>((resolve) => {
+      releaseBackground = resolve;
+    });
+    server.use(
+      rest.get('/ajax-api/3.0/mlflow/traces/get', (_req, res, ctx) => {
+        fullTraceRequest();
+        return res(ctx.json({ trace: { trace_info: state.trace, spans: [rootSpan, childSpan] } }));
+      }),
+      rest.get('/ajax-api/3.0/mlflow/get-trace-artifact', async (req, res, ctx) => {
+        if (req.url.searchParams.get('span_projection') === 'outline') {
+          return res(ctx.json({ span_outline: [rootSpan, childSpan] }));
+        }
+        const ids = req.url.searchParams.getAll('span_id');
+        contentRequests.push(ids);
+        await (contentRequests.length === 1 ? pendingTrace : pendingBackground);
+        return res(
+          ctx.json({
+            spans: [rootSpan, childSpan]
+              .filter(({ span_id }) => ids.includes(span_id))
+              .map((span) => ({
+                ...span,
+                attributes: { 'mlflow.spanOutputs': '"hydrated span response"' },
+              })),
+          }),
+        );
+      }),
+    );
+    renderDrawer({
+      traceId: ON_PAGE_LONG_ID,
+      initialUrl: `${URL}?traceId=${ON_PAGE_LONG_ID}&spanId=${validLink ? childSpan.span_id : 'ffffffffffffffff'}`,
+      trace: { ...ON_PAGE_TRACE, trace_metadata: { 'mlflow.trace.sizeBytes': '2000000' } },
+    });
+    try {
+      const drawer = within(await findDrawer());
+      const prioritizedSpan = validLink ? childSpan : rootSpan;
+      await waitFor(() => expect(contentRequests[0]).toEqual([prioritizedSpan.span_id]), { timeout: 10000 });
+      expect(await drawer.findByText('Loading span details…', {}, { timeout: 10000 })).toBeVisible();
+      expect(drawer.queryByText('hydrated span response', { exact: false })).not.toBeInTheDocument();
+      releaseTrace();
+      expect(await drawer.findByText('hydrated span response', { exact: false }, { timeout: 10000 })).toBeVisible();
+      expect(drawer.queryByText('Loading span details…')).not.toBeInTheDocument();
+      expect(fullTraceRequest).not.toHaveBeenCalled();
+    } finally {
+      releaseTrace();
+      releaseBackground();
+    }
+  }
+
+  test('loads the linked span before other span content', () => expectPrioritizedSpan(true), 30000);
+
+  test('loads the root span first for an unknown span link', () => expectPrioritizedSpan(false), 30000);
+
   test('navigates past duplicate trace IDs in both directions', async () => {
     const nextTrace = makeTaggedTrace('tr-001', {});
     const traces = [ON_PAGE_TRACE, ON_PAGE_TRACE, nextTrace, nextTrace];

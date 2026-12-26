@@ -1,5 +1,10 @@
+import { getTraceSchemaAnswers } from '@mlflow/mlflow/src/experiment-tracking/components/label-schemas/traceSchemaAnswers';
+import {
+  TraceAssessmentSchemaSections,
+  useTraceAssessmentSchemas,
+} from '@mlflow/mlflow/src/experiment-tracking/components/label-schemas/TraceAssessmentSchemaSections';
 import { uniqBy } from 'lodash';
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 
 import { Button, CloseIcon, Spacer, Tooltip, Typography, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage } from '@databricks/i18n';
@@ -7,6 +12,7 @@ import { FormattedMessage } from '@databricks/i18n';
 import { ASSESSMENT_PANE_MIN_WIDTH } from '../../assessments-pane/AssessmentsPane.utils';
 import { isEvaluatingTracesInDetailsViewEnabled, shouldUseTracesV4API } from '../../FeatureUtils';
 import type { Assessment, ExpectationAssessment, FeedbackAssessment } from '../ModelTrace.types';
+import { useModelTraceExplorerContext } from '../ModelTraceExplorerContext';
 import { useModelTraceExplorerViewControls } from '../ModelTraceExplorerViewStateContext';
 import { useTraceCachedActions } from '../../hooks/useTraceCachedActions';
 import { AssessmentsPaneExpectationsSection } from '../../assessments-pane/AssessmentsPaneExpectationsSection';
@@ -23,6 +29,7 @@ export const AssessmentsPane = ({
   assessmentsTitleOverride,
   disableCloseButton,
   enableRunScorer = true,
+  traceAnalysis,
 }: {
   assessments: Assessment[];
   traceId: string;
@@ -32,6 +39,7 @@ export const AssessmentsPane = ({
   assessmentsTitleOverride?: (count?: number) => JSX.Element;
   disableCloseButton?: boolean;
   enableRunScorer?: boolean;
+  traceAnalysis?: ReactNode;
 }): JSX.Element => {
   const reconstructAssessments = useTraceCachedActions((state) => state.reconstructAssessments);
   const cachedActions = useTraceCachedActions((state) => state.assessmentActions[traceId]);
@@ -49,21 +57,31 @@ export const AssessmentsPane = ({
   const { theme } = useDesignSystemTheme();
   const { setAssessmentsPaneExpanded } = useModelTraceExplorerViewControls();
 
-  const { feedbacks, expectations } = useMemo(() => {
+  const { experimentId } = useModelTraceExplorerContext();
+  const schemaState = useTraceAssessmentSchemas(activeSpanId || sessionId ? undefined : experimentId);
+  const { answers, feedbacks, expectations } = useMemo(() => {
+    const answers = getTraceSchemaAnswers(
+      traceId,
+      schemaState.selected,
+      allAssessments,
+      schemaState.sourceId,
+      schemaState.noAuth,
+    );
+    const answerIds = new Set(Array.from(answers.values(), ({ assessment_id }) => assessment_id));
     const feedbacks: FeedbackAssessment[] = [];
     const expectations: ExpectationAssessment[] = [];
-
     for (const assessment of allAssessments) {
+      if (answerIds.has(assessment.assessment_id)) {
+        continue;
+      }
       if ('feedback' in assessment) {
         feedbacks.push(assessment);
       } else if ('expectation' in assessment) {
         expectations.push(assessment);
       }
     }
-
-    return { feedbacks, expectations };
-  }, [allAssessments]);
-
+    return { answers, feedbacks, expectations };
+  }, [traceId, schemaState.selected, schemaState.sourceId, schemaState.noAuth, allAssessments]);
   const runJudgeConfiguration = useModelTraceExplorerRunJudgesContext();
 
   return (
@@ -112,6 +130,13 @@ export const AssessmentsPane = ({
         )}
       </div>
       <hr css={{ border: 'none', borderTop: `1px solid ${theme.colors.border}`, margin: `${theme.spacing.xs}px 0` }} />
+      {traceAnalysis && (
+        <>
+          {traceAnalysis}
+          <Spacer size="sm" shrinks={false} />
+        </>
+      )}
+      <TraceAssessmentSchemaSections state={schemaState} answers={answers} traceId={traceId} />
       <AssessmentsPaneFeedbackSection
         enableRunScorer={
           enableRunScorer &&

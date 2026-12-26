@@ -2426,6 +2426,39 @@ def test_chat_to_model_translates_reasoning_effort(reasoning_effort, expected_ef
     assert "reasoning_effort" not in result
 
 
+@pytest.mark.parametrize(
+    ("model_name", "reasoning_effort", "expected_effort"),
+    [
+        ("claude-opus-4-5", "none", "low"),
+        ("claude-opus-4-5", "high", "high"),
+        ("claude-opus-4-5", "xhigh", "high"),
+        ("claude-opus-4-5", "max", "high"),
+        ("claude-opus-4-5@20251101", "max", "high"),
+        ("us.anthropic.claude-opus-4-5-20251101-v1:0", "max", "high"),
+        ("claude-opus-4-6", "xhigh", "max"),
+        ("claude-sonnet-4-6", "high", "high"),
+        ("claude-sonnet-4-6", "xhigh", "max"),
+        ("claude-sonnet-4-6", "max", "max"),
+        ("claude-opus-4-7", "xhigh", "xhigh"),
+        ("claude-opus-4-7", "max", "max"),
+        ("claude-sonnet-5", "xhigh", "xhigh"),
+    ],
+)
+def test_chat_to_model_clamps_reasoning_effort_to_supported_levels(
+    model_name, reasoning_effort, expected_effort
+):
+    config = chat_config()
+    config["model"]["name"] = model_name
+    payload = {
+        "messages": [{"role": "user", "content": "hi"}],
+        "reasoning_effort": reasoning_effort,
+    }
+
+    result = AnthropicAdapter.chat_to_model(payload, EndpointConfig(**config))
+
+    assert result["output_config"] == {"effort": expected_effort}
+
+
 def test_chat_to_model_merges_reasoning_effort_with_response_format():
     schema = {"type": "object", "properties": {"label": {"type": "string"}}}
     payload = chat.RequestPayload(

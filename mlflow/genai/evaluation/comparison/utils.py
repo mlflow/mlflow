@@ -105,6 +105,7 @@ def _load_eval_rows(run_id: str) -> list[_EvalRow]:
             if (
                 isinstance(assessment, Feedback)
                 and assessment.valid is not False
+                and assessment.name != "mlflow.trace_analysis"
                 # A trace can be evaluated by several runs. Exclude feedback from other runs.
                 and _feedback_run_id(assessment) in (None, run_id)
             ):

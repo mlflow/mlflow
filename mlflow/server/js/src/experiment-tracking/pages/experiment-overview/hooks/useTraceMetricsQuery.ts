@@ -71,6 +71,7 @@ interface UseTraceMetricsQueryParams {
   filters?: string[];
   /** Optional: Dimensions to group metrics by (e.g. `assessment_name`) */
   dimensions?: string[];
+  maxResults?: number;
   /** Optional: Whether the query is enabled. Defaults to true. */
   enabled?: boolean;
   /** Optional: Poll while the query has no metric values. */
@@ -88,6 +89,7 @@ export function useTraceMetricsQuery({
   timeIntervalSeconds,
   filters,
   dimensions,
+  maxResults,
   enabled = true,
   refetchIntervalWhileEmptyMs,
 }: UseTraceMetricsQueryParams) {
@@ -114,6 +116,7 @@ export function useTraceMetricsQuery({
     end_time_ms: endTimeMs,
     filters,
     dimensions,
+    max_results: maxResults,
   };
 
   // V4 backend requires start_time_ms, end_time_ms, and sql_warehouse_id; disable queries that omit them.
@@ -137,6 +140,7 @@ export function useTraceMetricsQuery({
       filters,
       dimensions,
       sqlWarehouseId,
+      maxResults,
     ],
     queryFn: async () => {
       if (useV4) {

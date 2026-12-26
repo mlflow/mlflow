@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { DesignSystemProvider } from '@databricks/design-system';
@@ -7,8 +7,9 @@ import { IntlProvider } from '@databricks/i18n';
 import { QueryClient, QueryClientProvider } from '../../query-client/queryClient';
 
 import { computeWorkflowLayout } from '../graph-view/GraphView.workflow';
-import { MOCK_TRACE } from '../ModelTraceExplorer.test-utils';
+import { MOCK_TRACE, MOCK_TRACE_INFO_V3 } from '../ModelTraceExplorer.test-utils';
 import { ModelTraceExplorer } from './ModelTraceExplorer';
+import type { SelectedSpanRequest } from './ModelTraceExplorerViewStateContext';
 import { ModelTraceExplorerPreferencesProvider } from './ModelTraceExplorerPreferencesContext';
 import { ModelTraceExplorerContextProvider } from './ModelTraceExplorerContext';
 
@@ -24,20 +25,96 @@ jest.mock('../graph-view/GraphViewWorkflowCanvas', () => ({
   ),
 }));
 
-const renderExplorer = (enableGraphView = true) =>
-  render(
+HTMLElement.prototype.scrollIntoView = jest.fn();
+
+const renderExplorer = (
+  enableGraphView = true,
+  traceProps: Pick<
+    React.ComponentProps<typeof ModelTraceExplorer>,
+    'modelTrace' | 'collapseAssessmentPane' | 'isSpanContentLoading'
+  > = { modelTrace: MOCK_TRACE },
+) => {
+  const client = new QueryClient();
+  const explorer = (selectedSpanId?: string, selectedSpanRequest?: SelectedSpanRequest) => (
     <IntlProvider locale="en">
       <DesignSystemProvider>
-        <QueryClientProvider client={new QueryClient()}>
+        <QueryClientProvider client={client}>
           <ModelTraceExplorerPreferencesProvider initialRenderMode="default">
             <ModelTraceExplorerContextProvider>
-              <ModelTraceExplorer modelTrace={MOCK_TRACE} enableGraphView={enableGraphView} />
+              <ModelTraceExplorer
+                {...traceProps}
+                enableGraphView={enableGraphView}
+                selectedSpanId={selectedSpanId}
+                selectedSpanRequest={selectedSpanRequest}
+              />
             </ModelTraceExplorerContextProvider>
           </ModelTraceExplorerPreferencesProvider>
         </QueryClientProvider>
       </DesignSystemProvider>
-    </IntlProvider>,
+    </IntlProvider>
   );
+  const { rerender } = render(explorer());
+  return { openEvidence: (spanId: string) => rerender(explorer(spanId, {})) };
+};
+
+it('expands the ancestor and reveals an evidence span even when it has no matching excerpt', async () => {
+  const scrolledRows = jest.fn();
+  const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+    scrolledRows(this);
+  };
+  try {
+    const { openEvidence } = renderExplorer(false);
+    const parentToggle = await screen.findByTestId('toggle-span-expanded-_generate_response');
+    const evidenceRowId = 'timeline-tree-node-rephrase_chat_to_queue';
+    await userEvent.click(parentToggle);
+    expect(screen.queryByTestId(evidenceRowId)).not.toBeInTheDocument();
+
+    openEvidence('rephrase_chat_to_queue');
+
+    const evidenceRow = await screen.findByTestId(evidenceRowId);
+    await waitFor(() => expect(scrolledRows).toHaveBeenCalledWith(evidenceRow));
+  } finally {
+    HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+  }
+});
+
+it('keeps saved trace analysis visible after following a citation to a child span', async () => {
+  const summary = 'A saved trace summary.';
+  renderExplorer(false, {
+    modelTrace: {
+      ...MOCK_TRACE,
+      info: {
+        ...MOCK_TRACE_INFO_V3,
+        assessments: [
+          {
+            assessment_id: 'a-trace-analysis',
+            assessment_name: 'mlflow.trace_analysis',
+            trace_id: MOCK_TRACE_INFO_V3.trace_id,
+            source: { source_type: 'LLM_JUDGE', source_id: 'test-endpoint' },
+            feedback: { value: summary },
+            create_time: '2026-01-01T00:00:00Z',
+            last_update_time: '2026-01-01T00:00:00Z',
+            metadata: {
+              'mlflow.trace_analysis.findings': JSON.stringify([
+                { span_id: 'rephrase_chat_to_queue', description: 'Evidence from a child span.' },
+              ]),
+            },
+          },
+        ],
+      },
+    },
+    collapseAssessmentPane: 'force-open',
+    isSpanContentLoading: () => false,
+  });
+
+  const pane = await screen.findByTestId('assessments-pane');
+  expect(within(pane).getByText(summary)).toBeVisible();
+  await userEvent.click(within(pane).getByRole('button', { name: 'View span: rephrase_chat_to_queue' }));
+
+  expect(await screen.findByText('rephrase_chat_to_queue-input')).toBeVisible();
+  expect(within(screen.getByTestId('assessments-pane')).getByText(summary)).toBeVisible();
+});
 
 describe('workflow layout work', () => {
   afterEach(() => {

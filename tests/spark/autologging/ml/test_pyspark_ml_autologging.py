@@ -7,10 +7,8 @@ from unittest import mock
 
 import numpy as np
 import pandas as pd
-import pyspark
 import pytest
 import yaml
-from packaging.version import Version
 from pyspark.ml import Pipeline
 from pyspark.ml.classification import (
     LinearSVC,
@@ -218,10 +216,6 @@ def test_basic_estimator(dataset_binomial):
             assert loaded_model.stages[0].uid == model.uid
 
 
-@pytest.mark.skipif(
-    Version(pyspark.__version__) < Version("3.1"),
-    reason="This test require spark version >= 3.1",
-)
 def test_models_in_allowlist_exist(spark_session):
     mlflow.pyspark.ml.autolog()  # initialize the variable `mlflow.pyspark.ml._log_model_allowlist`
 
@@ -637,7 +631,7 @@ def test_param_search_estimator(
         assert math.isclose(avg_metric_value, run_data.metrics[avg_metric_name], rel_tol=1e-6)
         assert math.isclose(avg_metric_value, float(row.get(avg_metric_name)), rel_tol=1e-6)
 
-        if isinstance(estimator, CrossValidator) and Version(pyspark.__version__) >= Version("3.3"):
+        if isinstance(estimator, CrossValidator):
             std_metric_name = f"std_{metric_name}"
             std_metric_value = model.stdMetrics[row_index]
             assert math.isclose(std_metric_value, run_data.metrics[std_metric_name], rel_tol=1e-6)

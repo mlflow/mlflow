@@ -5,6 +5,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from fastapi import Request
+from pydantic import BaseModel
 
 from mlflow.entities.gateway_guardrail import GuardrailStage
 from mlflow.gateway.guardrails import JudgeGuardrail, UnsupportedGuardrailScorerError
@@ -73,17 +74,22 @@ async def run_pre_llm_guardrails(
     payload_dict: dict[str, Any],
     auth_headers: dict[str, str] | None = None,
     usage_tracking: bool = False,
-    payload_schema: dict[str, Any] | None = None,
+    payload_model: type[BaseModel] | None = None,
 ) -> dict[str, Any]:
     """Run pre-LLM guardrails on the request payload. Returns the (possibly modified) dict."""
-    for guardrail in guardrails:
-        if guardrail.stage == GuardrailStage.BEFORE:
-            payload_dict = await guardrail.process_request(
-                payload_dict,
-                auth_headers=auth_headers,
-                usage_tracking=usage_tracking,
-                payload_schema=payload_schema,
-            )
+    pre_llm_guardrails = [g for g in guardrails if g.stage == GuardrailStage.BEFORE]
+    if not pre_llm_guardrails:
+        return payload_dict
+
+    # Generating the JSON schema takes milliseconds, so only do it when a guardrail runs.
+    schema = payload_model.model_json_schema() if payload_model else None
+    for guardrail in pre_llm_guardrails:
+        payload_dict = await guardrail.process_request(
+            payload_dict,
+            auth_headers=auth_headers,
+            usage_tracking=usage_tracking,
+            payload_schema=schema,
+        )
     return payload_dict
 
 

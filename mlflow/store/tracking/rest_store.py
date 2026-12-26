@@ -180,7 +180,7 @@ from mlflow.tracing.utils.otlp import (
     resource_to_otel_proto,
 )
 from mlflow.utils.databricks_utils import databricks_api_disabled
-from mlflow.utils.proto_json_utils import message_to_dict, message_to_json
+from mlflow.utils.proto_json_utils import message_to_dict, message_to_json, parse_dict
 from mlflow.utils.rest_utils import (
     _REST_API_PATH_PREFIX,
     _V3_ISSUES_REST_API_PATH_PREFIX,
@@ -196,6 +196,7 @@ from mlflow.utils.rest_utils import (
     get_single_trace_endpoint,
     get_trace_tag_endpoint,
     http_request,
+    http_request_safe,
     verify_rest_response,
 )
 from mlflow.utils.validation import (
@@ -1474,12 +1475,21 @@ class RestStore(
             req.max_results = max_results
         if page_token is not None:
             req.page_token = page_token
-        response_proto = self._call_endpoint(
-            ListReviewQueueItems,
-            message_to_json(req),
+        self._validate_workspace_support_if_specified()
+        # Assignees are an opt-in JSON extension of the protobuf response.
+        response = http_request_safe(
+            host_creds=self.get_host_creds(),
             endpoint=f"{_V3_REVIEW_QUEUES_REST_API_PATH_PREFIX}/items/list",
+            method="GET",
+            params={**message_to_dict(req), "include_assignees": "true"},
+            raise_on_status=False,
         )
-        items = [ReviewQueueItem.from_proto(i) for i in response_proto.items]
+        body = response.json()
+        response_proto = ListReviewQueueItems.Response()
+        parse_dict(body, response_proto)
+        items = [ReviewQueueItem.from_proto(item) for item in response_proto.items]
+        for item, entry in zip(items, body.get("items") or [], strict=True):
+            item.assignees = entry.get("assignees")
         return PagedList(items, response_proto.next_page_token or None)
 
     def set_review_queue_item_status(self, queue_id, *, item_id, status, completed_by=None):
@@ -2487,7 +2497,7 @@ class RestStore(
 
         Args:
             dataset_id: The ID of the dataset to update.
-            tags: Dictionary of tags to update.
+            tags: Dictionary of tags to update. Setting a value to None removes the tag.
         """
         req = SetDatasetTags(
             tags=json.dumps(tags),

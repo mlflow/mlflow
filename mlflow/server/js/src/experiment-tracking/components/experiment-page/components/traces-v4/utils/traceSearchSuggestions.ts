@@ -4,6 +4,7 @@ import {
   SESSION_ID_METADATA_KEY,
   SOURCE_NAME_METADATA_KEY,
   getSerializedExpectationValue,
+  isInternalAssessmentName,
   type ModelTraceInfoV3,
 } from '@databricks/web-shared/model-trace-explorer';
 import { FilterOp, type FilterClause, type FilterFieldDef } from '@databricks/web-shared/traces-table';
@@ -288,7 +289,7 @@ const collectKeyedValues = (field: FilterFieldDef, traces: ModelTraceInfoV3[]): 
   for (const trace of traces) {
     if (field.id === 'assessment' || field.id === 'expectation' || field.id === 'rationale') {
       for (const assessment of trace.assessments ?? []) {
-        if (assessment.valid === false || assessment.error) {
+        if (assessment.valid === false || assessment.error || isInternalAssessmentName(assessment.assessment_name)) {
           continue;
         }
         // Keep names and values scoped to the namespace that the clause compiles into.
