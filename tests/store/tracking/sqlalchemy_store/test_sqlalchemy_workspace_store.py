@@ -49,10 +49,12 @@ from mlflow.entities.workspace import TraceArchivalConfig
 from mlflow.environment_variables import (
     MLFLOW_ENABLE_WORKSPACES,
     MLFLOW_SQL_TRACE_ROLLUPS_ENABLED,
+    MLFLOW_SQLITE_REGEXP_TIMEOUT_SECONDS,
     MLFLOW_TRACE_ARCHIVAL_CONFIG,
 )
 from mlflow.exceptions import MlflowException
 from mlflow.genai import scorer as scorer_decorator
+from mlflow.store.db.db_types import SQLITE
 from mlflow.store.db.trace_rollups import run_sql_trace_rollups
 from mlflow.store.tracing.sqlalchemy_store import SqlAlchemyTraceStore
 from mlflow.store.tracking.dbmodels.models import (
@@ -2021,6 +2023,64 @@ def test_search_traces_with_assessment_pattern_filters_is_workspace_scoped(
             locations=[exp_a], filter_string="feedback.rating LIKE 'go%'"
         )
         assert traces == []
+
+
+def test_search_traces_rlike_time_limit_with_workspaces(workspace_tracking_store, monkeypatch):
+    if workspace_tracking_store.db_type != SQLITE:
+        pytest.skip("Other databases evaluate RLIKE themselves.")
+
+    with WorkspaceContext("team-rlike-limit-a"):
+        exp_a = workspace_tracking_store.create_experiment("exp-rlike-limit-a")
+        _create_trace(workspace_tracking_store, "trace-a", exp_a, tags={"key": "a" * 26 + "b"})
+
+    with WorkspaceContext("team-rlike-limit-b"):
+        exp_b = workspace_tracking_store.create_experiment("exp-rlike-limit-b")
+        _create_trace(workspace_tracking_store, "trace-b", exp_b, tags={"key": "aab"})
+
+    monkeypatch.setenv(MLFLOW_SQLITE_REGEXP_TIMEOUT_SECONDS.name, "0.2")
+
+    with WorkspaceContext("team-rlike-limit-a"):
+        with pytest.raises(
+            MlflowException, match=MLFLOW_SQLITE_REGEXP_TIMEOUT_SECONDS.name
+        ) as exc_info:
+            workspace_tracking_store.search_traces(
+                locations=[exp_a], filter_string="tag.key RLIKE '(a|a)*$'"
+            )
+        assert exc_info.value.error_code == "INVALID_PARAMETER_VALUE"
+
+    # A search cancelled in one workspace leaves searches in another unaffected.
+    with WorkspaceContext("team-rlike-limit-b"):
+        traces, _ = workspace_tracking_store.search_traces(
+            locations=[exp_b], filter_string="tag.key RLIKE '^a+b$'"
+        )
+        assert [trace.trace_id for trace in traces] == ["trace-b"]
+
+
+def test_search_traces_unsupported_rlike_pattern_with_workspaces(workspace_tracking_store):
+    if workspace_tracking_store.db_type != SQLITE:
+        pytest.skip("Other databases evaluate RLIKE themselves.")
+
+    with WorkspaceContext("team-rlike-pattern-a"):
+        exp_a = workspace_tracking_store.create_experiment("exp-rlike-pattern-a")
+        _create_trace(workspace_tracking_store, "trace-a", exp_a, tags={"key": "aab"})
+
+    with WorkspaceContext("team-rlike-pattern-b"):
+        exp_b = workspace_tracking_store.create_experiment("exp-rlike-pattern-b")
+        _create_trace(workspace_tracking_store, "trace-b", exp_b, tags={"key": "aab"})
+
+    with WorkspaceContext("team-rlike-pattern-a"):
+        with pytest.raises(MlflowException, match="too long") as exc_info:
+            workspace_tracking_store.search_traces(
+                locations=[exp_a], filter_string="tag.key RLIKE 'a{1000000}'"
+            )
+        assert exc_info.value.error_code == "INVALID_PARAMETER_VALUE"
+
+    # A search refused in one workspace leaves searches in another unaffected.
+    with WorkspaceContext("team-rlike-pattern-b"):
+        traces, _ = workspace_tracking_store.search_traces(
+            locations=[exp_b], filter_string="tag.key RLIKE '^a+b$'"
+        )
+        assert [trace.trace_id for trace in traces] == ["trace-b"]
 
 
 @pytest.mark.parametrize(

@@ -85,3 +85,11 @@ aiohttp:
   pip_release: aiohttp
   minimum: "3.7.0"
   max_major_version: 3
+
+# Evaluates `RLIKE` filters on SQLite with a time limit, which the standard library `re` lacks.
+regex:
+  pip_release: regex
+  # 2022.6.2 is the first release whose `regex.compile` takes `cache_pattern`, which
+  # `mlflow/store/db/utils.py` uses.
+  minimum: "2022.6.2"
+  max_major_version: 2026
