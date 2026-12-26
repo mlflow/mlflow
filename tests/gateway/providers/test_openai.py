@@ -12,6 +12,10 @@ from mlflow.gateway.exceptions import AIGatewayException
 from mlflow.gateway.providers.base import PassthroughAction
 from mlflow.gateway.providers.openai import OpenAIAdapter, OpenAIProvider
 from mlflow.gateway.schemas import chat, completions, embeddings
+from mlflow.tracing.client import TracingClient
+from mlflow.tracing.constant import SpanAttributeKey
+from mlflow.tracking.fluent import _get_experiment_id
+from mlflow.utils.uri import append_to_uri_path
 
 from tests.gateway.tools import (
     MockAsyncResponse,
@@ -1125,6 +1129,40 @@ async def test_openai_passthrough_responses():
 
         # Verify response is raw OpenAI Responses API format
         assert response == mock_response
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("api_type", ["azure", "azuread"])
+@pytest.mark.parametrize("payload", [{}, {"model": "x"}])
+@pytest.mark.parametrize(
+    ("deployment", "expected_model"),
+    [
+        # The endpoint's deployment is priced by the endpoint's model, however it is spelled.
+        ("test-gpt35", "gpt-4o-mini"),
+        ("/test-gpt35", "gpt-4o-mini"),
+        ("Test-GPT35", "gpt-4o-mini"),
+        ("test%2Dgpt35", "gpt-4o-mini"),
+        ("test\t-gpt35", "gpt-4o-mini"),
+        ("gpt-5", "gpt-5"),
+    ],
+)
+async def test_azure_proxy_records_model_of_deployment_in_path(
+    api_type, payload, deployment, expected_model
+):
+    provider = OpenAIProvider(EndpointConfig(**azure_config(api_type)), enable_tracing=True)
+    mock_client = mock_http_client(MockAsyncResponse(chat_response()))
+    path = f"{deployment}/chat/completions"
+
+    with mock.patch("aiohttp.ClientSession", return_value=mock_client):
+        await provider.proxy(path, payload)
+
+    mock_client.post.assert_called_once()
+    assert mock_client.post.call_args.args[0] == append_to_uri_path(
+        "https://test-azureopenai.openai.azure.com/openai/deployments?api-version=2023-05-15", path
+    )
+    [trace] = TracingClient().search_traces(locations=[_get_experiment_id()])
+    [span] = trace.data.spans
+    assert span.attributes[SpanAttributeKey.MODEL] == expected_model
 
 
 @pytest.mark.asyncio

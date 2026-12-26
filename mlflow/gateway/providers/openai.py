@@ -1,8 +1,9 @@
 import json
 import os
+import re
 import warnings
 from typing import TYPE_CHECKING, Any, AsyncIterable
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import unquote, urlparse, urlunparse
 
 from mlflow.environment_variables import MLFLOW_ENABLE_UC_FUNCTIONS
 from mlflow.exceptions import MlflowException
@@ -32,6 +33,7 @@ from mlflow.gateway.uc_function_utils import (
     prepend_uc_functions,
 )
 from mlflow.gateway.utils import parse_sse_lines, stream_sse_data
+from mlflow.tracing.constant import SpanAttributeKey
 from mlflow.utils.uri import append_to_uri_path, append_to_uri_query_params
 
 if TYPE_CHECKING:
@@ -625,6 +627,20 @@ class OpenAIProvider(BaseProvider):
             if token_usage:
                 return token_usage
         return {}
+
+    def _get_proxy_attributes(self, path: str, payload: dict[str, Any]) -> dict[str, str]:
+        attrs = super()._get_proxy_attributes(path, payload)
+        if self.openai_config.openai_api_type in (OpenAIAPIType.AZURE, OpenAIAPIType.AZUREAD):
+            # Azure takes the deployment from the URL, not the model in the body. Normalize the
+            # path like yarl does when sending the request, so that an encoded name still matches.
+            normalized_path = unquote(re.sub(r"[\t\r\n]", "", path))
+            deployment = normalized_path.lstrip("/").split("/", 1)[0]
+            attrs[SpanAttributeKey.MODEL] = (
+                self.config.model.name
+                if deployment.lower() == self.openai_config.openai_deployment_name.lower()
+                else deployment
+            )
+        return attrs
 
     async def _proxy(
         self,
