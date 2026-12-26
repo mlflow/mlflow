@@ -101,7 +101,7 @@ class InMemoryTraceManager:
             )
             self._otel_id_to_mlflow_trace_id[otel_trace_id] = trace_info.trace_id
 
-    def acquire_remote_trace(self, otel_trace_id: int, trace_info: TraceInfo) -> bool:
+    def acquire_remote_trace(self, otel_trace_id: int, trace_info: TraceInfo) -> _Trace | None:
         """
         Register a remote trace for a distributed tracing context, or share the one already
         registered by an overlapping context (e.g. concurrent requests from the same client trace).
@@ -111,8 +111,9 @@ class InMemoryTraceManager:
             trace_info: The placeholder trace info to register if the trace is not in memory.
 
         Returns:
-            True if the caller must call `release_remote_trace` when its context exits. False if
-            the trace was started in this process, in which case it is left untouched.
+            The acquired trace, which the caller must pass to `release_remote_trace` when its
+            context exits. None if the trace was started in this process, in which case it is left
+            untouched.
         """
         with self._lock:
             trace = self._traces.get(trace_info.trace_id)
@@ -120,22 +121,28 @@ class InMemoryTraceManager:
                 self.register_trace(otel_trace_id, trace_info, is_remote_trace=True)
                 trace = self._traces[trace_info.trace_id]
             elif not trace.is_remote_trace:
-                return False
+                return None
             trace.remote_context_count += 1
-            return True
+            return trace
 
-    def release_remote_trace(self, otel_trace_id: int) -> None:
+    def release_remote_trace(self, otel_trace_id: int, acquired_trace: _Trace) -> None:
         """
         Release a remote trace acquired by `acquire_remote_trace`, and remove it from memory once
         no other context uses it.
+
+        Args:
+            otel_trace_id: The OpenTelemetry trace ID of the remote trace.
+            acquired_trace: The trace returned by `acquire_remote_trace`.
         """
         with self._lock:
-            trace = self._traces.get(self._otel_id_to_mlflow_trace_id.get(otel_trace_id))
-            if trace is not None:
-                trace.remote_context_count -= 1
-                if trace.remote_context_count > 0:
-                    return
-            self.pop_trace(otel_trace_id)
+            acquired_trace.remote_context_count -= 1
+            if acquired_trace.remote_context_count > 0:
+                return
+            # The cache may have evicted the acquired trace, and a later context may have registered
+            # the same trace ID again. That registration belongs to the later context.
+            current_trace = self._traces.get(acquired_trace.info.trace_id)
+            if current_trace is None or current_trace is acquired_trace:
+                self.pop_trace(otel_trace_id)
 
     def register_span(self, span: LiveSpan):
         """

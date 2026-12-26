@@ -222,11 +222,17 @@ class MlflowV3SpanExporter(SpanExporter):
         self, manager: InMemoryTraceManager, spans: Sequence[ReadableSpan]
     ) -> list[ReadableSpan]:
         roots = []
-        # Flush any previously deferred root spans whose background spans have now ended.
-        # Copy the keys under the lock, then check has_open_spans() outside the lock to
-        # avoid holding _deferred_lock while acquiring InMemoryTraceManager._lock (deadlock risk).
-        with self._deferred_lock:
-            deferred_ids = list(self._deferred_root_spans.keys())
+        deferred_ids = []
+        # Spans of remote traces skip the batch processor, so when they are exported, ended spans of
+        # a deferred local trace may still be in its queue. Leave the deferred trace in memory until
+        # the next export of local spans, or those queued spans would be dropped.
+        if self._has_local_trace_span(manager, spans):
+            # Flush any previously deferred root spans whose background spans have now ended.
+            # Copy the keys under the lock, then check has_open_spans() outside the lock to
+            # avoid holding _deferred_lock while acquiring InMemoryTraceManager._lock (deadlock
+            # risk).
+            with self._deferred_lock:
+                deferred_ids = list(self._deferred_root_spans.keys())
         for otel_trace_id in deferred_ids:
             if not manager.has_open_spans(otel_trace_id):
                 with self._deferred_lock:
@@ -249,6 +255,16 @@ class MlflowV3SpanExporter(SpanExporter):
 
             roots.append(span)
         return roots
+
+    def _has_local_trace_span(
+        self, manager: InMemoryTraceManager, spans: Sequence[ReadableSpan]
+    ) -> bool:
+        for span in spans:
+            trace_id = manager.get_mlflow_trace_id_from_otel_id(span.context.trace_id)
+            with manager.get_trace(trace_id) as trace:
+                if trace is not None and not trace.is_remote_trace:
+                    return True
+        return False
 
     def _do_export_trace(self, manager: InMemoryTraceManager, span: ReadableSpan) -> None:
         manager_trace = manager.pop_trace(span.context.trace_id)

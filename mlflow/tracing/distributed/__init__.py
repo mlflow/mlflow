@@ -138,7 +138,7 @@ def set_tracing_context_from_http_request_headers(headers: dict[str, str]):
 
     token = None
     otel_trace_id = None
-    acquired_remote_trace = False
+    acquired_remote_trace = None
     trace_manager = InMemoryTraceManager.get_instance()
     try:
         headers = dict(headers)
@@ -181,5 +181,5 @@ def set_tracing_context_from_http_request_headers(headers: dict[str, str]):
     finally:
         if token is not None:
             get_context_api().detach(token)
-        if acquired_remote_trace:
-            trace_manager.release_remote_trace(otel_trace_id)
+        if acquired_remote_trace is not None:
+            trace_manager.release_remote_trace(otel_trace_id, acquired_remote_trace)

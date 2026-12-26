@@ -250,6 +250,64 @@ def test_overlapping_requests_in_same_remote_trace(
 
 
 @skip_when_testing_trace_sdk
+def test_remote_trace_registered_again_after_eviction_outlives_original_context():
+    with mlflow.start_span("client-root") as client_span:
+        headers = get_tracing_context_headers_for_http_request()
+    mlflow.flush_trace_async_logging()
+
+    original_started = threading.Event()
+    trace_registered_again = threading.Event()
+
+    def handle_original_request():
+        with set_tracing_context_from_http_request_headers(headers):
+            original_started.set()
+            assert trace_registered_again.wait(REQUEST_TIMEOUT)
+
+    trace_manager = InMemoryTraceManager.get_instance()
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="original-request") as executor:
+        future = executor.submit(handle_original_request)
+        assert original_started.wait(REQUEST_TIMEOUT)
+        # Simulate the trace cache evicting the trace due to its TTL or maximum size.
+        del trace_manager._traces[client_span.trace_id]
+        with set_tracing_context_from_http_request_headers(headers):
+            trace_registered_again.set()
+            future.result()
+            with mlflow.start_span("later"):
+                pass
+
+    with trace_manager.get_trace(client_span.trace_id) as in_memory_trace:
+        assert in_memory_trace is None
+
+    trace = _wait_for_trace(client_span.trace_id, expected_span_count=2)
+    assert {s.name for s in trace.data.spans} == {"client-root", "later"}
+
+
+@skip_when_testing_trace_sdk
+def test_remote_span_export_keeps_queued_spans_of_deferred_local_trace(monkeypatch):
+    monkeypatch.setenv("MLFLOW_USE_BATCH_SPAN_PROCESSOR", "true")
+    # Keep ended spans in the batch processor queue until the explicit flush.
+    monkeypatch.setenv("MLFLOW_ASYNC_TRACE_LOGGING_MAX_INTERVAL_MILLIS", "600000")
+
+    with mlflow.start_span("client-root"):
+        headers = get_tracing_context_headers_for_http_request()
+
+    with mlflow.start_span("local-root") as local_root:
+        background_child = mlflow.start_span_no_context("background", parent_span=local_root)
+    # Export the root while its child is still running, which defers the trace export.
+    mlflow.flush_trace_async_logging()
+    background_child.end()
+
+    with set_tracing_context_from_http_request_headers(headers):
+        with mlflow.start_span("server-handler"):
+            pass
+
+    trace = _wait_for_trace(local_root.trace_id, expected_span_count=2)
+    assert {s.name for s in trace.data.spans} == {"local-root", "background"}
+    with InMemoryTraceManager.get_instance().get_trace(local_root.trace_id) as in_memory_trace:
+        assert in_memory_trace is None
+
+
+@skip_when_testing_trace_sdk
 def test_remote_span_attachments_are_uploaded(async_logging_enabled):
     with mlflow.start_span("client-root") as client_span:
         client_span.set_inputs({
