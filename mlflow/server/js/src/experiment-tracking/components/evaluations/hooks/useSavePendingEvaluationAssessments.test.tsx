@@ -146,6 +146,54 @@ describe('useSavePendingEvaluationAssessments', () => {
     isDraft: isDraft || undefined,
   });
 
+  test.each([
+    { booleanValue: false, numericValue: null },
+    { booleanValue: true, numericValue: null },
+    { booleanValue: null, numericValue: 0 },
+    { booleanValue: null, numericValue: 2 },
+    { booleanValue: null, numericValue: -1 },
+    { booleanValue: null, numericValue: null },
+    { booleanValue: undefined, numericValue: undefined },
+    { stringValue: '', timestamp: 0 },
+    { stringValue: 'review text', timestamp: 123 },
+    { stringValue: null, timestamp: 1 },
+    { stringValue: undefined, timestamp: 1 },
+  ])('saves assessment values %j', async (values) => {
+    const assessment: RunEvaluationResultAssessmentDraft = {
+      name: 'test-assessment',
+      source: { sourceType: 'HUMAN', sourceId: 'reviewer@example.com', metadata: {} },
+      timestamp: 1,
+      ...values,
+      isDraft: true,
+    };
+    const { result } = renderTestHook();
+
+    await act(async () => {
+      await result.current.savePendingAssessments('test-run-uuid', 'test-evaluation-id', [assessment]);
+    });
+
+    expect(uploadArtifactApi).toHaveBeenLastCalledWith('test-run-uuid', '_assessments.json', {
+      columns: sampleExistingAssessmentData.columns,
+      data: [
+        ...sampleExistingAssessmentData.data,
+        [
+          'test-evaluation-id',
+          'test-assessment',
+          { source_type: 'HUMAN', source_id: 'reviewer@example.com', source_metadata: {} },
+          values.timestamp ?? 1,
+          values.booleanValue ?? null,
+          values.numericValue ?? null,
+          values.stringValue ?? null,
+          null,
+          null,
+          null,
+          null,
+        ],
+      ],
+    });
+    expect(result.current.isSaving).toBe(false);
+  });
+
   test('it should save pending assessments to the simulated upload function', async () => {
     const sampleEvaluationAssessments = [
       createAssessmentObject('overall_assessment', 'yes', true, false, true),
