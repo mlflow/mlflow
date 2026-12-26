@@ -3167,15 +3167,21 @@ def test_link_traces_to_run_and_search_traces(mlflow_client, store_type):
     assert set(linked_trace_ids) == {trace_id_1, trace_id_2}
 
 
-def test_get_metric_history_bulk_interval_graphql(mlflow_client):
+@pytest.mark.parametrize(
+    ("metric_values", "expected_values"),
+    [(list(range(10)), list(range(10))), ([1.25, math.nan, -2.5], [1.25, None, -2.5])],
+)
+def test_get_metric_history_bulk_interval_graphql(mlflow_client, metric_values, expected_values):
     name = "GraphqlTest"
     mlflow_client.create_registered_model(name)
     experiment_id = mlflow_client.create_experiment(name)
     created_run = mlflow_client.create_run(experiment_id)
 
     metric_name = "metric_0"
-    for i in range(10):
-        mlflow_client.log_metric(created_run.info.run_id, metric_name, i, step=i)
+    for i, value in enumerate(metric_values):
+        mlflow_client.log_metric(
+            created_run.info.run_id, metric_name, value, timestamp=1000 + i, step=i
+        )
 
     response = requests.post(
         f"{mlflow_client.tracking_uri}/graphql",
@@ -3187,8 +3193,11 @@ def test_get_metric_history_bulk_interval_graphql(mlflow_client):
                         metricKey: "{metric_name}",
                     }}) {{
                         metrics {{
+                            __typename
                             key
                             timestamp
+                            step
+                            runId
                             value
                         }}
                     }}
@@ -3201,7 +3210,18 @@ def test_get_metric_history_bulk_interval_graphql(mlflow_client):
 
     assert response.status_code == 200
     json = response.json()
-    expected = [{"key": metric_name, "timestamp": mock.ANY, "value": i} for i in range(10)]
+    assert json["errors"] is None
+    expected = [
+        {
+            "__typename": "MlflowMetricWithRunId",
+            "key": metric_name,
+            "timestamp": str(1000 + i),
+            "step": str(i),
+            "runId": created_run.info.run_id,
+            "value": value,
+        }
+        for i, value in enumerate(expected_values)
+    ]
     assert json["data"]["mlflowGetMetricHistoryBulkInterval"]["metrics"] == expected
 
 
