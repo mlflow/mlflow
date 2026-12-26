@@ -193,7 +193,7 @@ class DatabricksProvider(OpenAICompatibleProvider):
         gen = send_proxy_request(self._get_headers(headers), root, path, payload)
         meta = await gen.__anext__()
         if meta["is_streaming"]:
-            return gen
+            return self._stream_passthrough_with_usage(gen)
         body = await gen.__anext__()
         await gen.aclose()
         return body

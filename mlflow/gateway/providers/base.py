@@ -1,4 +1,6 @@
 import asyncio
+import logging
+import re
 from abc import ABC, abstractmethod
 from enum import Enum
 from typing import Any, AsyncIterable
@@ -17,6 +19,8 @@ from mlflow.tracing.fluent import start_span_no_context
 from mlflow.types.chat import ImageContentPart, TextContentPart
 from mlflow.utils.annotations import developer_stable
 from mlflow.utils.validation import _validate_gateway_traffic_weights
+
+_logger = logging.getLogger(__name__)
 
 
 class PassthroughAction(str, Enum):
@@ -397,10 +401,7 @@ class BaseProvider(ABC):
                 async def proxy():
                     span = mlflow.get_current_active_span()
                     if span is not None:
-                        span.set_attributes({
-                            **self._get_provider_attributes(),
-                            GatewaySpanAttributeKey.PROXY_PATH: path,
-                        })
+                        span.set_attributes(self._get_proxy_attributes(path, payload))
                     async for chunk in result:
                         yield chunk
 
@@ -411,19 +412,15 @@ class BaseProvider(ABC):
                 async def proxy():
                     span = mlflow.get_current_active_span()
                     if span is not None:
-                        span.set_attributes({
-                            **self._get_provider_attributes(),
-                            GatewaySpanAttributeKey.PROXY_PATH: path,
-                        })
+                        span.set_attributes(self._get_proxy_attributes(path, payload))
+                        if token_usage := self._extract_proxy_token_usage(result):
+                            span.set_attribute(SpanAttributeKey.CHAT_USAGE, token_usage)
                     return result
 
                 return await proxy()
         except (Exception, asyncio.CancelledError) as e:
             with mlflow.start_span(span_type=SpanType.LLM, name=self._get_span_name()) as span:
-                span.set_attributes({
-                    **self._get_provider_attributes(),
-                    GatewaySpanAttributeKey.PROXY_PATH: path,
-                })
+                span.set_attributes(self._get_proxy_attributes(path, payload))
                 if isinstance(e, asyncio.CancelledError):
                     span.set_status("ERROR")
                 raise
@@ -467,6 +464,32 @@ class BaseProvider(ABC):
                 attrs[SpanAttributeKey.MODEL] = model_name
         return attrs
 
+    def _get_proxy_attributes(self, path: str, payload: dict[str, Any]) -> dict[str, str]:
+        """Get span attributes for a raw proxy call.
+
+        The raw proxy forwards the caller's model, which can differ from the endpoint's (e.g.
+        Claude Code uses several models), so record that one for the cost to be correct.
+        """
+        attrs = {
+            **self._get_provider_attributes(),
+            GatewaySpanAttributeKey.PROXY_PATH: path,
+        }
+        # Gemini names the model in the path: v1beta/models/<model>:generateContent
+        if match := re.search(r"(?:^|/)models/([^/:?]+):", path):
+            attrs[SpanAttributeKey.MODEL] = match.group(1)
+        elif (model := payload.get("model")) and isinstance(model, str):
+            attrs[SpanAttributeKey.MODEL] = model
+        return attrs
+
+    def _extract_proxy_token_usage(self, result: Any) -> dict[str, int] | None:
+        # The raw proxy reaches any upstream API, so a response in an unknown format must not
+        # fail the request.
+        try:
+            return self._extract_passthrough_token_usage(None, result)
+        except Exception:
+            _logger.debug("Failed to extract token usage from proxy response", exc_info=True)
+            return None
+
     def _extract_token_usage(self, result) -> dict[str, int] | None:
         """Extract token usage from a response object if available."""
         if not hasattr(result, "usage") or result.usage is None:
@@ -493,7 +516,7 @@ class BaseProvider(ABC):
         return token_usage or None
 
     def _extract_passthrough_token_usage(
-        self, action: PassthroughAction, result: dict[str, Any]
+        self, action: PassthroughAction | None, result: dict[str, Any]
     ) -> dict[str, int] | None:
         """
         Extract token usage from a passthrough response dictionary.
@@ -502,7 +525,7 @@ class BaseProvider(ABC):
         response formats for passthrough endpoints.
 
         Args:
-            action: The passthrough action that was performed.
+            action: The passthrough action that was performed, or None for the raw proxy.
             result: The raw response dictionary from the provider API.
 
         Returns:
@@ -695,8 +718,10 @@ class BaseProvider(ABC):
         accumulated_usage: dict[str, int] = {}
         try:
             async for chunk in stream:
-                chunk_usage = self._extract_streaming_token_usage(chunk)
-                accumulated_usage.update(chunk_usage)
+                try:
+                    accumulated_usage.update(self._extract_streaming_token_usage(chunk))
+                except Exception:
+                    _logger.debug("Failed to extract token usage from chunk", exc_info=True)
                 yield chunk
         finally:
             accumulated_usage = self._normalize_streaming_token_usage(accumulated_usage)

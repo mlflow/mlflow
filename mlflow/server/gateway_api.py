@@ -2049,4 +2049,8 @@ async def raw_proxy(endpoint_name: str, path: str, request: Request):
         return StreamingResponse(
             safe_stream(_prepend(first, gen), as_bytes=True), media_type="text/event-stream"
         )
+    # A non-streaming body is the only item. Run the generator to its end so that the trace is
+    # completed and the budget cost is recorded.
+    async for _ in gen:
+        pass
     return first

@@ -556,7 +556,7 @@ class OpenAIProvider(BaseProvider):
         return OpenAIAdapter.model_to_embeddings(resp, self.config)
 
     def _extract_passthrough_token_usage(
-        self, action: PassthroughAction, result: dict[str, Any]
+        self, action: PassthroughAction | None, result: dict[str, Any]
     ) -> dict[str, int] | None:
         """
         Extract token usage from OpenAI passthrough response.
@@ -568,10 +568,8 @@ class OpenAIProvider(BaseProvider):
         if not usage:
             return None
 
-        if action in (
-            PassthroughAction.OPENAI_RESPONSES,
-            PassthroughAction.OPENAI_RESPONSES_COMPACT,
-        ):
+        # Tell the formats apart by their keys, because the raw proxy has no action.
+        if "input_tokens" in usage:
             return self._extract_token_usage_from_dict(
                 usage,
                 "input_tokens",
@@ -639,7 +637,7 @@ class OpenAIProvider(BaseProvider):
         )
         meta = await gen.__anext__()
         if meta["is_streaming"]:
-            return gen
+            return self._stream_passthrough_with_usage(gen)
         body = await gen.__anext__()
         await gen.aclose()
         return body

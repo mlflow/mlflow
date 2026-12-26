@@ -310,7 +310,7 @@ class OpenAICompatibleProvider(BaseProvider):
     # ---- passthrough ----
 
     def _extract_passthrough_token_usage(
-        self, action: PassthroughAction, result: dict[str, Any]
+        self, action: PassthroughAction | None, result: dict[str, Any]
     ) -> dict[str, int] | None:
         usage = result.get("usage")
         if not usage:
@@ -349,7 +349,7 @@ class OpenAICompatibleProvider(BaseProvider):
         )
         meta = await gen.__anext__()
         if meta["is_streaming"]:
-            return gen
+            return self._stream_passthrough_with_usage(gen)
         body = await gen.__anext__()
         await gen.aclose()
         return body
