@@ -477,7 +477,10 @@ class BaseProvider(ABC):
         # Gemini names the model in the path: v1beta/models/<model>:generateContent
         if match := re.search(r"(?:^|/)models/([^/:?]+):", path):
             attrs[SpanAttributeKey.MODEL] = match.group(1)
-        elif (model := payload.get("model")) and isinstance(model, str):
+        elif (
+            # The proxy forwards any JSON body, which may not be an object.
+            isinstance(payload, dict) and (model := payload.get("model")) and isinstance(model, str)
+        ):
             attrs[SpanAttributeKey.MODEL] = model
         return attrs
 

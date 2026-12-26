@@ -5261,6 +5261,23 @@ async def test_raw_proxy_returns_response_with_unknown_usage_format(
 
 
 @pytest.mark.asyncio
+async def test_raw_proxy_forwards_non_object_body(store: SqlAlchemyStore):
+    endpoint = _create_endpoint(store, "test", "openai")
+    request = create_mock_request()
+    request.json = AsyncMock(return_value=[1])
+    request.url.query = ""
+
+    with patch.object(OpenAIProvider, "_proxy", return_value={"ok": True}) as proxy:
+        assert await raw_proxy(endpoint.name, "v1/other", request) == {"ok": True}
+        proxy.side_effect = HTTPException(status_code=400, detail="body must be an object")
+        with pytest.raises(HTTPException, match="body must be an object") as exc:
+            await raw_proxy(endpoint.name, "v1/other", request)
+
+    assert exc.value.status_code == 400
+    assert [call.args[1] for call in proxy.await_args_list] == [[1], [1]]
+
+
+@pytest.mark.asyncio
 async def test_guardrail_spans_created_when_usage_tracking_on(store: SqlAlchemyStore):
     endpoint_name = "ep-guardrail-tracing"
     experiment_id = store.create_experiment(f"gateway/{endpoint_name}")
