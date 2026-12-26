@@ -25,9 +25,10 @@ from mlflow.tracing.trace_manager import InMemoryTraceManager
 from mlflow.tracing.utils import (
     add_size_stats_to_trace_metadata,
     encode_span_id,
-    get_experiment_id_for_trace,
+    get_in_memory_experiment_id_for_trace,
     maybe_get_request_id,
 )
+from mlflow.tracking.fluent import _get_experiment_id
 from mlflow.utils.databricks_utils import is_in_databricks_notebook
 from mlflow.utils.uri import get_db_info_from_uri, is_databricks_uri
 from mlflow.utils.workspace_context import ServerWorkspaceContext
@@ -154,7 +155,7 @@ class MlflowV3SpanExporter(SpanExporter):
 
     def _collect_mlflow_spans_for_export(
         self, spans: Sequence[ReadableSpan]
-    ) -> tuple[dict[tuple[str, str | None], list[Span]], set[str]]:
+    ) -> tuple[dict[tuple[str | None, str | None], list[Span]], set[str]]:
         """
         Collect MLflow spans from ReadableSpans for export, grouped by (experiment_id, workspace).
 
@@ -167,7 +168,8 @@ class MlflowV3SpanExporter(SpanExporter):
 
         Returns:
             A tuple of a dictionary mapping (experiment_id, workspace) to list of MLflow Span
-            objects, and the set of MLflow trace IDs that are remote (distributed) traces.
+            objects, and the set of MLflow trace IDs that are remote (distributed) traces. The
+            experiment_id is None if resolving it requires a request to the tracking server.
         """
         manager = InMemoryTraceManager.get_instance()
         spans_by_experiment_and_workspace = defaultdict(list)
@@ -190,14 +192,14 @@ class MlflowV3SpanExporter(SpanExporter):
                 try:
                     experiment_id = trace.info.experiment_id if trace else None
                 except AttributeError:
-                    # Remote/distributed traces may have trace_location=None
+                    # Remote traces have trace_location=None if the caller's experiment is unknown
                     experiment_id = None
                 if trace is not None:
                     workspace = trace.workspace
                     if trace.is_remote_trace:
                         remote_trace_ids.add(mlflow_trace_id)
             if experiment_id is None:
-                experiment_id = get_experiment_id_for_trace(span)
+                experiment_id = get_in_memory_experiment_id_for_trace(span)
             spans_by_experiment_and_workspace[(experiment_id, workspace)].append(mlflow_span)
 
         return spans_by_experiment_and_workspace, remote_trace_ids
@@ -308,7 +310,7 @@ class MlflowV3SpanExporter(SpanExporter):
 
     def _log_spans(
         self,
-        experiment_id: str,
+        experiment_id: str | None,
         spans: list[Span],
         workspace: str | None = None,
         remote_trace_ids: set[str] | None = None,
@@ -317,7 +319,9 @@ class MlflowV3SpanExporter(SpanExporter):
         Helper method to log spans with error handling.
 
         Args:
-            experiment_id: The experiment ID to log spans to.
+            experiment_id: The experiment ID to log spans to. If None, it is resolved here from the
+                environment variables, so that the request this takes runs on the async worker
+                thread rather than on the thread that ended the span.
             spans: List of spans to log.
             workspace: Optional workspace name captured on the originating thread.
                 When provided, a ServerWorkspaceContext is applied so that HTTP calls
@@ -328,7 +332,7 @@ class MlflowV3SpanExporter(SpanExporter):
         """
         with ServerWorkspaceContext(workspace) if workspace else nullcontext():
             try:
-                self._client.log_spans(experiment_id, spans)
+                self._client.log_spans(experiment_id or _get_experiment_id(), spans)
             except (NotImplementedError, MlflowNotImplementedException):
                 # Silently skip if the store doesn't support log_spans. This is expected for stores
                 # that don't implement span-level logging, and we don't want to spam warnings for

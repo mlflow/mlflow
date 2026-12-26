@@ -19,7 +19,10 @@ from mlflow.gateway.schemas.chat import StreamResponsePayload
 from mlflow.gateway.utils import parse_sse_lines
 from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig
 from mlflow.tracing.constant import SpanAttributeKey, TraceMetadataKey
-from mlflow.tracing.distributed import set_tracing_context_from_http_request_headers
+from mlflow.tracing.distributed import (
+    _get_experiment_id_from_headers,
+    set_tracing_context_from_http_request_headers,
+)
 from mlflow.tracing.trace_manager import InMemoryTraceManager
 from mlflow.tracing.utils.processor import register_internal_span_processor
 
@@ -350,6 +353,13 @@ def _maybe_create_distributed_span(
                 └── model/<provider>/<m>   # (one per non-root gateway span)
     """
     if not request_headers or not _has_traceparent(request_headers):
+        return
+
+    # These spans can reach the store before the caller's trace does, and the first write decides
+    # the trace's experiment. Without the caller's experiment, they would create the trace in the
+    # server's default experiment, and the caller's own trace would then be rejected.
+    if _get_experiment_id_from_headers(request_headers) is None:
+        _logger.debug("Skipping gateway spans: the request does not hold the caller's experiment")
         return
 
     gateway_trace_id = None

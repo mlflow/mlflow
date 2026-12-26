@@ -550,6 +550,7 @@ from mlflow.store.tracking.sqlalchemy_store import (
     SqlAlchemyStore as SqlAlchemyTrackingStore,
 )
 from mlflow.store.workspace.utils import get_default_workspace_optional
+from mlflow.tracing.distributed import _get_experiment_id_from_headers
 from mlflow.utils import workspace_context
 from mlflow.utils.crypto import (
     AES_256_KEY_LENGTH,
@@ -9944,9 +9945,33 @@ def _get_gateway_validator(path: str) -> Callable[[str, StarletteRequest], Await
         if endpoint_name is None:
             raise MlflowException("No endpoint name found", error_code=BAD_REQUEST)
 
-        return _validate_gateway_use_permission(endpoint_name, username)
+        if not _validate_gateway_use_permission(endpoint_name, username):
+            return False
+        _drop_unauthorized_tracestate(username, request)
+        return True
 
     return validator
+
+
+def _drop_unauthorized_tracestate(username: str, request: StarletteRequest) -> None:
+    """
+    Drop the ``tracestate`` header if it names an experiment in which the user can't create traces.
+
+    The gateway logs spans to that experiment with the server's own privileges. Without the header
+    it skips those spans and still serves the request.
+    """
+    # Convert to a dict as the gateway routes do, so that both read the same repeated header.
+    experiment_id = _get_experiment_id_from_headers(dict(request.headers))
+    if experiment_id is None:
+        return
+    try:
+        if _authorize_create_in_experiment_as(username, experiment_id, RESOURCE_TYPE_TRACE):
+            return
+    except MlflowException:
+        _logger.debug("Failed to authorize experiment %s", experiment_id, exc_info=True)
+    request.scope["headers"] = [
+        (name, value) for name, value in request.scope["headers"] if name.lower() != b"tracestate"
+    ]
 
 
 def _mcp_server_suffix(path: str) -> str:

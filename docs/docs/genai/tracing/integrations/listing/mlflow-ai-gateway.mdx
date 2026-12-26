@@ -32,7 +32,7 @@ There are two ways to trace LLM calls through MLflow AI Gateway:
 | **Server-side Tracing** | Gateway automatically logs all requests when [usage tracking](/genai/governance/ai-gateway/usage-tracking) is enabled | Centralized tracing for all requests through the gateway   |
 | **Client-side Tracing** | Use OpenAI SDK with MLflow autolog                                                                                    | Combining LLM traces with your agent or application traces |
 
-When both are used together with a `traceparent` header, the gateway creates a linked span under the agent's trace for end-to-end visibility. See [Distributed Tracing](/genai/tracing/app-instrumentation/distributed-tracing#ai-gateway-integration) for details.
+When both are used together with the `traceparent` and `tracestate` headers, the gateway creates a linked span under the agent's trace for end-to-end visibility. See [Distributed Tracing](/genai/tracing/app-instrumentation/distributed-tracing#ai-gateway-integration) for details.
 
 ## Prerequisite
 

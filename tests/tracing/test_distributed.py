@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
+from unittest import mock
 
 import pytest
 import requests
@@ -16,6 +17,7 @@ import mlflow
 from mlflow.tracing.attachments import Attachment
 from mlflow.tracing.client import TracingClient
 from mlflow.tracing.distributed import (
+    _get_tracing_headers_from_span,
     get_tracing_context_headers_for_http_request,
     set_tracing_context_from_http_request_headers,
 )
@@ -131,6 +133,71 @@ def test_set_tracing_context_from_http_request_headers():
         with mlflow.start_span("child-span") as child_span:
             assert child_span.parent_id == client_span_id
             assert child_span.trace_id == client_trace_id
+
+
+@skip_when_testing_trace_sdk
+@pytest.mark.parametrize("header_case", [str.lower, str.capitalize])
+def test_remote_span_exported_first_is_logged_to_caller_experiment(header_case):
+    caller_experiment_id = mlflow.create_experiment("caller")
+    client_span = mlflow.start_span_no_context("client-root", experiment_id=caller_experiment_id)
+    headers = _get_tracing_headers_from_span(client_span)
+
+    # Hide the caller's trace while the service runs, as if they were in separate processes.
+    trace_manager = InMemoryTraceManager.get_instance()
+    caller_trace = trace_manager._traces.pop(client_span.trace_id)
+    with set_tracing_context_from_http_request_headers({
+        header_case(k): v for k, v in headers.items()
+    }):
+        with mlflow.start_span("server-handler"):
+            # The next service must also receive the experiment of the original caller.
+            nested_headers = get_tracing_context_headers_for_http_request()
+    assert nested_headers["tracestate"] == headers["tracestate"]
+    mlflow.flush_trace_async_logging()
+    trace_info = TracingClient().get_trace_info(client_span.trace_id)
+    assert trace_info.experiment_id == caller_experiment_id
+
+    trace_manager._traces[client_span.trace_id] = caller_trace
+    otel_trace_id = client_span._span.get_span_context().trace_id
+    trace_manager._otel_id_to_mlflow_trace_id[otel_trace_id] = client_span.trace_id
+    client_span.end()
+
+    trace = _wait_for_trace(client_span.trace_id, expected_span_count=2)
+    assert trace.info.experiment_id == caller_experiment_id
+    assert {s.name for s in trace.data.spans} == {"client-root", "server-handler"}
+
+
+@skip_when_testing_trace_sdk
+@pytest.mark.parametrize("caller_sends_experiment", [True, False])
+def test_remote_span_does_not_resolve_experiment_on_request_thread(
+    caller_sends_experiment, monkeypatch
+):
+    monkeypatch.setenv("MLFLOW_ENABLE_ASYNC_TRACE_LOGGING", "true")
+    experiment_id = mlflow.create_experiment("from-env")
+    monkeypatch.setenv("MLFLOW_EXPERIMENT_NAME", "from-env")
+
+    with mlflow.start_span("client-root") as client_span:
+        headers = get_tracing_context_headers_for_http_request()
+    mlflow.flush_trace_async_logging()
+    if not caller_sends_experiment:
+        del headers["tracestate"]
+
+    lookup_threads = []
+    get_experiment_by_name = mlflow.MlflowClient.get_experiment_by_name
+
+    def record_thread(self, name):
+        lookup_threads.append(threading.current_thread())
+        return get_experiment_by_name(self, name)
+
+    with mock.patch("mlflow.MlflowClient.get_experiment_by_name", record_thread):
+        with set_tracing_context_from_http_request_headers(headers):
+            with mlflow.start_span("server-handler"):
+                pass
+        mlflow.flush_trace_async_logging()
+
+    assert threading.current_thread() not in lookup_threads
+    assert bool(lookup_threads) is not caller_sends_experiment
+    trace = _wait_for_trace(client_span.trace_id, expected_span_count=2)
+    assert trace.info.experiment_id == experiment_id
 
 
 @skip_when_testing_trace_sdk
