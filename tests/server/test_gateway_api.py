@@ -5159,11 +5159,27 @@ async def test_raw_proxy_cancels_sanitization_on_disconnect(store: SqlAlchemySto
             ],
         ),
         (
+            "deepseek",
+            "v1/chat/completions",
+            "deepseek-chat",
+            {"usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30}},
+            [{"choices": [], "usage": {"prompt_tokens": 20, "completion_tokens": 10}}],
+        ),
+        (
             "groq",
             "v1/chat/completions",
             "llama-3.1-8b-instant",
             {"usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30}},
-            [{"choices": [], "usage": {"prompt_tokens": 20, "completion_tokens": 10}}],
+            [
+                {"choices": [], "x_groq": {"id": "req_test"}},
+                {
+                    "choices": [],
+                    "x_groq": {
+                        "id": "req_test",
+                        "usage": {"prompt_tokens": 20, "completion_tokens": 10},
+                    },
+                },
+            ],
         ),
         (
             "gemini",
@@ -5173,7 +5189,7 @@ async def test_raw_proxy_cancels_sanitization_on_disconnect(store: SqlAlchemySto
             [{"usageMetadata": {"promptTokenCount": 20, "candidatesTokenCount": 10}}],
         ),
     ],
-    ids=["anthropic", "openai-responses", "openai-chat", "openai-compatible", "gemini"],
+    ids=["anthropic", "openai-responses", "openai-chat", "openai-compatible", "groq", "gemini"],
 )
 async def test_raw_proxy_records_usage_and_budget_cost(
     store: SqlAlchemyStore, provider, path, model, response, events, stream
