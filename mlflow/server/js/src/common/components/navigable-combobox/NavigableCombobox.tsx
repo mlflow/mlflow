@@ -291,7 +291,7 @@ export function NavigableCombobox<T = string>({
     }
   }, [selectedDisplayName, isOpen]);
 
-  const handleNavigate = useCallback((targetViewId: string, e: React.MouseEvent) => {
+  const handleNavigate = useCallback((targetViewId: string, e: React.SyntheticEvent) => {
     e.preventDefault();
     e.stopPropagation();
     setCurrentViewId(targetViewId);
@@ -299,7 +299,7 @@ export function NavigableCombobox<T = string>({
   }, []);
 
   const handleGroupClick = useCallback(
-    (group: ComboboxGroupItem<T>, e: React.MouseEvent) => {
+    (group: ComboboxGroupItem<T>, e: React.SyntheticEvent) => {
       e.preventDefault();
       e.stopPropagation();
 
@@ -323,12 +323,28 @@ export function NavigableCombobox<T = string>({
     [currentViewId, allViews],
   );
 
-  const handleModalTriggerClick = useCallback((trigger: ComboboxModalTriggerItem<T>, e: React.MouseEvent) => {
+  const handleModalTriggerClick = useCallback((trigger: ComboboxModalTriggerItem<T>, e: React.SyntheticEvent) => {
     e.preventDefault();
     e.stopPropagation();
     setActiveModalTrigger(trigger);
     setModalOpen(true);
   }, []);
+
+  const handleKeyDownCapture = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter' || e.nativeEvent.isComposing || !comboboxState.isOpen) return;
+
+    const item = displayItems[comboboxState.highlightedIndex];
+    if (!item) return;
+
+    // Handle actions before Downshift treats the row as a selection and closes the menu.
+    if (isBackNavItem(item) || isNavigationItem(item)) {
+      handleNavigate(item.targetViewId, e);
+    } else if (isGroupItem(item)) {
+      handleGroupClick(item, e);
+    } else if (isModalTriggerItem(item)) {
+      handleModalTriggerClick(item, e);
+    }
+  };
 
   const handleModalSelect = useCallback(
     (selectedValue: T) => {
@@ -506,6 +522,7 @@ export function NavigableCombobox<T = string>({
         <TypeaheadComboboxInput
           placeholder={placeholder}
           comboboxState={comboboxState}
+          onKeyDownCapture={handleKeyDownCapture}
           validationState={error ? 'error' : validationState}
           disabled={disabled}
           showComboboxToggleButton={showToggleButton}
