@@ -351,7 +351,7 @@ def bad_character_message():
 
 def path_not_unique(name):
     norm = posixpath.normpath(name)
-    return norm != str(name) or norm == "." or norm.startswith("..") or norm.startswith("/")
+    return norm != str(name) or norm in (".", "..") or norm.startswith(("../", "/"))
 
 
 def _validate_file_store_key(name, path="key"):
