@@ -458,3 +458,69 @@ def test_evaluation_dataset_failed_version_lookup_after_reading_records_omits_ve
 
     assert dataset.source.version is None
     assert "version" not in json.loads(df.attrs[MLFLOW_GENAI_EVALUATE_DATASET_IDENTITY]["source"])
+
+
+@pytest.mark.parametrize("record_ids", [["r1"], ["r1", "r2"], []])
+@pytest.mark.parametrize("version_available", [False, True])
+def test_managed_delete_records_refreshes_cached_records_and_version(
+    mock_managed_dataset, record_ids, version_available
+):
+    # The managed backend is external; keep its records and versions stateful locally.
+    records = [{"record_id": "r1", "inputs": {"q": "a"}}, {"record_id": "r2", "inputs": {"q": "b"}}]
+    version = [1]
+    mock_managed_dataset.to_df.side_effect = lambda: pd.DataFrame(
+        records, columns=["record_id", "inputs"]
+    )
+    mock_managed_dataset.list_versions.side_effect = lambda: (
+        [SimpleNamespace(version=version[0])] if version_available or version[0] > 1 else []
+    )
+
+    def delete(ids):
+        records[:] = [record for record in records if record["record_id"] not in ids]
+        version[0] += 1
+
+    mock_managed_dataset.delete_records.side_effect = delete
+    dataset = EvaluationDataset(mock_managed_dataset)
+    before = dataset.to_df()
+    assert before["record_id"].tolist() == ["r1", "r2"]
+    assert dataset.source.version == (1 if version_available else None)
+
+    assert dataset.delete_records(record_ids) is None
+
+    assert not dataset.has_records()
+    assert dataset.source.version == 2
+    after = dataset.to_df()
+    assert after["record_id"].tolist() == [rid for rid in ["r1", "r2"] if rid not in record_ids]
+    identity = after.attrs[MLFLOW_GENAI_EVALUATE_DATASET_IDENTITY]
+    assert json.loads(identity["source"])["version"] == 2
+    assert identity["records_sha256"] == compute_records_sha256(after)
+    assert dataset.to_df() is after
+    assert mock_managed_dataset.to_df.call_count == 2
+    assert before["record_id"].tolist() == ["r1", "r2"]
+
+
+def test_managed_delete_failure_preserves_cached_records_and_version(mock_managed_dataset):
+    mock_managed_dataset.list_versions.return_value = [SimpleNamespace(version=1)]
+    dataset = EvaluationDataset(mock_managed_dataset)
+    before = dataset.to_df()
+    mock_managed_dataset.delete_records.side_effect = RuntimeError("Deletion failed")
+    mock_managed_dataset.list_versions.return_value = [SimpleNamespace(version=2)]
+
+    with pytest.raises(RuntimeError, match="Deletion failed"):
+        dataset.delete_records(["r1"])
+
+    assert dataset.has_records()
+    assert dataset.to_df() is before
+    assert dataset.source.version == 1
+    mock_managed_dataset.to_df.assert_called_once()
+    mock_managed_dataset.list_versions.assert_called_once()
+
+
+def test_managed_delete_before_reading_does_not_load_records(mock_managed_dataset):
+    dataset = EvaluationDataset(mock_managed_dataset)
+
+    assert dataset.delete_records(["r1"]) is None
+
+    assert not dataset.has_records()
+    mock_managed_dataset.to_df.assert_not_called()
+    mock_managed_dataset.list_versions.assert_not_called()
