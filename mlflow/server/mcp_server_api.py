@@ -703,9 +703,13 @@ def update_mcp_server_version(
     from mlflow.server.handlers import _get_tracking_store
 
     username = getattr(request.state, "username", None)
-    ver = _get_tracking_store().update_mcp_server_version(
-        **_update_mcp_server_version_kwargs(name, version, body), last_updated_by=username
-    )
+    kwargs = _update_mcp_server_version_kwargs(name, version, body)
+    if kwargs.get("status") == MCPStatus.DELETED:
+        # Set by the auth validator; absent when auth is disabled or the user is an admin.
+        can_delete = getattr(request.state, "mcp_server_version_can_delete_recheck", None)
+        if can_delete is not None and not can_delete():
+            raise MlflowException("Permission denied.", error_code=PERMISSION_DENIED)
+    ver = _get_tracking_store().update_mcp_server_version(**kwargs, last_updated_by=username)
     return MCPServerVersionResponse.from_entity(ver)
 
 

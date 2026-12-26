@@ -10318,6 +10318,13 @@ def _get_mcp_server_validator(
             # baseline and the version tier carries the action. Gating the server at the action
             # level here as well would let a version grant narrow but never widen, which is not
             # the tier override the rest of the model implements.
+            if request.method == "PATCH":
+                # `deleted` is a terminal status, so setting it is a delete, not an update. The
+                # handler makes this check on the body it parsed: parsing it here as well could
+                # disagree with the handler (e.g. on deep nesting) and let the delete through.
+                request.state.mcp_server_version_can_delete_recheck = lambda: (
+                    _mcp_server_version_action_allowed(username, name, "delete")
+                )
             return _mcp_server_version_action_allowed(
                 username, name, _mcp_version_action(parts, request.method)
             )

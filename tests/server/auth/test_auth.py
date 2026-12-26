@@ -8486,6 +8486,54 @@ def test_mcp_server_nested_delete_requires_can_delete(fastapi_client, monkeypatc
 
 
 @pytest.mark.parametrize("prefix", [_MCP_AJAX_PREFIX, _MCP_REST_PREFIX])
+def test_mcp_server_version_patch_status_deleted_requires_can_delete(
+    fastapi_client, monkeypatch, prefix
+):
+    owner, owner_pw = create_user(fastapi_client.tracking_uri)
+    editor, editor_pw = create_user(fastapi_client.tracking_uri)
+    server_name = "com.test/patch-status-deleted"
+    version_url = f"{fastapi_client.tracking_uri}{prefix}/{server_name}/versions/1.0.0"
+
+    with User(owner, owner_pw, monkeypatch):
+        requests.post(
+            url=fastapi_client.tracking_uri + prefix,
+            json={"name": server_name},
+            auth=(owner, owner_pw),
+        ).raise_for_status()
+        requests.post(
+            url=f"{fastapi_client.tracking_uri}{prefix}/{server_name}/versions",
+            json=_version_create_body(server_name),
+            auth=(owner, owner_pw),
+        ).raise_for_status()
+
+    grant_role_permission(
+        fastapi_client.tracking_uri,
+        editor,
+        "mcp_server",
+        server_name,
+        "EDIT",
+    )
+
+    with User(editor, editor_pw, monkeypatch):
+        for status in ("active", "deprecated"):
+            resp = requests.patch(
+                url=version_url, json={"status": status}, auth=(editor, editor_pw)
+            )
+            assert resp.status_code == 200
+
+        resp = requests.patch(url=version_url, json={"status": "deleted"}, auth=(editor, editor_pw))
+        assert resp.status_code == 403
+
+        resp = requests.get(url=version_url, auth=(editor, editor_pw))
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "deprecated"
+
+    with User(owner, owner_pw, monkeypatch):
+        resp = requests.patch(url=version_url, json={"status": "deleted"}, auth=(owner, owner_pw))
+        assert resp.status_code == 200
+
+
+@pytest.mark.parametrize("prefix", [_MCP_AJAX_PREFIX, _MCP_REST_PREFIX])
 def test_mcp_server_patch_connect_options_allowed_for_edit(fastapi_client, monkeypatch, prefix):
     owner, owner_pw = create_user(fastapi_client.tracking_uri)
     editor, editor_pw = create_user(fastapi_client.tracking_uri)
