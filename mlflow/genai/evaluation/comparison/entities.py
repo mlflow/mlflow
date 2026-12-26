@@ -20,16 +20,19 @@ class ScorerComparison:
 
     Args:
         scorer: Name of the scorer.
-        status: ``"ok"``; ``"scorer_errors"`` when the scorer errored on some paired rows
-            in either run, see ``n_baseline_errors`` and ``n_candidate_errors``; or
+        status: ``"ok"``; ``"scorer_errors"`` when the scorer or ``predict_fn`` errored
+            on some rows in either run, see ``n_baseline_errors`` and ``n_candidate_errors``; or
             ``"insufficient_pairs"`` when fewer than six rows have a value for this scorer in
             both runs. All statistics are ``None`` when fewer than six rows have a value,
             including for ``"scorer_errors"``; otherwise they are computed over those rows.
         n_paired: Number of paired rows with a value for this scorer in both runs.
-        n_baseline_errors: Number of paired rows excluded because the scorer errored in the
-            baseline run.
-        n_candidate_errors: Number of paired rows excluded because the scorer errored in the
-            candidate run. A row on which the scorer errored in both runs is counted in both.
+        n_baseline_errors: Number of paired rows excluded because the scorer or ``predict_fn``
+            errored in the baseline run, plus the rows for which ``predict_fn`` raised and that
+            could not be paired, e.g. because they have no trace.
+        n_candidate_errors: Number of paired rows excluded because the scorer or ``predict_fn``
+            errored in the candidate run, plus the rows for which ``predict_fn`` raised and that
+            could not be paired, e.g. because they have no trace. A paired row with an error in
+            both runs is counted in both.
         greater_is_better: Whether a higher value of this scorer is better.
         value_type: ``"binary"`` when every feedback of the scorer is a boolean or a yes/no
             rating, ``"numeric"`` otherwise. Describes the feedback, not the test: that is

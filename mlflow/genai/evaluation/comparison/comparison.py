@@ -7,13 +7,15 @@ from mlflow.exceptions import MlflowException
 from mlflow.genai.evaluation.comparison.entities import ComparisonResult
 from mlflow.genai.evaluation.comparison.paired_comparison import _compare_paired_values
 from mlflow.genai.evaluation.comparison.utils import (
+    _attribute_predict_errors,
     _attribute_scorer_failures,
-    _EvalRow,
+    _count_unpaired_predict_errors,
     _is_pass_fail,
     _load_eval_rows,
     _log_comparison,
     _mean_feedback_value,
     _pair_rows,
+    _scorer_names,
     _warn_scorer_errors,
     _warn_scorers_in_one_run,
     _warn_unpaired_rows,
@@ -63,9 +65,11 @@ def compare_evaluations(
     excluded from that scorer's statistics and counted in ``n_baseline_errors`` and
     ``n_candidate_errors``. A row on which a scorer raised counts as an error of each
     feedback name that the scorer returns on other rows of either run, matched on the scorer
-    definition or, for a registered scorer, on its name across versions. Since errors are often
-    not random (e.g. judge timeouts on long inputs), such a scorer is reported with status
-    ``"scorer_errors"``, even when all of its feedback errored, and a warning is logged.
+    definition or, for a registered scorer, on its name across versions. A row for which
+    ``predict_fn`` raised is not scored, so it counts as an error of every scorer, even if
+    the row cannot be paired, e.g. because it has no trace. Since errors
+    are often not random (e.g. judge timeouts on long inputs), such a scorer is reported with
+    status ``"scorer_errors"``, even when all of its feedback errored, and a warning is logged.
     Scorers with feedback in only one run are not compared, and a warning lists them. If no
     scorer produced feedback in both runs, a warning is logged and the result has no scorers.
 
@@ -118,23 +122,23 @@ def compare_evaluations(
 
     greater_is_better = greater_is_better or {}
 
-    baseline_rows = _load_eval_rows(baseline_run_id)
-    candidate_rows = _load_eval_rows(candidate_run_id)
+    baseline_rows, n_baseline_predict_errors = _load_eval_rows(baseline_run_id)
+    candidate_rows, n_candidate_predict_errors = _load_eval_rows(candidate_run_id)
     _attribute_scorer_failures([*baseline_rows, *candidate_rows])
+    _attribute_predict_errors(baseline_rows, candidate_rows)
     pairing = _pair_rows(baseline_rows, candidate_rows)
     _warn_unpaired_rows(pairing)
+    n_unpaired_baseline_errors, n_unpaired_candidate_errors = _count_unpaired_predict_errors(
+        pairing, n_baseline_predict_errors, n_candidate_predict_errors
+    )
 
-    def scorer_names(rows: list[_EvalRow]) -> set[str]:
-        return {name for row in rows for name in (*row.feedbacks, *row.errored_scorers)}
-
-    baseline_scorers = scorer_names([
-        *pairing.unpaired_baseline,
-        *(p.baseline for p in pairing.pairs),
-    ])
-    candidate_scorers = scorer_names([
-        *pairing.unpaired_candidate,
-        *(p.candidate for p in pairing.pairs),
-    ])
+    baseline_scorers = _scorer_names(baseline_rows)
+    candidate_scorers = _scorer_names(candidate_rows)
+    # A run whose predictions all failed without a trace has no rows to take the scorers from.
+    if n_baseline_predict_errors and not baseline_scorers:
+        baseline_scorers = candidate_scorers
+    elif n_candidate_predict_errors and not candidate_scorers:
+        candidate_scorers = baseline_scorers
     common_scorers = sorted(baseline_scorers & candidate_scorers)
     if not common_scorers:
         _logger.warning(
@@ -159,8 +163,8 @@ def compare_evaluations(
     for name in common_scorers:
         baseline_values = []
         candidate_values = []
-        n_baseline_errors = 0
-        n_candidate_errors = 0
+        n_baseline_errors = n_unpaired_baseline_errors
+        n_candidate_errors = n_unpaired_candidate_errors
         pass_fail = True
         for pair, paired_row in zip(pairing.pairs, paired_rows):
             baseline_feedbacks = pair.baseline.feedbacks.get(name, [])
