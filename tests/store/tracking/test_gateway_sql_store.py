@@ -27,6 +27,11 @@ from mlflow.entities import (
     GatewaySecretInfo,
     GuardrailAction,
     GuardrailStage,
+    RoutingAttribute,
+    RoutingCondition,
+    RoutingConfig,
+    RoutingOperator,
+    RoutingRule,
     RoutingStrategy,
 )
 from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES, MLFLOW_TRACKING_URI
@@ -4529,3 +4534,283 @@ def test_traffic_split_detach_validates_all_matching_linkages(
         assert [
             (mapping.model_definition_id, mapping.weight) for mapping in saved.model_mappings
         ] == [(other_id, 1.0)]
+
+
+# ---------------------------------------------------------------------------------------------
+# Rule-based routing
+# ---------------------------------------------------------------------------------------------
+
+
+def _routing_config(default_group="budget", route_to="frontier"):
+    return RoutingConfig(
+        default_group=default_group,
+        rules=[
+            RoutingRule(
+                name="long",
+                route_to=route_to,
+                conditions=[
+                    RoutingCondition(
+                        RoutingAttribute.ESTIMATED_INPUT_TOKENS,
+                        RoutingOperator.GT,
+                        number_value=8000,
+                    )
+                ],
+            )
+        ],
+    )
+
+
+@pytest.fixture
+def routing_models(store: SqlAlchemyStore):
+    secret = store.create_gateway_secret(secret_name="rb-key", secret_value={"api_key": "v"})
+    return [
+        store.create_gateway_model_definition(
+            name=f"rb-model-{i}", secret_id=secret.secret_id, provider="openai", model_name="gpt"
+        ).model_definition_id
+        for i in range(3)
+    ]
+
+
+def _rule_based_configs(model_ids, fallback=True):
+    configs = [
+        GatewayEndpointModelConfig(
+            model_definition_id=model_ids[0],
+            linkage_type=GatewayModelLinkageType.PRIMARY,
+            routing_group="budget",
+        ),
+        GatewayEndpointModelConfig(
+            model_definition_id=model_ids[1],
+            linkage_type=GatewayModelLinkageType.PRIMARY,
+            routing_group="frontier",
+        ),
+    ]
+    if fallback:
+        configs.append(
+            GatewayEndpointModelConfig(
+                model_definition_id=model_ids[2],
+                linkage_type=GatewayModelLinkageType.FALLBACK,
+                fallback_order=0,
+            )
+        )
+    return configs
+
+
+def _create_rule_based_endpoint(store, model_ids, **kwargs):
+    return store.create_gateway_endpoint(
+        name="rule-based",
+        model_configs=_rule_based_configs(model_ids),
+        routing_strategy=RoutingStrategy.RULE_BASED,
+        routing_config=_routing_config(),
+        fallback_config=FallbackConfig(strategy=FallbackStrategy.SEQUENTIAL),
+        usage_tracking=False,
+        **kwargs,
+    )
+
+
+def test_create_rule_based_endpoint(store: SqlAlchemyStore, routing_models):
+    endpoint = _create_rule_based_endpoint(store, routing_models)
+
+    saved = store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id)
+    assert saved.routing_strategy == RoutingStrategy.RULE_BASED
+    assert saved.routing_config == _routing_config()
+    assert {m.model_definition_id: m.routing_group for m in saved.model_mappings} == {
+        routing_models[0]: "budget",
+        routing_models[1]: "frontier",
+        routing_models[2]: None,
+    }
+
+    config = get_endpoint_config(endpoint_name="rule-based", store=store)
+    assert config.routing_config == _routing_config()
+    assert {m.model_definition_id: m.routing_group for m in config.models} == {
+        routing_models[0]: "budget",
+        routing_models[1]: "frontier",
+        routing_models[2]: None,
+    }
+
+
+def test_create_rule_based_endpoint_validates_routing(store: SqlAlchemyStore, routing_models):
+    with pytest.raises(MlflowException, match="'route_to' 'missing' has no PRIMARY") as e:
+        store.create_gateway_endpoint(
+            name="rule-based",
+            model_configs=_rule_based_configs(routing_models),
+            routing_strategy=RoutingStrategy.RULE_BASED,
+            routing_config=_routing_config(route_to="missing"),
+            usage_tracking=False,
+        )
+    assert e.value.error_code == "INVALID_PARAMETER_VALUE"
+    assert store.list_gateway_endpoints() == []
+
+
+def test_create_rule_based_endpoint_validates_weights_per_group(
+    store: SqlAlchemyStore, routing_models
+):
+    configs = _rule_based_configs(routing_models, fallback=False)
+    configs[1].weight = 0.0
+    with pytest.raises(MlflowException, match="positive"):
+        store.create_gateway_endpoint(
+            name="rule-based",
+            model_configs=configs,
+            routing_strategy=RoutingStrategy.RULE_BASED,
+            routing_config=_routing_config(),
+            usage_tracking=False,
+        )
+
+
+def test_create_endpoint_rejects_routing_config_without_rule_based(
+    store: SqlAlchemyStore, routing_models
+):
+    with pytest.raises(MlflowException, match="only be set when routing_strategy is RULE_BASED"):
+        store.create_gateway_endpoint(
+            name="not-rule-based",
+            model_configs=[
+                GatewayEndpointModelConfig(
+                    model_definition_id=routing_models[0],
+                    linkage_type=GatewayModelLinkageType.PRIMARY,
+                )
+            ],
+            routing_config=_routing_config(),
+            usage_tracking=False,
+        )
+
+
+def test_update_rule_based_endpoint_routing_config(store: SqlAlchemyStore, routing_models):
+    endpoint = _create_rule_based_endpoint(store, routing_models)
+    new_config = _routing_config(default_group="frontier", route_to="budget")
+
+    updated = store.update_gateway_endpoint(
+        endpoint_id=endpoint.endpoint_id, routing_config=new_config
+    )
+
+    assert updated.routing_config == new_config
+    assert store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id).routing_config == (
+        new_config
+    )
+
+
+def test_update_rule_based_endpoint_rejects_invalid_routing_config(
+    store: SqlAlchemyStore, routing_models
+):
+    endpoint = _create_rule_based_endpoint(store, routing_models)
+    with pytest.raises(MlflowException, match="'default_group' 'missing'"):
+        store.update_gateway_endpoint(
+            endpoint_id=endpoint.endpoint_id,
+            routing_config=_routing_config(default_group="missing"),
+        )
+    assert store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id).routing_config == (
+        _routing_config()
+    )
+
+
+def test_update_rule_based_endpoint_model_configs_are_validated_against_existing_rules(
+    store: SqlAlchemyStore, routing_models
+):
+    endpoint = _create_rule_based_endpoint(store, routing_models)
+    configs = _rule_based_configs(routing_models)
+    configs[1].routing_group = "budget"
+    with pytest.raises(MlflowException, match="'route_to' 'frontier' has no PRIMARY"):
+        store.update_gateway_endpoint(endpoint_id=endpoint.endpoint_id, model_configs=configs)
+
+
+def test_update_endpoint_to_rule_based(store: SqlAlchemyStore, routing_models):
+    endpoint = store.create_gateway_endpoint(
+        name="becomes-rule-based",
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=routing_models[0],
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+            )
+        ],
+        usage_tracking=False,
+    )
+    with pytest.raises(MlflowException, match="'routing_config' is required"):
+        store.update_gateway_endpoint(
+            endpoint_id=endpoint.endpoint_id, routing_strategy=RoutingStrategy.RULE_BASED
+        )
+
+    updated = store.update_gateway_endpoint(
+        endpoint_id=endpoint.endpoint_id,
+        routing_strategy=RoutingStrategy.RULE_BASED,
+        routing_config=_routing_config(),
+        model_configs=_rule_based_configs(routing_models),
+    )
+    assert updated.routing_strategy == RoutingStrategy.RULE_BASED
+    assert updated.routing_config == _routing_config()
+
+
+def test_update_endpoint_away_from_rule_based_clears_routing(
+    store: SqlAlchemyStore, routing_models
+):
+    endpoint = _create_rule_based_endpoint(store, routing_models)
+
+    updated = store.update_gateway_endpoint(
+        endpoint_id=endpoint.endpoint_id,
+        routing_strategy=RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT,
+    )
+
+    assert updated.routing_strategy == RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT
+    assert updated.routing_config is None
+    assert all(m.routing_group is None for m in updated.model_mappings)
+
+
+def test_attach_model_to_rule_based_endpoint(store: SqlAlchemyStore, routing_models):
+    endpoint = store.create_gateway_endpoint(
+        name="rule-based",
+        model_configs=_rule_based_configs(routing_models, fallback=False),
+        routing_strategy=RoutingStrategy.RULE_BASED,
+        routing_config=_routing_config(),
+        usage_tracking=False,
+    )
+
+    with pytest.raises(MlflowException, match="routing group name must be a non-empty"):
+        store.attach_model_to_endpoint(
+            endpoint_id=endpoint.endpoint_id,
+            model_config=GatewayEndpointModelConfig(
+                model_definition_id=routing_models[2],
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+            ),
+        )
+
+    mapping = store.attach_model_to_endpoint(
+        endpoint_id=endpoint.endpoint_id,
+        model_config=GatewayEndpointModelConfig(
+            model_definition_id=routing_models[2],
+            linkage_type=GatewayModelLinkageType.PRIMARY,
+            routing_group="frontier",
+        ),
+    )
+    assert mapping.routing_group == "frontier"
+
+
+def test_detach_last_model_of_targeted_group_is_rejected(store: SqlAlchemyStore, routing_models):
+    endpoint = _create_rule_based_endpoint(store, routing_models)
+
+    with pytest.raises(MlflowException, match="'route_to' 'frontier' has no PRIMARY"):
+        store.detach_model_from_endpoint(endpoint.endpoint_id, routing_models[1])
+
+    store.detach_model_from_endpoint(endpoint.endpoint_id, routing_models[2])
+    saved = store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id)
+    assert len(saved.model_mappings) == 2
+
+
+def test_gateway_endpoint_config_roundtrip_with_routing_config():
+    original = GatewayEndpointConfig(
+        endpoint_id="e-rb",
+        endpoint_name="rb",
+        models=[
+            GatewayModelConfig(
+                model_definition_id="md-1",
+                provider="openai",
+                model_name="gpt-4",
+                secret_value={"api_key": "sk-1"},
+                routing_group="budget",
+            ),
+        ],
+        routing_strategy=RoutingStrategy.RULE_BASED,
+        routing_config=_routing_config(),
+    )
+    serialized = json.loads(json.dumps(original.to_dict()))
+    restored = GatewayEndpointConfig.from_dict(serialized)
+    assert restored == original
+    condition = restored.routing_config.rules[0].conditions[0]
+    assert isinstance(condition.attribute, RoutingAttribute)
+    assert isinstance(condition.operator, RoutingOperator)

@@ -146,6 +146,7 @@ def get_resource_endpoint_configs(
                         weight=sql_mapping.weight,
                         linkage_type=sql_mapping.to_mlflow_entity().linkage_type,
                         fallback_order=sql_mapping.fallback_order,
+                        routing_group=sql_mapping.routing_group,
                     )
                 )
 
@@ -158,6 +159,7 @@ def get_resource_endpoint_configs(
                     models=model_configs,
                     routing_strategy=endpoint_entity.routing_strategy,
                     fallback_config=endpoint_entity.fallback_config,
+                    routing_config=endpoint_entity.routing_config,
                 )
             )
 
@@ -336,6 +338,7 @@ def get_endpoint_config(
                     weight=sql_mapping.weight,
                     linkage_type=linkage_type,
                     fallback_order=sql_mapping.fallback_order,
+                    routing_group=sql_mapping.routing_group,
                 )
             )
 
@@ -357,6 +360,7 @@ def get_endpoint_config(
             models=model_configs,
             routing_strategy=sql_endpoint.get_routing_strategy(),
             fallback_config=sql_endpoint.get_fallback_config(),
+            routing_config=sql_endpoint.get_routing_config(),
             **_tracing_settings(
                 name=sql_endpoint.name,
                 usage_tracking=sql_endpoint.usage_tracking,

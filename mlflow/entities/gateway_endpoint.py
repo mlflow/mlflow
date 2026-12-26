@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import Any
 
 from mlflow.entities._mlflow_object import _MlflowObject
 from mlflow.protos.service_pb2 import FallbackConfig as ProtoFallbackConfig
@@ -22,6 +23,11 @@ from mlflow.protos.service_pb2 import (
     GatewayModelDefinition as ProtoGatewayModelDefinition,
 )
 from mlflow.protos.service_pb2 import GatewayModelLinkageType as ProtoGatewayModelLinkageType
+from mlflow.protos.service_pb2 import RoutingAttribute as ProtoRoutingAttribute
+from mlflow.protos.service_pb2 import RoutingCondition as ProtoRoutingCondition
+from mlflow.protos.service_pb2 import RoutingConfig as ProtoRoutingConfig
+from mlflow.protos.service_pb2 import RoutingOperator as ProtoRoutingOperator
+from mlflow.protos.service_pb2 import RoutingRule as ProtoRoutingRule
 from mlflow.protos.service_pb2 import RoutingStrategy as ProtoRoutingStrategy
 from mlflow.utils.workspace_utils import resolve_entity_workspace_name
 
@@ -36,6 +42,7 @@ class RoutingStrategy(str, Enum):
     """Routing strategy for gateway endpoints."""
 
     REQUEST_BASED_TRAFFIC_SPLIT = "REQUEST_BASED_TRAFFIC_SPLIT"
+    RULE_BASED = "RULE_BASED"
 
     @classmethod
     def from_proto(cls, proto: ProtoRoutingStrategy) -> "RoutingStrategy":
@@ -82,6 +89,217 @@ class GatewayModelLinkageType(str, Enum):
 
     def to_proto(self) -> ProtoGatewayModelLinkageType:
         return ProtoGatewayModelLinkageType.Value(self.value)
+
+
+class RoutingAttribute(str, Enum):
+    """Request attribute evaluated by a rule-based routing condition."""
+
+    ESTIMATED_INPUT_TOKENS = "ESTIMATED_INPUT_TOKENS"
+    MESSAGE_COUNT = "MESSAGE_COUNT"
+    MAX_OUTPUT_TOKENS = "MAX_OUTPUT_TOKENS"
+    HAS_TOOLS = "HAS_TOOLS"
+    HAS_IMAGES = "HAS_IMAGES"
+    RESPONSE_FORMAT = "RESPONSE_FORMAT"
+    STREAM = "STREAM"
+    LAST_USER_MESSAGE = "LAST_USER_MESSAGE"
+
+    @classmethod
+    def from_proto(cls, proto: ProtoRoutingAttribute) -> "RoutingAttribute | None":
+        try:
+            return cls(ProtoRoutingAttribute.Name(proto))
+        except ValueError:
+            return None
+
+    def to_proto(self) -> ProtoRoutingAttribute:
+        return ProtoRoutingAttribute.Value(self.value)
+
+
+class RoutingOperator(str, Enum):
+    """Comparison operator of a rule-based routing condition."""
+
+    EQ = "EQ"
+    NE = "NE"
+    GT = "GT"
+    GTE = "GTE"
+    LT = "LT"
+    LTE = "LTE"
+    IN = "IN"
+    NOT_IN = "NOT_IN"
+    CONTAINS_ANY = "CONTAINS_ANY"
+
+    @classmethod
+    def from_proto(cls, proto: ProtoRoutingOperator) -> "RoutingOperator | None":
+        try:
+            return cls(ProtoRoutingOperator.Name(proto))
+        except ValueError:
+            return None
+
+    def to_proto(self) -> ProtoRoutingOperator:
+        return ProtoRoutingOperator.Value(self.value)
+
+
+@dataclass
+class RoutingCondition(_MlflowObject):
+    """
+    A comparison between a request attribute and a value.
+
+    Exactly one value field is used, depending on the attribute type and operator:
+    ``number_value`` for numeric attributes, ``bool_value`` for boolean attributes,
+    ``string_value`` for ``EQ``/``NE`` on string attributes, and ``string_values``
+    for ``IN``, ``NOT_IN`` and ``CONTAINS_ANY``.
+
+    Args:
+        attribute: The request attribute to evaluate.
+        operator: The comparison operator.
+        number_value: Value for numeric comparisons.
+        bool_value: Value for boolean comparisons.
+        string_value: Value for string equality comparisons.
+        string_values: Values for ``IN``, ``NOT_IN`` and ``CONTAINS_ANY``.
+    """
+
+    attribute: RoutingAttribute | None
+    operator: RoutingOperator | None
+    number_value: float | None = None
+    bool_value: bool | None = None
+    string_value: str | None = None
+    string_values: list[str] | None = None
+
+    def __post_init__(self):
+        # Unset values are kept as None so validation can report them as a bad request.
+        if self.attribute is not None:
+            self.attribute = RoutingAttribute(self.attribute)
+        if self.operator is not None:
+            self.operator = RoutingOperator(self.operator)
+
+    def to_proto(self) -> ProtoRoutingCondition:
+        proto = ProtoRoutingCondition()
+        if self.attribute is not None:
+            proto.attribute = self.attribute.to_proto()
+        if self.operator is not None:
+            proto.operator = self.operator.to_proto()
+        if self.number_value is not None:
+            proto.number_value = self.number_value
+        if self.bool_value is not None:
+            proto.bool_value = self.bool_value
+        if self.string_value is not None:
+            proto.string_value = self.string_value
+        if self.string_values is not None:
+            proto.string_values.extend(self.string_values)
+        return proto
+
+    @classmethod
+    def from_proto(cls, proto: ProtoRoutingCondition) -> "RoutingCondition":
+        return cls(
+            attribute=RoutingAttribute.from_proto(proto.attribute),
+            operator=RoutingOperator.from_proto(proto.operator),
+            number_value=proto.number_value if proto.HasField("number_value") else None,
+            bool_value=proto.bool_value if proto.HasField("bool_value") else None,
+            string_value=proto.string_value if proto.HasField("string_value") else None,
+            string_values=list(proto.string_values) or None,
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        data = {
+            "attribute": self.attribute.value if self.attribute else None,
+            "operator": self.operator.value if self.operator else None,
+        }
+        for key in ("number_value", "bool_value", "string_value", "string_values"):
+            if (value := getattr(self, key)) is not None:
+                data[key] = value
+        return data
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "RoutingCondition":
+        return cls(**data)
+
+
+@dataclass
+class RoutingRule(_MlflowObject):
+    """
+    A rule that routes requests matching all of its conditions to a routing group.
+
+    Args:
+        conditions: Conditions that must all hold for the rule to match.
+        route_to: Name of the routing group that matching requests are sent to.
+        name: Optional rule name, recorded on traces when the rule matches.
+    """
+
+    conditions: list[RoutingCondition]
+    route_to: str
+    name: str | None = None
+
+    def to_proto(self) -> ProtoRoutingRule:
+        proto = ProtoRoutingRule()
+        if self.name is not None:
+            proto.name = self.name
+        proto.conditions.extend([c.to_proto() for c in self.conditions])
+        proto.route_to = self.route_to
+        return proto
+
+    @classmethod
+    def from_proto(cls, proto: ProtoRoutingRule) -> "RoutingRule":
+        return cls(
+            conditions=[RoutingCondition.from_proto(c) for c in proto.conditions],
+            route_to=proto.route_to,
+            name=proto.name if proto.HasField("name") else None,
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        data = {"conditions": [c.to_dict() for c in self.conditions], "route_to": self.route_to}
+        if self.name is not None:
+            data["name"] = self.name
+        return data
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "RoutingRule":
+        return cls(
+            conditions=[RoutingCondition.from_dict(c) for c in data["conditions"]],
+            route_to=data["route_to"],
+            name=data.get("name"),
+        )
+
+
+@dataclass
+class RoutingConfig(_MlflowObject):
+    """
+    Configuration for the ``RULE_BASED`` routing strategy.
+
+    Rules are evaluated in order and the first matching rule picks the routing group.
+    Requests that match no rule are sent to ``default_group``.
+
+    Args:
+        default_group: Routing group used when no rule matches.
+        rules: Ordered list of routing rules.
+    """
+
+    default_group: str
+    rules: list[RoutingRule] = field(default_factory=list)
+
+    def to_proto(self) -> ProtoRoutingConfig:
+        proto = ProtoRoutingConfig()
+        proto.rules.extend([r.to_proto() for r in self.rules])
+        proto.default_group = self.default_group
+        return proto
+
+    @classmethod
+    def from_proto(cls, proto: ProtoRoutingConfig) -> "RoutingConfig":
+        return cls(
+            default_group=proto.default_group,
+            rules=[RoutingRule.from_proto(r) for r in proto.rules],
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "default_group": self.default_group,
+            "rules": [r.to_dict() for r in self.rules],
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "RoutingConfig":
+        return cls(
+            default_group=data["default_group"],
+            rules=[RoutingRule.from_dict(r) for r in data.get("rules", [])],
+        )
 
 
 @dataclass
@@ -135,12 +353,14 @@ class GatewayEndpointModelConfig(_MlflowObject):
         weight: Finite, non-negative routing weight (default 1.0). Traffic-split endpoints
             require at least one primary model with a positive weight.
         fallback_order: Order for fallback attempts (only for FALLBACK linkages, None for PRIMARY).
+        routing_group: Routing group of a PRIMARY model on a ``RULE_BASED`` endpoint.
     """
 
     model_definition_id: str
     linkage_type: GatewayModelLinkageType
     weight: float = 1.0
     fallback_order: int | None = None
+    routing_group: str | None = None
 
     def to_proto(self) -> ProtoGatewayEndpointModelConfig:
         proto = ProtoGatewayEndpointModelConfig()
@@ -149,6 +369,8 @@ class GatewayEndpointModelConfig(_MlflowObject):
         proto.weight = self.weight
         if self.fallback_order is not None:
             proto.fallback_order = self.fallback_order
+        if self.routing_group is not None:
+            proto.routing_group = self.routing_group
         return proto
 
     @classmethod
@@ -158,6 +380,7 @@ class GatewayEndpointModelConfig(_MlflowObject):
             linkage_type=GatewayModelLinkageType.from_proto(proto.linkage_type),
             weight=proto.weight if proto.HasField("weight") else 1.0,
             fallback_order=proto.fallback_order if proto.HasField("fallback_order") else None,
+            routing_group=proto.routing_group if proto.HasField("routing_group") else None,
         )
 
 
@@ -250,6 +473,7 @@ class GatewayEndpointModelMapping(_MlflowObject):
         fallback_order: Zero-indexed order for fallback attempts (only for FALLBACK linkages)
         created_at: Timestamp (milliseconds) when the mapping was created.
         created_by: User ID who created the mapping.
+        routing_group: Routing group of a PRIMARY model on a ``RULE_BASED`` endpoint.
     """
 
     mapping_id: str
@@ -261,6 +485,7 @@ class GatewayEndpointModelMapping(_MlflowObject):
     fallback_order: int | None
     created_at: int
     created_by: str | None = None
+    routing_group: str | None = None
 
     def to_proto(self):
         proto = ProtoGatewayEndpointModelMapping()
@@ -276,6 +501,8 @@ class GatewayEndpointModelMapping(_MlflowObject):
         proto.created_at = self.created_at
         if self.created_by is not None:
             proto.created_by = self.created_by
+        if self.routing_group is not None:
+            proto.routing_group = self.routing_group
         return proto
 
     @classmethod
@@ -293,6 +520,7 @@ class GatewayEndpointModelMapping(_MlflowObject):
             fallback_order=proto.fallback_order if proto.HasField("fallback_order") else None,
             created_at=proto.created_at,
             created_by=proto.created_by or None,
+            routing_group=proto.routing_group if proto.HasField("routing_group") else None,
         )
 
 
@@ -344,6 +572,7 @@ class GatewayEndpoint(_MlflowObject):
         last_updated_by: User ID who last updated the endpoint.
         routing_strategy: Routing strategy for the endpoint (e.g., "FALLBACK").
         fallback_config: Fallback configuration entity (if routing_strategy is FALLBACK).
+        routing_config: Rule-based routing configuration (if routing_strategy is RULE_BASED).
         experiment_id: ID of the MLflow experiment where traces for this endpoint are logged.
         usage_tracking: Whether usage tracking is enabled for this endpoint.
         exclude_content: Whether request/response content is excluded from traces.
@@ -368,6 +597,7 @@ class GatewayEndpoint(_MlflowObject):
     usage_tracking: bool = True
     exclude_content: bool = False
     workspace: str | None = None
+    routing_config: RoutingConfig | None = None
 
     def __post_init__(self):
         self.workspace = resolve_entity_workspace_name(self.workspace)
@@ -389,6 +619,9 @@ class GatewayEndpoint(_MlflowObject):
         if self.fallback_config:
             proto.fallback_config.CopyFrom(self.fallback_config.to_proto())
 
+        if self.routing_config:
+            proto.routing_config.CopyFrom(self.routing_config.to_proto())
+
         if self.experiment_id is not None:
             proto.experiment_id = self.experiment_id
 
@@ -407,6 +640,10 @@ class GatewayEndpoint(_MlflowObject):
         fallback_config = None
         if proto.HasField("fallback_config"):
             fallback_config = FallbackConfig.from_proto(proto.fallback_config)
+
+        routing_config = None
+        if proto.HasField("routing_config"):
+            routing_config = RoutingConfig.from_proto(proto.routing_config)
 
         experiment_id = None
         if proto.HasField("experiment_id"):
@@ -430,6 +667,7 @@ class GatewayEndpoint(_MlflowObject):
             experiment_id=experiment_id,
             usage_tracking=usage_tracking,
             exclude_content=proto.exclude_content,
+            routing_config=routing_config,
         )
 
 

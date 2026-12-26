@@ -9,6 +9,7 @@ from mlflow.entities import (
     GatewayEndpointTag,
     GatewayModelDefinition,
     GatewaySecretInfo,
+    RoutingConfig,
     RoutingStrategy,
 )
 from mlflow.entities.gateway_budget_policy import (
@@ -235,6 +236,7 @@ class GatewayStoreMixin:
         experiment_id: str | None = None,
         usage_tracking: bool = True,
         exclude_content: bool = False,
+        routing_config: RoutingConfig | None = None,
     ) -> GatewayEndpoint:
         """
         Create a new endpoint with references to existing model definitions.
@@ -256,6 +258,8 @@ class GatewayStoreMixin:
                             When True, prompts, messages, and model responses are redacted
                             from traces while usage metadata (token counts, latency,
                             status) is kept. Requires usage_tracking to be True.
+            routing_config: Rule-based routing configuration. Required when routing_strategy
+                           is RULE_BASED, and not allowed otherwise.
 
         Returns:
             Endpoint entity with model_mappings populated.
@@ -288,6 +292,7 @@ class GatewayStoreMixin:
         experiment_id: str | None = None,
         usage_tracking: bool | None = None,
         exclude_content: bool | None = None,
+        routing_config: RoutingConfig | None = None,
     ) -> GatewayEndpoint:
         """
         Update an endpoint's configuration.
@@ -308,6 +313,8 @@ class GatewayStoreMixin:
                             traces while keeping usage metadata. Can only be True when
                             the endpoint ends up with usage tracking enabled; disabling
                             usage tracking clears it.
+            routing_config: Optional new rule-based routing configuration (replaces the
+                           existing one).
 
         Returns:
             Updated Endpoint entity.

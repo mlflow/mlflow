@@ -5,6 +5,7 @@ from mlflow.entities.gateway_endpoint import (
     FallbackConfig,
     FallbackStrategy,
     GatewayModelLinkageType,
+    RoutingConfig,
     RoutingStrategy,
 )
 
@@ -31,6 +32,7 @@ class GatewayModelConfig:
         weight: Routing weight for traffic distribution (default 1.0).
         linkage_type: Type of linkage (PRIMARY or FALLBACK).
         fallback_order: Order for fallback attempts (only for FALLBACK linkages, None for PRIMARY).
+        routing_group: Routing group of a PRIMARY model on a ``RULE_BASED`` endpoint.
     """
 
     model_definition_id: str
@@ -41,6 +43,7 @@ class GatewayModelConfig:
     weight: float = 1.0
     linkage_type: GatewayModelLinkageType = GatewayModelLinkageType.PRIMARY
     fallback_order: int | None = None
+    routing_group: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -67,6 +70,8 @@ class GatewayEndpointConfig:
         models: List of model configurations with decrypted credentials.
         routing_strategy: Optional routing strategy (e.g., FALLBACK).
         fallback_config: Optional fallback configuration from GatewayEndpoint entity.
+        routing_config: Optional rule-based routing configuration (if routing_strategy is
+            RULE_BASED).
         experiment_id: Optional experiment ID for tracing (if usage tracking is enabled).
         usage_tracking: Whether usage tracking (tracing) is enabled for this endpoint.
         exclude_content: Whether request/response content is redacted from traces
@@ -81,9 +86,12 @@ class GatewayEndpointConfig:
     experiment_id: str | None = None
     usage_tracking: bool = False
     exclude_content: bool = False
+    routing_config: RoutingConfig | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        data["routing_config"] = self.routing_config.to_dict() if self.routing_config else None
+        return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "GatewayEndpointConfig":
@@ -97,4 +105,6 @@ class GatewayEndpointConfig:
         fallback = FallbackConfig(**fc_data) if fc_data else None
         if data.get("routing_strategy"):
             data["routing_strategy"] = RoutingStrategy(data["routing_strategy"])
-        return cls(**data, models=models, fallback_config=fallback)
+        rc_data = data.pop("routing_config", None)
+        routing_config = RoutingConfig.from_dict(rc_data) if rc_data else None
+        return cls(**data, models=models, fallback_config=fallback, routing_config=routing_config)

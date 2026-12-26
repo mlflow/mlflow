@@ -5,11 +5,19 @@ from mlflow.entities import (
     FallbackStrategy,
     GatewayEndpoint,
     GatewayEndpointBinding,
+    GatewayEndpointModelConfig,
     GatewayEndpointModelMapping,
     GatewayModelDefinition,
     GatewayModelLinkageType,
     GatewayResourceType,
+    RoutingAttribute,
+    RoutingCondition,
+    RoutingConfig,
+    RoutingOperator,
+    RoutingRule,
+    RoutingStrategy,
 )
+from mlflow.protos.service_pb2 import RoutingCondition as ProtoRoutingCondition
 
 
 def test_model_definition_creation_full():
@@ -449,3 +457,79 @@ def test_fallback_config_proto_round_trip_preserves_max_attempts(max_attempts):
     config = FallbackConfig(strategy=FallbackStrategy.SEQUENTIAL, max_attempts=max_attempts)
     restored = FallbackConfig.from_proto(config.to_proto())
     assert restored.max_attempts == max_attempts
+
+
+def test_endpoint_routing_config_proto_round_trip():
+    routing_config = RoutingConfig(
+        default_group="budget",
+        rules=[
+            RoutingRule(
+                name="long",
+                route_to="frontier",
+                conditions=[
+                    RoutingCondition(
+                        RoutingAttribute.ESTIMATED_INPUT_TOKENS,
+                        RoutingOperator.GT,
+                        number_value=8000,
+                    ),
+                    RoutingCondition(
+                        RoutingAttribute.HAS_TOOLS, RoutingOperator.EQ, bool_value=False
+                    ),
+                ],
+            ),
+            RoutingRule(
+                route_to="frontier",
+                conditions=[
+                    RoutingCondition(
+                        RoutingAttribute.LAST_USER_MESSAGE,
+                        RoutingOperator.CONTAINS_ANY,
+                        string_values=["prove", "refactor"],
+                    )
+                ],
+            ),
+        ],
+    )
+    endpoint = GatewayEndpoint(
+        endpoint_id="endpoint-rb",
+        name="Rule Based",
+        created_at=1,
+        last_updated_at=2,
+        model_mappings=[
+            GatewayEndpointModelMapping(
+                mapping_id="m-1",
+                endpoint_id="endpoint-rb",
+                model_definition_id="d-1",
+                model_definition=None,
+                weight=1.0,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                fallback_order=None,
+                created_at=1,
+                routing_group="budget",
+            )
+        ],
+        routing_strategy=RoutingStrategy.RULE_BASED,
+        routing_config=routing_config,
+    )
+
+    restored = GatewayEndpoint.from_proto(endpoint.to_proto())
+
+    assert restored.routing_strategy == RoutingStrategy.RULE_BASED
+    assert restored.routing_config == routing_config
+    assert restored.model_mappings[0].routing_group == "budget"
+
+
+def test_endpoint_model_config_routing_group_proto_round_trip():
+    config = GatewayEndpointModelConfig(
+        model_definition_id="d-1",
+        linkage_type=GatewayModelLinkageType.PRIMARY,
+        routing_group="frontier",
+    )
+    assert GatewayEndpointModelConfig.from_proto(config.to_proto()) == config
+    config.routing_group = None
+    assert not config.to_proto().HasField("routing_group")
+
+
+def test_routing_condition_from_proto_keeps_unset_enums_as_none():
+    condition = RoutingCondition.from_proto(ProtoRoutingCondition(number_value=1))
+    assert condition.attribute is None
+    assert condition.operator is None

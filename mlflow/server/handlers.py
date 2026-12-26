@@ -55,6 +55,7 @@ from mlflow.entities import (
     IssueStatus,
     Metric,
     Param,
+    RoutingConfig,
     RunStatus,
     RunTag,
     ScorerVersion,
@@ -7649,6 +7650,15 @@ def _assert_linkage_type_specified(model_config, index: int | None = None) -> No
     )
 
 
+def _routing_config_kwargs(
+    request_message: CreateGatewayEndpoint | UpdateGatewayEndpoint,
+) -> dict[str, RoutingConfig]:
+    # Passed only when set, so stores that predate the parameter keep working.
+    if not request_message.HasField("routing_config"):
+        return {}
+    return {"routing_config": RoutingConfig.from_proto(request_message.routing_config)}
+
+
 @catch_mlflow_exception
 @_disable_if_artifacts_only
 @_disable_if_gateway_disabled
@@ -7702,6 +7712,7 @@ def _create_gateway_endpoint():
         # Passed only when enabled (False is the default), so stores that predate the
         # parameter, e.g. plugin stores, keep working for requests that don't use it.
         **({"exclude_content": True} if request_message.exclude_content else {}),
+        **_routing_config_kwargs(request_message),
     )
     response_message = CreateGatewayEndpoint.Response()
     response_message.endpoint.CopyFrom(endpoint.to_proto())
@@ -7789,6 +7800,7 @@ def _update_gateway_endpoint():
             if request_message.HasField("exclude_content")
             else {}
         ),
+        **_routing_config_kwargs(request_message),
     )
     response_message = UpdateGatewayEndpoint.Response()
     response_message.endpoint.CopyFrom(endpoint.to_proto())

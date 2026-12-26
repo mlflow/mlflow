@@ -71,9 +71,11 @@ from mlflow.gateway.providers.base import (
     BaseProvider,
     FallbackProvider,
     PassthroughAction,
+    RuleBasedRouteProvider,
     TrafficRouteProvider,
 )
 from mlflow.gateway.providers.utils import provider_call_duration_ms, validate_proxy_path
+from mlflow.gateway.rule_based_routing import get_routing_groups
 from mlflow.gateway.schemas import chat, embeddings, models
 from mlflow.gateway.ssrf import upstream_ssrf_protection
 from mlflow.gateway.tracing_utils import (
@@ -85,7 +87,7 @@ from mlflow.gateway.tracing_utils import (
     openai_responses_stream_status,
 )
 from mlflow.gateway.utils import safe_stream, to_sse_stream, translate_http_exception
-from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST
+from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, RESOURCE_DOES_NOT_EXIST
 from mlflow.store.tracking.abstract_store import AbstractStore
 from mlflow.store.tracking.gateway.config_resolver import get_endpoint_config
 from mlflow.store.tracking.gateway.entities import (
@@ -681,6 +683,39 @@ def _build_endpoint_config(
     return config
 
 
+def _create_single_provider(
+    endpoint_name: str,
+    model_config: GatewayModelConfig,
+    endpoint_type: EndpointType,
+    enable_tracing: bool,
+) -> BaseProvider:
+    # _build_endpoint_config rewrites model_config.provider (e.g. to LiteLLM for providers
+    # without a native config), so it must run before the provider lookup
+    gateway_endpoint_config = _build_endpoint_config(endpoint_name, model_config, endpoint_type)
+    provider_class = get_provider(model_config.provider)
+    return provider_class(gateway_endpoint_config, enable_tracing=enable_tracing)
+
+
+def _create_traffic_split_provider(
+    endpoint_name: str,
+    model_configs: list[GatewayModelConfig],
+    endpoint_type: EndpointType,
+    enable_tracing: bool,
+) -> TrafficRouteProvider:
+    configs = [
+        _build_endpoint_config(
+            endpoint_name=endpoint_name, model_config=model_config, endpoint_type=endpoint_type
+        )
+        for model_config in model_configs
+    ]
+    return TrafficRouteProvider(
+        configs=configs,
+        traffic_splits=[model_config.weight for model_config in model_configs],
+        routing_strategy="TRAFFIC_SPLIT",
+        enable_tracing=enable_tracing,
+    )
+
+
 def _create_provider(
     endpoint_config: GatewayEndpointConfig,
     endpoint_type: EndpointType,
@@ -697,7 +732,8 @@ def _create_provider(
         endpoint_type: Endpoint type (chat or embeddings).
 
     Returns:
-        Provider instance (standard provider, TrafficRouteProvider, or FallbackProvider).
+        Provider instance (standard provider, TrafficRouteProvider, RuleBasedRouteProvider,
+        or FallbackProvider).
 
     Raises:
         MlflowException: If endpoint configuration is invalid or has no models.
@@ -717,32 +753,36 @@ def _create_provider(
 
     # Create base provider based on routing strategy
     if endpoint_config.routing_strategy == RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT:
-        # Traffic split: distribute requests based on weights
-        configs = []
-        weights = []
-        for model_config in primary_models:
-            gateway_endpoint_config = _build_endpoint_config(
-                endpoint_name=endpoint_config.endpoint_name,
-                model_config=model_config,
-                endpoint_type=endpoint_type,
+        primary_provider = _create_traffic_split_provider(
+            endpoint_config.endpoint_name, primary_models, endpoint_type, enable_tracing
+        )
+    elif endpoint_config.routing_strategy == RoutingStrategy.RULE_BASED:
+        if endpoint_config.routing_config is None:
+            raise MlflowException(
+                f"Endpoint '{endpoint_config.endpoint_name}' uses RULE_BASED routing but has "
+                "no routing_config",
+                error_code=INVALID_PARAMETER_VALUE,
             )
-            configs.append(gateway_endpoint_config)
-            weights.append(model_config.weight)
-
-        primary_provider = TrafficRouteProvider(
-            configs=configs,
-            traffic_splits=weights,
-            routing_strategy="TRAFFIC_SPLIT",
+        group_providers = {
+            group: _create_traffic_split_provider(
+                endpoint_config.endpoint_name, models, endpoint_type, enable_tracing
+            )
+            if len(models) > 1
+            else _create_single_provider(
+                endpoint_config.endpoint_name, models[0], endpoint_type, enable_tracing
+            )
+            for group, models in get_routing_groups(primary_models).items()
+        }
+        primary_provider = RuleBasedRouteProvider(
+            group_providers=group_providers,
+            routing_config=endpoint_config.routing_config,
             enable_tracing=enable_tracing,
         )
     else:
         # Default: use the first PRIMARY model
-        model_config = primary_models[0]
-        gateway_endpoint_config = _build_endpoint_config(
-            endpoint_config.endpoint_name, model_config, endpoint_type
+        primary_provider = _create_single_provider(
+            endpoint_config.endpoint_name, primary_models[0], endpoint_type, enable_tracing
         )
-        provider_class = get_provider(model_config.provider)
-        primary_provider = provider_class(gateway_endpoint_config, enable_tracing=enable_tracing)
 
     # Wrap with FallbackProvider if fallback configuration exists
     if endpoint_config.fallback_config:
@@ -764,17 +804,12 @@ def _create_provider(
             key=lambda m: m.fallback_order if m.fallback_order is not None else float("inf")
         )
 
-        fallback_providers = []
-        for model_config in fallback_models:
-            # _build_endpoint_config rewrites model_config.provider (e.g. to LiteLLM for
-            # providers without a native config), so it must run before the provider lookup
-            gateway_endpoint_config = _build_endpoint_config(
-                endpoint_config.endpoint_name, model_config, endpoint_type
+        fallback_providers = [
+            _create_single_provider(
+                endpoint_config.endpoint_name, model_config, endpoint_type, enable_tracing
             )
-            provider_class = get_provider(model_config.provider)
-            fallback_providers.append(
-                provider_class(gateway_endpoint_config, enable_tracing=enable_tracing)
-            )
+            for model_config in fallback_models
+        ]
 
         max_attempts = endpoint_config.fallback_config.max_attempts or len(fallback_models)
 
