@@ -5243,6 +5243,56 @@ async def test_raw_proxy_records_usage_and_budget_cost(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider", "path", "query", "body", "expected_model"),
+    [
+        (
+            "openai",
+            "v1/responses",
+            "metadata=/models/unpriced:generateContent",
+            {"model": "gpt-5-mini"},
+            "gpt-5-mini",
+        ),
+        (
+            "openai",
+            "v1/responses#/models/unpriced:generateContent",
+            "",
+            {"model": "gpt-5-mini"},
+            "gpt-5-mini",
+        ),
+        (
+            "gemini",
+            "v1beta/models/gemini-2.5-flash:streamGenerateContent",
+            "alt=sse&x=/models/unpriced:generateContent",
+            {},
+            "gemini-2.5-flash",
+        ),
+    ],
+    ids=["query", "fragment", "gemini-query"],
+)
+async def test_raw_proxy_ignores_model_in_query_and_fragment(
+    store: SqlAlchemyStore, provider, path, query, body, expected_model
+):
+    endpoint = _create_endpoint(store, "test", provider)
+    request = create_mock_request(cached_body=body)
+    request.url.query = query
+    upstream = MagicMock(
+        headers={"Content-Type": "application/json"}, json=AsyncMock(return_value={"ok": True})
+    )
+
+    with patch(
+        "mlflow.gateway.providers.utils._aiohttp_post",
+        return_value=contextlib.nullcontext(upstream),
+    ) as post:
+        assert await raw_proxy(endpoint.name, path, request) == {"ok": True}
+
+    post.assert_called_once()
+    [trace] = TracingClient().search_traces(locations=[endpoint.experiment_id])
+    [_, provider_span] = trace.data.spans
+    assert provider_span.attributes[SpanAttributeKey.MODEL] == expected_model
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("response", [[{"usage": {}}], {"usage": "none"}, {"usage": [1]}])
 async def test_raw_proxy_returns_response_with_unknown_usage_format(
     store: SqlAlchemyStore, response

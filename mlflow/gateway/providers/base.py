@@ -475,7 +475,9 @@ class BaseProvider(ABC):
             GatewaySpanAttributeKey.PROXY_PATH: path,
         }
         # Gemini names the model in the path: v1beta/models/<model>:generateContent
-        if match := re.search(r"(?:^|/)models/([^/:?]+):", path):
+        # The query and fragment don't select the model, so ignore them.
+        path_only = re.split(r"[?#]", path, maxsplit=1)[0]
+        if match := re.search(r"(?:^|/)models/([^/:]+):", path_only):
             attrs[SpanAttributeKey.MODEL] = match.group(1)
         elif (
             # The proxy forwards any JSON body, which may not be an object.
