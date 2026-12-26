@@ -10258,14 +10258,6 @@ def _mcp_path_targets_a_version_as_subject(parts: list[str]) -> bool:
     return len(parts) > 2 and parts[2] == "versions"
 
 
-async def _mcp_version_update_sets_deleted(request: StarletteRequest) -> bool:
-    try:
-        body = await request.json()
-    except ValueError:
-        return False  # FastAPI rejects the body before the handler runs.
-    return isinstance(body, dict) and body.get("status") == MCPStatus.DELETED.value
-
-
 def _mcp_path_targets_a_server_tag(parts: list[str]) -> bool:
     # `tags/<key>` on the server itself; version tags live under `versions/<v>/tags/<key>`.
     return len(parts) > 3 and parts[2] == "tags"
@@ -10326,11 +10318,16 @@ def _get_mcp_server_validator(
             # baseline and the version tier carries the action. Gating the server at the action
             # level here as well would let a version grant narrow but never widen, which is not
             # the tier override the rest of the model implements.
-            action = _mcp_version_action(parts, request.method)
-            if request.method == "PATCH" and await _mcp_version_update_sets_deleted(request):
-                # `deleted` is a terminal status, so setting it is a delete, not an update.
-                action = "delete"
-            return _mcp_server_version_action_allowed(username, name, action)
+            if request.method == "PATCH":
+                # `deleted` is a terminal status, so setting it is a delete, not an update. The
+                # handler makes this check on the body it parsed: parsing it here as well could
+                # disagree with the handler (e.g. on deep nesting) and let the delete through.
+                request.state.mcp_server_version_can_delete_recheck = lambda: (
+                    _mcp_server_version_action_allowed(username, name, "delete")
+                )
+            return _mcp_server_version_action_allowed(
+                username, name, _mcp_version_action(parts, request.method)
+            )
         is_server_tag_delete = request.method == "DELETE" and _mcp_path_targets_a_server_tag(parts)
         if server is None:
             perm = _get_mcp_server_permission(name, username)
