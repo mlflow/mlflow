@@ -536,6 +536,11 @@ const sidebarsGenAI: SidebarsConfig = {
               items: [
                 {
                   type: 'doc',
+                  id: 'tracing/integrations/listing/harbor',
+                  label: 'Harbor',
+                },
+                {
+                  type: 'doc',
                   id: 'tracing/integrations/listing/instructor',
                   label: 'Instructor',
                 },

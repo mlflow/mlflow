@@ -506,6 +506,13 @@ const TRACING_INTEGRATIONS: TracingIntegration[] = [
     category: 'Tools',
   },
   {
+    id: 'harbor',
+    name: 'Harbor',
+    logoPath: '/images/logos/harbor-logo.svg',
+    link: '/genai/tracing/integrations/listing/harbor',
+    category: 'Tools',
+  },
+  {
     id: 'goose',
     name: 'Goose',
     logoPath: '/images/logos/goose-logo.png',
