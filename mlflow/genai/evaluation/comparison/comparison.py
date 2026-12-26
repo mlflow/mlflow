@@ -9,6 +9,7 @@ from mlflow.genai.evaluation.comparison.paired_comparison import _compare_paired
 from mlflow.genai.evaluation.comparison.utils import (
     _attribute_predict_errors,
     _attribute_scorer_failures,
+    _count_unpaired_predict_errors,
     _is_pass_fail,
     _load_eval_rows,
     _log_comparison,
@@ -66,7 +67,7 @@ def compare_evaluations(
     feedback name that the scorer returns on other rows of either run, matched on the scorer
     definition or, for a registered scorer, on its name across versions. A row for which
     ``predict_fn`` raised is not scored, so it counts as an error of every scorer, even if
-    ``predict_fn`` raised before starting a trace and the row cannot be paired. Since errors
+    the row cannot be paired, e.g. because it has no trace. Since errors
     are often not random (e.g. judge timeouts on long inputs), such a scorer is reported with
     status ``"scorer_errors"``, even when all of its feedback errored, and a warning is logged.
     Scorers with feedback in only one run are not compared, and a warning lists them. If no
@@ -121,19 +122,22 @@ def compare_evaluations(
 
     greater_is_better = greater_is_better or {}
 
-    baseline_rows, n_untraced_baseline_errors = _load_eval_rows(baseline_run_id)
-    candidate_rows, n_untraced_candidate_errors = _load_eval_rows(candidate_run_id)
+    baseline_rows, n_baseline_predict_errors = _load_eval_rows(baseline_run_id)
+    candidate_rows, n_candidate_predict_errors = _load_eval_rows(candidate_run_id)
     _attribute_scorer_failures([*baseline_rows, *candidate_rows])
     _attribute_predict_errors(baseline_rows, candidate_rows)
     pairing = _pair_rows(baseline_rows, candidate_rows)
     _warn_unpaired_rows(pairing)
+    n_unpaired_baseline_errors, n_unpaired_candidate_errors = _count_unpaired_predict_errors(
+        pairing, n_baseline_predict_errors, n_candidate_predict_errors
+    )
 
     baseline_scorers = _scorer_names(baseline_rows)
     candidate_scorers = _scorer_names(candidate_rows)
     # A run whose predictions all failed without a trace has no rows to take the scorers from.
-    if n_untraced_baseline_errors and not baseline_scorers:
+    if n_baseline_predict_errors and not baseline_scorers:
         baseline_scorers = candidate_scorers
-    elif n_untraced_candidate_errors and not candidate_scorers:
+    elif n_candidate_predict_errors and not candidate_scorers:
         candidate_scorers = baseline_scorers
     common_scorers = sorted(baseline_scorers & candidate_scorers)
     if not common_scorers:
@@ -159,8 +163,8 @@ def compare_evaluations(
     for name in common_scorers:
         baseline_values = []
         candidate_values = []
-        n_baseline_errors = n_untraced_baseline_errors
-        n_candidate_errors = n_untraced_candidate_errors
+        n_baseline_errors = n_unpaired_baseline_errors
+        n_candidate_errors = n_unpaired_candidate_errors
         pass_fail = True
         for pair, paired_row in zip(pairing.pairs, paired_rows):
             baseline_feedbacks = pair.baseline.feedbacks.get(name, [])

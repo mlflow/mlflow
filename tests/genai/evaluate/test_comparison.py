@@ -1265,11 +1265,42 @@ def _raise_before_traced_call(i: int) -> dict[str, float]:
     return {"score": _traced_model_call(i)["score"] + 0.1}
 
 
+@mlflow.trace
+def _traced_retrieval(i: int) -> str:
+    return f"context {i}"
+
+
+@mlflow.trace
+def _traced_generation(context: str) -> dict[str, float]:
+    return {"score": int(context.split()[-1]) / 20}
+
+
+def _retrieve_and_generate(i: int) -> dict[str, float]:
+    return _traced_generation(_traced_retrieval(i))
+
+
+def _raise_between_traced_calls(i: int) -> dict[str, float]:
+    # A failed row keeps the retrieval trace, whose inputs differ from those of the generation
+    # trace that the other run scores.
+    context = _traced_retrieval(i)
+    if i >= 7:
+        raise ValueError("context too long")
+    return {"score": _traced_generation(context)["score"] + 0.1}
+
+
 @pytest.mark.parametrize("failed_run", ["baseline", "candidate"])
-def test_compare_evaluations_counts_predict_errors_without_a_trace(failed_run):
-    failed_run_id = _evaluate_predict_fn(_raise_before_traced_call, [score, not_failing])
-    other_run_id = _evaluate_predict_fn(_traced_model_call, [score, not_failing])
-    assert len(mlflow.search_traces(run_id=failed_run_id, return_type="list")) == 7
+@pytest.mark.parametrize(
+    ("failing_predict_fn", "other_predict_fn", "n_unpaired_failed_rows"),
+    [
+        (_raise_before_traced_call, _traced_model_call, 0),
+        (_raise_between_traced_calls, _retrieve_and_generate, 3),
+    ],
+)
+def test_compare_evaluations_counts_predict_errors_of_unpaired_rows(
+    failing_predict_fn, other_predict_fn, n_unpaired_failed_rows, failed_run
+):
+    failed_run_id = _evaluate_predict_fn(failing_predict_fn, [score, not_failing])
+    other_run_id = _evaluate_predict_fn(other_predict_fn, [score, not_failing])
     baseline_run_id, candidate_run_id = (
         (failed_run_id, other_run_id) if failed_run == "baseline" else (other_run_id, failed_run_id)
     )
@@ -1283,7 +1314,7 @@ def test_compare_evaluations_counts_predict_errors_without_a_trace(failed_run):
         assert comparison.n_paired == 7
         assert getattr(comparison, f"n_{failed_run}_errors") == 3
         assert getattr(comparison, f"n_{other_run}_errors") == 0
-    # The rows of the other run have no trace to pair with.
+    assert len(getattr(result, f"unpaired_{failed_run}_trace_ids")) == n_unpaired_failed_rows
     assert len(getattr(result, f"unpaired_{other_run}_trace_ids")) == 3
     with pytest.raises(AssertionError, match=f"n_{failed_run}_errors=3"):
         result.assert_improved(["score"])

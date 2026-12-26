@@ -107,8 +107,9 @@ def _hash_inputs(trace: Trace) -> tuple[str | None, bool]:
 
 def _load_eval_rows(run_id: str) -> tuple[list[_EvalRow], int]:
     """
-    Load the rows of a run from its traces, and the number of its failed predictions that left
-    no trace, because ``predict_fn`` does its own tracing and raised before starting a trace.
+    Load the rows of a run from its traces, and the number of its predictions that failed. That
+    number can exceed the failed rows, because a ``predict_fn`` that does its own tracing leaves
+    no trace when it raises before starting one.
     """
     run = MlflowClient().get_run(run_id)
     traces = mlflow.search_traces(
@@ -155,20 +156,20 @@ def _load_eval_rows(run_id: str) -> tuple[list[_EvalRow], int]:
         )
     rows = _drop_superseded_attempts(rows)
     n_predict_errors = int(run.data.metrics.get(PREDICT_ERROR_COUNT_METRIC, 0))
-    n_untraced_errors = n_predict_errors - _mark_predict_failures(rows, n_predict_errors)
-    return rows, max(0, n_untraced_errors)
+    _mark_predict_failures(rows, n_predict_errors)
+    return rows, n_predict_errors
 
 
-def _mark_predict_failures(rows: list[_EvalRow], n_predict_errors: int) -> int:
+def _mark_predict_failures(rows: list[_EvalRow], n_predict_errors: int) -> None:
     """
-    Set ``predict_failed`` on the rows whose ``predict_fn`` raised, and return their number.
+    Set ``predict_failed`` on the rows whose ``predict_fn`` raised.
 
     Those rows are not scored, but neither is a row on which every scorer returned ``None``. The
     trace state tells them apart if it accounts for all errors. It does not if ``predict_fn``
     raised after its trace ended or before it started, so all rows without feedback are marked.
     """
     if not n_predict_errors:
-        return 0
+        return
     failed = [row for row in rows if row.eval_request_id is not None and not row.scored]
     errored = [row for row in failed if row.state == TraceState.ERROR]
     if len(errored) >= n_predict_errors:
@@ -177,7 +178,6 @@ def _mark_predict_failures(rows: list[_EvalRow], n_predict_errors: int) -> int:
         row.predict_failed = True
         # Feedback logged outside the run, e.g. by a reviewer, must not hide the error.
         row.feedbacks.clear()
-    return len(failed)
 
 
 def _is_predict_attempt(trace: Trace, run_id: str) -> bool:
@@ -360,6 +360,24 @@ def _pair_rows(baseline_rows: list[_EvalRow], candidate_rows: list[_EvalRow]) ->
     )
 
 
+def _count_unpaired_predict_errors(
+    pairing: _Pairing, n_baseline_predict_errors: int, n_candidate_predict_errors: int
+) -> tuple[int, int]:
+    """
+    Number of failed predictions of each run that no pair accounts for.
+
+    Such a prediction left no trace, or its row could not be paired, e.g. because ``predict_fn``
+    raised between two traces, so that the inputs of its trace differ from those of the trace that
+    the other run scored.
+    """
+    n_paired_baseline = sum(pair.baseline.predict_failed for pair in pairing.pairs)
+    n_paired_candidate = sum(pair.candidate.predict_failed for pair in pairing.pairs)
+    return (
+        max(0, n_baseline_predict_errors - n_paired_baseline),
+        max(0, n_candidate_predict_errors - n_paired_candidate),
+    )
+
+
 def _warn_unpaired_rows(pairing: _Pairing) -> None:
     unpaired = [*pairing.unpaired_baseline, *pairing.unpaired_candidate]
     if not unpaired:
@@ -422,8 +440,9 @@ def _warn_scorer_errors(comparisons: dict[str, ScorerComparison]) -> None:
         "judge timeouts on long inputs, so the remaining rows can be biased. These scorers are "
         "reported with status 'scorer_errors' and fail `assert_improved()`; inspect the errors of "
         "the feedback and of `predict_fn` on the traces of the runs, fix their cause and evaluate "
-        "again. If `predict_fn` raised before starting a trace, its error is only in the logs of "
-        "`mlflow.genai.evaluate`, and the row of the other run is reported as unpaired."
+        "again. The counts include failed predictions that could not be paired, e.g. because "
+        "`predict_fn` raised before starting a trace or between two traces. Their errors may only "
+        "be in the logs of `mlflow.genai.evaluate`."
     )
 
 

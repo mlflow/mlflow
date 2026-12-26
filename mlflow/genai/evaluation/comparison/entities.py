@@ -27,12 +27,12 @@ class ScorerComparison:
             including for ``"scorer_errors"``; otherwise they are computed over those rows.
         n_paired: Number of paired rows with a value for this scorer in both runs.
         n_baseline_errors: Number of paired rows excluded because the scorer or ``predict_fn``
-            errored in the baseline run, plus the rows for which ``predict_fn`` raised before
-            starting a trace, which cannot be paired.
+            errored in the baseline run, plus the rows for which ``predict_fn`` raised and that
+            could not be paired, e.g. because they have no trace.
         n_candidate_errors: Number of paired rows excluded because the scorer or ``predict_fn``
-            errored in the candidate run, plus the rows for which ``predict_fn`` raised before
-            starting a trace, which cannot be paired. A paired row with an error in both runs is
-            counted in both.
+            errored in the candidate run, plus the rows for which ``predict_fn`` raised and that
+            could not be paired, e.g. because they have no trace. A paired row with an error in
+            both runs is counted in both.
         greater_is_better: Whether a higher value of this scorer is better.
         value_type: ``"binary"`` when every feedback of the scorer is a boolean or a yes/no
             rating, ``"numeric"`` otherwise. Describes the feedback, not the test: that is
