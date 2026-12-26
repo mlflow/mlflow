@@ -14,6 +14,7 @@ from mlflow.entities.trace import Trace
 from mlflow.entities.trace_info import TraceInfo
 from mlflow.environment_variables import MLFLOW_ENABLE_ASYNC_TRACE_LOGGING
 from mlflow.exceptions import MlflowException, MlflowNotImplementedException, RestException
+from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, ErrorCode
 from mlflow.tracing.client import TracingClient
 from mlflow.tracing.constant import SpansLocation, TraceTagKey
 from mlflow.tracing.display import get_display_handler
@@ -349,12 +350,38 @@ class MlflowV3SpanExporter(SpanExporter):
                 ):
                     self._store_supports_log_spans = False
                 else:
-                    _logger.debug(f"Failed to log span to MLflow backend: {e}")
+                    self._handle_log_spans_failure(
+                        e, experiment_id, spans, workspace, remote_trace_ids
+                    )
             except Exception as e:
-                _logger.debug(f"Failed to log span to MLflow backend: {e}")
+                self._handle_log_spans_failure(e, experiment_id, spans, workspace, remote_trace_ids)
             else:
                 if remote_trace_ids:
                     self._upload_remote_span_attachments(spans, remote_trace_ids)
+
+    def _handle_log_spans_failure(
+        self,
+        error: Exception,
+        experiment_id: str | None,
+        spans: list[Span],
+        workspace: str | None,
+        remote_trace_ids: set[str] | None,
+    ) -> None:
+        _logger.debug(f"Failed to log span to MLflow backend: {error}")
+        # The backend rejects the whole batch if one of its traces is invalid, e.g. because a remote
+        # service already created that trace in another experiment. Log each trace separately so
+        # the others keep their spans. Other errors, such as an outage, would only fail again.
+        if not (
+            isinstance(error, MlflowException)
+            and error.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+        ):
+            return
+        spans_by_trace_id = defaultdict(list)
+        for span in spans:
+            spans_by_trace_id[span.trace_id].append(span)
+        if len(spans_by_trace_id) > 1:
+            for trace_spans in spans_by_trace_id.values():
+                self._log_spans(experiment_id, trace_spans, workspace, remote_trace_ids)
 
     def _upload_remote_span_attachments(
         self, spans: list[Span], remote_trace_ids: set[str]
