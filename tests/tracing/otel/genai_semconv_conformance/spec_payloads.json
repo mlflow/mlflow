@@ -1,0 +1,259 @@
+{
+  "license": "Apache-2.0; test cases copied from open-telemetry/semantic-conventions-genai (docs/gen-ai/non-normative/tests/cases)",
+  "spec_version": "0.1.0",
+  "release_commit": "d0e74ba6c48bcc4ded473b1828a8212f06b23753",
+  "cases": {
+    "input-messages-audio-and-transcription": {
+      "attribute": "gen_ai.input.messages",
+      "document": [
+        {
+          "role": "user",
+          "parts": [
+            {
+              "type": "blob",
+              "modality": "audio",
+              "mime_type": "audio/pcm",
+              "content": "UklGRi4uLg=="
+            },
+            { "type": "transcription", "content": "What is the weather in Paris?" }
+          ]
+        }
+      ]
+    },
+    "input-messages-blob-part": {
+      "attribute": "gen_ai.input.messages",
+      "document": [
+        {
+          "role": "user",
+          "parts": [
+            {
+              "type": "blob",
+              "modality": "image",
+              "mime_type": "image/png",
+              "content": "iVBORw0KGgo="
+            }
+          ]
+        }
+      ]
+    },
+    "input-messages-blob-without-content": {
+      "attribute": "gen_ai.input.messages",
+      "document": [
+        {
+          "role": "user",
+          "parts": [
+            { "type": "blob", "modality": "video", "mime_type": "video/mp4" },
+            { "type": "blob", "modality": "image" }
+          ]
+        }
+      ]
+    },
+    "input-messages-generic-part": {
+      "attribute": "gen_ai.input.messages",
+      "document": [
+        {
+          "role": "user",
+          "parts": [
+            { "type": "text", "content": "Answer using the attached search result." },
+            {
+              "type": "anthropic.search_result",
+              "source": "https://example.com/docs/otel",
+              "title": "OpenTelemetry overview",
+              "content": [
+                { "type": "text", "text": "OpenTelemetry is an observability framework." }
+              ],
+              "citations": { "enabled": true }
+            }
+          ]
+        }
+      ]
+    },
+    "input-messages-text-messages": {
+      "attribute": "gen_ai.input.messages",
+      "document": [
+        { "role": "system", "parts": [{ "type": "text", "content": "You are a helpful bot" }] },
+        {
+          "role": "user",
+          "parts": [{ "type": "text", "content": "Tell me a joke about OpenTelemetry" }]
+        }
+      ]
+    },
+    "input-messages-tool-call-round-trip": {
+      "attribute": "gen_ai.input.messages",
+      "document": [
+        {
+          "role": "user",
+          "parts": [{ "type": "text", "content": "What's the weather in Paris?" }]
+        },
+        {
+          "role": "assistant",
+          "parts": [
+            {
+              "type": "tool_call",
+              "id": "call_VSPygqKTWdrhaFErNvMV18Yl",
+              "name": "get_weather",
+              "arguments": { "location": "Paris" }
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "parts": [
+            {
+              "type": "tool_call_response",
+              "id": "call_VSPygqKTWdrhaFErNvMV18Yl",
+              "response": "rainy, 57\u00b0F"
+            }
+          ]
+        }
+      ]
+    },
+    "input-messages-unknown-part-type": {
+      "attribute": "gen_ai.input.messages",
+      "document": [
+        {
+          "role": "user",
+          "parts": [
+            { "type": "text", "content": "Summarize the attached video." },
+            {
+              "type": "video_segment",
+              "uri": "https://example.com/clip.mp4",
+              "start_seconds": 12.5,
+              "end_seconds": 30
+            }
+          ]
+        }
+      ]
+    },
+    "memory-records-records": {
+      "attribute": "gen_ai.memory.records",
+      "document": [
+        {
+          "id": "mem-1",
+          "content": "User prefers metric units",
+          "metadata": { "source": "chat" },
+          "score": 0.8
+        },
+        { "content": { "fact": "User's name is Ada", "confidence": 0.95 } }
+      ]
+    },
+    "output-messages-assistant-text": {
+      "attribute": "gen_ai.output.messages",
+      "document": [
+        {
+          "role": "assistant",
+          "parts": [
+            {
+              "type": "text",
+              "content": "Why did the developer bring OpenTelemetry to the party? Because it always knows how to trace the fun!"
+            }
+          ],
+          "finish_reason": "stop"
+        }
+      ]
+    },
+    "output-messages-audio-and-transcription": {
+      "attribute": "gen_ai.output.messages",
+      "document": [
+        {
+          "role": "assistant",
+          "parts": [
+            {
+              "type": "blob",
+              "modality": "audio",
+              "mime_type": "audio/pcm",
+              "content": "UklGRi4uLg=="
+            },
+            { "type": "transcription", "content": "It is rainy and 57 degrees in Paris." }
+          ]
+        }
+      ]
+    },
+    "output-messages-blob-missing-content": {
+      "attribute": "gen_ai.output.messages",
+      "document": [
+        {
+          "role": "assistant",
+          "parts": [{ "type": "blob", "modality": "image", "mime_type": "image/png" }],
+          "finish_reason": "stop"
+        }
+      ]
+    },
+    "output-messages-reasoning-and-generic-parts": {
+      "attribute": "gen_ai.output.messages",
+      "document": [
+        {
+          "role": "assistant",
+          "parts": [
+            { "type": "reasoning", "content": "The user wants a short answer." },
+            {
+              "type": "anthropic.redacted_thinking",
+              "data": "EmwKAhgBEgy3va3pzix/LafPsn4aDFIT2Xlxh0L5L8rLt..."
+            }
+          ],
+          "finish_reason": "stop"
+        }
+      ]
+    },
+    "prompt-variables-object": {
+      "attribute": "gen_ai.prompt.variables",
+      "document": { "user_name": "Alice", "language": "French", "max_items": 5 }
+    },
+    "retrieval-documents-documents": {
+      "attribute": "gen_ai.retrieval.documents",
+      "document": [
+        { "id": "doc-1", "score": 0.91, "title": "OpenTelemetry overview" },
+        { "id": "doc-2" },
+        {}
+      ]
+    },
+    "system-instructions-text-and-generic-parts": {
+      "attribute": "gen_ai.system_instructions",
+      "document": [
+        { "type": "text", "content": "You are a helpful bot" },
+        { "type": "anthropic.cache_control", "cache_control": { "type": "ephemeral" } },
+        {
+          "type": "uri",
+          "modality": "document",
+          "mime_type": "application/pdf",
+          "uri": "https://example.com/policy.pdf"
+        }
+      ]
+    },
+    "tool-call-arguments-object": {
+      "attribute": "gen_ai.tool.call.arguments",
+      "document": { "location": "Paris", "unit": "celsius", "days": 3 }
+    },
+    "tool-call-result-object": {
+      "attribute": "gen_ai.tool.call.result",
+      "document": { "temperature": 57, "unit": "F", "conditions": ["rainy"] }
+    },
+    "tool-definitions-function-and-builtin-tools": {
+      "attribute": "gen_ai.tool.definitions",
+      "document": [
+        {
+          "type": "function",
+          "name": "get_weather",
+          "description": "Get the current weather in a given location",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "location": {
+                "type": "string",
+                "description": "The city and state, e.g. San Francisco, CA"
+              }
+            },
+            "required": ["location"]
+          }
+        },
+        { "type": "anthropic.web_search_20250305", "name": "web_search", "max_uses": 5 }
+      ]
+    },
+    "tool-definitions-unknown-tool-type": {
+      "attribute": "gen_ai.tool.definitions",
+      "document": [
+        { "type": "mcp_server", "name": "github", "url": "https://api.githubcopilot.com/mcp/" }
+      ]
+    }
+  }
+}
