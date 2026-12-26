@@ -405,6 +405,17 @@ def test_aggregate_cost_from_spans():
     }
 
 
+def test_aggregate_cost_from_spans_total_only():
+    spans = [
+        LiveSpan(create_mock_otel_span("trace_id", span_id=i, name=f"span_{i}"), trace_id="tr-123")
+        for i in range(2)
+    ]
+    for span in spans:
+        span.set_attribute(SpanAttributeKey.LLM_COST, {CostKey.TOTAL_COST: 0.25})
+
+    assert aggregate_cost_from_spans(spans) == {CostKey.TOTAL_COST: 0.5}
+
+
 def test_aggregate_cost_from_spans_skips_descendant_cost():
     spans = [
         LiveSpan(create_mock_otel_span("trace_id", span_id=1, name="root"), trace_id="tr-123"),
