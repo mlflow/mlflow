@@ -351,6 +351,45 @@ def test_validation_value_threshold_should_pass(
     )
 
 
+@pytest.mark.parametrize("baseline_metrics", [{}, {"other": 0.5}])
+@pytest.mark.parametrize(
+    "threshold_kwargs", [{"min_absolute_change": 0.1}, {"min_relative_change": 0.1}]
+)
+def test_validation_model_comparison_missing_baseline_metric(baseline_metrics, threshold_kwargs):
+    with pytest.raises(
+        ModelValidationFailedException,
+        match=(
+            "Model comparison failed: metric score was missing from "
+            "the evaluation result of the baseline model."
+        ),
+    ):
+        mlflow.validate_evaluation_results(
+            validation_thresholds={
+                "score": MetricThreshold(**threshold_kwargs, greater_is_better=True)
+            },
+            candidate_result=EvaluationResult(metrics={"score": 0.9}, artifacts={}),
+            baseline_result=EvaluationResult(metrics=baseline_metrics, artifacts={}),
+        )
+
+
+@pytest.mark.parametrize(("threshold", "should_pass"), [(0.8, True), (1.0, False)])
+def test_validation_value_threshold_with_unrelated_baseline_metric(threshold, should_pass):
+    kwargs = {
+        "validation_thresholds": {
+            "score": MetricThreshold(threshold=threshold, greater_is_better=True)
+        },
+        "candidate_result": EvaluationResult(metrics={"score": 0.9}, artifacts={}),
+        "baseline_result": EvaluationResult(metrics={"other": 0.5}, artifacts={}),
+    }
+    if should_pass:
+        mlflow.validate_evaluation_results(**kwargs)
+    else:
+        with pytest.raises(
+            ModelValidationFailedException, match="score value threshold check failed"
+        ):
+            mlflow.validate_evaluation_results(**kwargs)
+
+
 @pytest.fixture
 def min_absolute_change_threshold_test_spec(request):
     """
