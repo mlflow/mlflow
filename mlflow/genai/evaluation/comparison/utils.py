@@ -13,8 +13,11 @@ import mlflow
 from mlflow.entities.assessment import Feedback
 from mlflow.entities.metric import Metric
 from mlflow.entities.trace import Trace
+from mlflow.entities.trace_state import TraceState
 from mlflow.genai.evaluation.comparison.entities import ComparisonResult, ScorerComparison
-from mlflow.tracing.constant import AssessmentMetadataKey, TraceTagKey
+from mlflow.genai.evaluation.constant import PREDICT_ERROR_COUNT_METRIC
+from mlflow.genai.utils.trace_utils import MINIMAL_TRACE_ROOT_SPAN_NAME
+from mlflow.tracing.constant import AssessmentMetadataKey, TraceMetadataKey, TraceTagKey
 from mlflow.tracking.client import MlflowClient
 from mlflow.utils.time import get_current_time_millis
 
@@ -61,6 +64,17 @@ class _EvalRow:
     # ``_scorer_identities``. They are moved into ``errored_scorers`` by
     # ``_attribute_scorer_failures``.
     scorer_failures: dict[str, list[tuple[str, str]]]
+    timestamp_ms: int
+    state: TraceState
+    # Whether the run being compared logged feedback, valid or errored, on the trace, including
+    # feedback that a reviewer has since overridden.
+    scored: bool
+    # Whether ``predict_fn`` generated the trace in the run being compared, see
+    # ``_is_predict_attempt``.
+    is_predict_attempt: bool
+    # Whether the trace shows that ``predict_fn`` raised for the row, so that no scorer ran on it,
+    # see ``_mark_predict_failures``.
+    predict_failed: bool = False
 
 
 @dataclass
@@ -93,14 +107,27 @@ def _hash_inputs(trace: Trace) -> tuple[str | None, bool]:
     return hashlib.sha256(serialized.encode()).hexdigest(), unstable
 
 
-def _load_eval_rows(run_id: str) -> list[_EvalRow]:
-    experiment_id = MlflowClient().get_run(run_id).info.experiment_id
-    traces = mlflow.search_traces(locations=[experiment_id], run_id=run_id, return_type="list")
+def _load_eval_rows(run_id: str) -> tuple[list[_EvalRow], int]:
+    """
+    Load the rows of a run from its traces, and the number of its predictions that failed. That
+    number can exceed the rows marked as failed, because a ``predict_fn`` that does its own
+    tracing leaves no trace when it raises before starting one, and a trace in the ``OK`` state
+    when it raises after the trace ended.
+    """
+    run = MlflowClient().get_run(run_id)
+    traces = mlflow.search_traces(
+        locations=[run.info.experiment_id], run_id=run_id, return_type="list"
+    )
     rows = []
     for trace in traces:
         feedbacks = collections.defaultdict(list)
         errored_scorers = set()
         scorer_failures = {}
+        # Feedback that a reviewer overrode is invalid, but still shows that the run scored the row.
+        scored = any(
+            isinstance(assessment, Feedback) and _feedback_run_id(assessment) == run_id
+            for assessment in trace.info.assessments
+        )
         for assessment in trace.info.assessments:
             if (
                 isinstance(assessment, Feedback)
@@ -127,9 +154,94 @@ def _load_eval_rows(run_id: str) -> list[_EvalRow]:
                 feedbacks=dict(feedbacks),
                 errored_scorers=errored_scorers,
                 scorer_failures=scorer_failures,
+                timestamp_ms=trace.info.timestamp_ms,
+                state=trace.info.state,
+                scored=scored,
+                is_predict_attempt=_is_predict_attempt(trace, run_id),
             )
         )
-    return rows
+    rows = _drop_superseded_attempts(rows)
+    n_predict_errors = int(run.data.metrics.get(PREDICT_ERROR_COUNT_METRIC, 0))
+    _mark_predict_failures(rows, n_predict_errors)
+    return rows, n_predict_errors
+
+
+def _mark_predict_failures(rows: list[_EvalRow], n_predict_errors: int) -> None:
+    """
+    Set ``predict_failed`` on the rows whose trace is in the ``ERROR`` state, unless the run
+    scored a trace with the same eval request ID.
+
+    A row without feedback from the run is not enough to tell that ``predict_fn`` raised for it:
+    every scorer can return ``None`` on a row, and a run without scorers can be scored by people.
+    Marking such rows would drop their feedback. The failures that no marked row shows, e.g.
+    because ``predict_fn`` raised before its trace started or after it ended, are counted by
+    ``_count_unpaired_predict_errors`` instead.
+    """
+    if not n_predict_errors:
+        return
+    # `mlflow.genai.evaluate` only scores a row whose `predict_fn` call succeeded, so a failed
+    # trace of a scored row is an error that `predict_fn` caught.
+    scored_request_ids = {row.eval_request_id for row in rows if row.scored}
+    for row in rows:
+        if (
+            row.eval_request_id is not None
+            and row.eval_request_id not in scored_request_ids
+            and row.state == TraceState.ERROR
+        ):
+            row.predict_failed = True
+            # Feedback logged outside the run, e.g. by a reviewer, must not hide the error.
+            row.feedbacks.clear()
+
+
+def _is_predict_attempt(trace: Trace, run_id: str) -> bool:
+    """
+    Whether ``trace`` was generated by calling ``predict_fn`` in the run ``run_id``.
+
+    The traces that ``mlflow.genai.evaluate`` creates for the rows of a static dataset also have
+    an eval request ID and this source run, but a fixed root span. The ID does not tell them
+    apart, since a dataset can provide its own. A static dataset can also consist of the traces
+    of an earlier ``predict_fn`` run, which keep the source run of that run.
+    """
+    if (
+        TraceTagKey.EVAL_REQUEST_ID not in trace.info.tags
+        or trace.info.trace_metadata.get(TraceMetadataKey.SOURCE_RUN) != run_id
+    ):
+        return False
+    root_span = trace.data._get_root_span()
+    return root_span is not None and root_span.name != MINIMAL_TRACE_ROOT_SPAN_NAME
+
+
+def _drop_superseded_attempts(rows: list[_EvalRow]) -> list[_EvalRow]:
+    """
+    Drop the traces of the ``predict_fn`` attempts that were retried after a rate limit error.
+
+    All traces that ``predict_fn`` generated for a row share its eval request ID: those of every
+    attempt, and several per attempt when ``predict_fn`` starts more than one trace. The run scores
+    only the last trace, but people can score the others, so a trace is kept if it was scored or
+    has other feedback, unless it is a failed attempt: a trace in the ``ERROR`` state whose inputs
+    another trace of the row repeats, as a retry does. If none is kept, because no attempt
+    succeeded or every scorer returned ``None``, the latest trace is kept. Duplicate rows of a
+    static dataset also share an eval request ID, but they are not attempts, so they are all kept.
+    """
+    rows_by_request_id = collections.defaultdict(list)
+    for row in rows:
+        if row.is_predict_attempt:
+            rows_by_request_id[row.eval_request_id].append(row)
+    superseded_trace_ids = set()
+    for attempts in rows_by_request_id.values():
+        counts = collections.Counter(row.inputs_hash for row in attempts)
+        kept = [
+            row
+            for row in attempts
+            if row.scored
+            # A retry repeats the inputs. A failed trace with unique inputs is an error that
+            # `predict_fn` caught, and people can score it too.
+            or (row.feedbacks and (row.state != TraceState.ERROR or counts[row.inputs_hash] == 1))
+        ] or [max(attempts, key=lambda r: r.timestamp_ms)]
+        superseded_trace_ids.update(
+            {row.trace_id for row in attempts} - {row.trace_id for row in kept}
+        )
+    return [row for row in rows if row.trace_id not in superseded_trace_ids]
 
 
 def _feedback_run_id(feedback: Feedback) -> str | None:
@@ -178,6 +290,30 @@ def _attribute_scorer_failures(rows: list[_EvalRow]) -> None:
                 (names_by_identity[i] for i in identities if i in names_by_identity), {name}
             )
             row.errored_scorers.update(names)
+
+
+def _attribute_predict_errors(
+    baseline_rows: list[_EvalRow], candidate_rows: list[_EvalRow]
+) -> None:
+    """
+    Count each row whose ``predict_fn`` raised as an error of every scorer of its run.
+
+    The scorers of a run are those with feedback on its other rows. A run whose predictions all
+    failed has none, so its rows count as errors of the scorers of the other run.
+    """
+    baseline_scorers = _scorer_names(baseline_rows)
+    candidate_scorers = _scorer_names(candidate_rows)
+    for rows, names in (
+        (baseline_rows, baseline_scorers or candidate_scorers),
+        (candidate_rows, candidate_scorers or baseline_scorers),
+    ):
+        for row in rows:
+            if row.predict_failed:
+                row.errored_scorers.update(names)
+
+
+def _scorer_names(rows: list[_EvalRow]) -> set[str]:
+    return {name for row in rows for name in (*row.feedbacks, *row.errored_scorers)}
 
 
 def _mean_feedback_value(feedbacks: list[Feedback]) -> float | None:
@@ -246,6 +382,25 @@ def _pair_rows(baseline_rows: list[_EvalRow], candidate_rows: list[_EvalRow]) ->
     )
 
 
+def _count_unpaired_predict_errors(
+    pairing: _Pairing, n_baseline_predict_errors: int, n_candidate_predict_errors: int
+) -> tuple[int, int]:
+    """
+    Number of failed predictions of each run that no paired row marked as failed accounts for.
+
+    Such a prediction left no trace, left a trace in the ``OK`` state because ``predict_fn`` raised
+    after the trace ended, or its row could not be paired, e.g. because ``predict_fn`` raised
+    between two traces, so that the inputs of its trace differ from those of the trace that the
+    other run scored.
+    """
+    n_paired_baseline = sum(pair.baseline.predict_failed for pair in pairing.pairs)
+    n_paired_candidate = sum(pair.candidate.predict_failed for pair in pairing.pairs)
+    return (
+        max(0, n_baseline_predict_errors - n_paired_baseline),
+        max(0, n_candidate_predict_errors - n_paired_candidate),
+    )
+
+
 def _warn_unpaired_rows(pairing: _Pairing) -> None:
     unpaired = [*pairing.unpaired_baseline, *pairing.unpaired_candidate]
     if not unpaired:
@@ -303,11 +458,14 @@ def _warn_scorer_errors(comparisons: dict[str, ScorerComparison]) -> None:
         for c in errored
     )
     _logger.warning(
-        "Scorers returned errors on paired rows, which are excluded from their comparison: "
-        f"{counts}. Errors are often not random, e.g. judge timeouts on long inputs, so the "
-        "remaining rows can be biased. These scorers are reported with status "
-        "'scorer_errors' and fail `assert_improved()`; inspect the error of the feedback on "
-        "the traces of the runs, fix its cause and evaluate again."
+        "Scorers have errors, because the scorer or `predict_fn` raised. The rows with errors "
+        f"are excluded from the comparison: {counts}. Errors are often not random, e.g. "
+        "judge timeouts on long inputs, so the remaining rows can be biased. These scorers are "
+        "reported with status 'scorer_errors' and fail `assert_improved()`; inspect the errors of "
+        "the feedback and of `predict_fn` on the traces of the runs, fix their cause and evaluate "
+        "again. The counts include failed predictions that no trace shows, e.g. because "
+        "`predict_fn` raised before starting a trace, after it ended or between two traces. Their "
+        "errors may only be in the logs of `mlflow.genai.evaluate`."
     )
 
 

@@ -9,14 +9,14 @@ import pytest
 from openai.resources.chat.completions import Completions as ChatCompletions
 from openai.resources.completions import Completions
 from openai.resources.embeddings import Embeddings
-from openai.types.chat import ChatCompletion
+from openai.types.chat import ChatCompletion, ChatCompletionChunk
 from pydantic import BaseModel
 
 import mlflow
 from mlflow.entities import SpanLogLevel
 from mlflow.entities.span import SpanType
 from mlflow.exceptions import MlflowException
-from mlflow.openai.autolog import _get_span_type
+from mlflow.openai.autolog import _get_span_type, _reconstruct_completion_from_stream
 from mlflow.openai.utils.chat_schema import (
     _parse_tools,
     _parse_usage,
@@ -39,6 +39,7 @@ from tests.openai.mock_openai import (
     ERROR_MID_STREAM,
     LIST_CONTENT,
     TOOL_CALL_STREAM,
+    TOOL_CALL_WITHOUT_INDEX_STREAM,
 )
 from tests.tracing.helper import get_traces, skip_when_testing_trace_sdk
 
@@ -857,6 +858,209 @@ async def test_chat_completions_streaming_with_tool_calls(client, include_usage)
             "function": {"name": "get_weather", "arguments": '{"city": "Paris"}'},
         }
     ]
+
+
+@pytest.mark.asyncio
+async def test_chat_completions_streaming_with_tool_calls_without_index(client):
+    mlflow.openai.autolog()
+    stream = client.chat.completions.create(
+        messages=[{"role": "user", "content": TOOL_CALL_WITHOUT_INDEX_STREAM}],
+        model="gemini-3.5-flash",
+        stream=True,
+    )
+
+    chunks = [chunk async for chunk in await stream] if client._is_async else list(stream)
+    assert len(chunks) == 3
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "OK"
+    message = traces[0].data.spans[0].outputs["choices"][0]["message"]
+    assert message["tool_calls"] == [
+        {
+            "id": "call_1",
+            "type": "function",
+            "function": {"name": "get_weather", "arguments": '{"city": "Paris"}'},
+        },
+        {
+            "id": "call_2",
+            "type": "function",
+            "function": {"name": "get_weather", "arguments": '{"city": "Tokyo"}'},
+        },
+    ]
+
+
+def _tool_call_delta(name=None, arguments="", **kwargs):
+    return {"function": {"name": name, "arguments": arguments}, **kwargs}
+
+
+@pytest.mark.parametrize(
+    ("deltas", "expected"),
+    [
+        pytest.param(
+            [
+                _tool_call_delta("f", '{"x": 1}', index=0, id="a"),
+                _tool_call_delta("g", '{"x": 2}', index=0, id="b"),
+            ],
+            [("a", "f", '{"x": 1}'), ("b", "g", '{"x": 2}')],
+            id="same_index",
+        ),
+        pytest.param(
+            [_tool_call_delta("f", '{"x": 1}', id=""), _tool_call_delta("g", '{"x": 2}', id="")],
+            [("", "f", '{"x": 1}'), ("", "g", '{"x": 2}')],
+            id="no_index_and_empty_id",
+        ),
+        pytest.param(
+            [
+                _tool_call_delta("f", '{"x": 1}', index=0, id="f"),
+                _tool_call_delta("f", '{"x": 2}', index=1, id="f"),
+            ],
+            [("f", "f", '{"x": 1}'), ("f", "f", '{"x": 2}')],
+            id="same_id",
+        ),
+        pytest.param(
+            [
+                _tool_call_delta("f", index=0, id="a"),
+                _tool_call_delta("g", index=1, id="b"),
+                _tool_call_delta(None, '{"x": 1}', index=0),
+                _tool_call_delta(None, '{"x": 2}', index=1),
+            ],
+            [("a", "f", '{"x": 1}'), ("b", "g", '{"x": 2}')],
+            id="interleaved_fragments",
+        ),
+        pytest.param(
+            [
+                _tool_call_delta("g", '{"x": 2}', index=1, id="b"),
+                _tool_call_delta("f", '{"x": 1}', index=0, id="a"),
+            ],
+            [("a", "f", '{"x": 1}'), ("b", "g", '{"x": 2}')],
+            id="out_of_order_index",
+        ),
+        pytest.param(
+            [
+                _tool_call_delta("f", index=0, id="a"),
+                _tool_call_delta(None, '{"x": ', index=0, id="b"),
+                _tool_call_delta(None, "1}", index=0, id="c"),
+            ],
+            [("c", "f", '{"x": 1}')],
+            id="new_id_per_fragment",
+        ),
+    ],
+)
+def test_reconstruct_completion_from_stream_groups_tool_calls(deltas, expected):
+    chunks = [
+        ChatCompletionChunk.construct(
+            id="chatcmpl-123",
+            object="chat.completion.chunk",
+            created=1,
+            model="gpt-4o-mini",
+            choices=[{"index": 0, "delta": {"tool_calls": [delta]}, "finish_reason": None}],
+        )
+        for delta in deltas
+    ]
+
+    tool_calls = _reconstruct_completion_from_stream(chunks).choices[0].message.tool_calls
+
+    assert [(t.id, t.function.name, t.function.arguments) for t in tool_calls] == expected
+
+
+def test_reconstruct_completion_from_stream_with_null_chunk_id():
+    chunk = ChatCompletionChunk.construct(
+        id=None,
+        object="chat.completion.chunk",
+        created=1,
+        model="gemini-3.5-flash",
+        choices=[{"index": 0, "delta": {"content": "Hello"}, "finish_reason": "stop"}],
+    )
+
+    completion = _reconstruct_completion_from_stream([chunk])
+
+    assert completion.id is None
+    assert completion.choices[0].message.content == "Hello"
+
+
+def test_reconstruct_completion_from_stream_with_unsupported_finish_reason():
+    chunk = ChatCompletionChunk.construct(
+        id="chatcmpl-123",
+        object="chat.completion.chunk",
+        created=1,
+        model="gpt-4o-mini",
+        choices=[{"index": 0, "delta": {"content": "Hello"}, "finish_reason": "error"}],
+    )
+
+    completion = _reconstruct_completion_from_stream([chunk])
+
+    assert completion.choices[0].finish_reason == "error"
+    assert completion.choices[0].message.content == "Hello"
+
+
+@pytest.mark.asyncio
+async def test_chat_completions_streaming_keeps_trace_when_reconstruction_fails(client):
+    mlflow.openai.autolog()
+    with mock.patch(
+        "mlflow.openai.autolog._reconstruct_completion_from_stream",
+        side_effect=ValueError("unexpected chunk"),
+    ) as mock_reconstruct:
+        stream = client.chat.completions.create(
+            messages=[{"role": "user", "content": "test"}],
+            model="gpt-4o-mini",
+            stream=True,
+            stream_options={"include_usage": True},
+        )
+        chunks = [chunk async for chunk in await stream] if client._is_async else list(stream)
+        mock_reconstruct.assert_called_once()
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "OK"
+    outputs = traces[0].data.spans[0].outputs
+    assert [output["id"] for output in outputs] == [chunk.id for chunk in chunks]
+    assert traces[0].info.token_usage == {
+        TokenUsageKey.INPUT_TOKENS: 9,
+        TokenUsageKey.OUTPUT_TOKENS: 12,
+        TokenUsageKey.TOTAL_TOKENS: 21,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [True, False])
+async def test_chat_completions_autolog_keeps_trace_when_usage_is_malformed(client, stream):
+    mlflow.openai.autolog()
+
+    message = {"role": "assistant", "content": "Hello"}
+    mock_response = {
+        "id": "chatcmpl-123",
+        "object": "chat.completion.chunk" if stream else "chat.completion",
+        "created": 1677652288,
+        "model": "gpt-4o-mini",
+        "choices": [
+            {"index": 0, "delta" if stream else "message": message, "finish_reason": "stop"}
+        ],
+        "usage": "unknown",
+    }
+    response_kwargs = (
+        {"content": f"data: {json.dumps(mock_response)}\n\ndata: [DONE]\n\n".encode()}
+        if stream
+        else {"json": mock_response}
+    )
+
+    with mock_openai_response(client, **response_kwargs):
+        response = client.chat.completions.create(
+            messages=[{"role": "user", "content": "test"}],
+            model="gpt-4o-mini",
+            stream=stream,
+        )
+        if client._is_async:
+            response = await response
+        if stream:
+            _ = [chunk async for chunk in response] if client._is_async else list(response)
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "OK"
+    span = traces[0].data.spans[0]
+    assert span.outputs["choices"][0]["message"]["content"] == "Hello"
+    assert span.model_name == "gpt-4o-mini"
 
 
 @pytest.mark.asyncio

@@ -80,6 +80,7 @@ from mlflow.store.tracking.utils.trace_analytics import (
 from mlflow.tracing.constant import (
     MAX_CHARS_IN_TRACE_INFO_METADATA,
     MAX_CHARS_IN_TRACE_INFO_TAGS_VALUE,
+    AssessmentMetadataKey,
     TraceMetadataKey,
     TraceTagKey,
 )
@@ -660,6 +661,10 @@ def _migrate_one_assessment(
 
     assessment_metadata = meta.get("metadata")
     metadata_json = json.dumps(assessment_metadata) if assessment_metadata else None
+    # `Assessment` derives `run_id` from the metadata and never serializes it as a top-level field
+    run_id = meta.get("run_id") or (assessment_metadata or {}).get(
+        AssessmentMetadataKey.SOURCE_RUN_ID
+    )
     aggregate_value, is_numeric_value = assessment_aggregate(value)
 
     session.add(
@@ -676,7 +681,7 @@ def _migrate_one_assessment(
             last_updated_timestamp=last_update_time,
             source_type=source_type,
             source_id=source_id,
-            run_id=meta.get("run_id"),
+            run_id=run_id,
             span_id=meta.get("span_id"),
             rationale=meta.get("rationale"),
             overrides=meta.get("overrides"),

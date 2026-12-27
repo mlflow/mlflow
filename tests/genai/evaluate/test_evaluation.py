@@ -22,6 +22,7 @@ import mlflow
 from mlflow.entities import Document
 from mlflow.entities.assessment import Expectation, Feedback
 from mlflow.entities.assessment_source import AssessmentSource, AssessmentSourceType
+from mlflow.entities.dataset_record_source import DatasetRecordSource
 from mlflow.entities.span import SpanType
 from mlflow.entities.trace import Trace
 from mlflow.entities.trace_data import TraceData
@@ -55,6 +56,7 @@ from mlflow.genai.scorers.builtin_scorers import (
 )
 from mlflow.genai.scorers.scorer_utils import get_scorer_definition_digest
 from mlflow.genai.simulators import ConversationSimulator
+from mlflow.genai.utils.trace_utils import create_minimal_trace
 from mlflow.server import handlers
 from mlflow.server.fastapi_app import app
 from mlflow.server.handlers import initialize_backend_stores
@@ -3302,6 +3304,36 @@ def test_evaluate_no_warning_when_all_scorers_succeed():
         assert not any(
             "Some scorer invocations failed during evaluation" in msg for msg in warning_calls
         )
+
+
+def test_evaluate_session_scorer_receives_static_rows_in_dataset_order():
+    received = []
+
+    @scorer
+    def record_turns(session):
+        received.extend(trace.data.spans[0].inputs["turn"] for trace in session)
+        return True
+
+    def create_trace_in_reverse_time_order(eval_item):
+        trace = create_minimal_trace(eval_item)
+        # Simulate worker threads picking up later turns first
+        trace.info.request_time = 1000 - eval_item.inputs["turn"]
+        return trace
+
+    source = DatasetRecordSource(source_type="CODE", source_data={"session_id": "session-1"})
+    data = pd.DataFrame([
+        {"inputs": {"turn": turn}, "outputs": f"answer {turn}", "source": source}
+        for turn in range(3)
+    ])
+
+    with mock.patch(
+        "mlflow.genai.evaluation.harness.create_minimal_trace",
+        side_effect=create_trace_in_reverse_time_order,
+    ) as mock_create:
+        mlflow.genai.evaluate(data=data, scorers=[record_turns])
+
+    assert mock_create.call_count == 3
+    assert received == [0, 1, 2]
 
 
 def test_evaluate_logs_scorer_failure_summary_with_multi_turn_scorers():

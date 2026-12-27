@@ -1780,6 +1780,7 @@ class FileStore(AbstractStore):
             _validate_tag_name(key)
             _validate_file_store_key(key)
             tag_path = os.path.join(trace_dir, sub_folder, key)
+            make_containing_dirs(tag_path)
             # value are written as strings
             write_to(tag_path, self._writable_value(value))
 

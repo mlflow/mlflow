@@ -597,7 +597,9 @@ def _score_session_traces(
 
     if scorer.session_level is not None:
         warn_session_level_unsupported_online(scorer.name)
-    session_items = [EvalItem.from_trace(t) for t in traces]
+    session_items = [
+        EvalItem.from_trace(t) for t in sorted(traces, key=lambda t: t.info.request_time)
+    ]
 
     # Get session_id from the first trace's metadata
     first_session_item = get_first_trace_in_session(session_items)

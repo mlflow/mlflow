@@ -241,19 +241,75 @@ def _extract_tool_name_from_span(span: Span) -> str:
             return call_data["tool_name"]
     if isinstance(tool_name := span.attributes.get(GenAiSemconvKey.TOOL_NAME), str):
         return tool_name
+    if _is_dspy_tool_span(span) or _is_llama_index_tool_span(span):
+        return span.attributes["name"]
     return span.name
+
+
+def _is_dspy_tool_span(span: Span) -> bool:
+    # DSPy autologging names the span "Tool.<tool name>".
+    name = span.attributes.get("name")
+    return isinstance(name, str) and span.name == f"Tool.{name}"
+
+
+def _is_llama_index_tool_span(span: Span) -> bool:
+    # LlamaIndex autologging names the span after the method, e.g. "FunctionTool.acall".
+    return isinstance(span.attributes.get("name"), str) and span.name.endswith((
+        ".call",
+        ".acall",
+        ".__call__",
+    ))
+
+
+def _extract_tool_arguments_from_span(span: Span) -> Any:
+    inputs = span.attributes.get(SpanAttributeKey.INPUTS)
+    match inputs:
+        # LlamaIndex autologging
+        case {"kwargs": dict(arguments)} if len(inputs) == 1 and _is_llama_index_tool_span(span):
+            return arguments
+        # CrewAI autologging
+        case {"tool_name": span.name, "tool_args": dict(arguments)} if len(inputs) == 2:
+            return arguments
+        case _:
+            return inputs
 
 
 # Google ADK adds this TOOL span when a model response calls several tools at once. It merges
 # the responses of its sibling tool spans and is not a tool call itself.
 _GOOGLE_ADK_MERGED_TOOL_NAME = "(merged tools)"
 
+# DSPy >= 3.5 adds this tool to every `dspy.ReAct` agent to return the final outputs. The
+# description tells it apart from a user-defined tool named "submit".
+_DSPY_SUBMIT_TOOL_SPAN_NAME = "Tool.submit"
+_DSPY_SUBMIT_TOOL_DESCRIPTION = "Submit the final outputs for the task."
+
+
+def _is_framework_internal_tool_span(span: Span) -> bool:
+    return span.attributes.get(GenAiSemconvKey.TOOL_NAME) == _GOOGLE_ADK_MERGED_TOOL_NAME or (
+        span.name == _DSPY_SUBMIT_TOOL_SPAN_NAME
+        and span.attributes.get("description") == _DSPY_SUBMIT_TOOL_DESCRIPTION
+    )
+
+
+def _is_delegated_llama_index_tool_span(span: Span, parent: Span | None) -> bool:
+    # LlamaIndex traces each method of a tool that delegates to another, e.g. `__call__` to
+    # `call`, so one tool call can record several nested spans.
+    return (
+        parent is not None
+        and _is_llama_index_tool_span(span)
+        and _is_llama_index_tool_span(parent)
+        and span.attributes["name"] == parent.attributes["name"]
+    )
+
 
 def _search_tool_call_spans(trace: Trace) -> list[Span]:
+    tool_spans = trace.search_spans(span_type=SpanType.TOOL)
+    tool_spans_by_id = {span.span_id: span for span in tool_spans}
     return [
         span
-        for span in trace.search_spans(span_type=SpanType.TOOL)
-        if span.attributes.get(GenAiSemconvKey.TOOL_NAME) != _GOOGLE_ADK_MERGED_TOOL_NAME
+        for span in tool_spans
+        if not _is_framework_internal_tool_span(span)
+        and not _is_delegated_llama_index_tool_span(span, tool_spans_by_id.get(span.parent_id))
     ]
 
 
@@ -285,7 +341,7 @@ def extract_tools_called_from_trace(trace: Trace) -> list["FunctionCall"]:
     for tool_span in sorted(tool_spans, key=lambda s: s.start_time_ns or 0):
         tool_info = FunctionCall(
             name=_extract_tool_name_from_span(tool_span),
-            arguments=tool_span.inputs or None,
+            arguments=_extract_tool_arguments_from_span(tool_span) or None,
             outputs=tool_span.outputs,
             exception=_get_exception_from_span(tool_span),
         )
@@ -1177,6 +1233,10 @@ def _get_assessment_values(assessments: list[dict[str, Any]], run_id: str) -> di
     return result
 
 
+# Tells the traces of static dataset rows apart from those that `predict_fn` generated.
+MINIMAL_TRACE_ROOT_SPAN_NAME = "root_span"
+
+
 def create_minimal_trace(eval_item: "EvalItem") -> Trace:
     """
     Create a minimal trace object with a single span, based on given inputs/outputs.
@@ -1196,7 +1256,9 @@ def create_minimal_trace(eval_item: "EvalItem") -> Trace:
 
     context = Context(request_id=eval_item.request_id, is_evaluate=True)
     with set_prediction_context(context):
-        with mlflow.start_span(name="root_span", span_type=SpanType.CHAIN) as root_span:
+        with mlflow.start_span(
+            name=MINIMAL_TRACE_ROOT_SPAN_NAME, span_type=SpanType.CHAIN
+        ) as root_span:
             root_span.set_inputs(eval_item.inputs)
             root_span.set_outputs(eval_item.outputs)
 

@@ -13,6 +13,7 @@ class MetricConfig:
     requires_llm_in_constructor: bool = True
     requires_llm_at_score_time: bool = False
     requires_args_from_placeholders: bool = False
+    lower_is_better: bool = False
 
 
 _METRIC_REGISTRY: dict[str, MetricConfig] = {
@@ -28,7 +29,9 @@ _METRIC_REGISTRY: dict[str, MetricConfig] = {
         "ragas.metrics.NonLLMContextRecall", requires_llm_in_constructor=False
     ),
     "ContextEntityRecall": MetricConfig("ragas.metrics.collections.ContextEntityRecall"),
-    "NoiseSensitivity": MetricConfig("ragas.metrics.collections.NoiseSensitivity"),
+    "NoiseSensitivity": MetricConfig(
+        "ragas.metrics.collections.NoiseSensitivity", lower_is_better=True
+    ),
     "AnswerRelevancy": MetricConfig(
         "ragas.metrics.collections.AnswerRelevancy", requires_embeddings=True
     ),
@@ -150,6 +153,10 @@ def requires_llm_at_score_time(metric_name: str) -> bool:
 
 def requires_args_from_placeholders(metric_name: str) -> bool:
     return _get_config(metric_name).requires_args_from_placeholders
+
+
+def is_lower_better(metric_name: str) -> bool:
+    return _get_config(metric_name).lower_is_better
 
 
 def _get_config(metric_name: str) -> MetricConfig:

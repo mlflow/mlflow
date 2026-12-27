@@ -91,6 +91,8 @@ def group_traces_by_session(
     Returns:
         dict: {session_id: [eval_item, ...]} where eval items are grouped by session.
               Only items with traces that have a session_id are included in the output.
+              A group is in chronological order if all its items have traces, and in input
+              order otherwise.
     """
     session_groups = defaultdict(list)
 
@@ -99,6 +101,13 @@ def group_traces_by_session(
             if level_index is not None:
                 session_id = session_group_key(session_id, level_index)
             session_groups[session_id].append(item)
+
+    # `mlflow.search_traces()` returns newest first, but scorers read the session as a conversation.
+    # Items without a trace get one during evaluation, timestamped by when a worker thread picked
+    # them up, so their input order is the only reliable turn order.
+    for items in session_groups.values():
+        if all(item.trace for item in items):
+            items.sort(key=lambda item: item.trace.info.request_time)
 
     return dict(session_groups)
 
@@ -249,7 +258,8 @@ def evaluate_session_level_scorers(
 
     Args:
         session_id: The session identifier
-        session_items: List of EvalItem objects from the same session
+        session_items: List of EvalItem objects from the same session, in conversation order.
+            Scorers receive the traces in this order.
         multi_turn_scorers: List of multi-turn scorer instances
         scorer_rate_limiter: Rate limiter to throttle scorer invocations.
         max_retries: Max 429-retry attempts per scorer call.

@@ -365,6 +365,35 @@ async def test_responses_stream_close(client, use_context_manager, num_chunks):
 
 
 @pytest.mark.asyncio
+async def test_responses_stream_close_with_image_generation(client):
+    mlflow.openai.autolog()
+    stream = client.responses.create(
+        input="Draw a cat", model="gpt-4o", tools=[{"type": "image_generation"}], stream=True
+    )
+
+    # Close the stream after the output items, before `response.completed`
+    if client._is_async:
+        stream = await stream
+        for _ in range(2):
+            await anext(stream)
+        await stream.close()
+    else:
+        for _ in range(2):
+            next(stream)
+        stream.close()
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "OK"
+    image, message = traces[0].data.spans[0].outputs["output"]
+    assert image["type"] == "image_generation_call"
+    assert image["id"] == "ig_1"
+    # The image is stored as a trace attachment
+    assert image["result"].startswith("mlflow-attachment://")
+    assert message["content"][0]["text"] == "Here is your cat."
+
+
+@pytest.mark.asyncio
 async def test_responses_stream_autolog(client):
     mlflow.openai.autolog()
 

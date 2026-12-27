@@ -115,6 +115,42 @@ def test_run_session_scorer_warns_once_for_session_level():
     assert "not yet supported for online scoring" in str(warnings[0])
 
 
+def test_run_session_scorer_passes_traces_in_chronological_order():
+    received = []
+
+    @scorer
+    def record_order(session):
+        received.extend(trace.info.trace_id for trace in session)
+        return True
+
+    traces = {
+        trace_id: Trace(
+            info=TraceInfo(
+                trace_id=trace_id,
+                trace_location=TraceLocation.from_experiment_id("0"),
+                request_time=request_time,
+                execution_duration=100,
+                state=TraceState.OK,
+                trace_metadata={TraceMetadataKey.TRACE_SESSION: "session-1"},
+                tags={},
+            ),
+            data=TraceData(spans=[]),
+        )
+        for trace_id, request_time in [("tr-3", 3000), ("tr-1", 1000), ("tr-2", 2000)]
+    }
+
+    with mock.patch(
+        "mlflow.genai.scorers.job._fetch_traces_batch", return_value=traces
+    ) as mock_fetch:
+        result = _run_session_scorer(
+            record_order, list(traces), mock.Mock(), log_assessments=False, experiment_id="0"
+        )
+
+    mock_fetch.assert_called_once()
+    assert received == ["tr-1", "tr-2", "tr-3"]
+    assert list(result) == ["tr-1"]
+
+
 def _custom_scorer_json() -> str:
     @scorer
     def output_length(outputs) -> int:

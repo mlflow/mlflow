@@ -220,6 +220,22 @@ def test_group_traces_by_session_excludes_none_traces():
     assert len(session_groups["session-1"]) == 1
 
 
+def test_group_traces_by_session_sorts_traces_chronologically():
+    eval_items = [
+        _create_mock_eval_item(_create_mock_trace("trace-3", "session-1", 3000)),
+        _create_mock_eval_item(_create_mock_trace("trace-1", "session-1", 1000)),
+        _create_mock_eval_item(_create_mock_trace("trace-2", "session-1", 2000)),
+    ]
+
+    session_groups = group_traces_by_session(eval_items)
+
+    assert [item.trace.info.trace_id for item in session_groups["session-1"]] == [
+        "trace-1",
+        "trace-2",
+        "trace-3",
+    ]
+
+
 def test_group_traces_by_session_empty_list():
     session_groups = group_traces_by_session([])
 

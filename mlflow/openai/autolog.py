@@ -480,6 +480,11 @@ def _end_span_on_success(
     else:
         try:
             set_span_chat_attributes(span, inputs, result)
+        except Exception as e:
+            _logger.warning(f"Failed to set chat attributes on span: {e}", exc_info=True)
+
+        # End the span even if setting the attributes failed, otherwise the trace is never exported
+        try:
             span.end(outputs=result)
         except Exception as e:
             _logger.warning(f"Encountered unexpected error when ending trace: {e}", exc_info=True)
@@ -577,17 +582,23 @@ def _process_last_chunk(
         elif is_responses_api:
             output = _reconstruct_response_from_stream(output)
         elif completion_chunks := _filter_completion_stream_chunks(output):
-            # Reconstruct a completion object from streaming chunks
-            output = _reconstruct_completion_from_stream(completion_chunks)
-            # Set usage information on span if available
-            if usage := _get_completion_stream_usage(completion_chunks):
-                span.set_attribute(SpanAttributeKey.CHAT_USAGE, _parse_chat_completion_usage(usage))
-
-        _end_span_on_success(span, inputs, output, is_responses_api)
+            try:
+                # Reconstruct a completion object from streaming chunks
+                output = _reconstruct_completion_from_stream(completion_chunks)
+            finally:
+                # Set usage information on span if available, even if the reconstruction failed
+                if usage := _get_completion_stream_usage(completion_chunks):
+                    span.set_attribute(
+                        SpanAttributeKey.CHAT_USAGE, _parse_chat_completion_usage(usage)
+                    )
     except Exception as e:
         _logger.warning(
             f"Encountered unexpected error when autologging processes the chunks in response: {e}"
         )
+
+    # End the span even if the reconstruction failed, otherwise the trace is never exported. In
+    # that case, `output` is still the list of raw chunks.
+    _end_span_on_success(span, inputs, output, is_responses_api)
 
 
 def _filter_completion_stream_chunks(chunks: list[Any]) -> list[Any]:
@@ -648,7 +659,9 @@ def _reconstruct_completion_from_stream(chunks: list[Any]) -> Any:
             return "".join(text_parts)
         return content
 
-    tool_calls: list[dict[str, Any]] = []
+    indexed_tool_calls: list[tuple[int, dict[str, Any]]] = []
+    # The tool call that is currently being streamed for each `index`
+    current_tool_calls: dict[int | None, dict[str, Any]] = {}
     finish_reason = "stop"
     for chunk in chunks:
         if not chunk.choices:
@@ -657,18 +670,24 @@ def _reconstruct_completion_from_stream(chunks: list[Any]) -> Any:
         if chunk_choice.finish_reason:
             finish_reason = chunk_choice.finish_reason
         for tool_call_delta in getattr(chunk_choice.delta, "tool_calls", None) or []:
-            while tool_call_delta.index >= len(tool_calls):
-                tool_calls.append({
+            tool_call = current_tool_calls.get(tool_call_delta.index)
+            if tool_call is None or _starts_new_tool_call(tool_call_delta, tool_call["id"]):
+                tool_call = {
                     "id": "",
                     "type": "function",
                     "function": {"name": "", "arguments": ""},
-                })
-            tool_call = tool_calls[tool_call_delta.index]
+                }
+                indexed_tool_calls.append((tool_call_delta.index or 0, tool_call))
+                current_tool_calls[tool_call_delta.index] = tool_call
             if tool_call_delta.id:
                 tool_call["id"] = tool_call_delta.id
             if function := tool_call_delta.function:
                 tool_call["function"]["name"] += function.name or ""
                 tool_call["function"]["arguments"] += function.arguments or ""
+
+    # The sort is stable, so tool calls with a missing or repeated `index` stay in arrival order
+    indexed_tool_calls.sort(key=lambda indexed: indexed[0])
+    tool_calls = [tool_call for _, tool_call in indexed_tool_calls]
 
     content = "".join(map(_extract_content, chunks))
     message = ChatCompletionMessage(
@@ -679,10 +698,13 @@ def _reconstruct_completion_from_stream(chunks: list[Any]) -> Any:
 
     last_chunk = chunks[-1]
 
-    choice = Choice(index=0, message=message, finish_reason=finish_reason)
+    # Use `construct` to skip validation, as the SDK does for the chunks, because OpenAI-compatible
+    # providers can omit required fields (e.g. `id` is null) or return values that OpenAI doesn't
+    # define (e.g. `finish_reason` is "error").
+    choice = Choice.construct(index=0, message=message, finish_reason=finish_reason)
 
     # Build the completion dict
-    return ChatCompletion(
+    return ChatCompletion.construct(
         id=last_chunk.id,
         choices=[choice],
         created=last_chunk.created,
@@ -693,16 +715,35 @@ def _reconstruct_completion_from_stream(chunks: list[Any]) -> Any:
     )
 
 
+def _starts_new_tool_call(tool_call_delta: Any, current_id: str) -> bool:
+    """
+    Check whether a delta starts a new tool call instead of continuing the current one with the
+    same `index`. OpenAI gives each tool call its own `index`, but some OpenAI-compatible providers
+    (e.g. Gemini) stream whole tool calls without `index`, or with the same `index` for all of them.
+    """
+    function = tool_call_delta.function
+    # A delta without a name only has more arguments, even if the provider gives it a new `id`
+    if not (function and function.name):
+        return False
+    if tool_call_delta.id and current_id:
+        return tool_call_delta.id != current_id
+    return tool_call_delta.index is None
+
+
 def _reconstruct_response_from_stream(chunks: list[Any]) -> Any:
     from openai.types.responses import ResponseOutputItemDoneEvent
 
-    from mlflow.types.responses_helpers import Response
+    from mlflow.types.responses_helpers import OutputItem, Response
 
+    # Use `model_construct` to skip validation, because `OutputItem` rejects the item types that
+    # `ResponsesAgent` does not support (e.g. `image_generation_call` and `mcp_call`)
     output = [
-        chunk.item.to_dict() for chunk in chunks if isinstance(chunk, ResponseOutputItemDoneEvent)
+        OutputItem.model_construct(**chunk.item.to_dict())
+        for chunk in chunks
+        if isinstance(chunk, ResponseOutputItemDoneEvent)
     ]
 
-    return Response(output=output)
+    return Response.model_construct(output=output)
 
 
 def _is_responses_final_event(chunk: Any) -> bool:

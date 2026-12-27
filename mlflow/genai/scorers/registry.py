@@ -348,6 +348,7 @@ class MlflowTrackingStore(AbstractScorerStore):
             experiment_id=scorer_version.experiment_id,
             sampling_config=sampling_config,
             scorer_version=scorer_version.scorer_version,
+            scorer_id=scorer_version.scorer_id,
         )
 
     def list_scorers(self, experiment_id) -> list["Scorer"]:
@@ -413,13 +414,31 @@ class MlflowTrackingStore(AbstractScorerStore):
         experiment_id = experiment_id or _get_experiment_id()
         return self._tracking_store.delete_scorer(experiment_id, name, version)
 
+    def _get_stored_online_config(
+        self, scorer: Scorer, experiment_id: str
+    ) -> Optional["OnlineScoringConfig"]:
+        # Read the stored config, since `scorer` may have been loaded before a later change.
+        # Avoid `self.get_scorer`, because a scorer must be possible to stop even if:
+        # - it can't be deserialized, as for some judges whose gateway endpoint was deleted.
+        # - the user can edit the experiment but not read the scorer. Reading the config by the
+        #   scorer's known ID needs no scorer permission.
+        if scorer._scorer_id and scorer._experiment_id == experiment_id:
+            if configs := self._tracking_store.get_online_scoring_configs([scorer._scorer_id]):
+                return configs[0]
+
+        # The ID is unknown, the scorer was re-registered under a new ID, or it was never started
+        scorer_id = self._tracking_store.get_scorer(experiment_id, scorer.name).scorer_id
+        configs = self._tracking_store.get_online_scoring_configs([scorer_id])
+        return configs[0] if configs else None
+
     def upsert_online_scoring_config(
         self,
         *,
         scorer: Scorer,
         experiment_id: str,
-        sample_rate: float,
+        sample_rate: float | None,
         filter_string: str | None = None,
+        keep_unset: bool = False,
     ) -> Scorer:
         """
         Create or update the online scoring configuration for a registered scorer.
@@ -429,6 +448,8 @@ class MlflowTrackingStore(AbstractScorerStore):
             experiment_id: The ID of the MLflow experiment containing the scorer.
             sample_rate: The sampling rate (0.0 to 1.0).
             filter_string: Optional filter string.
+            keep_unset: If True, keep the current value of ``sample_rate`` or ``filter_string``
+                when it is None. If False, the given values replace the whole configuration.
 
         Returns:
             A copy of the scorer with updated sampling configuration.
@@ -442,6 +463,14 @@ class MlflowTrackingStore(AbstractScorerStore):
                 "Please call register() first before calling start()/update(), "
                 "or use get_scorer() to load a registered scorer."
             )
+
+        if keep_unset and (sample_rate is None or filter_string is None):
+            current = self._get_stored_online_config(scorer, experiment_id)
+            if sample_rate is None:
+                # A scorer that was never started has no stored config, so it stays stopped
+                sample_rate = current.sample_rate if current else 0.0
+            if filter_string is None:
+                filter_string = current.filter_string if current else None
 
         self._tracking_store.upsert_online_scoring_config(
             experiment_id=experiment_id,

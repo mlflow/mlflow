@@ -144,6 +144,8 @@ scorer = Faithfulness(model="openai:/gpt-4")
 deterministic_scorer = ExactMatch()
 ```
 
+Set `threshold` to turn a numeric score into a `yes`/`no` result. The result is `yes` when the score is greater than or equal to `threshold`. `NoiseSensitivity` is the exception: lower scores are better, so the result is `yes` when the score is less than or equal to `threshold`.
+
 Refer to the [RAGAS documentation](https://docs.ragas.io/) for metric-specific parameters and advanced usage.
 
 ## Next Steps

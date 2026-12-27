@@ -28,6 +28,7 @@ from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.tracing.constant import (
     MAX_CHARS_IN_TRACE_INFO_METADATA,
     MAX_CHARS_IN_TRACE_INFO_TAGS_VALUE,
+    AssessmentMetadataKey,
     TraceMetadataKey,
     TraceTagKey,
 )
@@ -388,6 +389,42 @@ def test_migrate_assessments_keeps_feedback_value_and_type(
 
     # `json.dumps` tells `4` from `4.0`
     assert json.dumps(migrated.value) == json.dumps(value)
+
+
+@pytest.mark.parametrize("assessment_cls", [Feedback, Expectation])
+@pytest.mark.parametrize("run_id", ["a" * 32, None])
+def test_migrate_assessments_restores_run_id_from_metadata(
+    tmp_path: Path,
+    db_uri: str,
+    assessment_cls: type[Feedback] | type[Expectation],
+    run_id: str | None,
+) -> None:
+    exp_dir = tmp_path / "1"
+    trace_dir = exp_dir / FileStore.TRACES_FOLDER_NAME / "tr-1"
+    trace_dir.mkdir(parents=True)
+    (trace_dir / FileStore.TRACE_INFO_FILE_NAME).write_text(
+        "trace_id: tr-1\ntimestamp_ms: 1\nstatus: OK\n"
+    )
+    assessments_dir = trace_dir / FileStore.ASSESSMENTS_FOLDER_NAME
+    assessments_dir.mkdir()
+    metadata = {AssessmentMetadataKey.SOURCE_RUN_ID: run_id} if run_id else None
+    assessment = assessment_cls(name="quality", value=0.75, trace_id="tr-1", metadata=metadata)
+    assessment.assessment_id = "a-1"
+    write_yaml(assessments_dir, "a-1.yaml", assessment.to_dictionary())
+
+    artifact_root = tmp_path / "artifacts"
+    artifact_root.mkdir()
+    store = SqlAlchemyStore(db_uri, artifact_root.as_uri())
+    experiment_id = int(store.create_experiment("fs2db-assessment-run-id"))
+    with store.ManagedSessionMaker(read_only=False) as session:
+        _migrate_traces_for_experiment(session, exp_dir, experiment_id, MigrationStats())
+        _migrate_assessments_for_experiment(session, exp_dir, experiment_id, MigrationStats())
+
+    with store.ManagedSessionMaker() as session:
+        migrated = session.get(SqlAssessments, "a-1").to_mlflow_entity()
+
+    assert migrated.run_id == run_id
+    assert migrated.metadata == metadata
 
 
 def test_migrate_assessments_preserves_issue_references(tmp_path: Path, db_uri: str) -> None:
