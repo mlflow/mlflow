@@ -17,6 +17,7 @@ from mlflow.entities import (
 from mlflow.entities.gateway_endpoint import GatewayEndpoint
 from mlflow.entities.scorer import ScorerVersion
 from mlflow.exceptions import MlflowException
+from mlflow.genai.judges import make_judge
 from mlflow.genai.scorers import Guidelines, Scorer, scorer
 from mlflow.genai.scorers.base import (
     SCORER_BACKEND_DATABRICKS,
@@ -1035,9 +1036,9 @@ def filtered_scorer():
     with patch(
         "mlflow.store.tracking.sqlalchemy_store.SqlAlchemyStore.get_gateway_endpoint",
         return_value=_mock_gateway_endpoint(),
-    ):
+    ) as mock_get_endpoint:
         mlflow.set_experiment("test_partial_update_experiment")
-        yield (
+        started = (
             Guidelines(
                 name="partial_update_scorer",
                 guidelines=["Be helpful"],
@@ -1050,6 +1051,8 @@ def filtered_scorer():
                 )
             )
         )
+        mock_get_endpoint.assert_any_call(name="test-endpoint")
+        yield started
 
 
 @pytest.mark.parametrize(
@@ -1109,13 +1112,14 @@ def test_mlflow_backend_filter_only_update_leaves_never_started_scorer_stopped()
     with patch(
         "mlflow.store.tracking.sqlalchemy_store.SqlAlchemyStore.get_gateway_endpoint",
         return_value=_mock_gateway_endpoint(),
-    ):
+    ) as mock_get_endpoint:
         registered = Guidelines(
             name="never_started", guidelines=["Be helpful"], model="gateway:/test-endpoint"
         ).register()
         updated = registered.update(
             sampling_config=ScorerSamplingConfig(filter_string="status = 'OK'")
         )
+        mock_get_endpoint.assert_any_call(name="test-endpoint")
 
     assert (updated.sample_rate, updated.filter_string) == (0.0, "status = 'OK'")
     assert updated.status == ScorerStatus.STOPPED
@@ -1145,6 +1149,31 @@ def _setup_gateway_endpoint(store):
             ),
         ],
     )
+
+
+def test_mlflow_backend_stop_disables_judge_whose_endpoint_was_deleted(monkeypatch):
+    monkeypatch.setenv("MLFLOW_CRYPTO_KEK_PASSPHRASE", "test-passphrase-for-binding-tests")
+    mlflow.set_experiment("test_deleted_endpoint_experiment")
+    store = _get_store()
+    endpoint = _setup_gateway_endpoint(store)
+    started = (
+        make_judge(
+            name="deleted_endpoint_judge",
+            instructions="Is {{ outputs }} polite?",
+            model=f"gateway:/{endpoint.name}",
+        )
+        .register()
+        .start(sampling_config=ScorerSamplingConfig(sample_rate=0.5, filter_string="status = 'OK'"))
+    )
+    scorer_id = store.get_scorer(started._experiment_id, started.name).scorer_id
+    store.delete_gateway_endpoint(endpoint.endpoint_id)
+
+    # Loading the updated judge to return it fails, but only after the new config is stored
+    with pytest.raises(MlflowException, match="model"):
+        started.stop()
+
+    [config] = store.get_online_scoring_configs([scorer_id])
+    assert (config.sample_rate, config.filter_string) == (0.0, "status = 'OK'")
 
 
 def test_register_scorer_creates_endpoint_binding(monkeypatch):

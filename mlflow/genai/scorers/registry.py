@@ -447,13 +447,17 @@ class MlflowTrackingStore(AbstractScorerStore):
             )
 
         if keep_unset and (sample_rate is None or filter_string is None):
-            # Read the stored config, since `scorer` may have been loaded before a later change
-            current = self.get_scorer(experiment_id, scorer.name)
+            # Read the stored config, since `scorer` may have been loaded before a later change.
+            # Don't deserialize the scorer: that fails for some judges whose gateway endpoint was
+            # deleted, and they must still be possible to stop.
+            scorer_id = self._tracking_store.get_scorer(experiment_id, scorer.name).scorer_id
+            configs = self._tracking_store.get_online_scoring_configs([scorer_id])
+            current = configs[0] if configs else None
             if sample_rate is None:
                 # A scorer that was never started has no stored config, so it stays stopped
-                sample_rate = current.sample_rate or 0.0
+                sample_rate = current.sample_rate if current else 0.0
             if filter_string is None:
-                filter_string = current.filter_string
+                filter_string = current.filter_string if current else None
 
         self._tracking_store.upsert_online_scoring_config(
             experiment_id=experiment_id,
