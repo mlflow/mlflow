@@ -168,7 +168,8 @@ def _load_eval_rows(run_id: str) -> tuple[list[_EvalRow], int]:
 
 def _mark_predict_failures(rows: list[_EvalRow], n_predict_errors: int) -> None:
     """
-    Set ``predict_failed`` on the unscored rows whose trace is in the ``ERROR`` state.
+    Set ``predict_failed`` on the rows whose trace is in the ``ERROR`` state, unless the run
+    scored a trace with the same eval request ID.
 
     A row without feedback from the run is not enough to tell that ``predict_fn`` raised for it:
     every scorer can return ``None`` on a row, and a run without scorers can be scored by people.
@@ -178,8 +179,15 @@ def _mark_predict_failures(rows: list[_EvalRow], n_predict_errors: int) -> None:
     """
     if not n_predict_errors:
         return
+    # `mlflow.genai.evaluate` only scores a row whose `predict_fn` call succeeded, so a failed
+    # trace of a scored row is an error that `predict_fn` caught.
+    scored_request_ids = {row.eval_request_id for row in rows if row.scored}
     for row in rows:
-        if row.eval_request_id is not None and not row.scored and row.state == TraceState.ERROR:
+        if (
+            row.eval_request_id is not None
+            and row.eval_request_id not in scored_request_ids
+            and row.state == TraceState.ERROR
+        ):
             row.predict_failed = True
             # Feedback logged outside the run, e.g. by a reviewer, must not hide the error.
             row.feedbacks.clear()
@@ -210,9 +218,10 @@ def _drop_superseded_attempts(rows: list[_EvalRow]) -> list[_EvalRow]:
     All traces that ``predict_fn`` generated for a row share its eval request ID: those of every
     attempt, and several per attempt when ``predict_fn`` starts more than one trace. The run scores
     only the last trace, but people can score the others, so a trace is kept if it was scored or
-    has other feedback, unless it failed. If none is kept, because no attempt succeeded or every
-    scorer returned ``None``, the latest trace is kept. Duplicate rows of a static dataset also
-    share an eval request ID, but they are not attempts, so they are all kept.
+    has other feedback, unless it is a failed attempt: a trace in the ``ERROR`` state whose inputs
+    another trace of the row repeats, as a retry does. If none is kept, because no attempt
+    succeeded or every scorer returned ``None``, the latest trace is kept. Duplicate rows of a
+    static dataset also share an eval request ID, but they are not attempts, so they are all kept.
     """
     rows_by_request_id = collections.defaultdict(list)
     for row in rows:
@@ -220,10 +229,14 @@ def _drop_superseded_attempts(rows: list[_EvalRow]) -> list[_EvalRow]:
             rows_by_request_id[row.eval_request_id].append(row)
     superseded_trace_ids = set()
     for attempts in rows_by_request_id.values():
+        counts = collections.Counter(row.inputs_hash for row in attempts)
         kept = [
             row
             for row in attempts
-            if row.scored or (row.feedbacks and row.state != TraceState.ERROR)
+            if row.scored
+            # A retry repeats the inputs. A failed trace with unique inputs is an error that
+            # `predict_fn` caught, and people can score it too.
+            or (row.feedbacks and (row.state != TraceState.ERROR or counts[row.inputs_hash] == 1))
         ] or [max(attempts, key=lambda r: r.timestamp_ms)]
         superseded_trace_ids.update(
             {row.trace_id for row in attempts} - {row.trace_id for row in kept}

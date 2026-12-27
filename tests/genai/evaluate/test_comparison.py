@@ -1509,6 +1509,51 @@ def test_compare_evaluations_keeps_feedback_on_every_trace_of_a_row(scorers):
         result.assert_improved()
 
 
+@mlflow.trace
+def _traced_primary_model_call(question: str) -> dict[str, float]:
+    raise ValueError("primary model is down")
+
+
+def _fall_back_after_failed_traced_call(crashed_row: int | None):
+    def predict_fn(i: int) -> dict[str, float]:
+        try:
+            return _traced_primary_model_call(f"question {i}")
+        except ValueError:
+            if i == crashed_row:
+                raise TimeoutError("fallback model timed out")
+            return _traced_model_call(i)
+
+    return predict_fn
+
+
+@pytest.mark.parametrize("crashed_row", [None, 9])
+def test_compare_evaluations_keeps_feedback_on_a_failed_trace_whose_error_was_caught(
+    crashed_row,
+):
+    # The primary trace of every row is in the `ERROR` state, but only `crashed_row` failed.
+    baseline_run_id = _evaluate_predict_fn(_fall_back_after_failed_traced_call(None))
+    candidate_run_id = _evaluate_predict_fn(_fall_back_after_failed_traced_call(crashed_row))
+    for run_id, quality in ((baseline_run_id, 1.0), (candidate_run_id, 0.5)):
+        for trace in mlflow.search_traces(run_id=run_id, return_type="list"):
+            if trace.data._get_root_span().name == "_traced_primary_model_call":
+                mlflow.log_feedback(
+                    trace_id=trace.info.trace_id, name="primary_quality", value=quality
+                )
+
+    result = mlflow.genai.compare_evaluations(candidate_run_id, baseline_run_id)
+
+    n_failed = 0 if crashed_row is None else 1
+    assert set(result.scorers) == {"primary_quality", "score"}
+    for comparison in result.scorers.values():
+        assert comparison.status == ("ok" if crashed_row is None else "scorer_errors")
+        assert comparison.n_paired == 10 - n_failed
+        assert comparison.n_baseline_errors == 0
+        assert comparison.n_candidate_errors == n_failed
+    assert result.scorers["primary_quality"].diff == pytest.approx(-0.5)
+    with pytest.raises(AssertionError, match="primary_quality"):
+        result.assert_improved()
+
+
 @scorer
 def skips_empty(outputs) -> float | None:
     return outputs.get("score")
