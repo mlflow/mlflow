@@ -241,19 +241,61 @@ def _extract_tool_name_from_span(span: Span) -> str:
             return call_data["tool_name"]
     if isinstance(tool_name := span.attributes.get(GenAiSemconvKey.TOOL_NAME), str):
         return tool_name
+    if _is_dspy_tool_span(span) or _is_llama_index_tool_span(span):
+        return span.attributes["name"]
     return span.name
+
+
+def _is_dspy_tool_span(span: Span) -> bool:
+    # DSPy autologging names the span "Tool.<tool name>".
+    name = span.attributes.get("name")
+    return isinstance(name, str) and span.name == f"Tool.{name}"
+
+
+def _is_llama_index_tool_span(span: Span) -> bool:
+    # LlamaIndex autologging names the span after the method, e.g. "FunctionTool.acall".
+    return isinstance(span.attributes.get("name"), str) and span.name.endswith((
+        ".call",
+        ".acall",
+        ".__call__",
+    ))
+
+
+def _extract_tool_arguments_from_span(span: Span) -> Any:
+    inputs = span.attributes.get(SpanAttributeKey.INPUTS)
+    match inputs:
+        # LlamaIndex autologging
+        case {"kwargs": dict(arguments)} if len(inputs) == 1 and _is_llama_index_tool_span(span):
+            return arguments
+        # CrewAI autologging
+        case {"tool_name": span.name, "tool_args": arguments} if len(inputs) == 2:
+            return arguments
+        case _:
+            return inputs
 
 
 # Google ADK adds this TOOL span when a model response calls several tools at once. It merges
 # the responses of its sibling tool spans and is not a tool call itself.
 _GOOGLE_ADK_MERGED_TOOL_NAME = "(merged tools)"
 
+# DSPy >= 3.5 adds this tool to every `dspy.ReAct` agent to return the final outputs. The
+# description tells it apart from a user-defined tool named "submit".
+_DSPY_SUBMIT_TOOL_SPAN_NAME = "Tool.submit"
+_DSPY_SUBMIT_TOOL_DESCRIPTION = "Submit the final outputs for the task."
+
+
+def _is_framework_internal_tool_span(span: Span) -> bool:
+    return span.attributes.get(GenAiSemconvKey.TOOL_NAME) == _GOOGLE_ADK_MERGED_TOOL_NAME or (
+        span.name == _DSPY_SUBMIT_TOOL_SPAN_NAME
+        and span.attributes.get("description") == _DSPY_SUBMIT_TOOL_DESCRIPTION
+    )
+
 
 def _search_tool_call_spans(trace: Trace) -> list[Span]:
     return [
         span
         for span in trace.search_spans(span_type=SpanType.TOOL)
-        if span.attributes.get(GenAiSemconvKey.TOOL_NAME) != _GOOGLE_ADK_MERGED_TOOL_NAME
+        if not _is_framework_internal_tool_span(span)
     ]
 
 
@@ -285,7 +327,7 @@ def extract_tools_called_from_trace(trace: Trace) -> list["FunctionCall"]:
     for tool_span in sorted(tool_spans, key=lambda s: s.start_time_ns or 0):
         tool_info = FunctionCall(
             name=_extract_tool_name_from_span(tool_span),
-            arguments=tool_span.inputs or None,
+            arguments=_extract_tool_arguments_from_span(tool_span) or None,
             outputs=tool_span.outputs,
             exception=_get_exception_from_span(tool_span),
         )

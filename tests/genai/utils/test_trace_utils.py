@@ -1477,6 +1477,112 @@ def test_extract_tools_called_from_trace_skips_google_adk_merged_tool_span():
     assert [call.name for call in extract_tools_called_from_trace(trace)] == ["log_food"]
 
 
+@pytest.mark.parametrize(
+    ("span_name", "attributes", "inputs", "expected_name", "expected_arguments"),
+    [
+        pytest.param(
+            "Tool.get_weather",
+            {"name": "get_weather", "description": "Get the weather."},
+            {"location": "Paris"},
+            "get_weather",
+            {"location": "Paris"},
+            id="dspy",
+        ),
+        pytest.param(
+            "Tool.submit",
+            {"name": "submit", "description": "Submit a ticket."},
+            {"title": "Bug"},
+            "submit",
+            {"title": "Bug"},
+            id="dspy-user-defined-submit",
+        ),
+        pytest.param(
+            "FunctionTool.acall",
+            {"name": "get_weather", "description": "Get the weather."},
+            {"kwargs": {"location": "Paris"}},
+            "get_weather",
+            {"location": "Paris"},
+            id="llama_index-async",
+        ),
+        pytest.param(
+            "QueryEngineTool.call",
+            {"name": "docs", "description": "Search the docs."},
+            {"kwargs": {"input": "tracing"}},
+            "docs",
+            {"input": "tracing"},
+            id="llama_index-sync",
+        ),
+        pytest.param(
+            "FunctionTool.call",
+            {"name": "get_weather", "description": "Get the weather."},
+            {"args": ["Paris"], "kwargs": {"unit": "C"}},
+            "get_weather",
+            {"args": ["Paris"], "kwargs": {"unit": "C"}},
+            id="llama_index-positional-args",
+        ),
+        pytest.param(
+            "get_weather",
+            {},
+            {"tool_name": "get_weather", "tool_args": {"location": "Paris"}},
+            "get_weather",
+            {"location": "Paris"},
+            id="crewai",
+        ),
+        pytest.param(
+            "run_tool",
+            {"name": "custom"},
+            {"tool_name": "get_weather", "tool_args": {"location": "Paris"}},
+            "run_tool",
+            {"tool_name": "get_weather", "tool_args": {"location": "Paris"}},
+            id="custom-span-with-tool-args",
+        ),
+        pytest.param(
+            "my_tool",
+            {"name": "custom"},
+            {"kwargs": {"a": 1}},
+            "my_tool",
+            {"kwargs": {"a": 1}},
+            id="custom-span-with-kwargs",
+        ),
+    ],
+)
+def test_extract_tools_called_from_trace_normalizes_autolog_tool_spans(
+    span_name, attributes, inputs, expected_name, expected_arguments
+):
+    with mlflow.start_span(name="root") as root_span:
+        with mlflow.start_span(
+            name=span_name, span_type=SpanType.TOOL, attributes=attributes
+        ) as tool_span:
+            tool_span.set_inputs(inputs)
+
+    trace = mlflow.get_trace(root_span.trace_id)
+
+    [call] = extract_tools_called_from_trace(trace)
+    assert call.name == expected_name
+    assert call.arguments == expected_arguments
+
+
+def test_extract_tools_called_from_trace_skips_dspy_react_submit_tool_span():
+    with mlflow.start_span(name="ReAct.forward") as root_span:
+        with mlflow.start_span(
+            name="Tool.get_weather", span_type=SpanType.TOOL, attributes={"name": "get_weather"}
+        ) as span:
+            span.set_inputs({"location": "Paris"})
+        with mlflow.start_span(
+            name="Tool.submit",
+            span_type=SpanType.TOOL,
+            attributes={
+                "name": "submit",
+                "description": "Submit the final outputs for the task.",
+            },
+        ) as span:
+            span.set_inputs({"answer": "Sunny"})
+
+    trace = mlflow.get_trace(root_span.trace_id)
+
+    assert [call.name for call in extract_tools_called_from_trace(trace)] == ["get_weather"]
+
+
 def test_resolve_conversation_from_session():
     session_id = "test_session_resolve"
     traces = []
