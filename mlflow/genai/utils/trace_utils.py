@@ -1177,6 +1177,10 @@ def _get_assessment_values(assessments: list[dict[str, Any]], run_id: str) -> di
     return result
 
 
+# Tells the traces of static dataset rows apart from those that `predict_fn` generated.
+MINIMAL_TRACE_ROOT_SPAN_NAME = "root_span"
+
+
 def create_minimal_trace(eval_item: "EvalItem") -> Trace:
     """
     Create a minimal trace object with a single span, based on given inputs/outputs.
@@ -1196,7 +1200,9 @@ def create_minimal_trace(eval_item: "EvalItem") -> Trace:
 
     context = Context(request_id=eval_item.request_id, is_evaluate=True)
     with set_prediction_context(context):
-        with mlflow.start_span(name="root_span", span_type=SpanType.CHAIN) as root_span:
+        with mlflow.start_span(
+            name=MINIMAL_TRACE_ROOT_SPAN_NAME, span_type=SpanType.CHAIN
+        ) as root_span:
             root_span.set_inputs(eval_item.inputs)
             root_span.set_outputs(eval_item.outputs)
 

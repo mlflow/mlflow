@@ -50,21 +50,21 @@ print(result.summary())
 
 `summary()` returns a DataFrame with one row per scorer:
 
-| Column                                    | Meaning                                                                                                                          |
-| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `status`                                  | `ok`, `scorer_errors` when the scorer errored on paired rows, or `insufficient_pairs` when fewer than six rows could be compared |
-| `n_paired`                                | Number of paired rows with a value from both runs                                                                                |
-| `n_baseline_errors`, `n_candidate_errors` | Number of paired rows excluded because the scorer errored in the baseline or candidate run                                       |
-| `value_type`, `method`                    | Whether the scorer was treated as binary or numeric, and the test used                                                           |
-| `baseline_mean`,`candidate_mean`          | Mean of each run over the paired rows                                                                                            |
-| `diff`                                    | Mean paired difference, candidate minus baseline                                                                                 |
-| `ci_low`, `ci_high`                       | BCa bootstrap confidence interval of `diff` (95% by default)                                                                     |
-| `p_value`                                 | Two-sided p-value of `method`                                                                                                    |
-| `t_test_p_value`                          | Two-sided p-value of the paired t-test (numeric scorers only)                                                                    |
-| `effect_size`                             | Cohen's d<sub>z</sub>: `diff` divided by the standard deviation of the deltas                                                    |
-| `ties`                                    | Number of pairs where both runs produced the same value                                                                          |
-| `n_nonzero`                               | Number of pairs where the values differ, which is what the test is computed on                                                   |
-| `greater_is_better`                       | Direction used by `assert_improved`                                                                                              |
+| Column                                    | Meaning                                                                                                                                       |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `status`                                  | `ok`, `scorer_errors` when the scorer or `predict_fn` failed on some rows, or `insufficient_pairs` when fewer than six rows could be compared |
+| `n_paired`                                | Number of paired rows with a value from both runs                                                                                             |
+| `n_baseline_errors`, `n_candidate_errors` | Number of rows excluded because the scorer or `predict_fn` failed in the baseline or candidate run                                            |
+| `value_type`, `method`                    | Whether the scorer was treated as binary or numeric, and the test used                                                                        |
+| `baseline_mean`,`candidate_mean`          | Mean of each run over the paired rows                                                                                                         |
+| `diff`                                    | Mean paired difference, candidate minus baseline                                                                                              |
+| `ci_low`, `ci_high`                       | BCa bootstrap confidence interval of `diff` (95% by default)                                                                                  |
+| `p_value`                                 | Two-sided p-value of `method`                                                                                                                 |
+| `t_test_p_value`                          | Two-sided p-value of the paired t-test (numeric scorers only)                                                                                 |
+| `effect_size`                             | Cohen's d<sub>z</sub>: `diff` divided by the standard deviation of the deltas                                                                 |
+| `ties`                                    | Number of pairs where both runs produced the same value                                                                                       |
+| `n_nonzero`                               | Number of pairs where the values differ, which is what the test is computed on                                                                |
+| `greater_is_better`                       | Direction used by `assert_improved`                                                                                                           |
 
 A result such as "paired difference +0.05, 95% CI [-0.01, +0.11], p = 0.09 on n = 200" tells you the improvement is plausible but not established. That is a statement the two means alone cannot make.
 
@@ -82,6 +82,8 @@ Rows that have no match, or whose key appears more than once in a run, are **not
 ## Scorer errors
 
 A paired row on which a scorer errored in either run (for example, a judge timeout or rate limit) has no value for that scorer and is excluded from its statistics. The excluded rows are counted in `n_baseline_errors` and `n_candidate_errors`, and a warning is logged. Errors are often not random: long or hard inputs time out more often, so the remaining rows can make the candidate look better than it is. A scorer with errors is therefore reported with `status="scorer_errors"`, even when every one of its feedbacks errored (`n_paired=0`). Its statistics are still computed over the remaining rows when there are at least six of them, but `assert_improved` treats it as not improved. When a scorer that returns feedback under other names (for example, `clarity` and `safety`) raises on a row, the failure counts as an error of each of those names. The names are found from the scorer's feedback on other rows, matched on its definition. If its definition changed between the runs and it raised on every row of one run, only a registered scorer is still matched, by its name; the names of an unregistered scorer then appear in one run only and are listed in the warning about scorers that are not compared. Fix the cause of the errors and evaluate again.
+
+A row for which `predict_fn` raised (after any retries) is not scored, so it counts as an error of every compared scorer in the same way, even if it cannot be paired. That happens when a `predict_fn` that does its own tracing raised before starting a trace or between two traces: the matching row of the other run is then reported as unpaired. A row that succeeded on a retry is compared like any other row.
 
 ## Which test is used
 
