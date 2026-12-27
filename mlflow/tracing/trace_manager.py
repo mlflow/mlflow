@@ -38,6 +38,9 @@ class _Trace:
     # Workspace of each span in a remote trace, keyed by span ID, because requests that share the
     # trace can belong to different workspaces.
     remote_span_workspaces: dict[str, str | None] = field(default_factory=dict)
+    # Experiment of each span in a remote trace, keyed by span ID. None if it has to be resolved
+    # from the environment variables.
+    remote_span_experiment_ids: dict[str, str | None] = field(default_factory=dict)
 
     def to_mlflow_trace(self) -> Trace:
         trace_data = TraceData()
@@ -168,13 +171,12 @@ class InMemoryTraceManager:
     def retain_ended_remote_span(self, otel_span: ReadableSpan, trace: _Trace) -> None:
         """
         Keep an ended span of a remote trace available to the exporter. A remote trace is removed
-        when its request returns, which is usually before the batch processor exports the span. The
-        active run and destination that select the experiment can be gone by then too.
+        when its request returns, which is usually before the batch processor exports the span.
         """
         span_id = encode_span_id(otel_span.context.span_id)
         if span := trace.span_dict.get(span_id):
             workspace = trace.remote_span_workspaces.get(span_id, trace.workspace)
-            experiment_id = get_in_memory_experiment_id_for_trace(otel_span)
+            experiment_id = trace.remote_span_experiment_ids.get(span_id)
             self._ended_remote_spans[otel_span] = RemoteSpan(span, experiment_id, workspace)
 
     def pop_ended_remote_span(self, otel_span: ReadableSpan) -> RemoteSpan | None:
@@ -202,6 +204,14 @@ class InMemoryTraceManager:
                     context[REMOTE_WORKSPACE_CONTEXT_KEY]
                     if REMOTE_WORKSPACE_CONTEXT_KEY in context
                     else trace.remote_span_workspaces.get(span.parent_id, trace.workspace)
+                )
+                # Like a local trace, a request keeps the experiment that was active when its first
+                # span started, even if a run in another experiment starts later. The backend stores
+                # a trace in one experiment only.
+                trace.remote_span_experiment_ids[span.span_id] = (
+                    trace.remote_span_experiment_ids[span.parent_id]
+                    if span.parent_id in trace.remote_span_experiment_ids
+                    else get_in_memory_experiment_id_for_trace(span._span)
                 )
 
     def register_prompt(self, trace_id: str, prompt: PromptVersion):

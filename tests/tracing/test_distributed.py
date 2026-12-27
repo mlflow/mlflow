@@ -276,6 +276,26 @@ def test_remote_span_uses_experiment_active_in_request(select_experiment):
 
 
 @skip_when_testing_trace_sdk
+@pytest.mark.parametrize("use_batch_processor", [True, False])
+def test_run_started_inside_remote_span_does_not_split_request(use_batch_processor, monkeypatch):
+    monkeypatch.setenv("MLFLOW_USE_BATCH_SPAN_PROCESSOR", str(use_batch_processor))
+    other_experiment_id = mlflow.create_experiment("other")
+    experiment_id = mlflow.set_experiment("shared").experiment_id
+    headers = {"traceparent": f"00-{'ab' * 16}-{'cd' * 8}-01"}
+
+    with set_tracing_context_from_http_request_headers(headers):
+        with mlflow.start_span("server-handler") as span:
+            with mlflow.start_run(experiment_id=other_experiment_id):
+                with mlflow.start_span("in-run"):
+                    pass
+    mlflow.flush_trace_async_logging()
+
+    trace = mlflow.get_trace(span.trace_id)
+    assert trace.info.experiment_id == experiment_id
+    assert {s.name for s in trace.data.spans} == {"server-handler", "in-run"}
+
+
+@skip_when_testing_trace_sdk
 def test_remote_spans_resolve_experiment_from_env_once_per_batch_in_export_worker(monkeypatch):
     # Keep the spans in the batch processor's queue until the explicit flush.
     monkeypatch.setenv("MLFLOW_ASYNC_TRACE_LOGGING_MAX_INTERVAL_MILLIS", "600000")
