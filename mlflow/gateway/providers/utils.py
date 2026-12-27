@@ -327,6 +327,18 @@ def validate_proxy_path(path: str) -> None:
         )
 
 
+def decode_proxy_path(path: str) -> str:
+    """Decode a raw proxy path and drop its query and fragment.
+
+    yarl drops tab, CR and LF characters and decodes the path when it builds the request URL, so
+    checks on the raw path miss what they hide (e.g. a dot segment in ".\\t." or "..#x", or the
+    model in "gemini%2D2.5-pro"). The characters are dropped before decoding too, as URL parsing
+    drops them first (e.g. ".%2\\tE" becomes ".%2E" and then "..").
+    """
+    path_only = re.sub(r"[\t\r\n]", "", re.split(r"[?#]", path, maxsplit=1)[0])
+    return re.sub(r"[\t\r\n]", "", unquote(path_only))
+
+
 async def send_proxy_request(
     headers: dict[str, str],
     base_url: str,
