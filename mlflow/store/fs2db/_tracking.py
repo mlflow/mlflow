@@ -39,7 +39,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from mlflow.entities import RunStatus
-from mlflow.entities.assessment import ExpectationValue, FeedbackValue
+from mlflow.entities.assessment import ExpectationValue, FeedbackValue, IssueReferenceValue
 from mlflow.entities.logged_model_status import LoggedModelStatus
 from mlflow.exceptions import MlflowException
 from mlflow.store.fs2db._utils import (
@@ -616,6 +616,7 @@ def _migrate_one_assessment(
 ) -> None:
     feedback_data = meta.get("feedback")
     expectation_data = meta.get("expectation")
+    issue_data = meta.get("issue")
 
     if feedback_data is not None:
         assessment_type = "feedback"
@@ -633,6 +634,15 @@ def _migrate_one_assessment(
             value = ExpectationValue.from_dictionary(expectation_data).value
         except (MlflowException, KeyError, TypeError, ValueError) as e:
             _logger.warning("Skipping malformed expectation %s: %s", assessment_id, e)
+            return
+        value_json = json.dumps(value)
+        error_json = None
+    elif issue_data is not None:
+        assessment_type = "issue"
+        try:
+            value = IssueReferenceValue.from_dictionary(issue_data).to_dictionary()
+        except (KeyError, TypeError) as e:
+            _logger.warning("Skipping malformed issue reference %s: %s", assessment_id, e)
             return
         value_json = json.dumps(value)
         error_json = None
