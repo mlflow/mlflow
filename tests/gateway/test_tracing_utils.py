@@ -1,6 +1,5 @@
 import asyncio
 import json
-from collections.abc import Callable
 from typing import Any
 from unittest import mock
 
@@ -903,16 +902,6 @@ async def test_get_model_span_info_reads_child_span(endpoint_config):
 # ---------------------------------------------------------------------------
 
 
-def _get_request_headers(
-    get_tracing_headers: Callable[[], dict[str, str]],
-    tracking_uri: str = "http://localhost:5000",
-    host: str = "localhost:5000",
-) -> dict[str, str]:
-    """Headers that the gateway at `host` receives from a caller that tracks to `tracking_uri`."""
-    with mock.patch("mlflow.get_tracking_uri", return_value=tracking_uri):
-        return {"host": host} | get_tracing_headers()
-
-
 @pytest.mark.asyncio
 async def test_maybe_traced_gateway_call_with_traceparent(gateway_experiment_id):
     ep_config = GatewayEndpointConfig(
@@ -938,7 +927,7 @@ async def test_maybe_traced_gateway_call_with_traceparent(gateway_experiment_id)
 
     # Step 1: Agent creates span and generates traceparent headers
     with mlflow.start_span("agent-root") as agent_span:
-        headers = _get_request_headers(get_tracing_context_headers_for_http_request)
+        headers = get_tracing_context_headers_for_http_request()
         agent_trace_id = agent_span.trace_id
         agent_span_id = agent_span.span_id
 
@@ -1000,11 +989,11 @@ async def test_maybe_traced_gateway_call_with_traceparent(gateway_experiment_id)
     assert provider_span.outputs is None
 
 
-@pytest.mark.parametrize("caller_sends_experiment", [True, False])
 @pytest.mark.asyncio
-async def test_gateway_spans_exported_before_caller_in_non_default_experiment(
-    gateway_experiment_id, caller_sends_experiment
+async def test_batched_gateway_spans_do_not_take_trace_of_caller_in_other_experiment(
+    gateway_experiment_id, monkeypatch
 ):
+    monkeypatch.setenv("MLFLOW_ENABLE_ASYNC_TRACE_LOGGING", "true")
     ep_config = GatewayEndpointConfig(
         endpoint_id="test-endpoint-id",
         endpoint_name="test-endpoint",
@@ -1012,86 +1001,28 @@ async def test_gateway_spans_exported_before_caller_in_non_default_experiment(
         usage_tracking=True,
         models=[],
     )
-
-    async def func(payload):
-        return {"result": "ok"}
-
-    default_experiment_id = mlflow.tracking.fluent._get_experiment_id()
-    caller_experiment_id = mlflow.create_experiment("caller")
-    caller_span = mlflow.start_span_no_context("agent-root", experiment_id=caller_experiment_id)
-    headers = _get_request_headers(lambda: _get_tracing_headers_from_span(caller_span))
-    if not caller_sends_experiment:
-        del headers["tracestate"]
-
-    # Hide the caller's trace while the gateway runs, as if they were in separate processes.
+    agent_experiment_id = mlflow.create_experiment("agent")
+    agent_span = mlflow.start_span_no_context("agent-root", experiment_id=agent_experiment_id)
+    headers = _get_tracing_headers_from_span(agent_span)
+    # Hide the agent's trace during the gateway call, as if they were in separate processes.
     trace_manager = InMemoryTraceManager.get_instance()
-    caller_trace = trace_manager._traces.pop(caller_span.trace_id)
-    await maybe_traced_gateway_call(func, ep_config, request_headers=headers)({"input": "test"})
+    agent_trace = trace_manager._traces.pop(agent_span.trace_id)
+
+    traced = maybe_traced_gateway_call(mock_async_func, ep_config, request_headers=headers)
+    await traced({"input": "test"})
+    # The agent's root span is still open, so any gateway span would be stored before it.
     mlflow.flush_trace_async_logging()
-    trace_manager._traces[caller_span.trace_id] = caller_trace
-    otel_trace_id = caller_span._span.get_span_context().trace_id
-    trace_manager._otel_id_to_mlflow_trace_id[otel_trace_id] = caller_span.trace_id
-
-    caller_span.end()
-    mlflow.flush_trace_async_logging()
-
-    assert TracingClient().search_traces(locations=[default_experiment_id]) == []
-    trace = mlflow.get_trace(caller_span.trace_id)
-    assert trace.info.experiment_id == caller_experiment_id
-    assert {s.name for s in trace.data.spans} == (
-        {"agent-root", "gateway/test-endpoint"} if caller_sends_experiment else {"agent-root"}
-    )
-
-
-@pytest.mark.parametrize(
-    ("tracking_uri", "extra_headers", "static_prefix", "expected"),
-    [
-        ("http://localhost:5000", {}, "", True),
-        ("http://127.0.0.1:5000/", {}, "", True),
-        ("https://user:pass@MLflow.example.com:443", {"host": "mlflow.example.com"}, "", True),
-        ("https://mlflow.example.com", {"x-forwarded-host": "mlflow.example.com"}, "", True),
-        ("http://localhost:5000/team-a", {}, "/team-a", True),
-        ("http://localhost:5000/team-b", {}, "/team-a", False),
-        ("http://localhost:5000", {"x-forwarded-host": "mlflow.example.com"}, "", False),
-        ("http://localhost:5001", {}, "", False),
-        ("https://mlflow.example.com", {}, "", False),
-        ("sqlite:///mlflow.db", {}, "", False),
-        ("databricks", {}, "", False),
-    ],
-)
-@pytest.mark.asyncio
-async def test_gateway_spans_only_logged_for_caller_tracking_to_same_server(
-    gateway_experiment_id, tracking_uri, extra_headers, static_prefix, expected, monkeypatch
-):
-    monkeypatch.setenv("_MLFLOW_STATIC_PREFIX", static_prefix)
-    ep_config = GatewayEndpointConfig(
-        endpoint_id="test-endpoint-id",
-        endpoint_name="test-endpoint",
-        experiment_id=gateway_experiment_id,
-        usage_tracking=True,
-        models=[],
-    )
-
-    # On the gateway's server, the caller's experiment ID refers to an unrelated experiment.
-    unrelated_experiment_id = mlflow.create_experiment("unrelated")
-    caller_span = mlflow.start_span_no_context("agent-root", experiment_id=unrelated_experiment_id)
-    headers = _get_request_headers(
-        lambda: _get_tracing_headers_from_span(caller_span), tracking_uri=tracking_uri
-    )
-    # The caller's own trace never reaches the gateway's server.
-    InMemoryTraceManager.get_instance().pop_trace(caller_span._span.get_span_context().trace_id)
-
-    result = await maybe_traced_gateway_call(
-        mock_async_func, ep_config, request_headers=headers | extra_headers
-    )({"input": "test"})
-    mlflow.flush_trace_async_logging()
-
-    assert result["result"] == "success"
     assert len(TracingClient().search_traces(locations=[gateway_experiment_id])) == 1
-    traces = TracingClient().search_traces(locations=[unrelated_experiment_id])
-    assert [s.name for t in traces for s in t.data.spans] == (
-        ["gateway/test-endpoint"] if expected else []
-    )
+
+    trace_manager._traces[agent_span.trace_id] = agent_trace
+    otel_trace_id = agent_span._span.get_span_context().trace_id
+    trace_manager._otel_id_to_mlflow_trace_id[otel_trace_id] = agent_span.trace_id
+    agent_span.end()
+    mlflow.flush_trace_async_logging(terminate=True)
+
+    trace = mlflow.get_trace(agent_span.trace_id)
+    assert trace.info.experiment_id == agent_experiment_id
+    assert [s.name for s in trace.data.spans] == ["agent-root"]
 
 
 @pytest.mark.asyncio
@@ -1120,7 +1051,7 @@ async def test_maybe_traced_gateway_call_streaming_with_traceparent(gateway_expe
 
     # Agent creates headers
     with mlflow.start_span("agent-root") as agent_span:
-        headers = _get_request_headers(get_tracing_context_headers_for_http_request)
+        headers = get_tracing_context_headers_for_http_request()
         agent_trace_id = agent_span.trace_id
         agent_span_id = agent_span.span_id
 
@@ -1219,7 +1150,7 @@ async def test_maybe_traced_gateway_call_with_traceparent_multiple_providers(gat
         return {"result": "ok"}
 
     with mlflow.start_span("agent-root") as agent_span:
-        headers = _get_request_headers(get_tracing_context_headers_for_http_request)
+        headers = get_tracing_context_headers_for_http_request()
         agent_trace_id = agent_span.trace_id
 
     traced = maybe_traced_gateway_call(

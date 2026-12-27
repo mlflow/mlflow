@@ -1,3 +1,4 @@
+import gc
 import os
 import re
 import subprocess
@@ -12,16 +13,15 @@ from unittest import mock
 
 import pytest
 import requests
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
 import mlflow
 from mlflow.tracing.attachments import Attachment
 from mlflow.tracing.client import TracingClient
 from mlflow.tracing.distributed import (
-    _get_tracing_headers_from_span,
     get_tracing_context_headers_for_http_request,
     set_tracing_context_from_http_request_headers,
 )
-from mlflow.tracing.provider import _get_trace_exporter
 from mlflow.tracing.trace_manager import InMemoryTraceManager
 from mlflow.utils.workspace_context import ServerWorkspaceContext, get_request_workspace
 
@@ -138,140 +138,6 @@ def test_set_tracing_context_from_http_request_headers():
 
 
 @skip_when_testing_trace_sdk
-@pytest.mark.parametrize("header_case", [str.lower, str.capitalize])
-def test_remote_span_exported_first_is_logged_to_caller_experiment(header_case):
-    caller_experiment_id = mlflow.create_experiment("caller")
-    client_span = mlflow.start_span_no_context("client-root", experiment_id=caller_experiment_id)
-    headers = _get_tracing_headers_from_span(client_span)
-
-    # Hide the caller's trace while the service runs, as if they were in separate processes.
-    trace_manager = InMemoryTraceManager.get_instance()
-    caller_trace = trace_manager._traces.pop(client_span.trace_id)
-    with set_tracing_context_from_http_request_headers({
-        header_case(k): v for k, v in headers.items()
-    }):
-        with mlflow.start_span("server-handler"):
-            # The next service must also receive the experiment of the original caller.
-            nested_headers = get_tracing_context_headers_for_http_request()
-    assert nested_headers["tracestate"] == headers["tracestate"]
-    mlflow.flush_trace_async_logging()
-    trace_info = TracingClient().get_trace_info(client_span.trace_id)
-    assert trace_info.experiment_id == caller_experiment_id
-
-    trace_manager._traces[client_span.trace_id] = caller_trace
-    otel_trace_id = client_span._span.get_span_context().trace_id
-    trace_manager._otel_id_to_mlflow_trace_id[otel_trace_id] = client_span.trace_id
-    client_span.end()
-
-    trace = _wait_for_trace(client_span.trace_id, expected_span_count=2)
-    assert trace.info.experiment_id == caller_experiment_id
-    assert {s.name for s in trace.data.spans} == {"client-root", "server-handler"}
-
-
-@pytest.mark.parametrize("caller_tracking_uri", ["http://caller:5000", "sqlite:///caller.db"])
-def test_nested_service_forwards_tracking_server_of_original_caller(caller_tracking_uri):
-    client_span = mlflow.start_span_no_context("client-root", experiment_id="0")
-    with mock.patch("mlflow.get_tracking_uri", return_value=caller_tracking_uri):
-        headers = _get_tracing_headers_from_span(client_span)
-    InMemoryTraceManager.get_instance().pop_trace(client_span._span.get_span_context().trace_id)
-
-    with set_tracing_context_from_http_request_headers(headers):
-        with mlflow.start_span("server-handler"):
-            with mock.patch("mlflow.get_tracking_uri", return_value="http://service:5000"):
-                nested_headers = get_tracing_context_headers_for_http_request()
-
-    assert "mlflow_experiment_id=0" in headers["tracestate"]
-    assert ("mlflow_tracking_server" in headers["tracestate"]) is caller_tracking_uri.startswith(
-        "http"
-    )
-    assert nested_headers["tracestate"] == headers["tracestate"]
-
-
-@skip_when_testing_trace_sdk
-@pytest.mark.parametrize("caller_sends_experiment", [True, False])
-def test_cross_experiment_call_keeps_spans_of_other_traces_in_batch(
-    caller_sends_experiment, monkeypatch
-):
-    monkeypatch.setenv("MLFLOW_ENABLE_ASYNC_TRACE_LOGGING", "true")
-    # Keep the caller's spans in the batch processor queue until the explicit flush.
-    monkeypatch.setenv("MLFLOW_ASYNC_TRACE_LOGGING_MAX_INTERVAL_MILLIS", "600000")
-    caller_experiment_id = mlflow.create_experiment("caller")
-    service_experiment_id = mlflow.create_experiment("service")
-    trace_manager = InMemoryTraceManager.get_instance()
-
-    def call_service(service_experiment_id, send_experiment):
-        client_span = mlflow.start_span_no_context(
-            "client-root", experiment_id=caller_experiment_id
-        )
-        headers = _get_tracing_headers_from_span(client_span)
-        if not send_experiment:
-            del headers["tracestate"]
-        # Hide the caller's trace while the service runs, as if they were in separate processes.
-        caller_trace = trace_manager._traces.pop(client_span.trace_id)
-        with monkeypatch.context() as m:
-            m.setenv("MLFLOW_EXPERIMENT_ID", service_experiment_id)
-            with set_tracing_context_from_http_request_headers(headers):
-                with mlflow.start_span("server-handler"):
-                    pass
-            # Store the remote span first, without flushing the caller's spans from the batch.
-            _get_trace_exporter()._async_queue.flush()
-        trace_manager._traces[client_span.trace_id] = caller_trace
-        otel_trace_id = client_span._span.get_span_context().trace_id
-        trace_manager._otel_id_to_mlflow_trace_id[otel_trace_id] = client_span.trace_id
-        client_span.end()
-        return client_span.trace_id
-
-    same_experiment_trace_id = call_service(caller_experiment_id, send_experiment=True)
-    cross_experiment_trace_id = call_service(service_experiment_id, caller_sends_experiment)
-    mlflow.flush_trace_async_logging()
-
-    trace = _wait_for_trace(same_experiment_trace_id, expected_span_count=2)
-    assert trace.info.experiment_id == caller_experiment_id
-    assert {s.name for s in trace.data.spans} == {"client-root", "server-handler"}
-
-    trace_info = TracingClient().get_trace_info(cross_experiment_trace_id)
-    if caller_sends_experiment:
-        assert trace_info.experiment_id == caller_experiment_id
-        _wait_for_trace(cross_experiment_trace_id, expected_span_count=2)
-    else:
-        assert trace_info.experiment_id == service_experiment_id
-
-
-@skip_when_testing_trace_sdk
-@pytest.mark.parametrize("caller_sends_experiment", [True, False])
-def test_remote_span_does_not_resolve_experiment_on_request_thread(
-    caller_sends_experiment, monkeypatch
-):
-    monkeypatch.setenv("MLFLOW_ENABLE_ASYNC_TRACE_LOGGING", "true")
-    experiment_id = mlflow.create_experiment("from-env")
-    monkeypatch.setenv("MLFLOW_EXPERIMENT_NAME", "from-env")
-
-    with mlflow.start_span("client-root") as client_span:
-        headers = get_tracing_context_headers_for_http_request()
-    mlflow.flush_trace_async_logging()
-    if not caller_sends_experiment:
-        del headers["tracestate"]
-
-    lookup_threads = []
-    get_experiment_by_name = mlflow.MlflowClient.get_experiment_by_name
-
-    def record_thread(self, name):
-        lookup_threads.append(threading.current_thread())
-        return get_experiment_by_name(self, name)
-
-    with mock.patch("mlflow.MlflowClient.get_experiment_by_name", record_thread):
-        with set_tracing_context_from_http_request_headers(headers):
-            with mlflow.start_span("server-handler"):
-                pass
-        mlflow.flush_trace_async_logging()
-
-    assert threading.current_thread() not in lookup_threads
-    assert bool(lookup_threads) is not caller_sends_experiment
-    trace = _wait_for_trace(client_span.trace_id, expected_span_count=2)
-    assert trace.info.experiment_id == experiment_id
-
-
-@skip_when_testing_trace_sdk
 def test_distributed_tracing_e2e(tmp_path):
     # Path to the Flask server script
     server_path = Path(__file__).parent / "fixtures" / "flask_tracing_server.py"
@@ -349,6 +215,79 @@ def test_distributed_tracing_e2e_nested_call(tmp_path):
     assert child_span2.name == "server-handler2"
     assert child_span1.span_id == child_span1_id
     assert child_span2.span_id == child_span2_id
+
+
+@skip_when_testing_trace_sdk
+def test_remote_spans_are_exported_in_one_batch_after_context_exits(monkeypatch):
+    # Keep the spans in the batch processor's queue until the explicit flush.
+    monkeypatch.setenv("MLFLOW_ASYNC_TRACE_LOGGING_MAX_INTERVAL_MILLIS", "600000")
+    with mlflow.start_span("client-root") as client_span:
+        headers = get_tracing_context_headers_for_http_request()
+    mlflow.flush_trace_async_logging()
+
+    with set_tracing_context_from_http_request_headers(headers):
+        with mlflow.start_span("server-handler"):
+            for i in range(3):
+                with mlflow.start_span(f"child-{i}"):
+                    pass
+
+    manager = InMemoryTraceManager.get_instance()
+    with manager.get_trace(client_span.trace_id) as in_memory_trace:
+        assert in_memory_trace is None
+    with mock.patch.object(TracingClient, "log_spans", autospec=True) as log_spans:
+        mlflow.flush_trace_async_logging()
+
+    log_spans.assert_called_once()
+    spans = log_spans.call_args.args[2]
+    assert {s.name for s in spans} == {"server-handler", "child-0", "child-1", "child-2"}
+    assert len(manager._ended_remote_spans) == 0
+
+
+def test_ended_remote_span_dropped_before_export_is_freed():
+    manager = InMemoryTraceManager.get_instance()
+    with mlflow.start_span("client-root"):
+        headers = get_tracing_context_headers_for_http_request()
+    mlflow.flush_trace_async_logging()
+
+    # Drop the span instead of queueing it, as a full batch processor queue does.
+    with mock.patch.object(BatchSpanProcessor, "on_end") as on_end:
+        with set_tracing_context_from_http_request_headers(headers):
+            with mlflow.start_span("server-handler"):
+                pass
+        on_end.assert_called_once()
+        assert len(manager._ended_remote_spans) == 1
+        on_end.reset_mock()
+        gc.collect()
+
+    assert len(manager._ended_remote_spans) == 0
+
+
+@skip_when_testing_trace_sdk
+def test_caller_in_other_experiment_does_not_drop_spans_of_other_callers_in_batch(monkeypatch):
+    # Keep the spans in the batch processor's queue until the explicit flush.
+    monkeypatch.setenv("MLFLOW_ASYNC_TRACE_LOGGING_MAX_INTERVAL_MILLIS", "600000")
+    callers = {}
+    for experiment_name in ("other", "service"):
+        mlflow.set_experiment(experiment_name)
+        with mlflow.start_span("client-root") as client_span:
+            headers = get_tracing_context_headers_for_http_request()
+        callers[experiment_name] = (client_span.trace_id, headers)
+    mlflow.flush_trace_async_logging()
+
+    for _, headers in callers.values():
+        with set_tracing_context_from_http_request_headers(headers):
+            with mlflow.start_span("server-handler"):
+                pass
+    mlflow.flush_trace_async_logging()
+
+    span_names = {
+        experiment_name: {s.name for s in mlflow.get_trace(trace_id).data.spans}
+        for experiment_name, (trace_id, _) in callers.items()
+    }
+    assert span_names == {
+        "other": {"client-root"},
+        "service": {"client-root", "server-handler"},
+    }
 
 
 @skip_when_testing_trace_sdk
@@ -466,31 +405,6 @@ def test_remote_trace_registered_again_after_eviction_outlives_original_context(
 
     trace = _wait_for_trace(client_span.trace_id, expected_span_count=2)
     assert {s.name for s in trace.data.spans} == {"client-root", "later"}
-
-
-@skip_when_testing_trace_sdk
-def test_remote_span_export_keeps_queued_spans_of_deferred_local_trace(monkeypatch):
-    monkeypatch.setenv("MLFLOW_USE_BATCH_SPAN_PROCESSOR", "true")
-    # Keep ended spans in the batch processor queue until the explicit flush.
-    monkeypatch.setenv("MLFLOW_ASYNC_TRACE_LOGGING_MAX_INTERVAL_MILLIS", "600000")
-
-    with mlflow.start_span("client-root"):
-        headers = get_tracing_context_headers_for_http_request()
-
-    with mlflow.start_span("local-root") as local_root:
-        background_child = mlflow.start_span_no_context("background", parent_span=local_root)
-    # Export the root while its child is still running, which defers the trace export.
-    mlflow.flush_trace_async_logging()
-    background_child.end()
-
-    with set_tracing_context_from_http_request_headers(headers):
-        with mlflow.start_span("server-handler"):
-            pass
-
-    trace = _wait_for_trace(local_root.trace_id, expected_span_count=2)
-    assert {s.name for s in trace.data.spans} == {"local-root", "background"}
-    with InMemoryTraceManager.get_instance().get_trace(local_root.trace_id) as in_memory_trace:
-        assert in_memory_trace is None
 
 
 @skip_when_testing_trace_sdk

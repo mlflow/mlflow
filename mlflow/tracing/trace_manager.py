@@ -2,13 +2,17 @@ import contextlib
 import logging
 import threading
 from dataclasses import dataclass, field
-from typing import Generator, Sequence
+from typing import Generator, NamedTuple, Sequence
+from weakref import WeakKeyDictionary
+
+from opentelemetry.sdk.trace import ReadableSpan
 
 from mlflow.entities import LiveSpan, Trace, TraceData, TraceInfo
 from mlflow.entities.model_registry import PromptVersion
 from mlflow.environment_variables import MLFLOW_TRACE_TIMEOUT_SECONDS
 from mlflow.tracing.constant import TraceTagKey
 from mlflow.tracing.provider import get_context_api
+from mlflow.tracing.utils import encode_span_id
 from mlflow.tracing.utils.prompt import update_linked_prompts_tag
 from mlflow.tracing.utils.timeout import get_trace_cache_with_timeout
 from mlflow.tracing.utils.truncation import set_request_response_preview
@@ -16,7 +20,7 @@ from mlflow.utils.workspace_context import get_request_workspace
 
 _logger = logging.getLogger(__name__)
 
-# Key of the OpenTelemetry context entry that holds the workspace of a distributed tracing context.
+# OpenTelemetry context key for the workspace of the request that entered a remote trace.
 REMOTE_WORKSPACE_CONTEXT_KEY = "mlflow_remote_workspace"
 
 
@@ -31,12 +35,9 @@ class _Trace:
     workspace: str | None = None
     # Number of active distributed tracing contexts that share this remote trace.
     remote_context_count: int = 0
-    # Workspace of each span in a remote trace, keyed by span ID. Overlapping requests can share the
-    # remote trace but belong to different workspaces.
+    # Workspace of each span in a remote trace, keyed by span ID, because requests that share the
+    # trace can belong to different workspaces.
     remote_span_workspaces: dict[str, str | None] = field(default_factory=dict)
-
-    def get_span_workspace(self, span_id: str) -> str | None:
-        return self.remote_span_workspaces.get(span_id, self.workspace)
 
     def to_mlflow_trace(self) -> Trace:
         trace_data = TraceData()
@@ -66,6 +67,15 @@ class ManagerTrace:
     workspace: str | None = None
 
 
+class RemoteSpan(NamedTuple):
+    """
+    An ended span of a remote trace, with what the exporter needs to log it without the trace.
+    """
+
+    span: LiveSpan
+    workspace: str | None
+
+
 class InMemoryTraceManager:
     """
     Manage spans and traces created by the tracing system in memory.
@@ -88,6 +98,10 @@ class InMemoryTraceManager:
 
         # Store mapping between OpenTelemetry trace ID and MLflow trace ID
         self._otel_id_to_mlflow_trace_id: dict[int, str] = {}
+
+        # Ended spans of remote traces that are waiting to be exported. The keys are weak so that a
+        # span dropped before its export, e.g. from a full batch processor queue, is freed here too.
+        self._ended_remote_spans: WeakKeyDictionary[ReadableSpan, RemoteSpan] = WeakKeyDictionary()
         self._lock = threading.RLock()  # Lock for _traces
 
     def register_trace(self, otel_trace_id: int, trace_info: TraceInfo, is_remote_trace=False):
@@ -113,17 +127,16 @@ class InMemoryTraceManager:
 
     def acquire_remote_trace(self, otel_trace_id: int, trace_info: TraceInfo) -> _Trace | None:
         """
-        Register a remote trace for a distributed tracing context, or share the one already
-        registered by an overlapping context (e.g. concurrent requests from the same client trace).
+        Register a remote trace for a distributed tracing context, or share the one that an
+        overlapping context (e.g. a concurrent request from the same client trace) registered.
 
         Args:
             otel_trace_id: The OpenTelemetry trace ID of the remote trace.
             trace_info: The placeholder trace info to register if the trace is not in memory.
 
         Returns:
-            The acquired trace, which the caller must pass to `release_remote_trace` when its
-            context exits. None if the trace was started in this process, in which case it is left
-            untouched.
+            The trace to pass to `release_remote_trace` when the context exits, or None if the trace
+            was started in this process and must be left untouched.
         """
         with self._lock:
             trace = self._traces.get(trace_info.trace_id)
@@ -137,22 +150,31 @@ class InMemoryTraceManager:
 
     def release_remote_trace(self, otel_trace_id: int, acquired_trace: _Trace) -> None:
         """
-        Release a remote trace acquired by `acquire_remote_trace`, and remove it from memory once
-        no other context uses it.
-
-        Args:
-            otel_trace_id: The OpenTelemetry trace ID of the remote trace.
-            acquired_trace: The trace returned by `acquire_remote_trace`.
+        Release a trace returned by `acquire_remote_trace`, and remove it from memory once no other
+        context uses it.
         """
         with self._lock:
             acquired_trace.remote_context_count -= 1
             if acquired_trace.remote_context_count > 0:
                 return
-            # The cache may have evicted the acquired trace, and a later context may have registered
-            # the same trace ID again. That registration belongs to the later context.
+            # If the cache evicted the acquired trace, a later context may have registered the same
+            # trace ID again. That registration is not ours to remove.
             current_trace = self._traces.get(acquired_trace.info.trace_id)
             if current_trace is None or current_trace is acquired_trace:
                 self.pop_trace(otel_trace_id)
+
+    def retain_ended_remote_span(self, otel_span: ReadableSpan, trace: _Trace) -> None:
+        """
+        Keep an ended span of a remote trace available to the exporter. A remote trace is removed
+        when its request returns, which is usually before the batch processor exports the span.
+        """
+        span_id = encode_span_id(otel_span.context.span_id)
+        if span := trace.span_dict.get(span_id):
+            workspace = trace.remote_span_workspaces.get(span_id, trace.workspace)
+            self._ended_remote_spans[otel_span] = RemoteSpan(span, workspace)
+
+    def pop_ended_remote_span(self, otel_span: ReadableSpan) -> RemoteSpan | None:
+        return self._ended_remote_spans.pop(otel_span, None)
 
     def register_span(self, span: LiveSpan):
         """
@@ -170,12 +192,12 @@ class InMemoryTraceManager:
             trace.span_dict[span.span_id] = span
             if trace.is_remote_trace:
                 context = get_context_api().get_current()
-                # The context is missing if the span is started in another thread with an explicit
-                # parent, so use the parent's workspace.
+                # A span started in another thread with an explicit parent has no request context,
+                # so it takes its parent's workspace.
                 trace.remote_span_workspaces[span.span_id] = (
                     context[REMOTE_WORKSPACE_CONTEXT_KEY]
                     if REMOTE_WORKSPACE_CONTEXT_KEY in context
-                    else trace.get_span_workspace(span.parent_id)
+                    else trace.remote_span_workspaces.get(span.parent_id, trace.workspace)
                 )
 
     def register_prompt(self, trace_id: str, prompt: PromptVersion):

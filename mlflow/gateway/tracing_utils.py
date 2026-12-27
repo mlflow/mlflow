@@ -3,7 +3,6 @@ import functools
 import inspect
 import json
 import logging
-import os
 from collections.abc import Callable
 from typing import Any
 
@@ -14,17 +13,17 @@ from opentelemetry.trace import Status, StatusCode
 import mlflow
 from mlflow.entities import LiveSpan, SpanStatus, SpanStatusCode, SpanType
 from mlflow.entities.trace_location import MlflowExperimentLocation
+from mlflow.environment_variables import (
+    MLFLOW_ENABLE_ASYNC_TRACE_LOGGING,
+    MLFLOW_USE_BATCH_SPAN_PROCESSOR,
+)
 from mlflow.gateway.config import GatewayRequestType
 from mlflow.gateway.constants import MLFLOW_GATEWAY_CALLER_HEADER, GatewaySpanAttributeKey
 from mlflow.gateway.schemas.chat import StreamResponsePayload
 from mlflow.gateway.utils import parse_sse_lines
 from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig
 from mlflow.tracing.constant import SpanAttributeKey, TraceMetadataKey
-from mlflow.tracing.distributed import (
-    _get_experiment_id_from_headers,
-    _is_caller_tracking_to_requested_server,
-    set_tracing_context_from_http_request_headers,
-)
+from mlflow.tracing.distributed import set_tracing_context_from_http_request_headers
 from mlflow.tracing.trace_manager import InMemoryTraceManager
 from mlflow.tracing.utils.processor import register_internal_span_processor
 
@@ -357,18 +356,11 @@ def _maybe_create_distributed_span(
     if not request_headers or not _has_traceparent(request_headers):
         return
 
-    # These spans can reach the store before the caller's trace does, and the first write decides
-    # the trace's experiment. Without the caller's experiment, they would create the trace in the
-    # server's default experiment, and the caller's own trace would then be rejected.
-    if _get_experiment_id_from_headers(request_headers) is None:
-        _logger.debug("Skipping gateway spans: the request does not hold the caller's experiment")
-        return
-
-    # The same experiment ID can refer to an unrelated experiment on this server.
-    if not _is_caller_tracking_to_requested_server(
-        request_headers, path_prefix=os.environ.get("_MLFLOW_STATIC_PREFIX", "")
-    ):
-        _logger.debug("Skipping gateway spans: the caller does not track to this server")
+    # The gateway doesn't know the caller's experiment, so these spans go to the server's own one.
+    # In batches they can be stored before the caller's trace, which then belongs to the wrong
+    # experiment, and the caller's own spans are rejected. Autologging sends `traceparent` by
+    # default, so skip the spans until the caller's experiment can be determined.
+    if MLFLOW_ENABLE_ASYNC_TRACE_LOGGING.get() and MLFLOW_USE_BATCH_SPAN_PROCESSOR.get():
         return
 
     gateway_trace_id = None

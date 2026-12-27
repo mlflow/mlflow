@@ -11,7 +11,7 @@ When a client calls a remotely hosted agent, the client and agent run in separat
 
 MLflow is OpenTelemetry-compatible and propagates trace context using the HTTP `traceparent` header defined by the [W3C TraceContext](https://www.w3.org/TR/trace-context/) specification. For each request:
 
-1. The **client** starts a root span and calls <APILink fn="mlflow.tracing.get_tracing_context_headers_for_http_request">get_tracing_context_headers_for_http_request</APILink> while that span is active. The returned headers contain the trace ID and current span ID, and a `tracestate` header with the ID of the client's experiment and a hash of its MLflow server's address.
+1. The **client** starts a root span and calls <APILink fn="mlflow.tracing.get_tracing_context_headers_for_http_request">get_tracing_context_headers_for_http_request</APILink> while that span is active. The returned headers contain the trace ID and current span ID.
 2. The client sends these headers with its HTTP request to the **agent service**.
 3. The service enters <APILink fn="mlflow.tracing.set_tracing_context_from_http_request_headers">set_tracing_context_from_http_request_headers</APILink> before invoking the instrumented agent. Spans created inside this context use the same trace ID and descend from the client's active span. This applies to both manually created spans and spans captured by [autologging](/genai/tracing/app-instrumentation/automatic).
 
@@ -40,7 +40,7 @@ mlflow.set_tracking_uri("http://localhost:5000")
 mlflow.set_experiment("distributed-tracing-demo")
 ```
 
-The trace context identifies the parent span; it does not configure the MLflow server. When the client also sends its experiment ID in the `tracestate` header, the service logs its spans for that trace to the client's experiment. Clients that send only `traceparent`, such as older MLflow versions, still require matching experiments. Configure the same destination in both services so their spans can be assembled into one trace.
+The trace context identifies the parent span; it does not configure the MLflow server or experiment. Configure the same destination in both services so their spans can be assembled into one trace.
 
 ## Usage Example
 
@@ -164,14 +164,14 @@ The autologged agent, model, and tool spans become descendants of `server-handle
 
 ## AI Gateway Integration
 
-When an agent calls an [MLflow AI Gateway](/genai/governance/ai-gateway/) endpoint with usage tracking enabled, the gateway automatically creates a trace for each request. If the agent also sends the `traceparent` and `tracestate` headers returned by `get_tracing_context_headers_for_http_request`, the gateway will create a lightweight span under the agent's trace that links to the full gateway trace and includes token usage.
+When an agent calls an [MLflow AI Gateway](/genai/governance/ai-gateway/) endpoint with usage tracking enabled, the gateway automatically creates a trace for each request. If the agent also sends a `traceparent` header, the gateway will create a lightweight span under the agent's trace that links to the full gateway trace and includes token usage.
 
 An important note for AI Gateway integration is that the gateway trace and the agent trace are stored in **different** experiments, while they are linked together through a span attribute. The gateway trace is a full trace with request/response payloads and token usage, while the agent trace includes a lightweight span `gateway/<endpoint_name>` that contains a link to the gateway trace and token usage in span attributes. This design allows aggregating gateway usage across experiments while avoiding storing duplicated payloads.
 
 - **Gateway experiment** — full trace with request/response payloads and token usage
 - **Agent experiment** — agent trace with a child `gateway/<endpoint_name>` span containing a link to the gateway trace and token usage (no duplicated payloads)
 
-To enable this, pass the tracing context headers when calling the gateway from within an active span:
+To enable this, pass the `traceparent` header when calling the gateway from within an active span:
 
 ```python
 import mlflow
@@ -194,9 +194,7 @@ with mlflow.start_span("my-agent"):
 ```
 
 :::note
-The gateway endpoint must have [usage tracking](/genai/governance/ai-gateway/usage-tracking) enabled for both the gateway trace and the distributed span to be created. The distributed span is skipped if the request has no `tracestate` header with the agent's experiment ID, or if the caller isn't allowed to create traces in that experiment.
-
-The agent must also log its traces to the server that hosts the gateway, using the same address for both. For example, use `http://localhost:5000` as the tracking URI and `http://localhost:5000/gateway/openai/v1` as the base URL. Otherwise, the distributed span is skipped, because the agent's experiment ID could belong to another server. If a reverse proxy changes the `Host` header, configure it to send the original one in `X-Forwarded-Host`.
+The gateway endpoint must have [usage tracking](/genai/governance/ai-gateway/usage-tracking) enabled for both the gateway trace and the distributed span to be created.
 :::
 
 ## Databricks Tracking
