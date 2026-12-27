@@ -1039,6 +1039,9 @@ def _parse_json_column(input_format, values, spec):
         ("integer", [2**31 - 1, -(2**31)], [2**31 - 1, -(2**31)]),
         ("float", [0.1, 1], [np.float32(0.1), 1]),
         ("float", [float("inf"), 1.5], [float("inf"), 1.5]),
+        ("float", ["1.5", "-Infinity"], [1.5, float("-inf")]),
+        ("double", ["1e300", "inf"], [1e300, float("inf")]),
+        ("double", [float("inf"), 1.5], [float("inf"), 1.5]),
     ],
 )
 def test_parse_json_with_col_spec_schema_keeps_values(input_format, data_type, values, expected):
@@ -1068,6 +1071,10 @@ def test_parse_json_with_col_spec_schema_keeps_values(input_format, data_type, v
         ("integer", [-3000000000.0]),
         ("integer", ["3000000000"]),
         ("float", [1e300]),
+        ("float", ["1e39"]),
+        ("float", ["1e400"]),
+        ("double", ["1e400"]),
+        ("double", ["-1e400", 1.5]),
     ],
 )
 def test_parse_json_with_col_spec_schema_rejects_lossy_values(input_format, data_type, values):

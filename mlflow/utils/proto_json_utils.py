@@ -377,7 +377,13 @@ def _validate_numeric_cast(source, result):
     import numpy as np
 
     if result.dtype.kind == "f":
-        changed = np.isinf(result) & ~np.isinf(source.astype(np.float64))
+        infinite = np.isinf(result)
+        changed = np.zeros_like(infinite)
+        # Strings such as "1e400" overflow even float64, so check that the text says infinity
+        changed[infinite] = [
+            "inf" not in x.lower() if isinstance(x, str) else not math.isinf(x)
+            for x in source[infinite].tolist()
+        ]
     elif result.dtype.kind == "i":
         info = np.iinfo(result.dtype)
         if source.dtype.kind in ("b", "i", "u"):
@@ -664,13 +670,14 @@ def convert_data_type(data, spec):
                     DataType.integer,
                     DataType.long,
                     DataType.float,
+                    DataType.double,
                 ):
                     return result if values is data else result[0]
                 # `parse_instances_data` converts one cell at a time, so check plain numbers without
                 # building another array
                 if isinstance(data, (int, float)):
                     value = result[0].item()
-                    is_safe = math.isfinite(value) if spec.type == DataType.float else value == data
+                    is_safe = math.isfinite(value) if result.dtype.kind == "f" else value == data
                     if is_safe:
                         return result[0]
                 source = np.asarray(values)
