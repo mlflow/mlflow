@@ -5,6 +5,7 @@ import subprocess
 import sys
 import time
 import uuid
+from functools import partial
 from typing import Any
 from unittest import mock
 
@@ -1191,6 +1192,35 @@ def test_upsert_online_scoring_config_validates_filter_string(store: SqlAlchemyS
             sample_rate=0.5,
             filter_string="this is not a valid filter !!@@##",
         )
+
+
+def test_upsert_online_scoring_config_disables_scorer_with_unparsable_stored_filter(
+    store: SqlAlchemyStore,
+):
+    experiment_id = store.create_experiment("test_unparsable_stored_filter")
+    with mock.patch.object(
+        store, "get_gateway_endpoint", return_value=_mock_gateway_endpoint()
+    ) as mock_endpoint:
+        store.register_scorer(experiment_id, "test_scorer", _gateway_model_scorer_json())
+    mock_endpoint.assert_called()
+
+    upsert = partial(
+        store.upsert_online_scoring_config, experiment_id=experiment_id, scorer_name="test_scorer"
+    )
+    upsert(sample_rate=0.5, filter_string="status = 'OK'")
+    # MLflow 3.18 accepted this filter, so an upgraded database can contain it
+    legacy_filter = "span.attributes.model != 'gpt-4o'"
+    with store.ManagedSessionMaker(read_only=False) as session:
+        session.query(SqlOnlineScoringConfig).update({"filter_string": legacy_filter})
+
+    with pytest.raises(MlflowException, match="comparator '!=' is not supported"):
+        upsert(sample_rate=0.0, filter_string="span.attributes.model != 'other'")
+
+    config = upsert(sample_rate=0.0, filter_string=legacy_filter)
+    assert (config.sample_rate, config.filter_string) == (0.0, legacy_filter)
+
+    with pytest.raises(MlflowException, match="comparator '!=' is not supported"):
+        upsert(sample_rate=0.5, filter_string=legacy_filter)
 
 
 def test_upsert_online_scoring_config_validates_sample_rate(store: SqlAlchemyStore):

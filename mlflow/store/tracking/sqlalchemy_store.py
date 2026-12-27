@@ -3825,11 +3825,12 @@ class SqlAlchemyStore(
                 filter_string syntax is invalid, if the scorer is not found, if the scorer's
                 options set where its LLM client sends requests (for example ``api_base`` in a
                 judge's ``inference_params``), or if the scorer does not use a gateway model.
-                These checks apply only when sample_rate is greater than zero, so a scorer can
-                always be turned off. When online scoring runs custom scorers
-                in job containers, a custom scorer is accepted instead, unless custom scorers
-                are disabled on the server, it has no source code, it is not a single custom
-                scorer (for example, an ensemble that includes one), or it requires
+                The scorer option and model checks apply only when sample_rate is greater than
+                zero, and a zero sample_rate accepts the stored filter_string without checking its
+                syntax, so a scorer can always be turned off. When online scoring runs custom
+                scorers in job containers, a custom scorer is accepted instead, unless custom
+                scorers are disabled on the server, it has no source code, it is not a single
+                custom scorer (for example, an ensemble that includes one), or it requires
                 expectations.
         """
         if not isinstance(sample_rate, (int, float)):
@@ -3840,13 +3841,10 @@ class SqlAlchemyStore(
             raise MlflowException.invalid_parameter_value(
                 f"sample_rate must be between 0.0 and 1.0, got {sample_rate}"
             )
-        if filter_string:
-            if not isinstance(filter_string, str):
-                raise MlflowException.invalid_parameter_value(
-                    f"filter_string must be a string, got {type(filter_string).__name__}"
-                )
-            # Validate the filter string syntax before storing
-            SearchTraceUtils.parse_search_filter_for_search_traces(filter_string)
+        if filter_string and not isinstance(filter_string, str):
+            raise MlflowException.invalid_parameter_value(
+                f"filter_string must be a string, got {type(filter_string).__name__}"
+            )
 
         # get_experiment opens its own session, so run it before the outer session checks out a
         # connection; nesting them deadlocks a bounded connection pool.
@@ -3860,6 +3858,17 @@ class SqlAlchemyStore(
                     f"Scorer with name '{scorer_name}' not found for experiment {experiment_id}.",
                     RESOURCE_DOES_NOT_EXIST,
                 )
+
+            stored_configs = session.query(SqlOnlineScoringConfig).filter(
+                SqlOnlineScoringConfig.scorer_id == scorer.scorer_id
+            )
+            # A filter stored by an earlier MLflow version may no longer parse. Keeping it while
+            # disabling is allowed so such a scorer can be turned off.
+            keeps_filter_while_disabling = sample_rate == 0 and any(
+                c.filter_string == filter_string for c in stored_configs
+            )
+            if filter_string and not keeps_filter_while_disabling:
+                SearchTraceUtils.parse_search_filter_for_search_traces(filter_string)
 
             # Get the latest scorer version to validate online scoring compatibility
             latest_version = (
@@ -3893,9 +3902,7 @@ class SqlAlchemyStore(
                     self._validate_online_judge(scorer_name, latest_version.serialized_scorer)
 
             # Delete existing online configs for this scorer
-            session.query(SqlOnlineScoringConfig).filter(
-                SqlOnlineScoringConfig.scorer_id == scorer.scorer_id
-            ).delete()
+            stored_configs.delete()
 
             # Create new online config
             config = SqlOnlineScoringConfig(
