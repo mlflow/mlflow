@@ -881,7 +881,14 @@ class _SessionBacklog:
                     trace_metadata={TraceMetadataKey.TRACE_SESSION: self.session_ids[i]},
                 )
             )
-        self.processor = OnlineSessionScoringProcessor.create(experiment_id, online_scorers, store)
+        self.store = store
+        self.experiment_id = experiment_id
+        self.set_scorers(online_scorers)
+
+    def set_scorers(self, online_scorers):
+        self.processor = OnlineSessionScoringProcessor.create(
+            self.experiment_id, online_scorers, self.store
+        )
 
     def run_job(self) -> dict[str, list[str]]:
         scored: dict[str, list[str]] = {}
@@ -900,13 +907,20 @@ class _SessionBacklog:
         checkpoint = self.processor._checkpoint_manager.get_checkpoint()
         return checkpoint.timestamp_ms - self.start_ms, checkpoint.session_id
 
+    @property
+    def scorer_positions(self) -> dict[str, tuple[int, str]]:
+        checkpoint = self.processor._checkpoint_manager.get_checkpoint()
+        return {
+            name: (timestamp_ms - self.start_ms, item_id)
+            for name, (timestamp_ms, item_id) in checkpoint.scorer_positions.items()
+        }
 
-def test_process_sessions_checkpoint_stays_within_capped_filter_group(store, small_session_cap):
+
+def test_process_sessions_capped_filter_group_keeps_its_own_position(store, small_session_cap):
     backlog = _SessionBacklog(
         store,
         [
-            # Skips sess-000. Below 100%, so that the tasks fit in one job and truncating
-            # them does not hide a checkpoint that ignores the capped group.
+            # Skips sess-000, so that the tasks fit in one job
             make_online_scorer(ConversationCompleteness(name="broad"), sample_rate=0.73),
             make_online_scorer(
                 ConversationCompleteness(name="narrow"), filter_string="tags.tier = 'vip'"
@@ -916,11 +930,13 @@ def test_process_sessions_checkpoint_stays_within_capped_filter_group(store, sma
         vip={4},
     )
 
-    assert backlog.run_job() == {"broad": ["sess-001", "sess-002"]}
-    assert backlog.checkpoint == (20, "sess-002")
-
-    assert backlog.run_job() == {"broad": ["sess-003", "sess-004"], "narrow": ["sess-004"]}
+    assert backlog.run_job() == {"broad": ["sess-001", "sess-002"], "narrow": ["sess-004"]}
     assert backlog.checkpoint == (40, "sess-004")
+    assert backlog.scorer_positions == {"broad": (20, "sess-002")}
+
+    assert backlog.run_job() == {"broad": ["sess-003", "sess-004"]}
+    assert backlog.checkpoint == (40, "sess-004")
+    assert backlog.scorer_positions == {}
 
 
 def test_process_sessions_advances_to_last_fetched_session_when_capped_page_samples_nothing(
@@ -940,6 +956,28 @@ def test_process_sessions_advances_to_last_fetched_session_when_capped_page_samp
     offset_ms, session_id = backlog.checkpoint
     assert offset_ms > 30
     assert session_id is None
+
+
+def test_process_sessions_backlog_of_one_judge_does_not_delay_another(store, small_session_cap):
+    broad = make_online_scorer(ConversationCompleteness(name="broad"))
+    narrow = make_online_scorer(
+        ConversationCompleteness(name="narrow"), filter_string="tags.tier = 'vip'"
+    )
+    backlog = _SessionBacklog(
+        store, [broad, narrow], offsets_ms=[i * 10 for i in range(12)], vip={10, 11}
+    )
+
+    assert backlog.run_job() == {"broad": ["sess-000", "sess-001"], "narrow": ["sess-010"]}
+    assert backlog.run_job() == {"broad": ["sess-002", "sess-003"], "narrow": ["sess-011"]}
+    assert backlog.checkpoint == (110, "sess-011")
+    assert backlog.scorer_positions == {"broad": (30, "sess-003")}
+
+    # A judge that switches to the filter of a judge with a backlog must not re-score that backlog
+    backlog.set_scorers([broad, make_online_scorer(ConversationCompleteness(name="narrow"))])
+    jobs = [backlog.run_job() for _ in range(5)]
+    assert [i for job in jobs for i in job.get("broad", [])] == backlog.session_ids[4:]
+    assert not any("narrow" in job for job in jobs)
+    assert backlog.scorer_positions == {}
 
 
 @pytest.mark.parametrize(
@@ -964,7 +1002,7 @@ def test_process_sessions_drains_backlog_across_jobs(store, small_session_cap, o
         vip=vip,
     )
 
-    jobs = [backlog.run_job() for _ in range(5)]
+    jobs = [backlog.run_job() for _ in range(8)]
 
     # Every session is scored exactly once, in order
     assert [s for job in jobs for s in job.get("broad", [])] == backlog.session_ids

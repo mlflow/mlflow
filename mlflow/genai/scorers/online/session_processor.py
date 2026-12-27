@@ -3,7 +3,7 @@
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from mlflow.entities import AssessmentError, AssessmentSourceType, Trace
@@ -20,6 +20,13 @@ from mlflow.genai.scorers.online.constants import (
 )
 from mlflow.genai.scorers.online.entities import CompletedSession, OnlineScorer
 from mlflow.genai.scorers.online.sampler import OnlineScorerSampler
+from mlflow.genai.scorers.online.scoring_batch import (
+    ScoringBatch,
+    merge_kept_scorers,
+    next_positions,
+    share_job_limit,
+    split_by_start,
+)
 from mlflow.genai.scorers.online.session_checkpointer import (
     OnlineSessionCheckpointManager,
     OnlineSessionScoringCheckpoint,
@@ -151,8 +158,10 @@ class OnlineSessionScoringProcessor:
                 "future; resetting it to the end of the session completion window"
             )
             self._checkpoint_manager.persist_checkpoint(
-                OnlineSessionScoringCheckpoint(
-                    timestamp_ms=time_window.max_last_trace_timestamp_ms, session_id=None
+                replace(
+                    checkpoint,
+                    timestamp_ms=time_window.max_last_trace_timestamp_ms,
+                    session_id=None,
                 )
             )
             return
@@ -166,39 +175,53 @@ class OnlineSessionScoringProcessor:
             _logger.debug("Session completion window has not advanced, skipping")
             return
 
-        session_tasks, bound = self._fetch_and_filter_completed_sessions(time_window, checkpoint)
+        session_tasks, batches = self._fetch_and_filter_completed_sessions(time_window, checkpoint)
 
         if not session_tasks:
             _logger.debug("No completed sessions found, skipping")
-            # Still need to advance checkpoint to avoid reprocessing the same sessions: to the end
-            # of the time window, unless there are sessions after the bound that this job did not
-            # consider.
-            checkpoint = bound or OnlineSessionScoringCheckpoint(
-                timestamp_ms=time_window.max_last_trace_timestamp_ms,
-                session_id=None,
-            )
-            self._checkpoint_manager.persist_checkpoint(checkpoint)
+            # Still need to advance checkpoint to avoid reprocessing the same sessions
+            self._persist_next_checkpoint(batches, checkpoint, time_window, scored_ids=set())
             return
 
         _logger.debug(f"Found {len(session_tasks)} completed sessions for scoring")
 
         self._execute_session_scoring(session_tasks)
 
-        # Update checkpoint to last processed session
-        latest_task = session_tasks[-1]
-        checkpoint = OnlineSessionScoringCheckpoint(
-            timestamp_ms=latest_task.session.last_trace_timestamp_ms,
-            session_id=latest_task.session.session_id,
+        self._persist_next_checkpoint(
+            batches,
+            checkpoint,
+            time_window,
+            scored_ids={task.session.session_id for task in session_tasks},
         )
-        self._checkpoint_manager.persist_checkpoint(checkpoint)
 
         _logger.debug(f"Online session scoring completed for experiment {self._experiment_id}")
+
+    def _persist_next_checkpoint(
+        self,
+        batches: list[ScoringBatch],
+        checkpoint: OnlineSessionScoringCheckpoint | None,
+        time_window: OnlineSessionScoringTimeWindow,
+        scored_ids: set[str],
+    ) -> None:
+        (timestamp_ms, session_id), scorer_positions = next_positions(
+            batches,
+            checkpoint.position if checkpoint else None,
+            time_window.max_last_trace_timestamp_ms,
+            scored_ids,
+        )
+        self._checkpoint_manager.persist_checkpoint(
+            OnlineSessionScoringCheckpoint(
+                timestamp_ms=timestamp_ms,
+                session_id=session_id or None,
+                scorer_positions=scorer_positions,
+            )
+        )
 
     def _fetch_and_filter_completed_sessions(
         self,
         time_window: OnlineSessionScoringTimeWindow,
         checkpoint: OnlineSessionScoringCheckpoint | None,
-    ) -> tuple[list[SessionScoringTask], OnlineSessionScoringCheckpoint | None]:
+    ) -> tuple[list[SessionScoringTask], list[ScoringBatch]]:
         """
         Fetch completed sessions and create scoring tasks with applicable scorers.
 
@@ -215,79 +238,63 @@ class OnlineSessionScoringProcessor:
         Returns:
             List of SessionScoringTask objects, each containing a session and applicable scorers,
             sorted by (session.last_trace_timestamp_ms ASC, session.session_id ASC), and the
-            position the next checkpoint must not pass because a filter that hit the limit may
-            match later sessions (None if no filter did).
+            batches the tasks come from, which determine the next checkpoint.
         """
         # Group session-level scorers by their filter_string
         session_scorers_by_filter = self._sampler.group_scorers_by_filter(session_level=True)
 
-        # Fetch completed sessions for each filter group and build tasks
-        tasks = {}
-        # (last_trace_timestamp_ms, session_id) of the last session fetched for each filter that
-        # hit the limit
-        capped_keys: list[tuple[int, str]] = []
+        batches: list[ScoringBatch] = []
+        sessions: dict[tuple[int, str], CompletedSession] = {}
+        scorer_positions = checkpoint.scorer_positions if checkpoint else {}
+        default_start = (
+            checkpoint.position if checkpoint else (time_window.min_last_trace_timestamp_ms, "")
+        )
+
+        # Fetch completed sessions for each filter group, and separately for each different
+        # position that scorers in the group resume from
         for filter_string, scorers in session_scorers_by_filter.items():
-            max_results = MAX_SESSIONS_PER_JOB
-            while True:
-                fetched = self._tracking_store.find_completed_sessions(
-                    experiment_id=self._experiment_id,
-                    min_last_trace_timestamp_ms=time_window.min_last_trace_timestamp_ms,
-                    max_last_trace_timestamp_ms=time_window.max_last_trace_timestamp_ms,
-                    max_results=max_results,
-                    filter_string=filter_string,
-                )
-                # Filter out sessions at checkpoint boundary that have already been processed
-                sessions = [
-                    s
-                    for s in fetched
-                    if checkpoint is None
-                    or checkpoint.session_id is None
-                    or s.last_trace_timestamp_ms != checkpoint.timestamp_ms
-                    or s.session_id > checkpoint.session_id
-                ]
-                capped = len(fetched) >= max_results
-                if sessions or not capped:
-                    break
-                # Processed sessions that share the checkpoint's timestamp filled the page. Fetch
-                # further, or the bound would equal the checkpoint and scoring would stall.
-                max_results += MAX_SESSIONS_PER_JOB
-
-            if sessions and capped:
-                capped_keys.append((sessions[-1].last_trace_timestamp_ms, sessions[-1].session_id))
-
-            # For each session that matches this filter, add applicable scorers
-            for session in sessions:
-                # Apply sampling to select which scorers from this filter group should run
-                if selected := self._sampler.sample(session.session_id, scorers):
-                    if session.session_id not in tasks:
-                        tasks[session.session_id] = SessionScoringTask(session=session, scorers=[])
-                    # Add scorers, avoiding duplicates (same scorer from different filters)
-                    existing_scorer_names = {s.name for s in tasks[session.session_id].scorers}
-                    tasks[session.session_id].scorers.extend(
-                        s for s in selected if s.name not in existing_scorer_names
+            for batch in split_by_start(scorers, scorer_positions, default_start):
+                batches.append(batch)
+                max_results = MAX_SESSIONS_PER_JOB
+                while True:
+                    fetched = self._tracking_store.find_completed_sessions(
+                        experiment_id=self._experiment_id,
+                        min_last_trace_timestamp_ms=max(
+                            batch.start[0], time_window.min_lookback_timestamp_ms
+                        ),
+                        max_last_trace_timestamp_ms=time_window.max_last_trace_timestamp_ms,
+                        max_results=max_results,
+                        filter_string=filter_string,
                     )
+                    # Filter out sessions at the start position's timestamp that have already been
+                    # processed
+                    unprocessed = {
+                        position: s
+                        for s in fetched
+                        if (position := (s.last_trace_timestamp_ms, s.session_id)) > batch.start
+                    }
+                    capped = len(fetched) >= max_results
+                    if unprocessed or not capped:
+                        break
+                    # Processed sessions that share the start position's timestamp filled the page.
+                    # Fetch further, or the next job would start from the same position and stall.
+                    max_results += MAX_SESSIONS_PER_JOB
 
-        # Sort tasks by (last_trace_timestamp_ms ASC, session_id ASC) for deterministic ordering
-        sorted_tasks = sorted(
-            tasks.values(),
-            key=lambda t: (t.session.last_trace_timestamp_ms, t.session.session_id),
-        )
+                if capped:
+                    batch.capped_at = list(unprocessed)[-1]
 
-        # A capped filter may match more sessions after its last fetched one, so leave tasks past
-        # the earliest such position for the next job, which fetches them again.
-        bound = min(capped_keys, default=None)
-        if bound is not None:
-            sorted_tasks = [
-                task
-                for task in sorted_tasks
-                if (task.session.last_trace_timestamp_ms, task.session.session_id) <= bound
-            ]
+                sessions.update(unprocessed)
+                for position in unprocessed:
+                    # Sample from all scorers with this filter, so that a scorer's selection does
+                    # not depend on which of them are behind
+                    batch.add_sampled(position, self._sampler.sample(position[1], scorers))
 
-        # Respect max_results limit
-        return (
-            sorted_tasks[:MAX_SESSIONS_PER_JOB],
-            OnlineSessionScoringCheckpoint(*bound) if bound is not None else None,
-        )
+        share_job_limit(batches, MAX_SESSIONS_PER_JOB)
+        tasks = [
+            SessionScoringTask(session=sessions[position], scorers=scorers)
+            for position, scorers in merge_kept_scorers(batches).items()
+        ]
+        return tasks, batches
 
     def _clean_up_old_assessments(
         self,
