@@ -1414,6 +1414,23 @@ def test_validate_third_party_scorer_data_rejects_non_region_names(key, value):
 @pytest.mark.parametrize(
     "serialized_scorer",
     [
+        _trulens_scorer({"account_id": "127.0.0.1:8443/x#"}),
+        _trulens_scorer({"completion_kwargs": {"account_id": "myorg-myaccount.example.com/x#"}}),
+        _trulens_scorer({"completion_kwargs": [["account_id", "xy12345.us-east-1\n"]]}),
+        _trulens_scorer({"model_kwargs": {"extra": [{"account_id": 1}]}}),
+    ],
+)
+def test_validate_third_party_scorer_data_rejects_invalid_snowflake_account_ids(serialized_scorer):
+    with pytest.raises(
+        MlflowException, match="'account_id' must contain only letters, digits, underscores"
+    ) as exc:
+        _validate_third_party_scorer_data(serialized_scorer)
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+@pytest.mark.parametrize(
+    "serialized_scorer",
+    [
         # trulens' LiteLLM provider forwards `completion_kwargs` into every litellm call.
         _trulens_scorer({"completion_kwargs": {"aws_region_name": "us-east-1.example.com"}}),
         _trulens_scorer({"completion_kwargs": [["aws_region_name", "us-east-1.example.com"]]}),
@@ -1446,6 +1463,8 @@ def test_validate_third_party_scorer_data_rejects_nested_non_region_names(serial
         _trulens_scorer({"completion_kwargs": {"aws_region_name": "us-isob-east-1"}}),
         _trulens_scorer({"completion_kwargs": [["vertex_location", "us-central1"]]}),
         _trulens_scorer({"completion_kwargs": [[["aws_region_name"], "x"]]}),
+        _trulens_scorer({"account_id": "myorg-myaccount"}),
+        _trulens_scorer({"completion_kwargs": {"account_id": "xy12345.us-east-1.aws"}}),
         {"name": "builtin", "builtin_scorer_class": "Safety"},
         {"name": "not-a-dict", "third_party_scorer_data": "x"},
         {
@@ -1600,6 +1619,41 @@ def test_validate_judge_inference_params_rejects_non_region_names(make_scorer, f
 
 
 @pytest.mark.parametrize(
+    ("make_scorer", "field"),
+    [
+        (_instructions_judge, "instructions_judge_pydantic_data"),
+        (_builtin_judge, "builtin_scorer_pydantic_data"),
+    ],
+)
+@pytest.mark.parametrize(
+    "value",
+    [
+        "127.0.0.1:8443/x#",
+        "myorg-myaccount.example.com/x",
+        "myorg-myaccount?x",
+        "user@example.com",
+        "xy12345.us-east-1\n",
+        1,
+    ],
+)
+def test_validate_judge_inference_params_rejects_invalid_snowflake_account_ids(
+    make_scorer, field, value
+):
+    with pytest.raises(
+        MlflowException, match=f"{field}.inference_params 'account_id' must contain only"
+    ) as exc:
+        _validate_judge_inference_params(make_scorer({"account_id": value, "api_key": "k"}))
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+def test_validate_judge_inference_params_hides_rejected_account_id_when_asked():
+    with pytest.raises(MlflowException, match="periods$"):
+        _validate_judge_inference_params(
+            _instructions_judge({"account_id": "127.0.0.1:8443/x#"}), show_value=False
+        )
+
+
+@pytest.mark.parametrize(
     "serialized_scorer",
     [
         _instructions_judge(None),
@@ -1608,6 +1662,10 @@ def test_validate_judge_inference_params_rejects_non_region_names(make_scorer, f
         _builtin_judge({"temperature": 0.0}),
         _instructions_judge({"aws_region_name": "us-east-1"}),
         _builtin_judge({"vertex_location": "europe-west4", "vertex_ai_location": ""}),
+        _instructions_judge({"account_id": "myorg-myaccount", "api_key": "k"}),
+        _instructions_judge({"account_id": "MYORG_MY_ACCOUNT"}),
+        _builtin_judge({"account_id": "xy12345.us-east-1.aws"}),
+        _instructions_judge({"account_id": ""}),
         {"name": "judge", "instructions_judge_pydantic_data": {"instructions": "x", "model": "y"}},
         {"name": "builtin", "builtin_scorer_class": "Safety"},
         {"name": "not-a-dict", "instructions_judge_pydantic_data": "x"},

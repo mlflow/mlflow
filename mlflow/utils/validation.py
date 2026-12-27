@@ -1295,6 +1295,24 @@ def _validate_gateway_region_keys(
             raise MlflowException.invalid_parameter_value(str(e)) from None
 
 
+# LiteLLM sends Snowflake requests to ``https://{account_id}.snowflakecomputing.com``, and
+# releases before 1.83.13 insert ``account_id`` unchecked, so a value such as ``host:443/path#``
+# would choose the host. Snowflake account identifiers (``myorg-myaccount``, or a legacy locator
+# such as ``xy12345.us-east-1``) only use these characters.
+_SNOWFLAKE_ACCOUNT_ID_KEYS = frozenset({"account_id"})
+
+
+def _validate_snowflake_account_id(value: Any, field_name: str, *, show_value: bool = True) -> None:
+    if value is None or value == "":
+        return
+    if not (isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.-]+", value)):
+        got = f"; got {value!r}" if show_value else ""
+        raise MlflowException.invalid_parameter_value(
+            f"{field_name} must contain only letters, digits, underscores, hyphens, and "
+            f"periods{got}"
+        )
+
+
 # Keys holding a Google Cloud service account key: the native Vertex AI provider reads
 # ``vertex_credentials`` and LiteLLM also accepts ``vertex_ai_credentials``.
 GATEWAY_VERTEX_CREDENTIAL_KEYS = frozenset({"vertex_credentials", "vertex_ai_credentials"})
@@ -1552,8 +1570,9 @@ def _validate_third_party_scorer_data(
     gateway destination keys are rejected here at any nesting depth (``completion_kwargs``,
     ``model_kwargs``, ...) and inside any wrapping scorer. Providers build request hosts from
     the region keys, so those must be bare region names at any nesting depth too, and Vertex AI
-    service account keys must pass ``_load_gateway_vertex_credentials``.
-    ``show_value=False`` leaves a rejected region value out of the error message.
+    service account keys must pass ``_load_gateway_vertex_credentials``. Snowflake's
+    ``account_id`` becomes part of the host too, so it must be a bare account identifier.
+    ``show_value=False`` leaves a rejected region or account value out of the error message.
     """
     for data in _iter_third_party_scorer_data(serialized_scorer):
         kwargs = data.get("kwargs")
@@ -1577,6 +1596,10 @@ def _validate_third_party_scorer_data(
                 )
             except ValueError as e:
                 raise MlflowException.invalid_parameter_value(str(e)) from None
+        for key, value in _iter_key_values(kwargs, _SNOWFLAKE_ACCOUNT_ID_KEYS):
+            _validate_snowflake_account_id(
+                value, f"third_party_scorer_data.kwargs {key!r}", show_value=show_value
+            )
         # The kwargs reach the scorer's LLM client as stored, so a path is never accepted here.
         for key, value in _iter_key_values(kwargs, GATEWAY_VERTEX_CREDENTIAL_KEYS):
             if value:
@@ -1617,9 +1640,9 @@ def _validate_judge_inference_params(
     judge endpoint is configured on the server, so the gateway destination keys rejected for
     third-party scorer kwargs are rejected here too, at any nesting depth and inside any
     wrapping scorer. Providers build request hosts from the region keys, so those must be bare
-    region names, and Vertex AI service account keys must pass
-    ``_load_gateway_vertex_credentials``. ``show_value=False`` leaves a rejected region value
-    out of the error message.
+    region names, Snowflake's ``account_id`` must be a bare account identifier, and Vertex AI
+    service account keys must pass ``_load_gateway_vertex_credentials``. ``show_value=False``
+    leaves a rejected region or account value out of the error message.
     """
     for field, data in _iter_judge_pydantic_data(serialized_scorer):
         params = data.get("inference_params")
@@ -1637,6 +1660,10 @@ def _validate_judge_inference_params(
                 "endpoint ('gateway:/<name>') or the provider's environment variables."
             )
         _validate_gateway_region_keys(params, f"{field}.inference_params", show_value=show_value)
+        for key in sorted(_SNOWFLAKE_ACCOUNT_ID_KEYS & set(params or {})):
+            _validate_snowflake_account_id(
+                params[key], f"{field}.inference_params {key!r}", show_value=show_value
+            )
         # Like third-party scorer kwargs, these are used as stored, so a path is never accepted.
         _validate_gateway_vertex_credentials(params, f"{field}.inference_params", allow_file=False)
 
