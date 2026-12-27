@@ -23,7 +23,7 @@ from mlflow.genai.evaluation.utils import (
     standardize_scorer_value,
 )
 from mlflow.genai.scorers import Scorer
-from mlflow.genai.utils.trace_utils import _session_level_group
+from mlflow.genai.utils.trace_utils import _session_level_group, get_trace_start_sort_key
 from mlflow.tracing.constant import TraceMetadataKey
 from mlflow.tracing.utils.session_hierarchy import (
     parse_session_hierarchy_levels,
@@ -107,7 +107,7 @@ def group_traces_by_session(
     # them up, so their input order is the only reliable turn order.
     for items in session_groups.values():
         if all(item.trace for item in items):
-            items.sort(key=lambda item: item.trace.info.request_time)
+            items.sort(key=lambda item: get_trace_start_sort_key(item.trace))
 
     return dict(session_groups)
 
@@ -235,7 +235,7 @@ def group_sessions_by_scorer_level(
 
 def get_first_trace_in_session(session_items: list["EvalItem"]) -> "EvalItem":
     """
-    Find the chronologically first trace in a session based on request_time.
+    Find the chronologically first trace in a session based on trace start time.
 
     Args:
         session_items: List of EvalItem objects from the same session.
@@ -243,7 +243,7 @@ def get_first_trace_in_session(session_items: list["EvalItem"]) -> "EvalItem":
     Returns:
         EvalItem: The eval item with the earliest trace in chronological order.
     """
-    return min(session_items, key=lambda x: x.trace.info.request_time)
+    return min(session_items, key=lambda x: get_trace_start_sort_key(x.trace))
 
 
 def evaluate_session_level_scorers(

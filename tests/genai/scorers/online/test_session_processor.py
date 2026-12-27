@@ -546,6 +546,25 @@ def test_score_session_logs_assessments_to_first_trace(
         assert checkpoint.session_id == "sess-001"
 
 
+def test_fetch_session_traces_breaks_request_time_ties_by_root_span_start(
+    mock_trace_loader, mock_checkpoint_manager, mock_tracking_store, sampler_with_scorers
+):
+    later = make_trace("later")
+    early = make_trace("early")
+    for trace, start_time_ns in [(later, 1_000_600_000), (early, 1_000_000_000)]:
+        otel_span = create_mock_otel_span(trace_id=1, span_id=1, start_time=start_time_ns)
+        trace.data.spans = [create_mlflow_span(otel_span, trace.info.trace_id)]
+    mock_trace_loader.fetch_trace_infos_in_range.return_value = [later.info, early.info]
+    mock_trace_loader.fetch_traces.return_value = [later, early]
+    processor = make_processor(
+        mock_trace_loader, mock_checkpoint_manager, sampler_with_scorers, mock_tracking_store
+    )
+
+    traces = processor._fetch_session_traces(make_completed_session("sess-001", 1000, 1000))
+
+    assert traces == [early, later]
+
+
 def test_create_factory_method(mock_tracking_store):
     """
     Scenario: Creating a processor using the factory method instead of direct instantiation.
