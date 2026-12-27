@@ -122,7 +122,7 @@ Without `MLFLOW_JOB_CUSTOM_SCORER_EXECUTOR_BACKEND=docker`, `MLFLOW_SERVER_ENABL
 
 **Resources**
 
-- **CPU and memory.** By default, each container gets 1 CPU and 1 GiB of memory. To change this, set `MLFLOW_JOB_RESOURCE_LIMITS_<job name>` to a JSON object such as `{"cpu": "2", "memory": "2Gi"}`. The job names are `run_online_trace_scorer` and `run_online_session_scorer`.
+- **CPU and memory.** By default, each container gets 1 CPU and 1 GiB of memory. To change this, set `MLFLOW_JOB_RESOURCE_LIMITS_<job name>` to a JSON object such as `{"cpu": "2", "memory": "2Gi"}`. The job names are `run_online_trace_scorer` and `run_online_session_scorer`. A dry run of a scorer, started from the scorer preview, is a `run_online_trace_scorer` job, so it gets that job's limits.
 - **Time.** Each job has a time limit, `MLFLOW_SERVER_JOB_DEFAULT_TIMEOUT` (default 3600 seconds).
   - An online scoring job runs its scorers one batch at a time: up to `MLFLOW_SERVER_SCORER_INVOKE_BATCH_SIZE` traces for a trace-level scorer, or one session for a session-level scorer. The batches share the job's time limit. Each batch gets at most half of it, and at least 30 seconds (or half the limit, if that is less). Batches that are still waiting when the job has less time left than that are not run, and get an error assessment. If this happens, lower the sample rate or the number of code-based scorers, or raise the time limit.
 - **Output size.** Each file that the scorer writes is limited to 64 MiB, and the scorer's result to 8 MiB. The job's output folder on the host has no total size limit, so a scorer can fill the disk until its job times out.
