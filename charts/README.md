@@ -245,15 +245,17 @@ autoscaling:
 resources:
   requests:
     cpu: 250m
-    memory: 256Mi
+    memory: 4Gi
   limits:
     cpu: 500m
-    memory: 512Mi
+    memory: 4Gi
 
 mlflow:
   backendStoreUri: "postgresql://user:password@postgres:5432/mlflow"
   defaultArtifactRoot: "s3://my-bucket/mlflow"
 ```
+
+The memory target is a percentage of the memory request, and an idle replica already uses about 3 GiB, so a smaller request keeps the autoscaler at `maxReplicas`.
 
 ### Garbage collection
 
@@ -268,14 +270,16 @@ garbageCollection:
 
 ### Resource limits
 
+With background jobs on (the default), an idle server with 4 workers uses about 3 GiB of memory, because MLflow starts a job consumer process for each job type. To run in about 1 GiB, set `MLFLOW_SERVER_ENABLE_JOB_EXECUTION=false` in `env`. This turns off features that run as server jobs, such as online scoring and issue detection.
+
 ```yaml
 resources:
   requests:
     cpu: 500m
-    memory: 512Mi
+    memory: 3Gi
   limits:
     cpu: 1000m
-    memory: 1Gi
+    memory: 4Gi
 ```
 
 ## Example

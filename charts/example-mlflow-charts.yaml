@@ -87,10 +87,17 @@ garbageCollection:
   schedule: "0 2 * * 0"
   olderThan: "30d"
 
+# With background jobs on (the default), an idle server with 4 workers uses about 3 GiB,
+# because MLflow starts a job consumer process for each job type.
+# To run in about 1 GiB, turn background jobs off. This disables features that run as
+# server jobs, such as online scoring, issue detection and evaluations started from the UI:
+# env:
+#   - name: MLFLOW_SERVER_ENABLE_JOB_EXECUTION
+#     value: "false"
 resources:
   requests:
     cpu: 500m
-    memory: 512Mi
+    memory: 3Gi
   limits:
     cpu: 2000m
-    memory: 2Gi
+    memory: 4Gi
