@@ -395,8 +395,9 @@ def test_process_traces_truncates_and_sorts_across_filters(
 ):
     """
     Test that when multiple filters return MAX_TRACES_PER_JOB traces each,
-    we truncate to MAX_TRACES_PER_JOB total, split evenly between the filters, while
-    preserving chronological order. Each filter resumes after its own last trace.
+    we truncate to MAX_TRACES_PER_JOB total while preserving chronological order. Half of the
+    job is split evenly between the filters, and the oldest traces get the rest. Each filter
+    resumes after its own last trace.
 
     Uses overlapping timestamp ranges to verify correct chronological sorting
     across filters when truncating.
@@ -462,18 +463,19 @@ def test_process_traces_truncates_and_sorts_across_filters(
     fetched_trace_ids = mock_trace_loader.fetch_traces.call_args[0][0]
     assert len(fetched_trace_ids) == MAX_TRACES_PER_JOB
 
-    # Each filter gets half of the job, and staging's half is all earlier than prod's
-    half = MAX_TRACES_PER_JOB // 2
+    # Each filter gets a quarter of the job, and staging has the oldest traces for the other half
+    num_prod = MAX_TRACES_PER_JOB // 4
+    num_staging = MAX_TRACES_PER_JOB - num_prod
     assert fetched_trace_ids == [
-        *(f"tr-staging-{i}" for i in range(half)),
-        *(f"tr-prod-{i}" for i in range(half)),
+        *(f"tr-staging-{i}" for i in range(num_staging)),
+        *(f"tr-prod-{i}" for i in range(num_prod)),
     ]
 
     checkpoint = mock_checkpoint_manager.persist_checkpoint.call_args[0][0]
     assert checkpoint == OnlineTraceScoringCheckpoint(
-        timestamp_ms=prod_start + half - 1,
-        trace_id=f"tr-prod-{half - 1}",
-        scorer_positions={"c2": (staging_start + half - 1, f"tr-staging-{half - 1}")},
+        timestamp_ms=prod_start + num_prod - 1,
+        trace_id=f"tr-prod-{num_prod - 1}",
+        scorer_positions={"c2": (staging_start + num_staging - 1, f"tr-staging-{num_staging - 1}")},
     )
 
 
@@ -587,6 +589,46 @@ def test_process_traces_advances_to_last_fetched_trace_when_capped_page_samples_
     offset_ms, trace_id = backlog.checkpoint
     assert offset_ms > 30
     assert trace_id is None
+
+
+def test_process_traces_advances_to_last_fetched_trace_when_all_sampled_traces_are_scored(
+    store, small_trace_cap
+):
+    backlog = _TraceBacklog(
+        store,
+        # Of the first page, selects only tr-001
+        [make_online_scorer(Completeness(name="low"), sample_rate=0.23)],
+        offsets_ms=[0, 10, 20, 30],
+    )
+
+    assert backlog.run_job() == {"low": ["tr-001"]}
+    assert backlog.checkpoint == (20, "tr-002")
+
+
+def test_process_traces_judges_with_overlapping_filters_converge(store):
+    backlog = _TraceBacklog(
+        store,
+        [
+            make_online_scorer(Completeness(name="behind")),
+            make_online_scorer(Completeness(name="ahead")),
+        ],
+        offsets_ms=[i * 10 for i in range(30)],
+    )
+    ids = backlog.trace_ids
+    backlog.processor._checkpoint_manager.persist_checkpoint(
+        OnlineTraceScoringCheckpoint(
+            timestamp_ms=backlog.start_ms + 70,
+            trace_id=ids[7],
+            scorer_positions={"behind": (backlog.start_ms, "")},
+        )
+    )
+
+    with patch("mlflow.genai.scorers.online.trace_processor.MAX_TRACES_PER_JOB", 8):
+        assert backlog.run_job() == {"behind": ids[:6], "ahead": ids[8:10]}
+        assert backlog.run_job() == {"behind": ids[6:13], "ahead": ids[10:14]}
+        # The judges now share almost every item. Each scores 7 new ones, because a fetch that
+        # resumes also returns the last processed item.
+        assert backlog.run_job() == {"behind": ids[13:20], "ahead": ids[14:21]}
 
 
 def test_process_traces_backlog_of_one_judge_does_not_delay_another(store, small_trace_cap):

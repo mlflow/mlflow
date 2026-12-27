@@ -958,6 +958,46 @@ def test_process_sessions_advances_to_last_fetched_session_when_capped_page_samp
     assert session_id is None
 
 
+def test_process_sessions_advances_to_last_fetched_session_when_all_sampled_sessions_are_scored(
+    store, small_session_cap
+):
+    backlog = _SessionBacklog(
+        store,
+        # Of the first page, selects only sess-000
+        [make_online_scorer(ConversationCompleteness(name="low"), sample_rate=0.38)],
+        offsets_ms=[0, 10, 20, 30],
+    )
+
+    assert backlog.run_job() == {"low": ["sess-000"]}
+    assert backlog.checkpoint == (20, "sess-002")
+
+
+def test_process_sessions_judges_with_overlapping_filters_converge(store):
+    backlog = _SessionBacklog(
+        store,
+        [
+            make_online_scorer(ConversationCompleteness(name="behind")),
+            make_online_scorer(ConversationCompleteness(name="ahead")),
+        ],
+        offsets_ms=[i * 10 for i in range(30)],
+    )
+    ids = backlog.session_ids
+    backlog.processor._checkpoint_manager.persist_checkpoint(
+        OnlineSessionScoringCheckpoint(
+            timestamp_ms=backlog.start_ms + 70,
+            session_id=ids[7],
+            scorer_positions={"behind": (backlog.start_ms, "")},
+        )
+    )
+
+    with patch("mlflow.genai.scorers.online.session_processor.MAX_SESSIONS_PER_JOB", 8):
+        assert backlog.run_job() == {"behind": ids[:6], "ahead": ids[8:10]}
+        assert backlog.run_job() == {"behind": ids[6:13], "ahead": ids[10:14]}
+        # The judges now share almost every item. Each scores 7 new ones, because a fetch that
+        # resumes also returns the last processed item.
+        assert backlog.run_job() == {"behind": ids[13:20], "ahead": ids[14:21]}
+
+
 def test_process_sessions_backlog_of_one_judge_does_not_delay_another(store, small_session_cap):
     broad = make_online_scorer(ConversationCompleteness(name="broad"))
     narrow = make_online_scorer(

@@ -47,11 +47,13 @@ def share_job_limit(batches: list[ScoringBatch], limit: int) -> None:
     """
     Choose the items to score, at most `limit` distinct ones in total.
 
-    Takes the first item of every batch, then the second, and so on, so that a batch with a long
-    backlog does not use up the job and starve the others.
+    Half of the job is shared equally between batches, so that a batch with a long backlog does not
+    starve the others. The rest goes to the oldest items, so that batches with overlapping filters
+    converge on the same items instead of using up the job with different ones.
     """
+    reserved = max(limit // (2 * max(len(batches), 1)), 1)
     candidates = sorted(
-        (rank, position, i)
+        (min(rank, reserved), position, i)
         for i, batch in enumerate(batches)
         for rank, position in enumerate(batch.sampled)
     )
@@ -95,7 +97,11 @@ def next_positions(
     reached: list[Position] = []
     behind: dict[str, Position] = {}
     for batch in batches:
-        if scored := [position for position in batch.kept if position[1] in scored_ids]:
+        scored = [position for position in batch.kept if position[1] in scored_ids]
+        if batch.capped_at is not None and len(scored) == len(batch.sampled):
+            # Skip the rest of the page, which was not sampled, instead of fetching it again
+            position = batch.capped_at
+        elif scored:
             position = scored[-1]
         elif len(batch.kept) < len(batch.sampled):
             position = batch.kept[-1] if batch.kept else batch.start
