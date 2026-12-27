@@ -484,6 +484,7 @@ class Scorer(BaseModel):
     _registered_backend: str | None = PrivateAttr(default=None)
     _experiment_id: str | None = PrivateAttr(default=None)
     _scorer_version: int | None = PrivateAttr(default=None)
+    _scorer_id: str | None = PrivateAttr(default=None)
     _canonical_resource_name: str | None = PrivateAttr(default=None)
     _canonical_resource_name_type: ScorerCanonicalResourceType | None = PrivateAttr(default=None)
     # Predicate deciding whether this scorer's value counts as passing in an
@@ -604,6 +605,7 @@ class Scorer(BaseModel):
         experiment_id: str | None,
         sampling_config: ScorerSamplingConfig | None,
         scorer_version: int | None = None,
+        scorer_id: str | None = None,
         canonical_resource_name: str | None = None,
         canonical_resource_name_type: ScorerCanonicalResourceType | None = None,
     ) -> "Scorer":
@@ -611,6 +613,7 @@ class Scorer(BaseModel):
         self._experiment_id = experiment_id
         self._sampling_config = sampling_config
         self._scorer_version = scorer_version
+        self._scorer_id = scorer_id
         self._canonical_resource_name = canonical_resource_name
         self._canonical_resource_name_type = canonical_resource_name_type
         return self

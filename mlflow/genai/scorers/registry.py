@@ -348,6 +348,7 @@ class MlflowTrackingStore(AbstractScorerStore):
             experiment_id=scorer_version.experiment_id,
             sampling_config=sampling_config,
             scorer_version=scorer_version.scorer_version,
+            scorer_id=scorer_version.scorer_id,
         )
 
     def list_scorers(self, experiment_id) -> list["Scorer"]:
@@ -413,6 +414,23 @@ class MlflowTrackingStore(AbstractScorerStore):
         experiment_id = experiment_id or _get_experiment_id()
         return self._tracking_store.delete_scorer(experiment_id, name, version)
 
+    def _get_stored_online_config(
+        self, scorer: Scorer, experiment_id: str
+    ) -> Optional["OnlineScoringConfig"]:
+        # Read the stored config, since `scorer` may have been loaded before a later change.
+        # Avoid `self.get_scorer`, because a scorer must be possible to stop even if:
+        # - it can't be deserialized, as for some judges whose gateway endpoint was deleted.
+        # - the user can edit the experiment but not read the scorer. Reading the config by the
+        #   scorer's known ID needs no scorer permission.
+        if scorer._scorer_id and scorer._experiment_id == experiment_id:
+            if configs := self._tracking_store.get_online_scoring_configs([scorer._scorer_id]):
+                return configs[0]
+
+        # The ID is unknown, the scorer was re-registered under a new ID, or it was never started
+        scorer_id = self._tracking_store.get_scorer(experiment_id, scorer.name).scorer_id
+        configs = self._tracking_store.get_online_scoring_configs([scorer_id])
+        return configs[0] if configs else None
+
     def upsert_online_scoring_config(
         self,
         *,
@@ -447,12 +465,7 @@ class MlflowTrackingStore(AbstractScorerStore):
             )
 
         if keep_unset and (sample_rate is None or filter_string is None):
-            # Read the stored config, since `scorer` may have been loaded before a later change.
-            # Don't deserialize the scorer: that fails for some judges whose gateway endpoint was
-            # deleted, and they must still be possible to stop.
-            scorer_id = self._tracking_store.get_scorer(experiment_id, scorer.name).scorer_id
-            configs = self._tracking_store.get_online_scoring_configs([scorer_id])
-            current = configs[0] if configs else None
+            current = self._get_stored_online_config(scorer, experiment_id)
             if sample_rate is None:
                 # A scorer that was never started has no stored config, so it stays stopped
                 sample_rate = current.sample_rate if current else 0.0

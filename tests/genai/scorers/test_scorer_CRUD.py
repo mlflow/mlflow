@@ -1107,6 +1107,26 @@ def test_mlflow_backend_update_reads_stored_config_not_stale_scorer(filtered_sco
     assert (updated.sample_rate, updated.filter_string) == (0.2, "status = 'OK'")
 
 
+@pytest.mark.parametrize("same_experiment", [True, False])
+def test_mlflow_backend_update_finds_config_when_loaded_scorer_id_does_not_apply(
+    filtered_scorer, same_experiment
+):
+    if same_experiment:
+        experiment_id = filtered_scorer._experiment_id
+        # Registering again after deleting every version assigns a new scorer ID
+        delete_scorer(name=filtered_scorer.name, experiment_id=experiment_id, version="all")
+    else:
+        experiment_id = mlflow.create_experiment("test_partial_update_other_experiment")
+    filtered_scorer.register(experiment_id=experiment_id).start(
+        sampling_config=ScorerSamplingConfig(sample_rate=0.8, filter_string="status = 'OK'")
+    )
+
+    updated = filtered_scorer.update(
+        experiment_id=experiment_id, sampling_config=ScorerSamplingConfig(sample_rate=0.2)
+    )
+    assert (updated.sample_rate, updated.filter_string) == (0.2, "status = 'OK'")
+
+
 def test_mlflow_backend_filter_only_update_leaves_never_started_scorer_stopped():
     mlflow.set_experiment("test_never_started_experiment")
     with patch(
