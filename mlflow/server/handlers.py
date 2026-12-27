@@ -2405,15 +2405,11 @@ def search_runs_impl(request_message):
     max_results = request_message.max_results
     experiment_ids = list(request_message.experiment_ids)
 
-    # NB: Local import to avoid circular dependency (auth imports from handlers)
-    try:
+    if _is_server_auth_enabled():
+        # NB: Local import to avoid circular dependency (auth imports from handlers)
         from mlflow.server import auth
 
-        if auth.auth_config:
-            experiment_ids = auth.filter_experiment_ids(experiment_ids)
-    except ImportError:
-        # Auth module not available (Flask-WTF not installed), skip filtering
-        pass
+        experiment_ids = auth.filter_experiment_ids(experiment_ids)
 
     order_by = request_message.order_by
     run_entities = _get_tracking_store().search_runs(
@@ -4343,11 +4339,10 @@ def _get_graphql_auth_middleware():
     Returns:
         A list of middleware instances if auth is enabled, empty list otherwise.
     """
-    try:
-        from mlflow.server.auth import get_graphql_authorization_middleware
-    except Exception:
-        # The basic-auth app imports this module, so it cannot be running if the import fails.
+    if not _is_server_auth_enabled():
         return []
+
+    from mlflow.server.auth import get_graphql_authorization_middleware
 
     # Errors here must propagate: returning no middleware while auth is enabled would skip
     # authorization for every GraphQL field.
@@ -8133,9 +8128,9 @@ def _validate_budget_target_scope(target_scope, target_value):
 def _is_server_auth_enabled() -> bool:
     """Whether MLflow server authentication is active.
 
-    Checked without importing the auth app (mirrors ``gateway_api``): the gateway
-    only populates ``request.state.username`` when auth is initialized, so USER-scoped
-    budgets cannot attribute spend to a user unless this is True.
+    Checked without importing the auth app (mirrors ``gateway_api``). Request handlers must
+    check this before importing ``mlflow.server.auth``: without Flask-WTF that import fails on
+    every request, and concurrent requests can see the partially initialized module.
     """
     auth_mod = sys.modules.get("mlflow.server.auth")
     return bool(auth_mod and auth_mod.is_auth_enabled())
