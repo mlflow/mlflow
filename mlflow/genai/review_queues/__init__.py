@@ -257,8 +257,8 @@ def get_review_queue_item(queue_id: str, *, item_id: str) -> ReviewQueueItem:
     Fetch one item attached to a queue, with its shared-pool status.
 
     Raises:
-        MlflowException(RESOURCE_DOES_NOT_EXIST): if the queue doesn't exist or the
-            item isn't attached to it.
+        mlflow.MlflowException: With error code ``RESOURCE_DOES_NOT_EXIST`` if the queue
+            doesn't exist or the item isn't attached to it.
 
     Returns:
         The :py:class:`ReviewQueueItem` for ``item_id`` in the queue.
