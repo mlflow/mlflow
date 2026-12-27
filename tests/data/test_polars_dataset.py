@@ -206,9 +206,10 @@ def test_to_pyfunc_wo_outputs(source: SampleDatasetSource) -> None:
     assert input_outputs.inputs[0].equals(pd.DataFrame({"numbers": [1, 2, 3]}))
 
 
-def test_to_pyfunc_with_outputs(source: SampleDatasetSource) -> None:
-    df = pl.DataFrame({"a": [1, 1], "b": [2, 2], "c": [3, 3]})
-    dataset = PolarsDataset(df=df, source=source, targets="c")
+@pytest.mark.parametrize("target", ["c", "label", "ab"])
+def test_to_pyfunc_with_outputs(source: SampleDatasetSource, target: str) -> None:
+    df = pl.DataFrame({"a": [1, 1], "b": [2, 2], target: [3, 3]})
+    dataset = PolarsDataset(df=df, source=source, targets=target)
 
     input_outputs = dataset.to_pyfunc()
 
@@ -218,7 +219,7 @@ def test_to_pyfunc_with_outputs(source: SampleDatasetSource) -> None:
     assert input_outputs.inputs[0].equals(pd.DataFrame({"a": [1, 1], "b": [2, 2]}))
     assert len(input_outputs.outputs) == 1
     assert isinstance(input_outputs.outputs[0], pd.Series)
-    assert input_outputs.outputs[0].equals(pd.Series([3, 3], name="c"))
+    assert input_outputs.outputs[0].equals(pd.Series([3, 3], name=target))
 
 
 def test_from_polars_with_targets(tmp_path: Path) -> None:
