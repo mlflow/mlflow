@@ -342,7 +342,8 @@ class MlflowFailedTypeConversion(MlflowInvalidInputException):
 
 
 def _parse_boolean(value):
-    # Accept the same values as CSV scoring input: true/false in any case, and numeric 1 and 0
+    # Accept the same values as `read_csv` with a bool dtype: true/false in any case, and numeric 1
+    # and 0, such as `1` or `0.0`
     number = value
     if isinstance(value, str):
         if value.lower() == "true":
@@ -381,11 +382,11 @@ def _validate_numeric_cast(source, result):
         if source.dtype.kind in ("b", "i", "u"):
             changed = (source < info.min) | (source > info.max)
         else:
-            # Python compares ints and floats exactly. Strings are parsed by `int`, which rejects
-            # fractions.
+            # Python compares ints and floats exactly. Parse strings too, since numpy 1.x wraps
+            # out-of-range ones.
             changed = np.array(
                 [
-                    not isinstance(x, str) and x != y
+                    (int(x) if isinstance(x, str) else x) != y
                     for x, y in zip(source.ravel().tolist(), result.ravel().tolist())
                 ],
                 dtype=bool,

@@ -1066,6 +1066,7 @@ def test_parse_json_with_col_spec_schema_keeps_values(input_format, data_type, v
         ("long", [2**63, 1.0]),
         ("integer", [3000000000]),
         ("integer", [-3000000000.0]),
+        ("integer", ["3000000000"]),
         ("float", [1e300]),
     ],
 )
