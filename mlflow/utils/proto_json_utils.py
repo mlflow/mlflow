@@ -341,6 +341,66 @@ class MlflowFailedTypeConversion(MlflowInvalidInputException):
         )
 
 
+def _parse_boolean(value):
+    # Accept the same values as CSV scoring input: true/false in any case, and numeric 1 and 0
+    number = value
+    if isinstance(value, str):
+        if value.lower() == "true":
+            return True
+        if value.lower() == "false":
+            return False
+        try:
+            number = float(value)
+        except ValueError:
+            number = None
+    if number in (0, 1):
+        return bool(number)
+    raise ValueError(f"Invalid boolean value {value!r}")
+
+
+def _cast_boolean_column(column):
+    if column.dtype == bool:
+        return column
+    values = column.map(_parse_boolean, na_action="ignore").astype(object)
+    # `astype(bool)` turns None into False and NaN into True. Keep missing values for schema
+    # enforcement.
+    return values if values.isna().any() else values.astype(bool)
+
+
+def _validate_numeric_cast(source, result):
+    """
+    Check that casting the array `source` to the array `result` didn't truncate, wrap, or overflow
+    a value. Rounding to the nearest float is allowed, since JSON has no float32 type.
+    """
+    import numpy as np
+
+    if result.dtype.kind == "f":
+        changed = np.isinf(result) & ~np.isinf(source.astype(np.float64))
+    elif result.dtype.kind == "i":
+        info = np.iinfo(result.dtype)
+        if source.dtype.kind in ("b", "i", "u"):
+            changed = (source < info.min) | (source > info.max)
+        elif source.dtype.kind == "f":
+            # `float(info.max)` rounds up to 2**63 for int64, so compare with the exclusive bound
+            upper = -float(info.min)
+            changed = (source != np.trunc(source)) | (source < -upper) | (source >= upper)
+        else:
+            # Python compares ints and floats exactly. Strings are parsed by `int`, which rejects
+            # fractions.
+            changed = np.array(
+                [
+                    not isinstance(x, str) and x != y
+                    for x, y in zip(source.ravel().tolist(), result.ravel().tolist())
+                ],
+                dtype=bool,
+            ).reshape(source.shape)
+    else:
+        return
+    if changed.any():
+        value = source[changed].tolist()[0]
+        raise ValueError(f"Can not safely convert {value!r} to {result.dtype}")
+
+
 def cast_df_types_according_to_schema(pdf, schema):
     import numpy as np
     import pandas as pd
@@ -404,12 +464,8 @@ def cast_df_types_according_to_schema(pdf, schema):
                     # NumPy integer dtypes cannot hold NaN. Keep the floats so schema
                     # enforcement can validate the non-missing values before prediction.
                     continue
-                elif col_type_spec == DataType.boolean and pdf[col_name].isna().any():
-                    # `astype(bool)` turns None into False and NaN into True. Convert
-                    # non-missing values only and keep missing values for schema enforcement.
-                    pdf[col_name] = pdf[col_name].where(
-                        pdf[col_name].isna(), pdf[col_name].astype(bool)
-                    )
+                elif col_type_spec == DataType.boolean:
+                    pdf[col_name] = _cast_boolean_column(pdf[col_name])
                 elif isinstance(col_type_spec, DataType) and col_type_spec == DataType.datetime:
                     parsed = pd.to_datetime(pdf[col_name])
                     # pandas 3 parses to microseconds by default, but `DataType.datetime` is
@@ -429,7 +485,10 @@ def cast_df_types_according_to_schema(pdf, schema):
                         or (isinstance(col_type, np.dtype) and col_type.kind == "U")
                     ) and isinstance(pdf[col_name].dtype, pd.StringDtype):
                         continue
-                    pdf[col_name] = pdf[col_name].astype(col_type)
+                    casted = pdf[col_name].astype(col_type)
+                    if isinstance(col_type_spec, DataType):
+                        _validate_numeric_cast(pdf[col_name].to_numpy(), casted.to_numpy())
+                    pdf[col_name] = casted
             except Exception as ex:
                 raise MlflowFailedTypeConversion(col_name, col_type, ex)
     return pdf
@@ -576,11 +635,18 @@ def convert_data_type(data, spec):
                                 [x if x is None else convert_data_type(x, spec) for x in data],
                                 dtype=object,
                             )
-                return (
-                    np.array(data, spec.type.to_numpy())
-                    if isinstance(data, (list, np.ndarray))
-                    else np.array([data], spec.type.to_numpy())[0]
-                )
+                values = data if isinstance(data, (list, np.ndarray)) else [data]
+                result = np.array(values, spec.type.to_numpy())
+                source = np.asarray(values)
+                if source.dtype.kind not in ("b", "i", "u", "f"):
+                    # numpy turns mixed values such as `[1.5, "2"]` into strings
+                    source = np.array(values, dtype=object)
+                if spec.type == DataType.boolean and source.dtype != bool:
+                    parsed = [_parse_boolean(x) for x in source.ravel().tolist()]
+                    result = np.array(parsed, dtype=bool).reshape(source.shape)
+                else:
+                    _validate_numeric_cast(source, result)
+                return result if values is data else result[0]
             elif isinstance(spec.type, Array):
                 # convert to numpy array for backwards compatibility
                 return np.array(_enforce_array(data, spec.type, required=spec.required))
