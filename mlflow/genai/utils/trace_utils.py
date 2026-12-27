@@ -268,7 +268,7 @@ def _extract_tool_arguments_from_span(span: Span) -> Any:
         case {"kwargs": dict(arguments)} if len(inputs) == 1 and _is_llama_index_tool_span(span):
             return arguments
         # CrewAI autologging
-        case {"tool_name": span.name, "tool_args": arguments} if len(inputs) == 2:
+        case {"tool_name": span.name, "tool_args": dict(arguments)} if len(inputs) == 2:
             return arguments
         case _:
             return inputs
@@ -291,11 +291,25 @@ def _is_framework_internal_tool_span(span: Span) -> bool:
     )
 
 
+def _is_delegated_llama_index_tool_span(span: Span, parent: Span | None) -> bool:
+    # LlamaIndex traces each method of a tool that delegates to another, e.g. `__call__` to
+    # `call`, so one tool call can record several nested spans.
+    return (
+        parent is not None
+        and _is_llama_index_tool_span(span)
+        and _is_llama_index_tool_span(parent)
+        and span.attributes["name"] == parent.attributes["name"]
+    )
+
+
 def _search_tool_call_spans(trace: Trace) -> list[Span]:
+    tool_spans = trace.search_spans(span_type=SpanType.TOOL)
+    tool_spans_by_id = {span.span_id: span for span in tool_spans}
     return [
         span
-        for span in trace.search_spans(span_type=SpanType.TOOL)
+        for span in tool_spans
         if not _is_framework_internal_tool_span(span)
+        and not _is_delegated_llama_index_tool_span(span, tool_spans_by_id.get(span.parent_id))
     ]
 
 

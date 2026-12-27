@@ -1529,6 +1529,14 @@ def test_extract_tools_called_from_trace_skips_google_adk_merged_tool_span():
             id="crewai",
         ),
         pytest.param(
+            "get_weather",
+            {},
+            {"tool_name": "get_weather", "tool_args": ["Paris"]},
+            "get_weather",
+            {"tool_name": "get_weather", "tool_args": ["Paris"]},
+            id="crewai-non-dict-args",
+        ),
+        pytest.param(
             "run_tool",
             {"name": "custom"},
             {"tool_name": "get_weather", "tool_args": {"location": "Paris"}},
@@ -1581,6 +1589,54 @@ def test_extract_tools_called_from_trace_skips_dspy_react_submit_tool_span():
     trace = mlflow.get_trace(root_span.trace_id)
 
     assert [call.name for call in extract_tools_called_from_trace(trace)] == ["get_weather"]
+
+
+@pytest.mark.parametrize(
+    "span_names",
+    [
+        ["FunctionTool.__call__", "FunctionTool.call"],
+        ["BaseToolAsyncAdapter.acall", "BaseToolAsyncAdapter.call", "MyTool.__call__"],
+    ],
+)
+def test_extract_tools_called_from_trace_counts_delegated_llama_index_call_once(span_names):
+    def call_tool(names, inputs):
+        with mlflow.start_span(
+            name=names[0], span_type=SpanType.TOOL, attributes={"name": "get_weather"}
+        ) as span:
+            span.set_inputs(inputs)
+            if names[1:]:
+                call_tool(names[1:], inputs)
+
+    with mlflow.start_span(name="root") as root_span:
+        call_tool(span_names, {"kwargs": {"location": "Paris"}})
+        call_tool(span_names, {"kwargs": {"location": "Tokyo"}})
+
+    trace = mlflow.get_trace(root_span.trace_id)
+
+    assert [(call.name, call.arguments) for call in extract_tools_called_from_trace(trace)] == [
+        ("get_weather", {"location": "Paris"}),
+        ("get_weather", {"location": "Tokyo"}),
+    ]
+
+
+def test_extract_tools_called_from_trace_keeps_nested_llama_index_call_to_other_tool():
+    with mlflow.start_span(name="root") as root_span:
+        with mlflow.start_span(
+            name="FunctionTool.call", span_type=SpanType.TOOL, attributes={"name": "plan_trip"}
+        ):
+            with mlflow.start_span(
+                name="FunctionTool.call",
+                span_type=SpanType.TOOL,
+                attributes={"name": "get_weather"},
+            ):
+                pass
+
+    trace = mlflow.get_trace(root_span.trace_id)
+
+    assert [call.name for call in extract_tools_called_from_trace(trace)] == [
+        "plan_trip",
+        "get_weather",
+    ]
 
 
 def test_resolve_conversation_from_session():
