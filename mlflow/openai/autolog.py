@@ -577,11 +577,15 @@ def _process_last_chunk(
         elif is_responses_api:
             output = _reconstruct_response_from_stream(output)
         elif completion_chunks := _filter_completion_stream_chunks(output):
-            # Reconstruct a completion object from streaming chunks
-            output = _reconstruct_completion_from_stream(completion_chunks)
-            # Set usage information on span if available
-            if usage := _get_completion_stream_usage(completion_chunks):
-                span.set_attribute(SpanAttributeKey.CHAT_USAGE, _parse_chat_completion_usage(usage))
+            try:
+                # Reconstruct a completion object from streaming chunks
+                output = _reconstruct_completion_from_stream(completion_chunks)
+            finally:
+                # Set usage information on span if available, even if the reconstruction failed
+                if usage := _get_completion_stream_usage(completion_chunks):
+                    span.set_attribute(
+                        SpanAttributeKey.CHAT_USAGE, _parse_chat_completion_usage(usage)
+                    )
     except Exception as e:
         _logger.warning(
             f"Encountered unexpected error when autologging processes the chunks in response: {e}"
@@ -689,10 +693,12 @@ def _reconstruct_completion_from_stream(chunks: list[Any]) -> Any:
 
     last_chunk = chunks[-1]
 
-    choice = Choice(index=0, message=message, finish_reason=finish_reason)
+    # Use `construct` to skip validation, as the SDK does for the chunks, because OpenAI-compatible
+    # providers can omit required fields (e.g. `id` is null) or return values that OpenAI doesn't
+    # define (e.g. `finish_reason` is "error").
+    choice = Choice.construct(index=0, message=message, finish_reason=finish_reason)
 
-    # Build the completion dict. Use `construct` to skip validation, as the SDK does for the
-    # chunks, because OpenAI-compatible providers can omit required fields (e.g. `id` is null).
+    # Build the completion dict
     return ChatCompletion.construct(
         id=last_chunk.id,
         choices=[choice],

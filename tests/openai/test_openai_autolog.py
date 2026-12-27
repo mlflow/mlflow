@@ -979,6 +979,21 @@ def test_reconstruct_completion_from_stream_with_null_chunk_id():
     assert completion.choices[0].message.content == "Hello"
 
 
+def test_reconstruct_completion_from_stream_with_unsupported_finish_reason():
+    chunk = ChatCompletionChunk.construct(
+        id="chatcmpl-123",
+        object="chat.completion.chunk",
+        created=1,
+        model="gpt-4o-mini",
+        choices=[{"index": 0, "delta": {"content": "Hello"}, "finish_reason": "error"}],
+    )
+
+    completion = _reconstruct_completion_from_stream([chunk])
+
+    assert completion.choices[0].finish_reason == "error"
+    assert completion.choices[0].message.content == "Hello"
+
+
 @pytest.mark.asyncio
 async def test_chat_completions_streaming_keeps_trace_when_reconstruction_fails(client):
     mlflow.openai.autolog()
@@ -990,6 +1005,7 @@ async def test_chat_completions_streaming_keeps_trace_when_reconstruction_fails(
             messages=[{"role": "user", "content": "test"}],
             model="gpt-4o-mini",
             stream=True,
+            stream_options={"include_usage": True},
         )
         chunks = [chunk async for chunk in await stream] if client._is_async else list(stream)
         mock_reconstruct.assert_called_once()
@@ -999,6 +1015,11 @@ async def test_chat_completions_streaming_keeps_trace_when_reconstruction_fails(
     assert traces[0].info.status == "OK"
     outputs = traces[0].data.spans[0].outputs
     assert [output["id"] for output in outputs] == [chunk.id for chunk in chunks]
+    assert traces[0].info.token_usage == {
+        TokenUsageKey.INPUT_TOKENS: 9,
+        TokenUsageKey.OUTPUT_TOKENS: 12,
+        TokenUsageKey.TOTAL_TOKENS: 21,
+    }
 
 
 @pytest.mark.asyncio
