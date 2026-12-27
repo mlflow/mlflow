@@ -602,6 +602,50 @@ public final class ReviewQueues {
      */
     com.google.protobuf.ByteString
         getSchemaIdsBytes(int index);
+
+    /**
+     * <pre>
+     * Number of items attached to the queue, in any status. Set on GetReviewQueue
+     * and ListReviewQueues responses; clients that see it unset (other RPCs, or an
+     * older server) should fall back to counting via ListReviewQueueItems.
+     * </pre>
+     *
+     * <code>optional int64 total_item_count = 11;</code>
+     * @return Whether the totalItemCount field is set.
+     */
+    boolean hasTotalItemCount();
+    /**
+     * <pre>
+     * Number of items attached to the queue, in any status. Set on GetReviewQueue
+     * and ListReviewQueues responses; clients that see it unset (other RPCs, or an
+     * older server) should fall back to counting via ListReviewQueueItems.
+     * </pre>
+     *
+     * <code>optional int64 total_item_count = 11;</code>
+     * @return The totalItemCount.
+     */
+    long getTotalItemCount();
+
+    /**
+     * <pre>
+     * Number of attached items whose status is PENDING. Set alongside
+     * `total_item_count`.
+     * </pre>
+     *
+     * <code>optional int64 pending_item_count = 12;</code>
+     * @return Whether the pendingItemCount field is set.
+     */
+    boolean hasPendingItemCount();
+    /**
+     * <pre>
+     * Number of attached items whose status is PENDING. Set alongside
+     * `total_item_count`.
+     * </pre>
+     *
+     * <code>optional int64 pending_item_count = 12;</code>
+     * @return The pendingItemCount.
+     */
+    long getPendingItemCount();
   }
   /**
    * <pre>
@@ -725,6 +769,16 @@ public final class ReviewQueues {
                 mutable_bitField0_ |= 0x00000100;
               }
               schemaIds_.add(bs);
+              break;
+            }
+            case 88: {
+              bitField0_ |= 0x00000080;
+              totalItemCount_ = input.readInt64();
+              break;
+            }
+            case 96: {
+              bitField0_ |= 0x00000100;
+              pendingItemCount_ = input.readInt64();
               break;
             }
             default: {
@@ -1181,6 +1235,66 @@ public final class ReviewQueues {
       return schemaIds_.getByteString(index);
     }
 
+    public static final int TOTAL_ITEM_COUNT_FIELD_NUMBER = 11;
+    private long totalItemCount_;
+    /**
+     * <pre>
+     * Number of items attached to the queue, in any status. Set on GetReviewQueue
+     * and ListReviewQueues responses; clients that see it unset (other RPCs, or an
+     * older server) should fall back to counting via ListReviewQueueItems.
+     * </pre>
+     *
+     * <code>optional int64 total_item_count = 11;</code>
+     * @return Whether the totalItemCount field is set.
+     */
+    @java.lang.Override
+    public boolean hasTotalItemCount() {
+      return ((bitField0_ & 0x00000080) != 0);
+    }
+    /**
+     * <pre>
+     * Number of items attached to the queue, in any status. Set on GetReviewQueue
+     * and ListReviewQueues responses; clients that see it unset (other RPCs, or an
+     * older server) should fall back to counting via ListReviewQueueItems.
+     * </pre>
+     *
+     * <code>optional int64 total_item_count = 11;</code>
+     * @return The totalItemCount.
+     */
+    @java.lang.Override
+    public long getTotalItemCount() {
+      return totalItemCount_;
+    }
+
+    public static final int PENDING_ITEM_COUNT_FIELD_NUMBER = 12;
+    private long pendingItemCount_;
+    /**
+     * <pre>
+     * Number of attached items whose status is PENDING. Set alongside
+     * `total_item_count`.
+     * </pre>
+     *
+     * <code>optional int64 pending_item_count = 12;</code>
+     * @return Whether the pendingItemCount field is set.
+     */
+    @java.lang.Override
+    public boolean hasPendingItemCount() {
+      return ((bitField0_ & 0x00000100) != 0);
+    }
+    /**
+     * <pre>
+     * Number of attached items whose status is PENDING. Set alongside
+     * `total_item_count`.
+     * </pre>
+     *
+     * <code>optional int64 pending_item_count = 12;</code>
+     * @return The pendingItemCount.
+     */
+    @java.lang.Override
+    public long getPendingItemCount() {
+      return pendingItemCount_;
+    }
+
     private byte memoizedIsInitialized = -1;
     @java.lang.Override
     public final boolean isInitialized() {
@@ -1221,6 +1335,12 @@ public final class ReviewQueues {
       }
       for (int i = 0; i < schemaIds_.size(); i++) {
         com.google.protobuf.GeneratedMessageV3.writeString(output, 9, schemaIds_.getRaw(i));
+      }
+      if (((bitField0_ & 0x00000080) != 0)) {
+        output.writeInt64(11, totalItemCount_);
+      }
+      if (((bitField0_ & 0x00000100) != 0)) {
+        output.writeInt64(12, pendingItemCount_);
       }
       unknownFields.writeTo(output);
     }
@@ -1270,6 +1390,14 @@ public final class ReviewQueues {
         }
         size += dataSize;
         size += 1 * getSchemaIdsList().size();
+      }
+      if (((bitField0_ & 0x00000080) != 0)) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeInt64Size(11, totalItemCount_);
+      }
+      if (((bitField0_ & 0x00000100) != 0)) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeInt64Size(12, pendingItemCount_);
       }
       size += unknownFields.getSerializedSize();
       memoizedSize = size;
@@ -1324,6 +1452,16 @@ public final class ReviewQueues {
           .equals(other.getUsersList())) return false;
       if (!getSchemaIdsList()
           .equals(other.getSchemaIdsList())) return false;
+      if (hasTotalItemCount() != other.hasTotalItemCount()) return false;
+      if (hasTotalItemCount()) {
+        if (getTotalItemCount()
+            != other.getTotalItemCount()) return false;
+      }
+      if (hasPendingItemCount() != other.hasPendingItemCount()) return false;
+      if (hasPendingItemCount()) {
+        if (getPendingItemCount()
+            != other.getPendingItemCount()) return false;
+      }
       if (!unknownFields.equals(other.unknownFields)) return false;
       return true;
     }
@@ -1372,6 +1510,16 @@ public final class ReviewQueues {
       if (getSchemaIdsCount() > 0) {
         hash = (37 * hash) + SCHEMA_IDS_FIELD_NUMBER;
         hash = (53 * hash) + getSchemaIdsList().hashCode();
+      }
+      if (hasTotalItemCount()) {
+        hash = (37 * hash) + TOTAL_ITEM_COUNT_FIELD_NUMBER;
+        hash = (53 * hash) + com.google.protobuf.Internal.hashLong(
+            getTotalItemCount());
+      }
+      if (hasPendingItemCount()) {
+        hash = (37 * hash) + PENDING_ITEM_COUNT_FIELD_NUMBER;
+        hash = (53 * hash) + com.google.protobuf.Internal.hashLong(
+            getPendingItemCount());
       }
       hash = (29 * hash) + unknownFields.hashCode();
       memoizedHashCode = hash;
@@ -1531,6 +1679,10 @@ public final class ReviewQueues {
         bitField0_ = (bitField0_ & ~0x00000080);
         schemaIds_ = com.google.protobuf.LazyStringArrayList.EMPTY;
         bitField0_ = (bitField0_ & ~0x00000100);
+        totalItemCount_ = 0L;
+        bitField0_ = (bitField0_ & ~0x00000200);
+        pendingItemCount_ = 0L;
+        bitField0_ = (bitField0_ & ~0x00000400);
         return this;
       }
 
@@ -1597,6 +1749,14 @@ public final class ReviewQueues {
           bitField0_ = (bitField0_ & ~0x00000100);
         }
         result.schemaIds_ = schemaIds_;
+        if (((from_bitField0_ & 0x00000200) != 0)) {
+          result.totalItemCount_ = totalItemCount_;
+          to_bitField0_ |= 0x00000080;
+        }
+        if (((from_bitField0_ & 0x00000400) != 0)) {
+          result.pendingItemCount_ = pendingItemCount_;
+          to_bitField0_ |= 0x00000100;
+        }
         result.bitField0_ = to_bitField0_;
         onBuilt();
         return result;
@@ -1694,6 +1854,12 @@ public final class ReviewQueues {
             schemaIds_.addAll(other.schemaIds_);
           }
           onChanged();
+        }
+        if (other.hasTotalItemCount()) {
+          setTotalItemCount(other.getTotalItemCount());
+        }
+        if (other.hasPendingItemCount()) {
+          setPendingItemCount(other.getPendingItemCount());
         }
         this.mergeUnknownFields(other.unknownFields);
         onChanged();
@@ -2597,6 +2763,128 @@ public final class ReviewQueues {
   }
   ensureSchemaIdsIsMutable();
         schemaIds_.add(value);
+        onChanged();
+        return this;
+      }
+
+      private long totalItemCount_ ;
+      /**
+       * <pre>
+       * Number of items attached to the queue, in any status. Set on GetReviewQueue
+       * and ListReviewQueues responses; clients that see it unset (other RPCs, or an
+       * older server) should fall back to counting via ListReviewQueueItems.
+       * </pre>
+       *
+       * <code>optional int64 total_item_count = 11;</code>
+       * @return Whether the totalItemCount field is set.
+       */
+      @java.lang.Override
+      public boolean hasTotalItemCount() {
+        return ((bitField0_ & 0x00000200) != 0);
+      }
+      /**
+       * <pre>
+       * Number of items attached to the queue, in any status. Set on GetReviewQueue
+       * and ListReviewQueues responses; clients that see it unset (other RPCs, or an
+       * older server) should fall back to counting via ListReviewQueueItems.
+       * </pre>
+       *
+       * <code>optional int64 total_item_count = 11;</code>
+       * @return The totalItemCount.
+       */
+      @java.lang.Override
+      public long getTotalItemCount() {
+        return totalItemCount_;
+      }
+      /**
+       * <pre>
+       * Number of items attached to the queue, in any status. Set on GetReviewQueue
+       * and ListReviewQueues responses; clients that see it unset (other RPCs, or an
+       * older server) should fall back to counting via ListReviewQueueItems.
+       * </pre>
+       *
+       * <code>optional int64 total_item_count = 11;</code>
+       * @param value The totalItemCount to set.
+       * @return This builder for chaining.
+       */
+      public Builder setTotalItemCount(long value) {
+        bitField0_ |= 0x00000200;
+        totalItemCount_ = value;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * Number of items attached to the queue, in any status. Set on GetReviewQueue
+       * and ListReviewQueues responses; clients that see it unset (other RPCs, or an
+       * older server) should fall back to counting via ListReviewQueueItems.
+       * </pre>
+       *
+       * <code>optional int64 total_item_count = 11;</code>
+       * @return This builder for chaining.
+       */
+      public Builder clearTotalItemCount() {
+        bitField0_ = (bitField0_ & ~0x00000200);
+        totalItemCount_ = 0L;
+        onChanged();
+        return this;
+      }
+
+      private long pendingItemCount_ ;
+      /**
+       * <pre>
+       * Number of attached items whose status is PENDING. Set alongside
+       * `total_item_count`.
+       * </pre>
+       *
+       * <code>optional int64 pending_item_count = 12;</code>
+       * @return Whether the pendingItemCount field is set.
+       */
+      @java.lang.Override
+      public boolean hasPendingItemCount() {
+        return ((bitField0_ & 0x00000400) != 0);
+      }
+      /**
+       * <pre>
+       * Number of attached items whose status is PENDING. Set alongside
+       * `total_item_count`.
+       * </pre>
+       *
+       * <code>optional int64 pending_item_count = 12;</code>
+       * @return The pendingItemCount.
+       */
+      @java.lang.Override
+      public long getPendingItemCount() {
+        return pendingItemCount_;
+      }
+      /**
+       * <pre>
+       * Number of attached items whose status is PENDING. Set alongside
+       * `total_item_count`.
+       * </pre>
+       *
+       * <code>optional int64 pending_item_count = 12;</code>
+       * @param value The pendingItemCount to set.
+       * @return This builder for chaining.
+       */
+      public Builder setPendingItemCount(long value) {
+        bitField0_ |= 0x00000400;
+        pendingItemCount_ = value;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * Number of attached items whose status is PENDING. Set alongside
+       * `total_item_count`.
+       * </pre>
+       *
+       * <code>optional int64 pending_item_count = 12;</code>
+       * @return This builder for chaining.
+       */
+      public Builder clearPendingItemCount() {
+        bitField0_ = (bitField0_ & ~0x00000400);
+        pendingItemCount_ = 0L;
         onChanged();
         return this;
       }
@@ -23173,87 +23461,88 @@ public final class ReviewQueues {
     java.lang.String[] descriptorData = {
       "\n\023review_queues.proto\022\024mlflow.review_que" +
       "ues\032\020databricks.proto\032\025scalapb/scalapb.p" +
-      "roto\"\377\001\n\013ReviewQueue\022\020\n\010queue_id\030\001 \001(\t\022\025" +
+      "roto\"\265\002\n\013ReviewQueue\022\020\n\010queue_id\030\001 \001(\t\022\025" +
       "\n\rexperiment_id\030\002 \001(\t\022\014\n\004name\030\003 \001(\t\0229\n\nq" +
       "ueue_type\030\004 \001(\0162%.mlflow.review_queues.R" +
       "eviewQueueType\022\022\n\ncreated_by\030\005 \001(\t\022\030\n\020cr" +
       "eation_time_ms\030\006 \001(\003\022\033\n\023last_update_time" +
       "_ms\030\007 \001(\003\022\r\n\005users\030\010 \003(\t\022\022\n\nschema_ids\030\t" +
-      " \003(\tJ\004\010\n\020\013R\nis_default\"\211\002\n\017ReviewQueueIt" +
-      "em\022\020\n\010queue_id\030\001 \001(\t\0227\n\titem_type\030\002 \001(\0162" +
-      "$.mlflow.review_queues.ReviewItemType\022\017\n" +
-      "\007item_id\030\003 \001(\t\0222\n\006status\030\004 \001(\0162\".mlflow." +
-      "review_queues.ReviewStatus\022\024\n\014completed_" +
-      "by\030\005 \001(\t\022\031\n\021completed_time_ms\030\006 \001(\003\022\030\n\020c" +
-      "reation_time_ms\030\007 \001(\003\022\033\n\023last_update_tim" +
-      "e_ms\030\010 \001(\003\"\256\002\n\021CreateReviewQueue\022\033\n\rexpe" +
-      "riment_id\030\001 \001(\tB\004\370\206\031\001\022\022\n\004name\030\002 \001(\tB\004\370\206\031" +
-      "\001\022?\n\nqueue_type\030\003 \001(\0162%.mlflow.review_qu" +
-      "eues.ReviewQueueTypeB\004\370\206\031\001\022\022\n\ncreated_by" +
-      "\030\004 \001(\t\022\r\n\005users\030\005 \003(\t\022\022\n\nschema_ids\030\006 \003(" +
-      "\t\032C\n\010Response\0227\n\014review_queue\030\001 \001(\0132!.ml" +
-      "flow.review_queues.ReviewQueue:+\342?(\n&com" +
-      ".databricks.rpc.RPC[$this.Response]\"\315\001\n\024" +
-      "GetOrCreateUserQueue\022\033\n\rexperiment_id\030\001 " +
-      "\001(\tB\004\370\206\031\001\022\022\n\004user\030\002 \001(\tB\004\370\206\031\001\022\022\n\ncreated" +
-      "_by\030\003 \001(\t\032C\n\010Response\0227\n\014review_queue\030\001 " +
+      " \003(\t\022\030\n\020total_item_count\030\013 \001(\003\022\032\n\022pendin" +
+      "g_item_count\030\014 \001(\003J\004\010\n\020\013R\nis_default\"\211\002\n" +
+      "\017ReviewQueueItem\022\020\n\010queue_id\030\001 \001(\t\0227\n\tit" +
+      "em_type\030\002 \001(\0162$.mlflow.review_queues.Rev" +
+      "iewItemType\022\017\n\007item_id\030\003 \001(\t\0222\n\006status\030\004" +
+      " \001(\0162\".mlflow.review_queues.ReviewStatus" +
+      "\022\024\n\014completed_by\030\005 \001(\t\022\031\n\021completed_time" +
+      "_ms\030\006 \001(\003\022\030\n\020creation_time_ms\030\007 \001(\003\022\033\n\023l" +
+      "ast_update_time_ms\030\010 \001(\003\"\256\002\n\021CreateRevie" +
+      "wQueue\022\033\n\rexperiment_id\030\001 \001(\tB\004\370\206\031\001\022\022\n\004n" +
+      "ame\030\002 \001(\tB\004\370\206\031\001\022?\n\nqueue_type\030\003 \001(\0162%.ml" +
+      "flow.review_queues.ReviewQueueTypeB\004\370\206\031\001" +
+      "\022\022\n\ncreated_by\030\004 \001(\t\022\r\n\005users\030\005 \003(\t\022\022\n\ns" +
+      "chema_ids\030\006 \003(\t\032C\n\010Response\0227\n\014review_qu" +
+      "eue\030\001 \001(\0132!.mlflow.review_queues.ReviewQ" +
+      "ueue:+\342?(\n&com.databricks.rpc.RPC[$this." +
+      "Response]\"\315\001\n\024GetOrCreateUserQueue\022\033\n\rex" +
+      "periment_id\030\001 \001(\tB\004\370\206\031\001\022\022\n\004user\030\002 \001(\tB\004\370" +
+      "\206\031\001\022\022\n\ncreated_by\030\003 \001(\t\032C\n\010Response\0227\n\014r" +
+      "eview_queue\030\001 \001(\0132!.mlflow.review_queues" +
+      ".ReviewQueue:+\342?(\n&com.databricks.rpc.RP" +
+      "C[$this.Response]\"\232\001\n\016GetReviewQueue\022\026\n\010" +
+      "queue_id\030\001 \001(\tB\004\370\206\031\001\032C\n\010Response\0227\n\014revi" +
+      "ew_queue\030\001 \001(\0132!.mlflow.review_queues.Re" +
+      "viewQueue:+\342?(\n&com.databricks.rpc.RPC[$" +
+      "this.Response]\"\271\001\n\024GetReviewQueueByName\022" +
+      "\033\n\rexperiment_id\030\001 \001(\tB\004\370\206\031\001\022\022\n\004name\030\002 \001" +
+      "(\tB\004\370\206\031\001\032C\n\010Response\0227\n\014review_queue\030\001 \001" +
+      "(\0132!.mlflow.review_queues.ReviewQueue:+\342" +
+      "?(\n&com.databricks.rpc.RPC[$this.Respons" +
+      "e]\"\231\002\n\020ListReviewQueues\022\033\n\rexperiment_id" +
+      "\030\001 \001(\tB\004\370\206\031\001\022\014\n\004user\030\002 \001(\t\022\023\n\013max_result" +
+      "s\030\003 \001(\005\022\022\n\npage_token\030\004 \001(\t\022\017\n\007item_id\030\006" +
+      " \001(\t\032]\n\010Response\0228\n\rreview_queues\030\001 \003(\0132" +
+      "!.mlflow.review_queues.ReviewQueue\022\027\n\017ne" +
+      "xt_page_token\030\002 \001(\t:+\342?(\n&com.databricks" +
+      ".rpc.RPC[$this.Response]J\004\010\005\020\006R\016ensure_d" +
+      "efault\"\222\002\n\021UpdateReviewQueue\022\026\n\010queue_id" +
+      "\030\001 \001(\tB\004\370\206\031\001\022\024\n\014update_users\030\002 \001(\010\022\r\n\005us" +
+      "ers\030\003 \003(\t\022\031\n\021update_schema_ids\030\004 \001(\010\022\022\n\n" +
+      "schema_ids\030\005 \003(\t\022\014\n\004name\030\006 \001(\t\022\021\n\tnew_ow" +
+      "ner\030\007 \001(\t\032C\n\010Response\0227\n\014review_queue\030\001 " +
       "\001(\0132!.mlflow.review_queues.ReviewQueue:+" +
       "\342?(\n&com.databricks.rpc.RPC[$this.Respon" +
-      "se]\"\232\001\n\016GetReviewQueue\022\026\n\010queue_id\030\001 \001(\t" +
-      "B\004\370\206\031\001\032C\n\010Response\0227\n\014review_queue\030\001 \001(\013" +
-      "2!.mlflow.review_queues.ReviewQueue:+\342?(" +
-      "\n&com.databricks.rpc.RPC[$this.Response]" +
-      "\"\271\001\n\024GetReviewQueueByName\022\033\n\rexperiment_" +
-      "id\030\001 \001(\tB\004\370\206\031\001\022\022\n\004name\030\002 \001(\tB\004\370\206\031\001\032C\n\010Re" +
-      "sponse\0227\n\014review_queue\030\001 \001(\0132!.mlflow.re" +
-      "view_queues.ReviewQueue:+\342?(\n&com.databr" +
-      "icks.rpc.RPC[$this.Response]\"\231\002\n\020ListRev" +
-      "iewQueues\022\033\n\rexperiment_id\030\001 \001(\tB\004\370\206\031\001\022\014" +
-      "\n\004user\030\002 \001(\t\022\023\n\013max_results\030\003 \001(\005\022\022\n\npag" +
-      "e_token\030\004 \001(\t\022\017\n\007item_id\030\006 \001(\t\032]\n\010Respon" +
-      "se\0228\n\rreview_queues\030\001 \003(\0132!.mlflow.revie" +
-      "w_queues.ReviewQueue\022\027\n\017next_page_token\030" +
-      "\002 \001(\t:+\342?(\n&com.databricks.rpc.RPC[$this" +
-      ".Response]J\004\010\005\020\006R\016ensure_default\"\222\002\n\021Upd" +
-      "ateReviewQueue\022\026\n\010queue_id\030\001 \001(\tB\004\370\206\031\001\022\024" +
-      "\n\014update_users\030\002 \001(\010\022\r\n\005users\030\003 \003(\t\022\031\n\021u" +
-      "pdate_schema_ids\030\004 \001(\010\022\022\n\nschema_ids\030\005 \003" +
-      "(\t\022\014\n\004name\030\006 \001(\t\022\021\n\tnew_owner\030\007 \001(\t\032C\n\010R" +
-      "esponse\0227\n\014review_queue\030\001 \001(\0132!.mlflow.r" +
-      "eview_queues.ReviewQueue:+\342?(\n&com.datab" +
-      "ricks.rpc.RPC[$this.Response]\"d\n\021DeleteR" +
-      "eviewQueue\022\026\n\010queue_id\030\001 \001(\tB\004\370\206\031\001\032\n\n\010Re" +
-      "sponse:+\342?(\n&com.databricks.rpc.RPC[$thi" +
-      "s.Response]\"\351\001\n\025AddItemsToReviewQueue\022\026\n" +
-      "\010queue_id\030\001 \001(\tB\004\370\206\031\001\0227\n\titem_type\030\002 \001(\016" +
-      "2$.mlflow.review_queues.ReviewItemType\022\020" +
-      "\n\010item_ids\030\003 \003(\t\032@\n\010Response\0224\n\005items\030\001 " +
-      "\003(\0132%.mlflow.review_queues.ReviewQueueIt" +
-      "em:+\342?(\n&com.databricks.rpc.RPC[$this.Re" +
-      "sponse]\"\177\n\032RemoveItemsFromReviewQueue\022\026\n" +
-      "\010queue_id\030\001 \001(\tB\004\370\206\031\001\022\020\n\010item_ids\030\002 \003(\t\032" +
-      "\n\n\010Response:+\342?(\n&com.databricks.rpc.RPC" +
-      "[$this.Response]\"\223\002\n\024ListReviewQueueItem" +
-      "s\022\026\n\010queue_id\030\001 \001(\tB\004\370\206\031\001\0222\n\006status\030\002 \001(" +
-      "\0162\".mlflow.review_queues.ReviewStatus\022\023\n" +
-      "\013max_results\030\003 \001(\005\022\022\n\npage_token\030\004 \001(\t\032Y" +
-      "\n\010Response\0224\n\005items\030\001 \003(\0132%.mlflow.revie" +
-      "w_queues.ReviewQueueItem\022\027\n\017next_page_to" +
-      "ken\030\002 \001(\t:+\342?(\n&com.databricks.rpc.RPC[$" +
-      "this.Response]\"\207\002\n\030SetReviewQueueItemSta" +
-      "tus\022\026\n\010queue_id\030\001 \001(\tB\004\370\206\031\001\022\025\n\007item_id\030\002" +
-      " \001(\tB\004\370\206\031\001\0228\n\006status\030\003 \001(\0162\".mlflow.revi" +
-      "ew_queues.ReviewStatusB\004\370\206\031\001\022\024\n\014complete" +
-      "d_by\030\004 \001(\t\032?\n\010Response\0223\n\004item\030\001 \001(\0132%.m" +
-      "lflow.review_queues.ReviewQueueItem:+\342?(" +
-      "\n&com.databricks.rpc.RPC[$this.Response]" +
-      "*=\n\016ReviewItemType\022 \n\034REVIEW_ITEM_TYPE_U" +
-      "NSPECIFIED\020\000\022\t\n\005TRACE\020\001*J\n\017ReviewQueueTy" +
-      "pe\022!\n\035REVIEW_QUEUE_TYPE_UNSPECIFIED\020\000\022\010\n" +
-      "\004USER\020\001\022\n\n\006CUSTOM\020\002*V\n\014ReviewStatus\022\035\n\031R" +
-      "EVIEW_STATUS_UNSPECIFIED\020\000\022\013\n\007PENDING\020\001\022" +
-      "\014\n\010COMPLETE\020\002\022\014\n\010DECLINED\020\003B\031\n\024org.mlflo" +
-      "w.api.proto\220\001\001"
+      "se]\"d\n\021DeleteReviewQueue\022\026\n\010queue_id\030\001 \001" +
+      "(\tB\004\370\206\031\001\032\n\n\010Response:+\342?(\n&com.databrick" +
+      "s.rpc.RPC[$this.Response]\"\351\001\n\025AddItemsTo" +
+      "ReviewQueue\022\026\n\010queue_id\030\001 \001(\tB\004\370\206\031\001\0227\n\ti" +
+      "tem_type\030\002 \001(\0162$.mlflow.review_queues.Re" +
+      "viewItemType\022\020\n\010item_ids\030\003 \003(\t\032@\n\010Respon" +
+      "se\0224\n\005items\030\001 \003(\0132%.mlflow.review_queues" +
+      ".ReviewQueueItem:+\342?(\n&com.databricks.rp" +
+      "c.RPC[$this.Response]\"\177\n\032RemoveItemsFrom" +
+      "ReviewQueue\022\026\n\010queue_id\030\001 \001(\tB\004\370\206\031\001\022\020\n\010i" +
+      "tem_ids\030\002 \003(\t\032\n\n\010Response:+\342?(\n&com.data" +
+      "bricks.rpc.RPC[$this.Response]\"\223\002\n\024ListR" +
+      "eviewQueueItems\022\026\n\010queue_id\030\001 \001(\tB\004\370\206\031\001\022" +
+      "2\n\006status\030\002 \001(\0162\".mlflow.review_queues.R" +
+      "eviewStatus\022\023\n\013max_results\030\003 \001(\005\022\022\n\npage" +
+      "_token\030\004 \001(\t\032Y\n\010Response\0224\n\005items\030\001 \003(\0132" +
+      "%.mlflow.review_queues.ReviewQueueItem\022\027" +
+      "\n\017next_page_token\030\002 \001(\t:+\342?(\n&com.databr" +
+      "icks.rpc.RPC[$this.Response]\"\207\002\n\030SetRevi" +
+      "ewQueueItemStatus\022\026\n\010queue_id\030\001 \001(\tB\004\370\206\031" +
+      "\001\022\025\n\007item_id\030\002 \001(\tB\004\370\206\031\001\0228\n\006status\030\003 \001(\016" +
+      "2\".mlflow.review_queues.ReviewStatusB\004\370\206" +
+      "\031\001\022\024\n\014completed_by\030\004 \001(\t\032?\n\010Response\0223\n\004" +
+      "item\030\001 \001(\0132%.mlflow.review_queues.Review" +
+      "QueueItem:+\342?(\n&com.databricks.rpc.RPC[$" +
+      "this.Response]*=\n\016ReviewItemType\022 \n\034REVI" +
+      "EW_ITEM_TYPE_UNSPECIFIED\020\000\022\t\n\005TRACE\020\001*J\n" +
+      "\017ReviewQueueType\022!\n\035REVIEW_QUEUE_TYPE_UN" +
+      "SPECIFIED\020\000\022\010\n\004USER\020\001\022\n\n\006CUSTOM\020\002*V\n\014Rev" +
+      "iewStatus\022\035\n\031REVIEW_STATUS_UNSPECIFIED\020\000" +
+      "\022\013\n\007PENDING\020\001\022\014\n\010COMPLETE\020\002\022\014\n\010DECLINED\020" +
+      "\003B\031\n\024org.mlflow.api.proto\220\001\001"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,
@@ -23266,7 +23555,7 @@ public final class ReviewQueues {
     internal_static_mlflow_review_queues_ReviewQueue_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_review_queues_ReviewQueue_descriptor,
-        new java.lang.String[] { "QueueId", "ExperimentId", "Name", "QueueType", "CreatedBy", "CreationTimeMs", "LastUpdateTimeMs", "Users", "SchemaIds", });
+        new java.lang.String[] { "QueueId", "ExperimentId", "Name", "QueueType", "CreatedBy", "CreationTimeMs", "LastUpdateTimeMs", "Users", "SchemaIds", "TotalItemCount", "PendingItemCount", });
     internal_static_mlflow_review_queues_ReviewQueueItem_descriptor =
       getDescriptor().getMessageTypes().get(1);
     internal_static_mlflow_review_queues_ReviewQueueItem_fieldAccessorTable = new
