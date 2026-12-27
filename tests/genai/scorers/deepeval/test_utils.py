@@ -106,6 +106,22 @@ def test_extract_tool_calls_from_trace_skips_google_adk_merged_tool_span():
     assert tool_calls[0].input_parameters == {"food": "bread"}
 
 
+def test_extract_tool_calls_from_trace_normalizes_llama_index_tool_span():
+    with mlflow.start_span(name="root") as root_span:
+        with mlflow.start_span(
+            name="FunctionTool.acall",
+            span_type=SpanType.TOOL,
+            attributes={"name": "get_weather"},
+        ) as span:
+            span.set_inputs({"kwargs": {"location": "Paris"}})
+
+    trace = mlflow.get_trace(root_span.trace_id)
+    [tool_call] = _extract_tool_calls_from_trace(trace)
+
+    assert tool_call.name == "get_weather"
+    assert tool_call.input_parameters == {"location": "Paris"}
+
+
 def test_extract_tool_calls_from_trace_returns_none_when_no_tools():
     trace = Mock()
     trace.search_spans.return_value = []
