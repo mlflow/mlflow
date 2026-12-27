@@ -3,6 +3,7 @@ import datetime
 import importlib
 import json
 import logging
+import math
 import os
 from collections import defaultdict
 from copy import deepcopy
@@ -658,6 +659,20 @@ def convert_data_type(data, spec):
                             )
                 values = data if isinstance(data, (list, np.ndarray)) else [data]
                 result = np.array(values, spec.type.to_numpy())
+                if spec.type not in (
+                    DataType.boolean,
+                    DataType.integer,
+                    DataType.long,
+                    DataType.float,
+                ):
+                    return result if values is data else result[0]
+                # `parse_instances_data` converts one cell at a time, so check plain numbers without
+                # building another array
+                if isinstance(data, (int, float)):
+                    value = result[0].item()
+                    is_safe = math.isfinite(value) if spec.type == DataType.float else value == data
+                    if is_safe:
+                        return result[0]
                 source = np.asarray(values)
                 if source.dtype.kind not in ("b", "i", "u", result.dtype.kind):
                     # numpy turns mixed values such as `[1.5, "2"]` into strings, and rounds large
