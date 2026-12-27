@@ -1320,15 +1320,26 @@ def test_compare_evaluations_counts_predict_errors_of_unpaired_rows(
         result.assert_improved(["score"])
 
 
-def test_compare_evaluations_does_not_count_rows_without_feedback_as_predict_errors():
+def _raise_on_row_8_inside_trace(i: int) -> dict[str, float]:
+    if i == 8:
+        raise TimeoutError("context too long")
+    return {"score": i / 20}
+
+
+def _raise_on_row_8_after_traced_call(i: int) -> dict[str, float]:
+    output = _traced_model_call(i)
+    if i == 8:
+        raise ValueError("cannot parse the response")
+    return output
+
+
+@pytest.mark.parametrize(
+    "predict_fn", [_raise_on_row_8_inside_trace, _raise_on_row_8_after_traced_call]
+)
+def test_compare_evaluations_does_not_count_rows_without_feedback_as_predict_errors(predict_fn):
     @scorer
     def skips_odd(inputs, outputs) -> float | None:
         return outputs["score"] if inputs["i"] % 2 == 0 else None
-
-    def predict_fn(i: int) -> dict[str, float]:
-        if i == 8:
-            raise TimeoutError("context too long")
-        return {"score": i / 20}
 
     baseline_run_id = _evaluate_predict_fn(_traced_model_call, [skips_odd])
     candidate_run_id = _evaluate_predict_fn(predict_fn, [skips_odd])
@@ -1337,6 +1348,80 @@ def test_compare_evaluations_does_not_count_rows_without_feedback_as_predict_err
 
     assert result.scorers["skips_odd"].status == "scorer_errors"
     assert result.scorers["skips_odd"].n_candidate_errors == 1
+
+
+def _raise_on_row_9_before_traced_call(i: int) -> dict[str, float]:
+    if i == 9:
+        raise ValueError("input too long")
+    return {"score": _traced_model_call(i)["score"] + 0.1}
+
+
+def _raise_on_row_9_after_traced_call(i: int) -> dict[str, float]:
+    output = _traced_model_call(i)
+    if i == 9:
+        raise ValueError("cannot parse the response")
+    return {"score": output["score"] + 0.1}
+
+
+def _row_index(trace) -> int:
+    return trace.data._get_root_span().inputs["i"]
+
+
+@pytest.mark.parametrize(
+    "predict_fn", [_raise_on_row_9_before_traced_call, _raise_on_row_9_after_traced_call]
+)
+def test_compare_evaluations_keeps_human_feedback_when_predict_fn_raised_outside_its_trace(
+    predict_fn,
+):
+    # Without scorers, no row has feedback from the run, and no trace has the `ERROR` state.
+    baseline_run_id = _evaluate_predict_fn(_traced_model_call, scorers=[])
+    candidate_run_id = _evaluate_predict_fn(predict_fn, scorers=[])
+    for run_id, offset in ((baseline_run_id, 0.0), (candidate_run_id, 0.1)):
+        for trace in mlflow.search_traces(run_id=run_id, return_type="list"):
+            if (i := _row_index(trace)) != 9:
+                mlflow.log_feedback(
+                    trace_id=trace.info.trace_id, name="human", value=i / 20 + offset
+                )
+
+    result = mlflow.genai.compare_evaluations(candidate_run_id, baseline_run_id)
+
+    comparison = result.scorers["human"]
+    assert comparison.status == "scorer_errors"
+    assert comparison.n_paired == 9
+    assert comparison.n_baseline_errors == 0
+    assert comparison.n_candidate_errors == 1
+    assert comparison.diff == pytest.approx(0.1)
+
+
+@pytest.mark.parametrize(
+    "predict_fn", [_raise_on_row_9_before_traced_call, _raise_on_row_9_after_traced_call]
+)
+def test_compare_evaluations_keeps_overridden_feedback_when_predict_fn_raised_outside_its_trace(
+    predict_fn,
+):
+    baseline_run_id = _evaluate_predict_fn(_traced_model_call)
+    candidate_run_id = _evaluate_predict_fn(predict_fn)
+    overridden_trace_ids = set()
+    for trace in mlflow.search_traces(run_id=candidate_run_id, return_type="list"):
+        if _row_index(trace) < 2:
+            feedback = next(a for a in trace.info.assessments if a.name == "score")
+            mlflow.override_feedback(
+                trace_id=trace.info.trace_id, assessment_id=feedback.assessment_id, value=1.0
+            )
+            overridden_trace_ids.add(trace.info.trace_id)
+
+    result = mlflow.genai.compare_evaluations(candidate_run_id, baseline_run_id)
+
+    comparison = result.scorers["score"]
+    assert comparison.status == "scorer_errors"
+    assert comparison.n_paired == 9
+    assert comparison.n_candidate_errors == 1
+    overridden_scores = [
+        row["scores"]["score"]["candidate"]
+        for row in result.paired_rows
+        if row["candidate_trace_id"] in overridden_trace_ids
+    ]
+    assert overridden_scores == [1.0, 1.0]
 
 
 @pytest.mark.parametrize("failed_run", ["baseline", "candidate"])
