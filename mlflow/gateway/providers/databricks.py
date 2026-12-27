@@ -1,7 +1,6 @@
 import re
 from collections.abc import AsyncIterable
 from typing import Any
-from urllib.parse import unquote
 
 from mlflow.gateway.base_models import ConfigModel
 from mlflow.gateway.config import EndpointConfig, EndpointType
@@ -12,6 +11,7 @@ from mlflow.gateway.providers.openai_compatible import (
     OpenAICompatibleProvider,
 )
 from mlflow.gateway.providers.utils import (
+    decode_proxy_path,
     proxy_root_url,
     send_proxy_request,
     send_request,
@@ -32,15 +32,6 @@ _GEMINI_ACTIONS = {
 }
 # "<endpoint>/invocations" or "<endpoint>/served-models/<served model>/invocations"
 _INVOCATIONS_PATH_REGEX = re.compile(r"(?:^|/)([^/]+)(?:/+served-models/+[^/]+)?/+invocations/*$")
-
-
-def _decode_proxy_path(path: str) -> str:
-    # Decode the path so that percent-encoded characters are caught too, and drop the query, the
-    # fragment, and the tab and newline characters that URL parsing removes, as they could
-    # otherwise hide a dot segment (e.g. ".\t." or "..#x"). Drop them before decoding too, as URL
-    # parsing removes them before decoding (e.g. ".%2\tE" becomes ".%2E" and then "..").
-    path_only = re.sub(r"[\t\r\n]", "", re.split(r"[?#]", path, maxsplit=1)[0])
-    return re.sub(r"[\t\r\n]", "", unquote(path_only))
 
 
 class DatabricksConfig(ConfigModel):
@@ -175,7 +166,7 @@ class DatabricksProvider(OpenAICompatibleProvider):
     def _get_proxy_attributes(self, path: str, payload: dict[str, Any]) -> dict[str, str]:
         attrs = super()._get_proxy_attributes(path, payload)
         # The invocations route takes the serving endpoint from the URL, not the model in the body.
-        if match := _INVOCATIONS_PATH_REGEX.search(_decode_proxy_path(path)):
+        if match := _INVOCATIONS_PATH_REGEX.search(decode_proxy_path(path)):
             endpoint = match.group(1)
             model = self.config.model.name
             attrs[SpanAttributeKey.MODEL] = model if endpoint.lower() == model.lower() else endpoint
@@ -198,7 +189,7 @@ class DatabricksProvider(OpenAICompatibleProvider):
             root = self._api_base
             path = path.lstrip("/").removeprefix("serving-endpoints/")
         # Dot segments are resolved when the URL is built, so they could climb out of the root.
-        segments = re.split(r"[/\\]", _decode_proxy_path(path))
+        segments = re.split(r"[/\\]", decode_proxy_path(path))
         if any(segment in (".", "..") for segment in segments):
             raise AIGatewayException(
                 status_code=400,

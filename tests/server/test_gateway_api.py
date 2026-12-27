@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import numpy as np
 import pytest
+import yarl
 import zstandard
 from databricks.sdk.oauth import OidcEndpoints
 from fastapi import FastAPI, HTTPException
@@ -98,6 +99,7 @@ from mlflow.tracing.constant import (
     TraceMetadataKey,
 )
 from mlflow.types.chat import ChatCompletionRequest
+from mlflow.utils.uri import append_to_uri_path
 
 from tests.helper_functions import service_account_key
 
@@ -5290,6 +5292,38 @@ async def test_raw_proxy_ignores_model_in_query_and_fragment(
     [trace] = TracingClient().search_traces(locations=[endpoint.experiment_id])
     [_, provider_span] = trace.data.spans
     assert provider_span.attributes[SpanAttributeKey.MODEL] == expected_model
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path",
+    [
+        "v1beta/models/gemini%2D2.5-pro:generateContent",
+        "v1beta/models/gemini-2.5-pro%3AgenerateContent",
+        "v1beta/models/gemini-2.5\t-pro:generateContent",
+    ],
+    ids=["encoded-model", "encoded-colon", "tab"],
+)
+async def test_raw_proxy_records_gemini_model_the_upstream_receives(store: SqlAlchemyStore, path):
+    endpoint = _create_endpoint(store, "test", "gemini")
+    request = create_mock_request(cached_body={})
+    request.url.query = ""
+    upstream = MagicMock(
+        headers={"Content-Type": "application/json"}, json=AsyncMock(return_value={"ok": True})
+    )
+
+    with patch(
+        "mlflow.gateway.providers.utils._aiohttp_post",
+        return_value=contextlib.nullcontext(upstream),
+    ) as post:
+        assert await raw_proxy(endpoint.name, path, request) == {"ok": True}
+
+    [_, base_url, sent_path, _] = post.call_args.args
+    sent_url = yarl.URL(append_to_uri_path(base_url, sent_path))
+    assert sent_url.raw_path.endswith("/models/gemini-2.5-pro:generateContent")
+    [trace] = TracingClient().search_traces(locations=[endpoint.experiment_id])
+    [_, provider_span] = trace.data.spans
+    assert provider_span.attributes[SpanAttributeKey.MODEL] == "gemini-2.5-pro"
 
 
 @pytest.mark.asyncio
