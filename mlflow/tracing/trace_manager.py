@@ -20,8 +20,26 @@ from mlflow.utils.workspace_context import get_request_workspace
 
 _logger = logging.getLogger(__name__)
 
-# OpenTelemetry context key for the workspace of the request that entered a remote trace.
-REMOTE_WORKSPACE_CONTEXT_KEY = "mlflow_remote_workspace"
+# OpenTelemetry context key for the `RemoteRequest` that entered a remote trace.
+REMOTE_REQUEST_CONTEXT_KEY = "mlflow_remote_request"
+
+
+@dataclass
+class RemoteRequest:
+    """
+    What the spans of one request in a remote trace have in common. Overlapping requests can share a
+    remote trace.
+    """
+
+    workspace: str | None
+    # Experiment that stores the caller's trace. None if the caller didn't send it.
+    caller_experiment_id: str | None = None
+    # Experiment that was active when the first span of the request started. As in a local trace, a
+    # run started later doesn't change it, because a trace is stored in a single experiment. None if
+    # it has to be resolved from the environment variables.
+    experiment_id: str | None = None
+    has_spans: bool = False
+    has_ended: bool = False
 
 
 # Internal representation to keep the state of a trace.
@@ -35,12 +53,8 @@ class _Trace:
     workspace: str | None = None
     # Number of active distributed tracing contexts that share this remote trace.
     remote_context_count: int = 0
-    # Workspace of each span in a remote trace, keyed by span ID, because requests that share the
-    # trace can belong to different workspaces.
-    remote_span_workspaces: dict[str, str | None] = field(default_factory=dict)
-    # Experiment of each span in a remote trace, keyed by span ID. None if it has to be resolved
-    # from the environment variables.
-    remote_span_experiment_ids: dict[str, str | None] = field(default_factory=dict)
+    # Request that each span in a remote trace belongs to, keyed by span ID.
+    remote_requests: dict[str, RemoteRequest] = field(default_factory=dict)
 
     def to_mlflow_trace(self) -> Trace:
         trace_data = TraceData()
@@ -76,9 +90,7 @@ class RemoteSpan(NamedTuple):
     """
 
     span: LiveSpan
-    # None if the experiment has to be resolved from the environment variables.
-    experiment_id: str | None
-    workspace: str | None
+    request: RemoteRequest
 
 
 class InMemoryTraceManager:
@@ -175,9 +187,7 @@ class InMemoryTraceManager:
         """
         span_id = encode_span_id(otel_span.context.span_id)
         if span := trace.span_dict.get(span_id):
-            workspace = trace.remote_span_workspaces.get(span_id, trace.workspace)
-            experiment_id = trace.remote_span_experiment_ids.get(span_id)
-            self._ended_remote_spans[otel_span] = RemoteSpan(span, experiment_id, workspace)
+            self._ended_remote_spans[otel_span] = RemoteSpan(span, trace.remote_requests[span_id])
 
     def pop_ended_remote_span(self, otel_span: ReadableSpan) -> RemoteSpan | None:
         return self._ended_remote_spans.pop(otel_span, None)
@@ -197,22 +207,23 @@ class InMemoryTraceManager:
             trace = self._traces[span.request_id]
             trace.span_dict[span.span_id] = span
             if trace.is_remote_trace:
-                context = get_context_api().get_current()
+                parent_request = trace.remote_requests.get(span.parent_id)
                 # A span started in another thread with an explicit parent has no request context,
-                # so it takes its parent's workspace.
-                trace.remote_span_workspaces[span.span_id] = (
-                    context[REMOTE_WORKSPACE_CONTEXT_KEY]
-                    if REMOTE_WORKSPACE_CONTEXT_KEY in context
-                    else trace.remote_span_workspaces.get(span.parent_id, trace.workspace)
+                # so it belongs to its parent's request.
+                request = (
+                    get_context_api().get_current().get(REMOTE_REQUEST_CONTEXT_KEY)
+                    or parent_request
+                    or RemoteRequest(trace.workspace)
                 )
-                # Like a local trace, a request keeps the experiment that was active when its first
-                # span started, even if a run in another experiment starts later. The backend stores
-                # a trace in one experiment only.
-                trace.remote_span_experiment_ids[span.span_id] = (
-                    trace.remote_span_experiment_ids[span.parent_id]
-                    if span.parent_id in trace.remote_span_experiment_ids
-                    else get_in_memory_experiment_id_for_trace(span._span)
-                )
+                if not request.has_spans:
+                    request.has_spans = True
+                    # A service that calls itself keeps the experiment of the calling request.
+                    request.experiment_id = (
+                        parent_request.experiment_id
+                        if parent_request
+                        else get_in_memory_experiment_id_for_trace(span._span)
+                    )
+                trace.remote_requests[span.span_id] = request
 
     def register_prompt(self, trace_id: str, prompt: PromptVersion):
         """

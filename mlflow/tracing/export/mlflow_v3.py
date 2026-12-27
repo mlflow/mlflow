@@ -95,6 +95,10 @@ class MlflowV3SpanExporter(SpanExporter):
         # if log_spans() raises NotImplementedError or returns a 501.
         self._store_supports_log_spans = True
 
+        # (service, caller) experiment pairs that a mismatch warning was logged for.
+        self._warned_experiment_mismatches: set[tuple[str, str]] = set()
+        self._warned_unknown_caller_experiment = False
+
         # Root spans deferred when background thread spans are still running at export time.
         # Keyed by OTel trace ID; popped and exported once all spans in the trace have ended.
         # Protected by _deferred_lock because SimpleSpanProcessor calls export() from the
@@ -131,18 +135,22 @@ class MlflowV3SpanExporter(SpanExporter):
             )
             return
 
-        mlflow_spans_by_experiment_and_workspace, remote_trace_ids = (
-            self._collect_mlflow_spans_for_export(spans)
-        )
+        mlflow_spans_by_destination, remote_trace_ids = self._collect_mlflow_spans_for_export(spans)
         for (
-            (experiment_id, workspace),
+            (experiment_id, workspace, caller_experiment_id),
             spans_to_log,
-        ) in mlflow_spans_by_experiment_and_workspace.items():
+        ) in mlflow_spans_by_destination.items():
             if self._should_log_async():
                 self._async_queue.put(
                     task=Task(
                         handler=self._log_spans,
-                        args=(experiment_id, spans_to_log, workspace, remote_trace_ids),
+                        args=(
+                            experiment_id,
+                            spans_to_log,
+                            workspace,
+                            remote_trace_ids,
+                            caller_experiment_id,
+                        ),
                         error_msg="Failed to log spans to the trace server.",
                     )
                 )
@@ -152,13 +160,15 @@ class MlflowV3SpanExporter(SpanExporter):
                     spans_to_log,
                     workspace=workspace,
                     remote_trace_ids=remote_trace_ids,
+                    caller_experiment_id=caller_experiment_id,
                 )
 
     def _collect_mlflow_spans_for_export(
         self, spans: Sequence[ReadableSpan]
-    ) -> tuple[dict[tuple[str | None, str | None], list[Span]], set[str]]:
+    ) -> tuple[dict[tuple[str | None, str | None, str | None], list[Span]], set[str]]:
         """
-        Collect MLflow spans from ReadableSpans for export, grouped by (experiment_id, workspace).
+        Collect MLflow spans from ReadableSpans for export, grouped by (experiment_id, workspace,
+        caller_experiment_id).
 
         The experiment_id and workspace are resolved from the trace (set during on_start in the
         originating thread) rather than from thread-local ContextVars that are unavailable in the
@@ -168,19 +178,31 @@ class MlflowV3SpanExporter(SpanExporter):
             spans: Sequence of ReadableSpan objects.
 
         Returns:
-            A tuple of a dictionary mapping (experiment_id, workspace) to list of MLflow Span
-            objects, and the set of MLflow trace IDs that are remote (distributed) traces. The
-            experiment_id is None if it has to be resolved from the environment variables.
+            A tuple of a dictionary mapping (experiment_id, workspace, caller_experiment_id) to list
+            of MLflow Span objects, and the set of MLflow trace IDs that are remote (distributed)
+            traces. The experiment_id is None if it has to be resolved from the environment
+            variables. The caller_experiment_id is None unless it still has to be compared.
         """
         manager = InMemoryTraceManager.get_instance()
-        spans_by_experiment_and_workspace = defaultdict(list)
+        spans_by_destination = defaultdict(list)
         remote_trace_ids = set()
 
         for span in spans:
             if remote_span := manager.pop_ended_remote_span(span):
+                request = remote_span.request
+                caller_experiment_id = None
+                # Once the request has ended, only log its spans to the experiment that the caller
+                # logs to. In another one, they could be stored first and make the backend reject
+                # the caller's trace.
+                if request.has_ended:
+                    if request.caller_experiment_id is None:
+                        self._warn_unknown_caller_experiment()
+                        continue
+                    if request.caller_experiment_id != request.experiment_id:
+                        caller_experiment_id = request.caller_experiment_id
                 remote_trace_ids.add(remote_span.span.trace_id)
-                key = (remote_span.experiment_id, remote_span.workspace)
-                spans_by_experiment_and_workspace[key].append(remote_span.span)
+                key = (request.experiment_id, request.workspace, caller_experiment_id)
+                spans_by_destination[key].append(remote_span.span)
                 continue
             mlflow_trace_id = manager.get_mlflow_trace_id_from_otel_id(span.context.trace_id)
             if mlflow_trace_id is None:
@@ -198,9 +220,9 @@ class MlflowV3SpanExporter(SpanExporter):
                     workspace = trace.workspace
             if experiment_id is None:
                 experiment_id = get_experiment_id_for_trace(span)
-            spans_by_experiment_and_workspace[(experiment_id, workspace)].append(mlflow_span)
+            spans_by_destination[(experiment_id, workspace, None)].append(mlflow_span)
 
-        return spans_by_experiment_and_workspace, remote_trace_ids
+        return spans_by_destination, remote_trace_ids
 
     def _export_traces(self, spans: Sequence[ReadableSpan]) -> None:
         """
@@ -296,6 +318,7 @@ class MlflowV3SpanExporter(SpanExporter):
         spans: list[Span],
         workspace: str | None = None,
         remote_trace_ids: set[str] | None = None,
+        caller_experiment_id: str | None = None,
     ) -> None:
         """
         Helper method to log spans with error handling.
@@ -311,10 +334,16 @@ class MlflowV3SpanExporter(SpanExporter):
                 without mutating process-wide environment variables.
             remote_trace_ids: MLflow trace IDs of remote (distributed) traces. Attachments of
                 spans in these traces are uploaded after the spans are logged.
+            caller_experiment_id: The experiment that the caller of a distributed trace logs to. The
+                spans are skipped if it differs, because they could be stored first and make the
+                backend reject the caller's trace.
         """
         with ServerWorkspaceContext(workspace) if workspace else nullcontext():
             # Outside the `try`, so that a failed lookup is reported as a warning.
             experiment_id = experiment_id or _get_experiment_id()
+            if caller_experiment_id and caller_experiment_id != experiment_id:
+                self._warn_experiment_mismatch(experiment_id, caller_experiment_id)
+                return
             try:
                 self._client.log_spans(experiment_id, spans)
             except (NotImplementedError, MlflowNotImplementedException):
@@ -341,6 +370,31 @@ class MlflowV3SpanExporter(SpanExporter):
             else:
                 if remote_trace_ids:
                     self._upload_remote_span_attachments(spans, remote_trace_ids)
+
+    def _warn_experiment_mismatch(self, experiment_id: str, caller_experiment_id: str) -> None:
+        mismatch = (experiment_id, caller_experiment_id)
+        if mismatch in self._warned_experiment_mismatches:
+            return
+        self._warned_experiment_mismatches.add(mismatch)
+        _logger.warning(
+            f"Skipping spans of a distributed trace, because they would be logged to experiment "
+            f"{experiment_id} while the caller logs the trace to experiment "
+            f"{caller_experiment_id}. A trace is stored in a single experiment, so set the same "
+            "experiment in this process and in the caller. This warning is logged once per pair of "
+            "experiments."
+        )
+
+    def _warn_unknown_caller_experiment(self) -> None:
+        if self._warned_unknown_caller_experiment:
+            return
+        self._warned_unknown_caller_experiment = True
+        _logger.warning(
+            "Skipping spans of a distributed trace, because the caller didn't send the experiment "
+            "that it logs the trace to. Forward every header that "
+            "`mlflow.tracing.get_tracing_context_headers_for_http_request` returns, including "
+            "`tracestate`. If the caller can't send it but logs to the same experiment, set "
+            "`MLFLOW_USE_BATCH_SPAN_PROCESSOR=false` in this process. This warning is logged once."
+        )
 
     def _handle_log_spans_failure(
         self,
