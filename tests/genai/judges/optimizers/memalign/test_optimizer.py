@@ -1070,50 +1070,101 @@ def test_concurrent_calls_do_not_leak_retrieved_examples_across_rows(sample_judg
         assert other_example_text[row] not in system_message
 
 
-def test_concurrent_first_call_on_deferred_multi_field_judge_does_not_raise(sample_judge):
-    # A second call that lands while the first is still building the per-field indexes must
-    # not iterate a half-built retriever dict. As on master, it may retrieve nothing.
+@pytest.mark.parametrize("retrieval_fields", [["inputs"], ["inputs", "outputs"]])
+def test_concurrent_first_calls_on_deferred_judge_wait_for_episodic_memory(
+    sample_judge, retrieval_fields
+):
     building = threading.Event()
     release = threading.Event()
-    errors = []
 
     class FakeEmbeddings:
         def __init__(self, embedder, corpus, k):
             self.embedder = lambda texts: np.ones((len(texts), 1))
             self.corpus_embeddings = np.ones((len(corpus), 1))
-            if "answer" in corpus[0]:  # the second field's index: hold the first call here
-                building.set()
-                assert release.wait(timeout=30)
+            building.set()
+            assert release.wait(timeout=30)
 
-    def first_call():
-        try:
-            judge(inputs="q", outputs="a")
-        except Exception as e:
-            errors.append(e)
+        def __call__(self, query):
+            return MagicMock(indices=[0])
 
-    examples = [dspy.Example(inputs="question", outputs="answer", result="yes", rationale="r")]
+    example = dspy.Example(inputs="question", outputs="answer", result="yes", rationale="r")
+    example._trace_id = "t1"
     with (
         patch("dspy.retrievers.Embeddings", FakeEmbeddings),
-        patch("mlflow.genai.judges.optimizers.memalign.optimizer._build_embedder"),
-        patch.object(MemoryAugmentedJudge, "_reconstruct_episodic_memory", return_value=examples),
-        patch.object(InstructionsJudge, "__call__", return_value=MagicMock(metadata={})),
+        patch(
+            "mlflow.genai.judges.optimizers.memalign.optimizer._build_embedder"
+        ) as mock_build_embedder,
+        patch.object(
+            MemoryAugmentedJudge, "_reconstruct_episodic_memory", return_value=[example]
+        ) as mock_reconstruct,
+        patch.object(
+            InstructionsJudge, "__call__", side_effect=lambda **_: MagicMock(metadata={})
+        ) as mock_score,
+        ThreadPoolExecutor(max_workers=2, thread_name_prefix="MemAlignLazyInitTest") as pool,
     ):
         judge = MemoryAugmentedJudge(
-            sample_judge, retrieval_fields=["inputs", "outputs"], _defer_init=True
+            sample_judge, retrieval_fields=retrieval_fields, _defer_init=True
         )
         judge._episodic_trace_ids = ["t1"]
-        first = threading.Thread(target=first_call, name="memalign-first-call")
-        first.start()
-        assert building.wait(timeout=30)
+        first = pool.submit(judge, inputs="q", outputs="a")
         try:
-            judge(inputs="q", outputs="a")  # the first call is mid-build: indexes unpublished
-            assert judge._retrievers is None
+            assert building.wait(timeout=30)
+            second = pool.submit(judge, inputs="q", outputs="a")
+            with pytest.raises(TimeoutError, match="^$"):
+                second.result(timeout=0.5)
+            mock_score.assert_not_called()
         finally:
             release.set()
-            first.join(timeout=30)
+        results = [future.result(timeout=30) for future in (first, second)]
 
-    assert errors == []
-    assert list(judge._retrievers) == ["inputs", "outputs"]
+    assert [r.metadata["retrieved_example_trace_ids"] for r in results] == [["t1"], ["t1"]]
+    mock_build_embedder.assert_called_once()
+    mock_reconstruct.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "error", [RuntimeError("429 Too Many Requests"), KeyboardInterrupt("stopped")]
+)
+def test_failed_embedding_during_lazy_init_is_raised_and_retried(
+    sample_judge, sample_traces, error
+):
+    with mock_apis() as mocks:
+        aligned = MemAlignOptimizer().align(sample_judge, sample_traces[:2])
+        restored = Scorer.model_validate(aligned.model_dump())
+        mocks["search"].return_value = MagicMock(indices=[0])
+
+        with (
+            patch("mlflow.get_trace", side_effect=sample_traces[:2]) as mock_get_trace,
+            patch("dspy.retrievers.Embeddings", side_effect=[error, mocks["search"]]),
+            patch.object(
+                InstructionsJudge, "__call__", return_value=MagicMock(metadata={})
+            ) as mock_score,
+        ):
+            with pytest.raises(type(error), match=str(error)):
+                restored(inputs="q", outputs="a")
+            mock_score.assert_not_called()
+
+            result = restored(inputs="q", outputs="a")
+
+    assert result.metadata["retrieved_example_trace_ids"] == [sample_traces[0].info.trace_id]
+    # The retry reuses the traces fetched by the failed attempt.
+    assert mock_get_trace.call_count == 2
+
+
+def test_failed_trace_fetch_during_lazy_init_is_raised_and_retried(sample_judge, sample_traces):
+    with mock_apis():
+        aligned = MemAlignOptimizer().align(sample_judge, sample_traces[:1])
+        restored = Scorer.model_validate(aligned.model_dump())
+        with patch(
+            "mlflow.get_trace", side_effect=[RuntimeError("store down"), sample_traces[0]]
+        ) as mock_get_trace:
+            with pytest.raises(RuntimeError, match="store down"):
+                restored._lazy_init()
+            restored._lazy_init()
+
+    assert mock_get_trace.call_count == 2
+    assert len(restored._episodic_memory) == 1
+    assert restored._retrievers is not None
 
 
 def test_deferred_judge_from_deserialization_supports_deepcopy_and_pickle(sample_judge):
@@ -1122,6 +1173,17 @@ def test_deferred_judge_from_deserialization_supports_deepcopy_and_pickle(sample
 
     assert copy.deepcopy(restored)._retrieval_fields == ["inputs"]
     assert pickle.loads(pickle.dumps(restored))._retrieval_fields == ["inputs"]
+
+
+def test_deferred_judge_copies_get_their_own_unlocked_lazy_init_lock(sample_judge):
+    judge = MemoryAugmentedJudge(sample_judge, _defer_init=True)
+
+    with judge._lazy_init_lock:
+        copies = [copy.deepcopy(judge), pickle.loads(pickle.dumps(judge))]
+
+        for judge_copy in copies:
+            assert judge_copy._lazy_init_lock is not judge._lazy_init_lock
+            assert not judge_copy._lazy_init_lock._lock.locked()
 
 
 @pytest.mark.parametrize(
