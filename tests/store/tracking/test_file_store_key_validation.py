@@ -10,6 +10,9 @@ from mlflow.entities import (
     Metric,
     Param,
     RunTag,
+    TraceInfo,
+    TraceLocation,
+    TraceState,
 )
 from mlflow.entities.model_registry import ModelVersionTag, RegisteredModelTag
 from mlflow.environment_variables import MLFLOW_ALLOW_FILE_STORE
@@ -79,6 +82,32 @@ def _create_logged_model_with_param(
     store.create_logged_model(experiment_id="0", params=[LoggedModelParameter(key, "v")])
 
 
+def _start_trace(
+    store: FileStore, tags: dict[str, str] | None = None, metadata: dict[str, str] | None = None
+) -> str:
+    trace_info = TraceInfo(
+        trace_id="tr-1",
+        trace_location=TraceLocation.from_experiment_id("0"),
+        request_time=0,
+        state=TraceState.OK,
+        tags=tags or {},
+        trace_metadata=metadata or {},
+    )
+    return store.start_trace(trace_info).trace_id
+
+
+def _set_trace_tag(store: FileStore, registry: RegistryFileStore, key: str) -> None:
+    store.set_trace_tag(_start_trace(store), key, "v")
+
+
+def _start_trace_with_tag(store: FileStore, registry: RegistryFileStore, key: str) -> None:
+    _start_trace(store, tags={key: "v"})
+
+
+def _start_trace_with_metadata(store: FileStore, registry: RegistryFileStore, key: str) -> None:
+    _start_trace(store, metadata={key: "v"})
+
+
 def _set_registered_model_tag(store: FileStore, registry: RegistryFileStore, key: str) -> None:
     registry.create_registered_model("model")
     registry.set_registered_model_tag("model", RegisteredModelTag(key, "v"))
@@ -101,6 +130,9 @@ _WRITES = [
     _set_logged_model_tag,
     _log_logged_model_param,
     _create_logged_model_with_param,
+    _set_trace_tag,
+    _start_trace_with_tag,
+    _start_trace_with_metadata,
     _set_registered_model_tag,
     _set_model_version_tag,
 ]
@@ -160,3 +192,19 @@ def test_writes_accept_trailing_period_off_windows(
 ):
     monkeypatch.setattr("mlflow.utils.validation.is_windows", lambda: False)
     write(*stores, "b.")
+
+
+def test_nested_trace_keys_round_trip(stores: tuple[FileStore, RegistryFileStore]):
+    store, _ = stores
+    trace_id = _start_trace(store, tags={"env/team": "ml"}, metadata={"service/owner": "alice"})
+    store.set_trace_tag(trace_id, "env/region", "us")
+
+    trace_info = store.get_trace_info(trace_id)
+    assert trace_info.tags["env/team"] == "ml"
+    assert trace_info.tags["env/region"] == "us"
+    assert trace_info.trace_metadata == {"service/owner": "alice"}
+
+    store.delete_trace_tag(trace_id, "env/team")
+    tags = store.get_trace_info(trace_id).tags
+    assert "env/team" not in tags
+    assert tags["env/region"] == "us"
