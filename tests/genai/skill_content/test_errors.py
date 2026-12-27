@@ -32,10 +32,38 @@ from mlflow.protos.databricks_pb2 import UNAUTHENTICATED, ErrorCode
         ("HTTP 404 for /skills/demo", "HTTP 404 for /skills/demo"),
         ("nothing secret here", "nothing secret here"),
         ("git@github.com:acme/skills.git", "git@github.com:acme/skills.git"),
+        ("::user:secret@host:repo", "::***@host:repo"),
+        ("/-user:secret@host:repo", "/-***@host:repo"),
+        ("user:@host:repo", "user:@host:repo"),
+        ("user:secret@host/repo", "user:secret@host/repo"),
+        (
+            "https://example.com/plain https://example.com/private?token=secret",
+            "https://example.com/plain https://example.com/private?***",
+        ),
+        ("prefix /plain '/private?token=secret'", "prefix /plain '/private?***'"),
     ],
 )
 def test_redact_credentials(text, expected):
     assert redact_credentials(text) == expected
+
+
+@pytest.mark.timeout(5)
+@pytest.mark.parametrize("marker", ["-", "https://" + "a" * 16, ",/" + "a" * 16])
+def test_redact_credentials_handles_missing_delimiters(marker):
+    text = marker * (1024 * 1024 // len(marker))
+    assert redact_credentials(text) == text
+
+
+@pytest.mark.parametrize(
+    ("template", "expected"),
+    [
+        ("user:{}@host:repo", "***@host:repo"),
+        ("https://host/path?token={}", "https://host/path?***"),
+        ("/path?token={}", "/path?***"),
+    ],
+)
+def test_redact_credentials_preserves_redaction_of_long_secrets(template, expected):
+    assert redact_credentials(template.format("secret" * 65536)) == expected
 
 
 @pytest.mark.parametrize(

@@ -13,8 +13,11 @@ export enum ModelProvider {
   OTHER = 'other',
 }
 
+export const isExplicitGatewayModel = (model: string | undefined): boolean =>
+  model?.startsWith(GATEWAY_MODEL_PREFIX) ?? false;
+
 export const getModelProvider = (model: string | undefined): ModelProvider => {
-  if (!model || model.startsWith(GATEWAY_MODEL_PREFIX)) {
+  if (!model || isExplicitGatewayModel(model)) {
     return ModelProvider.GATEWAY;
   }
   return ModelProvider.OTHER;

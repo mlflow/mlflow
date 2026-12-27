@@ -19,9 +19,9 @@ export const MaskedValueDisplay = ({ maskedValue, compact = false }: MaskedValue
     return (
       <Typography.Text
         css={{
-          fontFamily: 'monospace',
+          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
           fontSize: theme.typography.fontSizeSm,
-          backgroundColor: theme.colors.tagDefault,
+          backgroundColor: theme.isDarkMode ? theme.colors.tagDefault : '#f5f5f5',
           padding: `${theme.spacing.xs / 2}px ${theme.spacing.xs}px`,
           borderRadius: theme.general.borderRadiusBase,
           width: 'fit-content',
@@ -41,9 +41,9 @@ export const MaskedValueDisplay = ({ maskedValue, compact = false }: MaskedValue
           </Typography.Text>
           <Typography.Text
             css={{
-              fontFamily: 'monospace',
+              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
               fontSize: theme.typography.fontSizeSm,
-              backgroundColor: theme.colors.tagDefault,
+              backgroundColor: theme.isDarkMode ? theme.colors.tagDefault : '#f5f5f5',
               padding: `${theme.spacing.xs / 4}px ${theme.spacing.xs}px`,
               borderRadius: theme.general.borderRadiusBase,
             }}

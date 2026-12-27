@@ -75,10 +75,11 @@ def get_diabetes_dataset():
 
 def get_diabetes_spark_dataset():
     data = sklearn.datasets.load_diabetes()
+    # Feature values differ by floating-point noise across scikit-learn versions. Round them to
+    # keep the dataset hash stable.
+    X = data.data.round(10)
     spark = SparkSession.builder.master("local[*]").getOrCreate()
-    rows = [
-        (Vectors.dense(features), float(label)) for features, label in zip(data.data, data.target)
-    ]
+    rows = [(Vectors.dense(features), float(label)) for features, label in zip(X, data.target)]
     return spark.createDataFrame(spark.sparkContext.parallelize(rows, 1), ["features", "label"])
 
 
@@ -710,7 +711,7 @@ def test_dataset_hash(
     assert iris_dataset.hash == "99329a790dc483e7382c0d1d27aac3f3"
     assert iris_pandas_df_dataset.hash == "799d4f50e2e353127f94a0e5300add06"
     assert iris_pandas_df_num_cols_dataset.hash == "3c5fc56830a0646001253e25e17bdce4"
-    assert diabetes_spark_dataset.hash == "ebfb050519e7e5b463bd38b0c8d04243"
+    assert diabetes_spark_dataset.hash == "067621de72507dded3d3bbbf96629549"
 
 
 def test_trace_dataset_hash():
@@ -2152,6 +2153,73 @@ def test_metrics_logged_to_model_on_evaluation(
 
         # Validate that all metrics have the correct model_id in their metadata
         assert all(metric.model_id == model_id for metric in logged_model_metrics)
+
+
+def test_builtin_evaluator_metrics_logged_once_to_model(
+    multiclass_logistic_regressor_model_uri, iris_dataset
+):
+    with mlflow.start_run() as run:
+        model_info = mlflow.sklearn.log_model(
+            mlflow.sklearn.load_model(multiclass_logistic_regressor_model_uri), name="model"
+        )
+        eval_result = mlflow.evaluate(
+            model=model_info.model_uri,
+            data=iris_dataset._constructor_args["data"],
+            model_type="classifier",
+            targets=iris_dataset._constructor_args["targets"],
+            evaluators=["default"],
+        )
+
+    logged_model_metrics = mlflow.get_logged_model(model_info.model_id).metrics
+    assert sorted(m.key for m in logged_model_metrics) == sorted(eval_result.metrics)
+    client = MlflowClient()
+    for key in eval_result.metrics:
+        assert len(client.get_metric_history(run.info.run_id, key)) == 1
+
+
+def test_non_builtin_evaluator_metrics_logged_to_model(
+    multiclass_logistic_regressor_model_uri, iris_dataset
+):
+    with mlflow.start_run():
+        model_info = mlflow.sklearn.log_model(
+            mlflow.sklearn.load_model(multiclass_logistic_regressor_model_uri), name="model"
+        )
+        eval_result = mlflow.evaluate(
+            model=model_info.model_uri,
+            data=iris_dataset._constructor_args["data"],
+            model_type="classifier",
+            targets=iris_dataset._constructor_args["targets"],
+            evaluators=["dummy_evaluator"],
+        )
+
+    logged_model_metrics = mlflow.get_logged_model(model_info.model_id).metrics
+    linked = {m.key: m.value for m in logged_model_metrics if m.dataset_digest is not None}
+    assert linked == eval_result.metrics
+
+
+def test_builtin_and_non_builtin_evaluator_metrics_logged_to_model(
+    multiclass_logistic_regressor_model_uri, iris_dataset
+):
+    with mlflow.start_run() as run:
+        model_info = mlflow.sklearn.log_model(
+            mlflow.sklearn.load_model(multiclass_logistic_regressor_model_uri), name="model"
+        )
+        eval_result = mlflow.evaluate(
+            model=model_info.model_uri,
+            data=iris_dataset._constructor_args["data"],
+            model_type="classifier",
+            targets=iris_dataset._constructor_args["targets"],
+            evaluators=["default", "dummy_evaluator"],
+        )
+
+    logged_model_metrics = mlflow.get_logged_model(model_info.model_id).metrics
+    assert {m.key for m in logged_model_metrics} == set(eval_result.metrics)
+    # Both evaluators produce `accuracy_score`, so only the other keys come from a single write
+    client = MlflowClient()
+    builtin_only_keys = set(eval_result.metrics) - {"accuracy_score"}
+    assert builtin_only_keys
+    for key in builtin_only_keys:
+        assert len(client.get_metric_history(run.info.run_id, key)) == 1
 
 
 def test_evaluate_with_model_id(iris_dataset):

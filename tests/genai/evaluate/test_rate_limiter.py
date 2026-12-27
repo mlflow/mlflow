@@ -215,11 +215,17 @@ class _FakeResponseError(Exception):
         (_FakeStatusCodeError(429), True),
         (_FakeResponseError(429), True),
         (Exception("Error 429: too many requests"), True),
+        (Exception("HTTP 429"), True),
+        (Exception("Error code: 429 - {'error': 'quota'}"), True),
+        (Exception("status_code=429"), True),
         (Exception("rate limit exceeded"), True),
         (_FakeStatusCodeError(500), False),
         (_FakeResponseError(500), False),
         (Exception("something else entirely"), False),
         (ValueError("bad value"), False),
+        (ValueError("Unknown product 14291"), False),
+        (ValueError("Unknown product 4290"), False),
+        (ValueError("Order 1429 not found"), False),
     ],
 )
 def test_is_rate_limit_error(exc, expected):

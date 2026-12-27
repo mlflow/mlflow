@@ -102,7 +102,7 @@ def test_model_version_from_uc_proto(run_state):
             ModelVersionTag(key="key2", value=""),
         ],
         metrics=[],
-        model_id="",
+        model_id=None,
         params=[],
         deployment_job_state=ModelVersionDeploymentJobState(
             "job_123",

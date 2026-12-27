@@ -7,7 +7,7 @@ import {
   AssessmentTypeValue,
   AssessmentDimensionKey,
   createAssessmentFilter,
-  INTERNAL_ASSESSMENT_ISSUE_DISCOVERY_JUDGE,
+  isInternalAssessmentName,
 } from '@databricks/web-shared/model-trace-explorer';
 import { useTraceMetricsQuery } from './useTraceMetricsQuery';
 import { useOverviewChartContext } from '../OverviewChartContext';
@@ -44,7 +44,7 @@ export function useHasAssessmentsOutsideTimeRange(enabled: boolean) {
   const hasAssessments = useMemo(() => {
     if (!countData?.data_points) return false;
     return countData.data_points.some(
-      (dp) => dp.dimensions?.[AssessmentDimensionKey.ASSESSMENT_NAME] !== INTERNAL_ASSESSMENT_ISSUE_DISCOVERY_JUDGE,
+      (dp) => !isInternalAssessmentName(dp.dimensions?.[AssessmentDimensionKey.ASSESSMENT_NAME]),
     );
   }, [countData?.data_points]);
 

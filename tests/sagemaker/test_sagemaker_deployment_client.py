@@ -1596,6 +1596,25 @@ def test_list_deployments_returns_all_endpoints(pretrained_model, sagemaker_clie
     assert endpoints[1]["EndpointName"] == "test-app-2"
 
 
+def test_list_deployments_paginates():
+    client = mfs.SageMakerDeploymentClient("sagemaker:/us-west-2")
+    first = {"EndpointName": "test-app-1"}
+    second = {"EndpointName": "test-app-2"}
+    with mock.patch(
+        "botocore.client.BaseClient._make_api_call",
+        side_effect=[
+            {"Endpoints": [first], "NextToken": "next-page"},
+            {"Endpoints": [second]},
+        ],
+    ) as api_call:
+        assert client.list_deployments() == [first, second]
+
+    assert api_call.call_args_list == [
+        mock.call("ListEndpoints", {"MaxResults": 100}),
+        mock.call("ListEndpoints", {"MaxResults": 100, "NextToken": "next-page"}),
+    ]
+
+
 @mock_sagemaker_aws_services
 def test_list_deployments_with_assumed_role_arn(pretrained_model, sagemaker_deployment_client):
     sagemaker_deployment_client.create_deployment(

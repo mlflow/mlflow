@@ -99,6 +99,82 @@ def test_download_chunk_verify(tmp_path, verify):
             assert "verify" not in mock_http_request.call_args.kwargs
 
 
+def _mock_chunk_response(content):
+    response = mock.MagicMock()
+    response.headers = {"Content-Length": str(len(content))}
+    response.raw.tell.return_value = len(content)
+    response.content = content
+    return mock.MagicMock(__enter__=mock.MagicMock(return_value=response))
+
+
+@pytest.mark.parametrize(
+    ("content", "kwargs"),
+    [
+        # Server ignored Range and returned the whole object
+        (b"0123456789abcdef", {}),
+        # Short body whose transport length is complete
+        (b"89ab", {}),
+        (b"89ab", {"allow_ignored_range": True}),
+    ],
+)
+def test_download_chunk_rejects_length_mismatch(tmp_path, content, kwargs):
+    download_path = tmp_path / "chunk"
+    download_path.write_bytes(b"01234567\0\0\0\0\0\0\0\0")
+    with (
+        mock.patch.object(
+            request_utils, "cloud_storage_http_request", return_value=_mock_chunk_response(content)
+        ) as mock_http_request,
+        pytest.raises(IOError, match=r"Received \d+ bytes for range bytes=8-15, expected 8"),
+    ):
+        request_utils.download_chunk(
+            range_start=8,
+            range_end=15,
+            headers={},
+            download_path=download_path,
+            http_uri="https://example.com",
+            **kwargs,
+        )
+    mock_http_request.assert_called_once()
+    assert download_path.read_bytes() == b"01234567\0\0\0\0\0\0\0\0"
+
+
+def test_download_chunk_writes_requested_range(tmp_path):
+    download_path = tmp_path / "chunk"
+    download_path.write_bytes(b"01234567\0\0\0\0\0\0\0\0")
+    with mock.patch.object(
+        request_utils, "cloud_storage_http_request", return_value=_mock_chunk_response(b"89abcdef")
+    ) as mock_http_request:
+        request_utils.download_chunk(
+            range_start=8,
+            range_end=15,
+            headers={},
+            download_path=download_path,
+            http_uri="https://example.com",
+        )
+    mock_http_request.assert_called_once()
+    assert download_path.read_bytes() == b"0123456789abcdef"
+
+
+def test_download_chunk_allow_ignored_range_accepts_whole_object(tmp_path):
+    download_path = tmp_path / "chunk"
+    download_path.touch()
+    with mock.patch.object(
+        request_utils,
+        "cloud_storage_http_request",
+        return_value=_mock_chunk_response(b"0123456789abcdef"),
+    ) as mock_http_request:
+        request_utils.download_chunk(
+            range_start=0,
+            range_end=7,
+            headers={},
+            download_path=download_path,
+            http_uri="https://example.com",
+            allow_ignored_range=True,
+        )
+    mock_http_request.assert_called_once()
+    assert download_path.read_bytes() == b"0123456789abcdef"
+
+
 @pytest.mark.parametrize("env_value", ["0", "false", "False", "FALSE"])
 def test_redirects_disabled_if_env_var_set(monkeypatch, env_value):
     monkeypatch.setenv("MLFLOW_ALLOW_HTTP_REDIRECTS", env_value)

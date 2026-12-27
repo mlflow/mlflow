@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 
-import { Modal, useDesignSystemTheme } from '@databricks/design-system';
-import { ModelTraceExplorerResizablePane } from '@databricks/web-shared/model-trace-explorer';
+import { Modal } from '@databricks/design-system';
+import ModelTraceExplorerResizablePane from '@databricks/web-shared/model-trace-explorer/ModelTraceExplorerResizablePane';
+import { NOTES_ASSESSMENT_NAME } from '@databricks/web-shared/model-trace-explorer/constants';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { useForm, useWatch } from 'react-hook-form';
 
@@ -18,7 +19,7 @@ import {
   validateLabelSchemaForm,
   type LabelSchemaFormData,
 } from './labelSchemaFormUtils';
-import type { LabelSchema } from './types';
+import type { LabelSchema, LabelSchemaType } from './types';
 
 const CID = 'mlflow.label-schema-form-modal';
 
@@ -30,6 +31,7 @@ export interface LabelSchemaFormModalProps {
   experimentId: string;
   /** When non-null, the modal opens in edit mode pre-populated from the schema. */
   editingSchema: LabelSchema | null;
+  traceQuestionType?: LabelSchemaType;
   visible: boolean;
   onClose: () => void;
   /** Called after a new schema is successfully created (not on edit). */
@@ -46,13 +48,15 @@ export interface LabelSchemaFormModalProps {
 export const LabelSchemaFormModal = ({
   experimentId,
   editingSchema,
+  traceQuestionType,
   visible,
   onClose,
   onCreated,
 }: LabelSchemaFormModalProps) => {
-  const { theme } = useDesignSystemTheme();
   const isEdit = editingSchema != null;
-  const defaultValues = editingSchema ? getFormValuesFromSchema(editingSchema) : DEFAULT_FORM_VALUES;
+  const defaultValues = editingSchema
+    ? getFormValuesFromSchema(editingSchema)
+    : { ...DEFAULT_FORM_VALUES, type: traceQuestionType ?? DEFAULT_FORM_VALUES.type };
   const {
     control,
     handleSubmit,
@@ -82,10 +86,22 @@ export const LabelSchemaFormModal = ({
     createMutation.reset();
     updateMutation.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, editingSchema?.schema_id]);
+  }, [visible, editingSchema?.schema_id, traceQuestionType]);
+
+  const hasReservedTraceName = (name: string) => traceQuestionType && name.trim() === NOTES_ASSESSMENT_NAME;
+  const validateForm = (form: LabelSchemaFormData) => {
+    const errors = validateLabelSchemaForm(form);
+    if (hasReservedTraceName(form.name)) {
+      errors.name = intl.formatMessage({
+        defaultMessage: 'This name is reserved for trace notes.',
+        description: 'Validation message for a trace assessment question that conflicts with the Notes section',
+      });
+    }
+    return errors;
+  };
 
   const onSubmit = async (form: LabelSchemaFormData) => {
-    const errors = validateLabelSchemaForm(form);
+    const errors = validateForm(form);
     if (Object.keys(errors).length > 0) {
       return;
     }
@@ -133,14 +149,25 @@ export const LabelSchemaFormModal = ({
     onClose();
   };
 
-  const validationErrors = validateLabelSchemaForm(watched);
-  const visibleErrors = isSubmitted ? validationErrors : {};
+  const validationErrors = validateForm(watched);
+  const visibleErrors = isSubmitted || hasReservedTraceName(watched.name) ? validationErrors : {};
+  const fields = (
+    <LabelSchemaFormRenderer
+      control={control}
+      isEdit={isEdit}
+      lockAnswerType={Boolean(traceQuestionType)}
+      errors={visibleErrors}
+      watchedValues={{ inputKind: watched.inputKind }}
+    />
+  );
+  const preview = <LabelSchemaPreview formData={watched} />;
 
   return (
     <Modal
       componentId={`${CID}.modal`}
       visible={visible}
       size="wide"
+      dangerouslySetAntdProps={traceQuestionType ? { width: 'min(880px, calc(100% - 32px))' } : undefined}
       title={
         isEdit ? (
           <FormattedMessage defaultMessage="Edit question" description="Edit review question modal title" />
@@ -160,57 +187,66 @@ export const LabelSchemaFormModal = ({
       onOk={handleSubmit(onSubmit)}
       onCancel={handleCancel}
     >
-      <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm, minHeight: 0 }}>
-        <div css={{ display: 'flex', height: FORM_BODY_HEIGHT, minHeight: 0, overflow: 'hidden' }}>
-          <ModelTraceExplorerResizablePane
-            initialRatio={0.55}
-            paneWidth={leftPaneWidth}
-            setPaneWidth={setLeftPaneWidth}
-            leftMinWidth={320}
-            rightMinWidth={320}
-            leftChild={
-              <div
-                css={{
-                  flex: 1,
-                  width: '100%',
-                  overflowY: 'auto',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: theme.spacing.sm,
-                  paddingTop: theme.spacing.sm,
-                  paddingBottom: theme.spacing.md,
-                  paddingRight: theme.spacing.md,
-                  height: '100%',
-                  minHeight: 0,
-                }}
-              >
-                <LabelSchemaFormRenderer
-                  control={control}
-                  isEdit={isEdit}
-                  errors={visibleErrors}
-                  watchedValues={{ inputKind: watched.inputKind }}
-                />
-              </div>
-            }
-            rightChild={
-              <div
-                css={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  height: '100%',
-                  width: '100%',
-                  minHeight: 0,
-                  overflow: 'hidden',
-                  paddingLeft: theme.spacing.md,
-                  borderLeft: `1px solid ${theme.colors.border}`,
-                }}
-              >
-                <LabelSchemaPreview formData={watched} />
-              </div>
-            }
-          />
+      {traceQuestionType ? (
+        <div
+          css={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))',
+            alignItems: 'start',
+            gap: 'var(--db-space-4)',
+          }}
+        >
+          {fields}
+          <div css={{ minWidth: 0 }}>{preview}</div>
         </div>
-      </div>
+      ) : (
+        <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-2)', minHeight: 0 }}>
+          <div css={{ display: 'flex', height: FORM_BODY_HEIGHT, minHeight: 0, overflow: 'hidden' }}>
+            <ModelTraceExplorerResizablePane
+              initialRatio={0.55}
+              paneWidth={leftPaneWidth}
+              setPaneWidth={setLeftPaneWidth}
+              leftMinWidth={320}
+              rightMinWidth={320}
+              leftChild={
+                <div
+                  css={{
+                    flex: 1,
+                    width: '100%',
+                    overflowY: 'auto',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 'var(--db-space-2)',
+                    paddingTop: 'var(--db-space-2)',
+                    paddingBottom: 'var(--db-space-4)',
+                    paddingRight: 'var(--db-space-4)',
+                    height: '100%',
+                    minHeight: 0,
+                  }}
+                >
+                  {fields}
+                </div>
+              }
+              rightChild={
+                <div
+                  css={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    height: '100%',
+                    width: '100%',
+                    minHeight: 0,
+                    overflow: 'hidden',
+                    paddingLeft: 'var(--db-space-4)',
+                    borderLeft: '1px solid var(--db-border-base)',
+                  }}
+                >
+                  {preview}
+                </div>
+              }
+            />
+          </div>
+        </div>
+      )}
     </Modal>
   );
 };

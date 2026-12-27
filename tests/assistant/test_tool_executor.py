@@ -6,13 +6,15 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from mlflow.assistant.config import PermissionsConfig
+from mlflow.assistant.config import PermissionsConfig, set_config_user
 from mlflow.assistant.providers.base import assistant_sandbox_enabled
 from mlflow.assistant.providers.tool_executor import (
     _execute_bash_in_sandbox,
     _execute_bash_on_host,
     _execute_file_tool_in_sandbox,
     execute_tool,
+    set_remote_caller,
+    set_tool_workspace,
 )
 from mlflow.server.sandbox import SandboxResult, SandboxUnavailableError
 
@@ -275,7 +277,7 @@ def test_bash_full_access_allows_any_command():
     ],
 )
 def test_execute_bash_on_host_without_asyncio_subprocess_support(
-    command, full_access, expected_run_args
+    command, full_access, expected_run_args, tmp_path
 ):
     with (
         mock.patch(
@@ -291,7 +293,7 @@ def test_execute_bash_on_host_without_asyncio_subprocess_support(
         ) as run,
     ):
         result, is_error = _run(
-            _execute_bash_on_host(command, cwd=None, tracking_uri=None, full_access=full_access)
+            _execute_bash_on_host(command, cwd=tmp_path, tracking_uri=None, full_access=full_access)
         )
 
     assert not is_error
@@ -314,6 +316,76 @@ def test_execute_bash_on_host_timeout():
 
     assert result == ("Command timed out after 120 seconds", True)
     run.assert_called_once()
+
+
+def test_execute_bash_on_host_refuses_python_without_project_in_restricted_mode():
+    with mock.patch("mlflow.assistant.providers.tool_executor.subprocess.run") as run:
+        result = _run(
+            _execute_bash_on_host(
+                'python3 -c "print(1)"', cwd=None, tracking_uri=None, full_access=False
+            )
+        )
+
+    assert result == ("Permission denied: python3 requires a configured project directory", True)
+    run.assert_not_called()
+
+
+def test_execute_bash_on_host_runs_python_without_project_with_full_access():
+    result = _run(
+        _execute_bash_on_host(
+            'python3 -c "print(1)"', cwd=None, tracking_uri=None, full_access=True
+        )
+    )
+
+    assert result == ("1", False)
+
+
+@pytest.mark.usefixtures("authenticated_user", "restricted_caller")
+def test_restricted_bash_on_host_denies_python_without_project():
+    # The static check sees the sandbox on and passes, so the call reaches the host guard.
+    with (
+        mock.patch(
+            "mlflow.assistant.providers.tool_executor.assistant_sandbox_enabled",
+            side_effect=[True, False],
+        ) as sandbox_enabled,
+        mock.patch("mlflow.server.sandbox.run_in_sandbox") as run_sandbox,
+        mock.patch("mlflow.assistant.providers.tool_executor.subprocess.run") as run,
+    ):
+        result = _run(
+            execute_tool(
+                "Bash", {"command": 'python3 -c "print(1)"'}, permissions=PermissionsConfig()
+            )
+        )
+
+    assert result == ("Permission denied: python3 requires a configured project directory", True)
+    assert sandbox_enabled.call_count == 2
+    run_sandbox.assert_not_called()
+    run.assert_not_called()
+
+
+@pytest.mark.usefixtures("authenticated_user", "restricted_caller")
+def test_restricted_bash_with_sandbox_off_denies_python_without_project_for_a_signed_in_caller():
+    command = 'python3 -c "print(1)"'
+    message = "Permission denied: python3 requires a configured project directory"
+    with (
+        mock.patch(
+            "mlflow.assistant.providers.tool_executor.assistant_sandbox_enabled",
+            return_value=False,
+        ),
+        mock.patch("mlflow.server.sandbox.run_in_sandbox") as run_sandbox,
+        mock.patch("mlflow.assistant.providers.tool_executor.subprocess.run") as run,
+    ):
+        via_execute_tool = _run(
+            execute_tool("Bash", {"command": command}, permissions=PermissionsConfig())
+        )
+        on_host = _run(
+            _execute_bash_on_host(command, cwd=None, tracking_uri=None, full_access=False)
+        )
+
+    assert via_execute_tool == (message, True)
+    assert on_host == (message, True)
+    run_sandbox.assert_not_called()
+    run.assert_not_called()
 
 
 def test_full_access_bypasses_permission_checks(workspace):
@@ -526,6 +598,20 @@ def sandbox_on():
         yield
 
 
+@pytest.fixture
+def authenticated_user():
+    set_config_user("alice")
+    yield
+    set_config_user(None)
+
+
+@pytest.fixture
+def restricted_caller():
+    set_remote_caller(True)
+    yield
+    set_remote_caller(False)
+
+
 @pytest.mark.usefixtures("sandbox_on")
 def test_restricted_bash_in_sandbox_supports_pipes_and_redirects():
     # The command from the bug report, with no project directory (the usual remote case).
@@ -550,7 +636,6 @@ def test_restricted_bash_in_sandbox_supports_pipes_and_redirects():
     ("command", "message"),
     [
         # Every chained command is checked, not only the first one.
-        ('mlflow --version; python3 -c "print(1)"', "requires a configured project"),
         ("mlflow --version && curl https://example.com", "commands are allowed"),
         ("mlflow runs list | sed -n 1p", "commands are allowed"),
         # GNU sort can run a program through --compress-program.
@@ -607,6 +692,74 @@ def test_restricted_bash_in_sandbox_allows_python_in_a_project(workspace):
         )
 
     assert result == ("1", False)
+
+
+@pytest.mark.usefixtures("sandbox_on", "authenticated_user", "restricted_caller")
+@pytest.mark.parametrize(
+    "command",
+    [
+        'python3 -c "import mlflow; print(mlflow.__version__)"',
+        'mlflow --version; python -c "print(1)"',
+    ],
+)
+def test_restricted_bash_in_sandbox_allows_python_without_a_project_for_an_authenticated_user(
+    command,
+):
+    with mock.patch(
+        "mlflow.server.sandbox.run_in_sandbox",
+        return_value=SandboxResult(exit_code=0, output="1"),
+    ) as run:
+        result = _run(execute_tool("Bash", {"command": command}, permissions=PermissionsConfig()))
+
+    assert result == ("1", False)
+    args, kwargs = run.call_args
+    assert args[0] == [command]
+    assert kwargs["workdir"] is None
+
+
+@pytest.mark.usefixtures("sandbox_on")
+@pytest.mark.parametrize(
+    ("command", "name"),
+    [
+        ('python3 -c "print(1)"', "python3"),
+        ('mlflow --version; python3 -c "print(1)"', "python3"),
+        ('mlflow --version | python -c "print(1)"', "python"),
+    ],
+)
+def test_restricted_bash_in_sandbox_refuses_python_without_a_project_or_authenticated_user(
+    command, name
+):
+    with mock.patch("mlflow.server.sandbox.run_in_sandbox") as run:
+        result = _run(execute_tool("Bash", {"command": command}, permissions=PermissionsConfig()))
+
+    assert result == (f"Permission denied: {name} requires a configured project directory", True)
+    run.assert_not_called()
+
+
+@pytest.mark.usefixtures("sandbox_on", "authenticated_user")
+def test_restricted_bash_in_sandbox_refuses_python_without_a_project_for_an_unrestricted_caller():
+    with mock.patch("mlflow.server.sandbox.run_in_sandbox") as run:
+        result = _run(
+            execute_tool(
+                "Bash", {"command": 'python3 -c "print(1)"'}, permissions=PermissionsConfig()
+            )
+        )
+
+    assert result == ("Permission denied: python3 requires a configured project directory", True)
+    run.assert_not_called()
+
+
+@pytest.mark.usefixtures("sandbox_on", "restricted_caller")
+def test_restricted_bash_in_sandbox_refuses_python_without_a_project_for_an_anonymous_caller():
+    with mock.patch("mlflow.server.sandbox.run_in_sandbox") as run:
+        result = _run(
+            execute_tool(
+                "Bash", {"command": 'python3 -c "print(1)"'}, permissions=PermissionsConfig()
+            )
+        )
+
+    assert result == ("Permission denied: python3 requires a configured project directory", True)
+    run.assert_not_called()
 
 
 @pytest.mark.usefixtures("sandbox_on")
@@ -712,6 +865,34 @@ def test_execute_bash_in_sandbox_forwards_config_not_secrets(monkeypatch):
     assert "DATABRICKS_TOKEN" not in env
 
 
+async def _bash_env(sandbox: bool, workspace: str | None) -> dict[str, str]:
+    set_tool_workspace(workspace)
+    if sandbox:
+        with mock.patch(
+            "mlflow.server.sandbox.run_in_sandbox",
+            return_value=SandboxResult(exit_code=0, output="ok"),
+        ) as run:
+            await _execute_bash_in_sandbox("mlflow --version", None, "http://localhost:5000")
+        run.assert_called_once()
+        return run.call_args.kwargs["environment"]
+    with mock.patch(
+        "mlflow.assistant.providers.tool_executor.subprocess.run",
+        return_value=subprocess.CompletedProcess([], 0, b"ok", b""),
+    ) as run:
+        await _execute_bash_on_host("mlflow --version", None, "http://localhost:5000", False)
+    run.assert_called_once()
+    return run.call_args.kwargs["env"]
+
+
+@pytest.mark.parametrize("sandbox", [False, True])
+@pytest.mark.parametrize("workspace", ["team-a", None])
+def test_execute_bash_forwards_turn_workspace(monkeypatch, sandbox, workspace):
+    # The server's own MLFLOW_WORKSPACE never reaches the tool, even when no workspace is bound.
+    monkeypatch.setenv("MLFLOW_WORKSPACE", "server-workspace")
+    env = _run(_bash_env(sandbox, workspace))
+    assert env.get("MLFLOW_WORKSPACE") == workspace
+
+
 # The credential portion is assembled from parts so no literal connection string is committed to
 # source (keeps the secret scanner from flagging these deliberately credential-bearing fixtures).
 _FAKE_USERINFO = "u:p"
@@ -764,7 +945,7 @@ def test_execute_bash_in_sandbox_unavailable_does_not_fall_back_to_host():
 def test_execute_bash_on_host_does_not_pass_on_the_server_internal_secrets(monkeypatch):
     monkeypatch.setenv("_MLFLOW_ASSISTANT_DELEGATION_SIGNING_KEY", "signing-secret")
     monkeypatch.setenv("_MLFLOW_INTERNAL_GATEWAY_AUTH_TOKEN", "gateway-secret")
-    monkeypatch.setattr("mlflow.assistant.config.get_config_user", lambda: "alice")
+    monkeypatch.setattr("mlflow.assistant.providers.tool_executor.get_config_user", lambda: "alice")
 
     result, is_error = _run(
         _execute_bash_on_host("env", cwd=None, tracking_uri=None, full_access=True)

@@ -1232,6 +1232,30 @@ def test_client_load_table_uses_client_tracking_uri(tmp_path, file_type):
     reason="Skinny client does not support the np or pandas dependencies",
 )
 @pytest.mark.parametrize("file_type", ["json", "parquet"])
+def test_client_load_table_extra_columns_do_not_overwrite_existing_columns(
+    tmp_path, db_uri, file_type
+):
+    client = MlflowClient(tracking_uri=db_uri)
+    experiment_id = client.create_experiment(
+        "table", artifact_location=(tmp_path / "artifacts").as_uri()
+    )
+    run_id = client.create_run(experiment_id).info.run_id
+    artifact_file = f"summary.{file_type}"
+    client.log_table(run_id, {"run_id": ["upstream"], "run_id_": ["previous"]}, artifact_file)
+
+    output_df = client.load_table(experiment_id, artifact_file, extra_columns=["run_id"])
+    assert output_df.to_dict("list") == {
+        "run_id": ["upstream"],
+        "run_id_": ["previous"],
+        "run_id__": [run_id],
+    }
+
+
+@pytest.mark.skipif(
+    "MLFLOW_SKINNY" in os.environ,
+    reason="Skinny client does not support the np or pandas dependencies",
+)
+@pytest.mark.parametrize("file_type", ["json", "parquet"])
 def test_log_table_with_datetime_columns(file_type):
     import pandas as pd
 

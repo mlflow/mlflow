@@ -44,4 +44,26 @@ jobs:
             - [`update_changelog.py`](dev/update_changelog.py)
             - [`check_patch_prs.py`](dev/check_patch_prs.py)
 
-          If "Rebase and merge" is disabled, follow [Configuring commit rebasing for pull requests](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/configuring-commit-rebasing-for-pull-requests) to enable it.'
+          ### Merge this PR with the GitHub CLI
+
+          **You need repository admin permissions to change the merge settings.**
+          Once this PR is ready, run the commands below to merge it. If rebase merging
+          is disabled, the script enables it for the entire repository and disables
+          it again even if the merge fails.
+
+          ```bash
+          bash <<"BASH"
+          set -e
+          repo='"$REPO"'
+          set_rebase() {
+            gh api --method PATCH "repos/$repo" -F allow_rebase_merge="$1" --silent
+          }
+
+          enabled=$(gh api "repos/$repo" --jq .allow_rebase_merge)
+          if [ "$enabled" = false ]; then
+            trap "set_rebase false" EXIT
+            set_rebase true
+          fi
+          gh pr merge '"$PR"' --repo "$repo" --rebase
+          BASH
+          ```'

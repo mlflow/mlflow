@@ -39,7 +39,7 @@ const CollapsiblePanel: React.FC<CollapsiblePanelProps> = ({
   return (
     <div
       css={{
-        borderBottom: isLast ? 'none' : `1px solid ${theme.colors.borderDecorative}`,
+        borderBottom: isLast ? 'none' : '1px solid var(--db-border-base)',
       }}
     >
       <button
@@ -51,7 +51,7 @@ const CollapsiblePanel: React.FC<CollapsiblePanelProps> = ({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: `${theme.spacing.md}px 0`,
+          padding: 'var(--db-space-4) 0',
           fontSize: theme.typography.fontSizeLg,
           fontWeight: theme.typography.typographyBoldFontWeight,
           lineHeight: theme.typography.lineHeightLg,
@@ -64,9 +64,9 @@ const CollapsiblePanel: React.FC<CollapsiblePanelProps> = ({
             backgroundColor: 'transparent',
           },
           '&:focus-visible': {
-            outline: `2px solid ${theme.colors.actionPrimaryBackgroundDefault}`,
+            outline: `2px solid ${theme.colors.actionDefaultBorderFocus}`,
             outlineOffset: '2px',
-            borderRadius: theme.borders.borderRadiusMd,
+            borderRadius: theme.borders.borderRadiusSm,
           },
         }}
       >
@@ -84,7 +84,7 @@ const CollapsiblePanel: React.FC<CollapsiblePanelProps> = ({
           }
         />
       </button>
-      {isExpanded && <div css={{ paddingBottom: theme.spacing.md }}>{children}</div>}
+      {isExpanded && <div css={{ paddingBottom: 'var(--db-space-4)' }}>{children}</div>}
     </div>
   );
 };
@@ -112,7 +112,6 @@ export const ScorerFormAccordion = forwardRef<ScorerFormAccordionHandle, ScorerF
     },
     ref,
   ) {
-    const { theme } = useDesignSystemTheme();
     const [activeSection, setActiveSection] = useState<AccordionSection | null>(initialSection);
 
     const disableMonitoring = useWatch({ control, name: 'disableMonitoring' });
@@ -141,7 +140,7 @@ export const ScorerFormAccordion = forwardRef<ScorerFormAccordionHandle, ScorerF
           isExpanded={activeSection === AccordionSection.GENERAL}
           onToggle={handleToggle}
         >
-          <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md }}>{generalSection}</div>
+          <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-4)' }}>{generalSection}</div>
         </CollapsiblePanel>
 
         <CollapsiblePanel
@@ -156,7 +155,7 @@ export const ScorerFormAccordion = forwardRef<ScorerFormAccordionHandle, ScorerF
           onToggle={handleToggle}
           isLast={!showScoringJob}
         >
-          <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md }}>
+          <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-4)' }}>
             {evaluationCriteriaSection}
           </div>
         </CollapsiblePanel>
@@ -174,7 +173,7 @@ export const ScorerFormAccordion = forwardRef<ScorerFormAccordionHandle, ScorerF
             onToggle={handleToggle}
             isLast
           >
-            <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md }}>
+            <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-4)' }}>
               {automaticEvaluationSection}
             </div>
           </CollapsiblePanel>

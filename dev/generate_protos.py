@@ -4,6 +4,8 @@ import shutil
 import subprocess
 import tempfile
 import textwrap
+import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -268,7 +270,14 @@ def gen_python_protos(protoc_bin: Path, protoc_include_paths: list[Path], out_di
 
 
 def download_file(url: str, output_path: Path) -> None:
-    urllib.request.urlretrieve(url, output_path)
+    for attempt in range(3):
+        try:
+            urllib.request.urlretrieve(url, output_path)
+            return
+        except urllib.error.URLError:
+            if attempt == 2:
+                raise
+            time.sleep(2**attempt)
 
 
 def download_and_extract_protoc(version: Literal["3.19.4", "26.0"]) -> tuple[Path, Path]:

@@ -9,6 +9,7 @@ import {
 import { PredefinedError } from '@databricks/web-shared/errors';
 import invariant from 'invariant';
 import { useNavigate, useParams, Outlet, useLocation, matchPath } from '../../../common/utils/RoutingUtils';
+import { ExperimentTrashGate } from '../../components/experiment-trash/ExperimentTrashGate';
 import { useGetExperimentQuery } from '../../hooks/useExperimentQuery';
 import { useExperimentReduxStoreCompat } from '../../hooks/useExperimentReduxStoreCompat';
 import { ExperimentPageHeaderWithDescription } from '../../components/experiment-page/components/ExperimentPageHeaderWithDescription';
@@ -48,6 +49,7 @@ import {
   ExperimentPageShellExperimentDescription,
 } from './ExperimentPageShellExperimentActions';
 import { ExperimentPageLayoutProvider } from './ExperimentPageLayout';
+import { useObserveIssueDetectionRuns } from '../experiment-issues/useObserveIssueDetectionRuns';
 
 // Lazy so experiment tabs other than evaluation runs don't load the evaluation flow's modules.
 const RunEvaluationButton = React.lazy(() =>
@@ -140,6 +142,10 @@ const ExperimentPageTabsImpl = () => {
       ? inferredExperimentKind
       : undefined) ??
     ExperimentKind.GENAI_DEVELOPMENT;
+  useObserveIssueDetectionRuns(
+    experimentId,
+    Boolean(experiment) && (activeTab === ExperimentPageTabName.Issues || isGenAIExperimentKind(displayExperimentKind)),
+  );
   const revampFlagEnabled = shouldEnableNewEvalRunsUi();
   const [experimentPageLayoutContainer, setExperimentPageLayoutContainer] = useState<HTMLElement | null>(null);
   const showRevamp =
@@ -218,15 +224,6 @@ const ExperimentPageTabsImpl = () => {
     </React.Suspense>
   );
 
-  const contentWrapperCss = {
-    display: 'flex',
-    flexDirection: 'column' as const,
-    padding: theme.spacing.sm,
-    flex: 1,
-    minWidth: 0,
-    minHeight: 0,
-  };
-
   // Saved-views controls live in the header (the page-level action cluster) rather than the runs
   // toolbar, since a view is a container over the toolbar's column/filter/sort selectors. The Views
   // dropdown reads saved-view tags and the active-view URL param only, and the Save modal
@@ -255,8 +252,10 @@ const ExperimentPageTabsImpl = () => {
     />
   );
   // Review queue focus mode hides the page header; with the shell that is the breadcrumb row.
-  const mainContent = showRevamp ? (
+  // Keep routed tab state when experiment metadata switches the page layout.
+  const mainContent = (
     <ExperimentPageMainContent
+      revamped={showRevamp}
       breadcrumbs={
         headerHidden ? undefined : <ExperimentPageBreadcrumbs experiment={experiment as unknown as ExperimentEntity} />
       }
@@ -274,8 +273,6 @@ const ExperimentPageTabsImpl = () => {
     >
       {outletComponent}
     </ExperimentPageMainContent>
-  ) : (
-    <div css={contentWrapperCss}>{outletComponent}</div>
   );
 
   const pageContents = (
@@ -353,6 +350,7 @@ const ExperimentPageTabsImpl = () => {
 };
 
 const ExperimentPageTabs = () => {
+  const { experimentId } = useParams();
   const { theme } = useDesignSystemTheme();
 
   return (
@@ -369,7 +367,9 @@ const ExperimentPageTabs = () => {
           height: '100%',
         }}
       >
-        <ExperimentPageTabsImpl />
+        <ExperimentTrashGate experimentId={experimentId}>
+          <ExperimentPageTabsImpl />
+        </ExperimentTrashGate>
       </div>
     </HeaderVisibilityProvider>
   );

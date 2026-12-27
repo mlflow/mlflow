@@ -1,12 +1,15 @@
 import sys
 from unittest import mock
 
+import pandas as pd
 import pytest
 
 import mlflow
+from mlflow.entities.model_registry import PromptVersion
 from mlflow.exceptions import MlflowException
 from mlflow.genai.judges import make_judge
 from mlflow.genai.optimize.job import (
+    _PROMPT_FORMAT_OPTIONS,
     OptimizerType,
     _build_predict_fn,
     _create_optimizer,
@@ -21,6 +24,7 @@ from mlflow.protos.prompt_optimization_pb2 import (
     OPTIMIZER_TYPE_METAPROMPT,
     OPTIMIZER_TYPE_UNSPECIFIED,
 )
+from mlflow.tracking import MlflowClient
 
 
 def test_create_gepa_optimizer_success():
@@ -215,6 +219,84 @@ def test_build_predict_fn_success():
         mock_prompt.format.assert_called_with(question="What is AI?")
 
 
+@pytest.mark.parametrize("reserved_key", ["use_jinja_sandbox", "allow_partial"])
+def test_build_predict_fn_rejects_format_options_in_inputs(reserved_key):
+    prompt = PromptVersion(
+        name="test",
+        version=1,
+        template="{% if q %}{{ q }}{% endif %}{{ ().__class__ }}",
+        model_config={"provider": "openai", "model_name": "gpt-4o"},
+    )
+    mock_litellm = mock.MagicMock()
+
+    with (
+        mock.patch(
+            "mlflow.genai.optimize.job.load_prompt", return_value=prompt
+        ) as mock_load_prompt,
+        mock.patch.dict("sys.modules", {"litellm": mock_litellm}),
+        mock.patch.object(prompt, "format", wraps=prompt.format) as mock_format,
+    ):
+        predict_fn = _build_predict_fn("prompts:/test/1")
+        with pytest.raises(MlflowException, match="reserved names"):
+            predict_fn(q="hi", **{reserved_key: False})
+
+    mock_load_prompt.assert_called_once_with("prompts:/test/1")
+    mock_format.assert_not_called()
+    mock_litellm.completion.assert_not_called()
+
+
+def test_prompt_format_options_match_prompt_version_format():
+    assert _PROMPT_FORMAT_OPTIONS == {"allow_partial", "use_jinja_sandbox"}
+
+
+@pytest.mark.parametrize(
+    ("to_df_result", "match"),
+    [
+        (
+            pd.DataFrame({"inputs": [{"q": "first"}, {"q": "second", "use_jinja_sandbox": False}]}),
+            "reserved names",
+        ),
+        (
+            pd.DataFrame({"inputs": [{"q": "first"}, {"q": "second", "allow_partial": False}]}),
+            "reserved names",
+        ),
+        (MlflowException("Failed to load dataset records"), "Failed to load dataset records"),
+    ],
+)
+def test_optimize_prompts_job_marks_run_failed_on_dataset_errors(to_df_result, match):
+    # The handler pre-creates the run, so the job must not leave it RUNNING when the dataset
+    # cannot be loaded or contains a reserved name in any record.
+    run_id = MlflowClient().create_run(experiment_id="0").info.run_id
+    mock_dataset = mock.MagicMock()
+    mock_dataset.to_df.side_effect = [to_df_result]
+
+    with (
+        mock.patch(
+            "mlflow.genai.optimize.job.get_dataset", return_value=mock_dataset
+        ) as mock_get_dataset,
+        mock.patch("mlflow.genai.optimize.job._build_predict_fn"),
+        mock.patch("mlflow.genai.optimize.job._create_optimizer"),
+        mock.patch("mlflow.genai.optimize.job._load_scorers"),
+        mock.patch("mlflow.genai.optimize.job.load_prompt"),
+        mock.patch("mlflow.genai.optimize.job.optimize_prompts") as mock_optimize_prompts,
+    ):
+        with pytest.raises(MlflowException, match=match):
+            optimize_prompts_job(
+                run_id=run_id,
+                experiment_id="0",
+                prompt_uri="prompts:/test/1",
+                dataset_id="dataset-123",
+                optimizer_type="gepa",
+                optimizer_config=None,
+                scorer_names=["Correctness"],
+            )
+
+    mock_get_dataset.assert_called_once_with(dataset_id="dataset-123")
+    mock_dataset.to_df.assert_called_once_with()
+    mock_optimize_prompts.assert_not_called()
+    assert MlflowClient().get_run(run_id).info.status == "FAILED"
+
+
 def test_build_predict_fn_missing_model_config():
     mock_prompt = mock.MagicMock()
     mock_prompt.model_config = None
@@ -261,6 +343,9 @@ def test_optimize_prompts_job_has_metadata():
 
 def test_optimize_prompts_job_calls():
     mock_dataset = mock.MagicMock()
+    mock_dataset.to_df.return_value = pd.DataFrame({
+        "inputs": [{"question": "What is AI?"}, {"question": "What is ML?"}]
+    })
 
     mock_prompt = mock.MagicMock()
     mock_prompt.model_config = {"provider": "openai", "model_name": "gpt-4o"}
@@ -319,12 +404,13 @@ def test_optimize_prompts_job_calls():
         # Verify optimize_prompts was called with correct args
         mock_optimize_prompts.assert_called_once_with(
             predict_fn=mock_predict_fn,
-            train_data=mock_dataset,
+            train_data=mock_dataset.to_df.return_value,
             prompt_uris=["prompts:/test/1"],
             optimizer=mock_optimizer,
             scorers=mock_loaded_scorers,
             enable_tracking=True,
         )
+        mock_dataset.to_df.assert_called_once_with()
 
 
 def test_optimize_prompts_job_result_structure():

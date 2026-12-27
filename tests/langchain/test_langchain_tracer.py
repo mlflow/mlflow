@@ -1,3 +1,4 @@
+import contextvars
 import json
 import random
 import time
@@ -22,17 +23,30 @@ from langchain_core.runnables import RunnableLambda
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from langchain_text_splitters.character import CharacterTextSplitter
+from opentelemetry import trace as otel_trace
+from opentelemetry.sdk.trace import TracerProvider as SdkTracerProvider
 
 import mlflow
 from mlflow.entities import Document as MlflowDocument
 from mlflow.entities import SpanLogLevel, Trace
+from mlflow.entities.span import NO_OP_SPAN_TRACE_ID, NoOpSpan
 from mlflow.entities.span_event import SpanEvent
 from mlflow.entities.span_status import SpanStatus, SpanStatusCode
+from mlflow.environment_variables import MLFLOW_TRACE_SAMPLING_RATIO
 from mlflow.exceptions import MlflowException
-from mlflow.langchain.langchain_tracer import MlflowLangchainTracer
+from mlflow.langchain.langchain_tracer import (
+    MlflowLangchainTracer,
+    _maybe_detach_ended_current_span,
+)
 from mlflow.langchain.model import _LangChainModelWrapper
 from mlflow.tracing.constant import SpanAttributeKey
-from mlflow.tracing.provider import trace_disabled
+from mlflow.tracing.distributed import set_tracing_context_from_http_request_headers
+from mlflow.tracing.provider import (
+    get_current_otel_span,
+    safe_set_span_in_context,
+    trace_disabled,
+)
+from mlflow.tracing.sampling import _SAMPLING_RATIO_OVERRIDE
 
 from tests.tracing.helper import get_traces
 
@@ -536,6 +550,28 @@ def test_tool_success():
     _validate_trace_json_serialization(trace)
 
 
+@pytest.mark.parametrize(
+    ("serialized", "expected_name"),
+    [
+        (None, "chain"),
+        ({}, "chain"),
+        ({"name": None}, "chain"),
+        ({"name": None, "id": ["langgraph", "RunnableCallable"]}, "RunnableCallable"),
+        ({"id": ["langchain", "RunnableLambda"]}, "RunnableLambda"),
+        ({"name": "my_chain", "id": ["langchain", "RunnableLambda"]}, "my_chain"),
+    ],
+)
+def test_chain_span_name_falls_back_when_serialized_has_no_name(serialized, expected_name):
+    callback = MlflowLangchainTracer()
+    run_id = str(uuid.uuid4())
+    callback.on_chain_start(serialized, {"input": "test"}, run_id=run_id, name=None)
+    callback.on_chain_end({"output": "test"}, run_id=run_id)
+
+    trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
+    assert [span.name for span in trace.data.spans] == [expected_name]
+    trace.data.spans[0].to_otel_proto()
+
+
 def test_tracer_thread_safe():
     tracer = MlflowLangchainTracer()
 
@@ -841,3 +877,136 @@ def test_chat_model_no_provider_when_type_missing():
 def test_tracer_run_inline_parameter(run_tracer_inline):
     tracer = MlflowLangchainTracer(run_inline=run_tracer_inline)
     assert tracer.run_inline == run_tracer_inline
+
+
+def test_tracer_starts_new_trace_when_ended_root_span_remains_in_context():
+    tracer = MlflowLangchainTracer(run_inline=True)
+    serialized = {"id": ["langchain", "RunnableSequence"]}
+
+    def run_sequential_root_chains():
+        for i in range(2):
+            run_id = uuid.uuid4()
+            tracer.on_chain_start(serialized, {"input": i}, run_id=run_id)
+            # End the span in a copied context, as LangChain does for async inline callbacks,
+            # so that the ended root span stays current in the caller's context.
+            contextvars.copy_context().run(tracer.on_chain_end, {"output": i}, run_id=run_id)
+
+    # Keep the leftover ended span out of the test's own context.
+    contextvars.copy_context().run(run_sequential_root_chains)
+
+    traces = get_traces()
+    assert len(traces) == 2
+    assert traces[0].info.trace_id != traces[1].info.trace_id
+    for trace in traces:
+        assert len(trace.data.spans) == 1
+        assert trace.data.spans[0].parent_id is None
+
+
+def test_tracer_samples_new_trace_after_dropped_root_span_remains_in_context(monkeypatch):
+    monkeypatch.setenv(MLFLOW_TRACE_SAMPLING_RATIO.name, "0.0")
+    mlflow.tracing.reset()
+    tracer = MlflowLangchainTracer(run_inline=True)
+    serialized = {"id": ["langchain", "RunnableSequence"]}
+
+    def run_dropped_then_sampled_root_chains():
+        dropped_run_id = uuid.uuid4()
+        tracer.on_chain_start(serialized, {"input": 0}, run_id=dropped_run_id)
+        assert tracer._run_span_mapping[str(dropped_run_id)].span.trace_id == NO_OP_SPAN_TRACE_ID
+        # End the span in a copied context, as LangChain does for async inline callbacks,
+        # so that the dropped root span stays current in the caller's context.
+        contextvars.copy_context().run(tracer.on_chain_end, {"output": 0}, run_id=dropped_run_id)
+
+        _SAMPLING_RATIO_OVERRIDE.set(1.0)
+        sampled_run_id = uuid.uuid4()
+        tracer.on_chain_start(serialized, {"input": 1}, run_id=sampled_run_id)
+        contextvars.copy_context().run(tracer.on_chain_end, {"output": 1}, run_id=sampled_run_id)
+
+    contextvars.copy_context().run(run_dropped_then_sampled_root_chains)
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert len(traces[0].data.spans) == 1
+    assert traces[0].data.spans[0].parent_id is None
+
+
+def test_tracer_keeps_active_dropped_root_span_as_parent(monkeypatch):
+    monkeypatch.setenv(MLFLOW_TRACE_SAMPLING_RATIO.name, "0.0")
+    mlflow.tracing.reset()
+    tracer = MlflowLangchainTracer(run_inline=True)
+    serialized = {"id": ["langchain", "RunnableSequence"]}
+
+    def run_root_chain_inside_dropped_root_chain():
+        outer_run_id = uuid.uuid4()
+        inner_run_id = uuid.uuid4()
+        tracer.on_chain_start(serialized, {"input": 0}, run_id=outer_run_id)
+        _SAMPLING_RATIO_OVERRIDE.set(1.0)
+        tracer.on_chain_start(serialized, {"input": 1}, run_id=inner_run_id)
+        assert tracer._run_span_mapping[str(inner_run_id)].span.trace_id == NO_OP_SPAN_TRACE_ID
+        tracer.on_chain_end({"output": 1}, run_id=inner_run_id)
+        tracer.on_chain_end({"output": 0}, run_id=outer_run_id)
+
+    contextvars.copy_context().run(run_root_chain_inside_dropped_root_chain)
+
+    assert get_traces() == []
+
+
+def test_tracer_keeps_remote_parent_when_ended_nested_span_remains_in_context():
+    tracer = MlflowLangchainTracer(run_inline=True)
+    remote_trace_id = "abab" * 8
+    remote_span_id = "cdcd" * 4
+    headers = {"traceparent": f"00-{remote_trace_id}-{remote_span_id}-01"}
+
+    def run_sequential_graphs():
+        root_spans = []
+        for i in range(2):
+            root_run_id = uuid.uuid4()
+            node_run_id = uuid.uuid4()
+            tracer.on_chain_start({"id": ["LangGraph"]}, {"input": i}, run_id=root_run_id)
+            root_spans.append(tracer._run_span_mapping[str(root_run_id)].span)
+            tracer.on_chain_start(
+                {"id": ["node"]}, {"input": i}, run_id=node_run_id, parent_run_id=root_run_id
+            )
+            # End both spans in copied contexts, as LangChain does for async inline callbacks,
+            # so that the ended nested span stays current in the caller's context.
+            contextvars.copy_context().run(tracer.on_chain_end, {"output": i}, run_id=node_run_id)
+            contextvars.copy_context().run(tracer.on_chain_end, {"output": i}, run_id=root_run_id)
+        return root_spans
+
+    with set_tracing_context_from_http_request_headers(headers):
+        root_spans = contextvars.copy_context().run(run_sequential_graphs)
+
+    for span in root_spans:
+        assert span._span.context.trace_id == int(remote_trace_id, 16)
+        assert span.parent_id == remote_span_id
+
+
+@pytest.mark.parametrize("use_default_tracer_provider", ["true", "false"])
+def test_maybe_detach_ended_current_span_keeps_remote_parent(
+    monkeypatch, use_default_tracer_provider
+):
+    monkeypatch.setenv("MLFLOW_USE_DEFAULT_TRACER_PROVIDER", use_default_tracer_provider)
+    remote_parent = otel_trace.SpanContext(
+        trace_id=0x1234,
+        span_id=0x5678,
+        is_remote=True,
+        trace_flags=otel_trace.TraceFlags(otel_trace.TraceFlags.SAMPLED),
+    )
+    ended_span = (
+        SdkTracerProvider()
+        .get_tracer(__name__)
+        .start_span(
+            "ended",
+            context=otel_trace.set_span_in_context(otel_trace.NonRecordingSpan(remote_parent)),
+        )
+    )
+    ended_span.end()
+
+    with safe_set_span_in_context(NoOpSpan(otel_span=ended_span)):
+        with _maybe_detach_ended_current_span(None):
+            current_span = get_current_otel_span()
+            assert current_span is not ended_span
+            assert current_span.get_span_context() == remote_parent
+        assert get_current_otel_span() is ended_span
+
+        with _maybe_detach_ended_current_span(MagicMock()):
+            assert get_current_otel_span() is ended_span

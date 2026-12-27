@@ -1,8 +1,9 @@
+import asyncio
+import logging
+import re
 from abc import ABC, abstractmethod
 from enum import Enum
 from typing import Any, AsyncIterable
-
-import numpy as np
 
 import mlflow
 from mlflow.entities import SpanType
@@ -10,11 +11,17 @@ from mlflow.entities.gateway_endpoint import FallbackStrategy
 from mlflow.exceptions import MlflowException
 from mlflow.gateway.base_models import ConfigModel
 from mlflow.gateway.config import EndpointConfig
+from mlflow.gateway.constants import GatewaySpanAttributeKey
 from mlflow.gateway.exceptions import AIGatewayException
+from mlflow.gateway.providers.utils import decode_proxy_path
 from mlflow.gateway.schemas import chat, completions, embeddings
 from mlflow.tracing.constant import SpanAttributeKey, TokenUsageKey
 from mlflow.tracing.fluent import start_span_no_context
+from mlflow.types.chat import ImageContentPart, TextContentPart
 from mlflow.utils.annotations import developer_stable
+from mlflow.utils.validation import _validate_gateway_traffic_weights
+
+_logger = logging.getLogger(__name__)
 
 
 class PassthroughAction(str, Enum):
@@ -102,6 +109,52 @@ def _get_nested(d: dict[str, Any], key: str) -> Any:
             return d.get(key)
 
 
+def _strip_cache_control(payload: chat.RequestPayload) -> chat.RequestPayload:
+    """Return ``payload`` without ``cache_control`` on its text and image content parts.
+
+    The payload is copied before it is changed, because ``FallbackProvider`` hands the same
+    payload to the next provider, which may support prompt caching.
+    """
+
+    def _marked_parts(messages):
+        for message in messages:
+            if isinstance(message.content, list):
+                for part in message.content:
+                    if (
+                        isinstance(part, (TextContentPart, ImageContentPart))
+                        and part.cache_control is not None
+                    ):
+                        yield part
+
+    if next(_marked_parts(payload.messages), None) is None:
+        return payload
+    payload = payload.model_copy(deep=True)
+    for part in _marked_parts(payload.messages):
+        part.cache_control = None
+    return payload
+
+
+def _strip_thought_signatures(payload: chat.RequestPayload) -> chat.RequestPayload:
+    """Return ``payload`` without Gemini ``thought_signature`` values on its tool calls.
+
+    The payload is copied before it is changed, because ``FallbackProvider`` hands the same
+    payload to the next provider, which may be Gemini.
+    """
+
+    def _signed_tool_calls(messages):
+        for message in messages:
+            for tool_call in message.tool_calls or []:
+                if tool_call.thought_signature is not None:
+                    yield tool_call
+
+    if next(_signed_tool_calls(payload.messages), None) is None:
+        return payload
+    payload = payload.model_copy(deep=True)
+    for tool_call in _signed_tool_calls(payload.messages):
+        tool_call.thought_signature = None
+    return payload
+
+
 @developer_stable
 class BaseProvider(ABC):
     """
@@ -116,6 +169,14 @@ class BaseProvider(ABC):
     SUPPORTED_ROUTE_TYPES: tuple[str, ...]
     CONFIG_TYPE: type[ConfigModel]
     PASSTHROUGH_PROVIDER_PATHS: dict[PassthroughAction, str] = {}
+    # Whether the chat routes forward `cache_control` (prompt caching markers) on content
+    # parts. When False, the markers are removed before the request is built, so a backend
+    # that does not know the field never receives it.
+    SUPPORTS_CACHE_CONTROL: bool = False
+    # Whether the chat routes forward Gemini `thought_signature` values on tool calls. When
+    # False, they are removed before the request is built. A client can echo them back on any
+    # route, and a backend that rejects unknown fields (such as OpenAI) would fail the request.
+    SUPPORTS_THOUGHT_SIGNATURES: bool = False
 
     def __init__(self, config: EndpointConfig, enable_tracing: bool = False):
         if self.DISPLAY_NAME == "":
@@ -208,6 +269,31 @@ class BaseProvider(ABC):
             detail=f"The proxy endpoint is not implemented for {self.DISPLAY_NAME} models.",
         )
 
+    def _set_stream_usage_default(self, payload: dict[str, Any]) -> None:
+        if self._enable_tracing or self.config._include_stream_usage:
+            payload["stream_options"] = {
+                "include_usage": True,
+                **(payload.get("stream_options") or {}),
+            }
+
+    @property
+    def supports_chat_streaming(self) -> bool:
+        return type(self)._chat_stream is not BaseProvider._chat_stream
+
+    def _supports_cache_control(self) -> bool:
+        """Whether the chat routes forward `cache_control` markers on content parts.
+
+        Override this when support depends on the configured model.
+        """
+        return self.SUPPORTS_CACHE_CONTROL
+
+    def _supports_thought_signatures(self) -> bool:
+        """Whether the chat routes forward Gemini ``thought_signature`` values on tool calls.
+
+        Override this when support depends on the configured model.
+        """
+        return self.SUPPORTS_THOUGHT_SIGNATURES
+
     # -------------------------------------------------------------------------
     # Public methods (with optional tracing)
     # -------------------------------------------------------------------------
@@ -215,6 +301,10 @@ class BaseProvider(ABC):
     async def chat_stream(
         self, payload: chat.RequestPayload
     ) -> AsyncIterable[chat.StreamResponsePayload]:
+        if not self._supports_cache_control():
+            payload = _strip_cache_control(payload)
+        if not self._supports_thought_signatures():
+            payload = _strip_thought_signatures(payload)
         async for chunk in self._maybe_trace_stream_method(
             "chat_stream", self._chat_stream, payload
         ):
@@ -222,6 +312,10 @@ class BaseProvider(ABC):
             yield chunk
 
     async def chat(self, payload: chat.RequestPayload) -> chat.ResponsePayload:
+        if not self._supports_cache_control():
+            payload = _strip_cache_control(payload)
+        if not self._supports_thought_signatures():
+            payload = _strip_thought_signatures(payload)
         result = await self._maybe_trace_method("chat", self._chat, payload)
         result.provider = self._provider_name
         return result
@@ -259,7 +353,7 @@ class BaseProvider(ABC):
                     if span is not None:
                         span.set_attributes({
                             **self._get_provider_attributes(),
-                            "action": action.value,
+                            GatewaySpanAttributeKey.ACTION: action.value,
                         })
                     async for chunk in result:
                         yield chunk
@@ -273,7 +367,7 @@ class BaseProvider(ABC):
                     if span is not None:
                         span.set_attributes({
                             **self._get_provider_attributes(),
-                            "action": action.value,
+                            GatewaySpanAttributeKey.ACTION: action.value,
                         })
                     if span is not None:
                         if token_usage := self._extract_passthrough_token_usage(action, result):
@@ -281,10 +375,15 @@ class BaseProvider(ABC):
                     return result
 
                 return await passthrough()
-        except Exception as e:
+        except (Exception, asyncio.CancelledError) as e:
             with mlflow.start_span(span_type=SpanType.LLM, name=self._get_span_name()) as span:
-                span.set_attributes({**self._get_provider_attributes(), "action": action.value})
-                raise e
+                span.set_attributes({
+                    **self._get_provider_attributes(),
+                    GatewaySpanAttributeKey.ACTION: action.value,
+                })
+                if isinstance(e, asyncio.CancelledError):
+                    span.set_status("ERROR")
+                raise
 
     async def proxy(
         self,
@@ -303,10 +402,7 @@ class BaseProvider(ABC):
                 async def proxy():
                     span = mlflow.get_current_active_span()
                     if span is not None:
-                        span.set_attributes({
-                            **self._get_provider_attributes(),
-                            "proxy_path": path,
-                        })
+                        span.set_attributes(self._get_proxy_attributes(path, payload))
                     async for chunk in result:
                         yield chunk
 
@@ -317,17 +413,18 @@ class BaseProvider(ABC):
                 async def proxy():
                     span = mlflow.get_current_active_span()
                     if span is not None:
-                        span.set_attributes({
-                            **self._get_provider_attributes(),
-                            "proxy_path": path,
-                        })
+                        span.set_attributes(self._get_proxy_attributes(path, payload))
+                        if token_usage := self._extract_proxy_token_usage(result):
+                            span.set_attribute(SpanAttributeKey.CHAT_USAGE, token_usage)
                     return result
 
                 return await proxy()
-        except Exception as e:
+        except (Exception, asyncio.CancelledError) as e:
             with mlflow.start_span(span_type=SpanType.LLM, name=self._get_span_name()) as span:
-                span.set_attributes({**self._get_provider_attributes(), "proxy_path": path})
-                raise e
+                span.set_attributes(self._get_proxy_attributes(path, payload))
+                if isinstance(e, asyncio.CancelledError):
+                    span.set_status("ERROR")
+                raise
 
     # -------------------------------------------------------------------------
     # Tracing helper methods
@@ -368,6 +465,36 @@ class BaseProvider(ABC):
                 attrs[SpanAttributeKey.MODEL] = model_name
         return attrs
 
+    def _get_proxy_attributes(self, path: str, payload: dict[str, Any]) -> dict[str, str]:
+        """Get span attributes for a raw proxy call.
+
+        The raw proxy forwards the caller's model, which can differ from the endpoint's (e.g.
+        Claude Code uses several models), so record that one for the cost to be correct.
+        """
+        attrs = {
+            **self._get_provider_attributes(),
+            GatewaySpanAttributeKey.PROXY_PATH: path,
+        }
+        # Gemini names the model in the path: v1beta/models/<model>:generateContent
+        # Match on the decoded path, as that is the model the upstream receives.
+        if match := re.search(r"(?:^|/)models/([^/:]+):", decode_proxy_path(path)):
+            attrs[SpanAttributeKey.MODEL] = match.group(1)
+        elif (
+            # The proxy forwards any JSON body, which may not be an object.
+            isinstance(payload, dict) and (model := payload.get("model")) and isinstance(model, str)
+        ):
+            attrs[SpanAttributeKey.MODEL] = model
+        return attrs
+
+    def _extract_proxy_token_usage(self, result: Any) -> dict[str, int] | None:
+        # The raw proxy reaches any upstream API, so a response in an unknown format must not
+        # fail the request.
+        try:
+            return self._extract_passthrough_token_usage(None, result)
+        except Exception:
+            _logger.debug("Failed to extract token usage from proxy response", exc_info=True)
+            return None
+
     def _extract_token_usage(self, result) -> dict[str, int] | None:
         """Extract token usage from a response object if available."""
         if not hasattr(result, "usage") or result.usage is None:
@@ -394,7 +521,7 @@ class BaseProvider(ABC):
         return token_usage or None
 
     def _extract_passthrough_token_usage(
-        self, action: PassthroughAction, result: dict[str, Any]
+        self, action: PassthroughAction | None, result: dict[str, Any]
     ) -> dict[str, int] | None:
         """
         Extract token usage from a passthrough response dictionary.
@@ -403,7 +530,7 @@ class BaseProvider(ABC):
         response formats for passthrough endpoints.
 
         Args:
-            action: The passthrough action that was performed.
+            action: The passthrough action that was performed, or None for the raw proxy.
             result: The raw response dictionary from the provider API.
 
         Returns:
@@ -494,9 +621,17 @@ class BaseProvider(ABC):
 
         span_name = self._get_span_name()
         with mlflow.start_span(span_type=SpanType.LLM, name=span_name) as span:
-            span.set_attributes({**self._get_provider_attributes(), "method": method_name})
+            span.set_attributes({
+                **self._get_provider_attributes(),
+                GatewaySpanAttributeKey.METHOD: method_name,
+            })
 
-            result = await method(*args, **kwargs)
+            try:
+                result = await method(*args, **kwargs)
+            except asyncio.CancelledError:
+                # Cancellation bypasses start_span's Exception handler.
+                span.set_status("ERROR")
+                raise
 
             if token_usage := self._extract_token_usage(result):
                 span.set_attribute(SpanAttributeKey.CHAT_USAGE, token_usage)
@@ -525,8 +660,8 @@ class BaseProvider(ABC):
             parent_span=active_span,
             attributes={
                 **self._get_provider_attributes(),
-                "method": method_name,
-                "streaming": True,
+                GatewaySpanAttributeKey.METHOD: method_name,
+                GatewaySpanAttributeKey.STREAMING: True,
             },
         )
 
@@ -588,8 +723,10 @@ class BaseProvider(ABC):
         accumulated_usage: dict[str, int] = {}
         try:
             async for chunk in stream:
-                chunk_usage = self._extract_streaming_token_usage(chunk)
-                accumulated_usage.update(chunk_usage)
+                try:
+                    accumulated_usage.update(self._extract_streaming_token_usage(chunk))
+                except Exception:
+                    _logger.debug("Failed to extract token usage from chunk", exc_info=True)
                 yield chunk
         finally:
             accumulated_usage = self._normalize_streaming_token_usage(accumulated_usage)
@@ -641,10 +778,12 @@ class TrafficRouteProvider(BaseProvider):
     def __init__(
         self,
         configs: list[EndpointConfig],
-        traffic_splits: list[int],
+        traffic_splits: list[float],
         routing_strategy: str,
         enable_tracing: bool = False,
     ):
+        import numpy as np
+
         from mlflow.gateway.providers import get_provider
 
         if len(configs) != len(traffic_splits):
@@ -657,16 +796,26 @@ class TrafficRouteProvider(BaseProvider):
                 "'routing_strategy' must be 'TRAFFIC_SPLIT'."
             )
 
+        _validate_gateway_traffic_weights(traffic_splits)
+        weights = np.array(traffic_splits, dtype=np.float64)
+
+        # Scale before summing to avoid overflow for large finite weights.
+        weights /= weights.max()
+        self._weights = weights / weights.sum()
         self._providers = [
             get_provider(config.model.provider)(config, enable_tracing=enable_tracing)
             for config in configs
         ]
-        # Normalize the weights to sum to 1
-        self._weights = np.array(traffic_splits, dtype=np.float32) / np.sum(traffic_splits)
         self._indices = np.arange(len(self._providers))
         self._enable_tracing = enable_tracing
 
+    @property
+    def supports_chat_streaming(self) -> bool:
+        return all(provider.supports_chat_streaming for provider in self._providers)
+
     def _get_provider(self):
+        import numpy as np
+
         chosen_index = np.random.choice(self._indices, p=self._weights)
         return self._providers[chosen_index]
 
@@ -742,6 +891,10 @@ class FallbackProvider(BaseProvider):
         max_attempts = max_attempts if max_attempts is not None else len(self._providers)
         self._max_attempts = min(max_attempts, len(self._providers))
         self._strategy = strategy
+
+    @property
+    def supports_chat_streaming(self) -> bool:
+        return all(provider.supports_chat_streaming for provider in self._providers)
 
     async def _execute_with_fallback(self, method_name: str, *args, **kwargs):
         """

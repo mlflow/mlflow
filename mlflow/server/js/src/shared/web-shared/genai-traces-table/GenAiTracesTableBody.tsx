@@ -86,6 +86,7 @@ export const GenAiTracesTableBody = React.memo(
     onTraceTagsEdit,
     enableRowSelection,
     enableGrouping = false,
+    preserveColumnOrder = false,
     allColumns,
     isTableLoading,
     isGroupedBySession,
@@ -128,6 +129,7 @@ export const GenAiTracesTableBody = React.memo(
     onTraceTagsEdit?: (trace: ModelTraceInfoV3) => void;
     enableRowSelection?: boolean;
     enableGrouping?: boolean;
+    preserveColumnOrder?: boolean;
     allColumns: TracesTableColumn[];
     isTableLoading?: boolean;
     isGroupedBySession?: boolean;
@@ -172,8 +174,9 @@ export const GenAiTracesTableBody = React.memo(
     );
 
     const sortedGroupedColumns = useMemo(
-      () => sortGroupedColumns(selectedColumns, isComparing, isGroupedBySession),
-      [selectedColumns, isComparing, isGroupedBySession],
+      () =>
+        preserveColumnOrder ? selectedColumns : sortGroupedColumns(selectedColumns, isComparing, isGroupedBySession),
+      [selectedColumns, isComparing, isGroupedBySession, preserveColumnOrder],
     );
 
     const { columns } = useMemo(() => {
@@ -213,7 +216,7 @@ export const GenAiTracesTableBody = React.memo(
           };
         }
 
-        return { columns: sortColumns(columnsList, selectedColumns) };
+        return { columns: preserveColumnOrder ? columnsList : sortColumns(columnsList, selectedColumns) };
       }
 
       // Create a map of group IDs to their column arrays
@@ -261,6 +264,7 @@ export const GenAiTracesTableBody = React.memo(
       return { columns: topLevelColumns };
     }, [
       sortedGroupedColumns,
+      preserveColumnOrder,
       selectedColumns,
       evaluationInputs,
       isComparing,

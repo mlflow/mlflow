@@ -26,7 +26,7 @@ interface ReviewQueueItemsQueryArgs {
 export const buildReviewQueueItemsQuery = ({ queueId, status, maxResults, pageToken }: ReviewQueueItemsQueryArgs) => ({
   queryKey: [LIST_REVIEW_QUEUE_ITEMS_QUERY_KEY, queueId, status, maxResults, pageToken],
   queryFn: async () => {
-    const params = new URLSearchParams({ queue_id: queueId });
+    const params = new URLSearchParams({ queue_id: queueId, include_assignees: 'true' });
     if (status) {
       params.set('status', status);
     }

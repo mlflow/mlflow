@@ -1,5 +1,5 @@
 import React, { useState, useCallback } from 'react';
-import { Typography, useDesignSystemTheme, SortAscendingIcon, SortDescendingIcon } from '@databricks/design-system';
+import { Typography, SortAscendingIcon, SortDescendingIcon } from '@databricks/design-system';
 
 export type SortDirection = 'asc' | 'desc';
 
@@ -56,8 +56,6 @@ export function SortableHeader<T extends string>({
   children,
   centered,
 }: SortableHeaderProps<T>) {
-  const { theme } = useDesignSystemTheme();
-
   return (
     <div
       role="button"
@@ -67,13 +65,13 @@ export function SortableHeader<T extends string>({
       css={{
         display: 'flex',
         alignItems: 'center',
-        gap: theme.spacing.xs,
+        gap: 'var(--db-space-1)',
         cursor: 'pointer',
         justifyContent: centered ? 'center' : 'flex-start',
-        color: theme.colors.textSecondary,
-        fontSize: theme.typography.fontSizeSm,
-        fontWeight: 600,
-        '&:hover': { color: theme.colors.textPrimary },
+        color: 'var(--db-text-subtle)',
+        fontSize: 'var(--db-font-size-sm)',
+        fontWeight: 'var(--db-font-weight-semibold)',
+        '&:hover': { color: 'var(--db-text-base)' },
       }}
     >
       {children}
@@ -88,23 +86,21 @@ export function SortableHeader<T extends string>({
  * @param gridColumns - CSS grid-template-columns value (e.g., 'minmax(80px, 2fr) 1fr 1fr')
  */
 export function useSummaryTableStyles(gridColumns: string) {
-  const { theme } = useDesignSystemTheme();
-
   const rowStyle = {
     display: 'grid',
     gridTemplateColumns: gridColumns,
-    gap: theme.spacing.lg,
-    borderBottom: `1px solid ${theme.colors.border}`,
+    gap: 'var(--db-space-6)',
+    borderBottom: '1px solid var(--db-border-base)',
   } as const;
 
   const headerRowStyle = {
     ...rowStyle,
-    padding: `${theme.spacing.sm}px ${theme.spacing.lg}px ${theme.spacing.sm}px 0`,
+    padding: 'var(--db-space-2) var(--db-space-6) var(--db-space-2) 0',
   } as const;
 
   const bodyRowStyle = {
     ...rowStyle,
-    padding: `${theme.spacing.md}px ${theme.spacing.lg}px ${theme.spacing.md}px 0`,
+    padding: 'var(--db-space-4) var(--db-space-6) var(--db-space-4) 0',
     alignItems: 'center',
     '&:last-child': { borderBottom: 'none' },
   } as const;
@@ -128,8 +124,6 @@ interface LinkableNameCellProps {
  * Clicking scrolls to the specified element. Used for linking summary table rows to their charts.
  */
 export const LinkableNameCell: React.FC<LinkableNameCellProps> = ({ name, color, scrollToElementId }) => {
-  const { theme } = useDesignSystemTheme();
-
   const handleClick = () => {
     const element = document.getElementById(scrollToElementId);
     if (element) {
@@ -146,15 +140,15 @@ export const LinkableNameCell: React.FC<LinkableNameCellProps> = ({ name, color,
       css={{
         display: 'flex',
         alignItems: 'center',
-        gap: theme.spacing.sm,
+        gap: 'var(--db-space-2)',
         cursor: 'pointer',
         '&:hover': { textDecoration: 'underline' },
       }}
     >
       <div
         css={{
-          width: 8,
-          height: 8,
+          width: 'var(--db-size-2)',
+          height: 'var(--db-size-2)',
           borderRadius: '50%',
           backgroundColor: color,
           flexShrink: 0,
@@ -162,11 +156,11 @@ export const LinkableNameCell: React.FC<LinkableNameCellProps> = ({ name, color,
       />
       <Typography.Text
         css={{
-          fontFamily: 'monospace',
+          fontFamily: 'var(--db-mono-font-family)',
           overflow: 'hidden',
           textOverflow: 'ellipsis',
           whiteSpace: 'nowrap',
-          color: theme.colors.actionPrimaryBackgroundDefault,
+          color: 'var(--db-accent-text)',
         }}
       >
         {name}

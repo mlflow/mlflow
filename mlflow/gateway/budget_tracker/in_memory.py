@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta, timezone
 
 from mlflow.entities.gateway_budget_policy import BudgetAction, GatewayBudgetPolicy
 from mlflow.gateway.budget_tracker import (
@@ -13,7 +14,56 @@ from mlflow.gateway.budget_tracker import (
     _compute_window_end,
     _compute_window_start,
     _policy_applies,
+    _trackable_policies,
+    _window_as_of,
 )
+
+# Traces are indexed by request start, but cost arrives after streaming and export.
+# Re-read recent requests on every refresh and periodically catch later arrivals.
+_LOOKBACK = timedelta(minutes=30)
+_FULL_REFRESH_INTERVAL = timedelta(hours=1)
+
+
+@dataclass(frozen=True)
+class _SpendCheckpoint:
+    until: datetime
+    spend: float
+    last_full_refresh: datetime
+
+
+@dataclass
+class _InMemoryBudgetWindow(BudgetWindow):
+    checkpoint: _SpendCheckpoint | None = None
+
+    def matches_target(self, policy: GatewayBudgetPolicy) -> bool:
+        return (
+            self.policy.target_scope == policy.target_scope
+            and self.policy.target_value == policy.target_value
+            and self.policy.workspace == policy.workspace
+        )
+
+    def calculate_spend(self, sum_cost: Callable[[datetime, datetime], float]) -> float:
+        # Short windows would roll over before a full refresh could catch late traces.
+        if self.window_end - self.window_start <= _FULL_REFRESH_INTERVAL:
+            return super().calculate_spend(sum_cost)
+
+        now = datetime.now(timezone.utc)
+        checkpoint = self.checkpoint
+        if checkpoint is None or now - checkpoint.last_full_refresh >= _FULL_REFRESH_INTERVAL:
+            checkpoint = _SpendCheckpoint(self.window_start, 0.0, now)
+
+        # The end is exclusive, so include traces from the current millisecond.
+        end = min(self.window_end, now + timedelta(milliseconds=1))
+        cutoff = min(now - _LOOKBACK, end)
+        if cutoff <= checkpoint.until:
+            return checkpoint.spend + sum_cost(checkpoint.until, end)
+
+        # Replace the recent part on every read so a trace is counted only once
+        # as it moves past the cutoff. Advance only after both queries succeed.
+        spend = checkpoint.spend + sum_cost(checkpoint.until, cutoff)
+        recent = sum_cost(cutoff, end) if cutoff < end else 0.0
+        self.checkpoint = _SpendCheckpoint(cutoff, spend, checkpoint.last_full_refresh)
+        return spend + recent
 
 
 @dataclass
@@ -25,7 +75,7 @@ class InMemoryBudgetTracker(BudgetTracker):
     Cost accumulation resets on server restart.
     """
 
-    _windows: dict[str, BudgetWindow] = field(default_factory=dict)
+    _windows: dict[str, _InMemoryBudgetWindow] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def refresh_policies(self, policies: list[GatewayBudgetPolicy]) -> list[BudgetWindow]:
@@ -41,7 +91,8 @@ class InMemoryBudgetTracker(BudgetTracker):
             refresh interval.
         """
         now = datetime.now(timezone.utc)
-        active_windows: dict[str, BudgetWindow] = {}
+        policies = _trackable_policies(policies, now)
+        active_windows: dict[str, _InMemoryBudgetWindow] = {}
 
         with self._lock:
             for policy in policies:
@@ -50,12 +101,18 @@ class InMemoryBudgetTracker(BudgetTracker):
                 window_end = _compute_window_end(policy.duration, window_start)
 
                 existing = self._windows.get(pid)
-                if existing and existing.window_start == window_start:
+                if (
+                    existing
+                    and existing.window_start == window_start
+                    and existing.matches_target(policy)
+                ):
+                    if existing.policy.duration != policy.duration:
+                        existing.checkpoint = None
                     existing.policy = policy
                     existing.window_end = window_end
                     active_windows[pid] = existing
                 else:
-                    active_windows[pid] = BudgetWindow(
+                    active_windows[pid] = _InMemoryBudgetWindow(
                         policy=policy,
                         window_start=window_start,
                         window_end=window_end,
@@ -64,7 +121,9 @@ class InMemoryBudgetTracker(BudgetTracker):
             self._windows = active_windows
             self.mark_refreshed()
 
-        return list(active_windows.values())
+            # Read history on snapshots outside the lock. A concurrent request may
+            # roll a window over while its queries are in flight.
+            return [replace(window) for window in active_windows.values()]
 
     def record_cost(
         self,
@@ -97,6 +156,7 @@ class InMemoryBudgetTracker(BudgetTracker):
                     )
                     window.cumulative_spend = 0.0
                     window.exceeded = False
+                    window.checkpoint = None
 
                 if not _policy_applies(
                     window.policy, workspace, endpoint_id=endpoint_id, username=username
@@ -148,21 +208,46 @@ class InMemoryBudgetTracker(BudgetTracker):
 
         return False, None
 
-    def backfill_spend(self, spend_by_policy: dict[str, float]) -> list[BudgetWindow]:
+    def backfill_spend(
+        self,
+        spend_by_policy: dict[str, float],
+        windows: list[BudgetWindow] | None = None,
+    ) -> list[BudgetWindow]:
         """Sync cumulative spend on windows from authoritative trace data.
 
         Uses max(current, db_value) so that in-process spend recorded since
         the last trace flush is never lost due to DB write lag.
 
+        Skip results if the window rolled over or the policy changed duration or
+        target while the queries were running.
+
         Returns:
             Windows whose limit this sync crossed for the first time.
         """
         newly_exceeded: list[BudgetWindow] = []
+        calculated_for = {w.policy.budget_policy_id: w for w in windows or []}
 
         with self._lock:
-            for budget_policy_id, spend in spend_by_policy.items():
-                window = self._windows.get(budget_policy_id)
-                if window is None:
+            for budget_policy_id, window in self._windows.items():
+                expected = calculated_for.get(budget_policy_id)
+                if expected is not None and (
+                    window.window_start != expected.window_start
+                    or window.policy.duration != expected.policy.duration
+                    or not window.matches_target(expected.policy)
+                ):
+                    continue
+                # A successful zero-cost read advances the checkpoint too. A slower
+                # concurrent refresh must never move it backwards.
+                if (
+                    isinstance(expected, _InMemoryBudgetWindow)
+                    and expected.checkpoint is not None
+                    and (
+                        window.checkpoint is None
+                        or expected.checkpoint.until > window.checkpoint.until
+                    )
+                ):
+                    window.checkpoint = expected.checkpoint
+                if (spend := spend_by_policy.get(budget_policy_id)) is None:
                     continue
                 was_exceeded = window.exceeded
                 window.cumulative_spend = max(window.cumulative_spend, spend)
@@ -173,8 +258,9 @@ class InMemoryBudgetTracker(BudgetTracker):
         return newly_exceeded
 
     def get_all_windows(self) -> list[BudgetWindow]:
+        now = datetime.now(timezone.utc)
         with self._lock:
-            return list(self._windows.values())
+            return [_window_as_of(window, now) for window in self._windows.values()]
 
     def _get_window_info(self, budget_policy_id: str) -> BudgetWindow | None:
         """Get the current window info for a policy (for payload construction)."""

@@ -84,7 +84,19 @@ def _is_empty_database(engine):
     return all(t.startswith("alembic_") for t in sqlalchemy.inspect(engine).get_table_names())
 
 
+def _has_mlflow_tables(engine):
+    return not set(Base.metadata.tables).isdisjoint(sqlalchemy.inspect(engine).get_table_names())
+
+
 def _initialize_tables(engine):
+    if _has_mlflow_tables(engine):
+        _logger.warning(
+            "Migrating the existing MLflow database from schema version %s to the latest "
+            "version in place. Older MLflow versions will not be able to use this database "
+            "afterwards. To control when migrations run, back up the database and run "
+            "'mlflow db upgrade <database_uri>' before starting an upgraded MLflow.",
+            _get_schema_version(engine),
+        )
     _logger.info("Creating initial MLflow database tables...")
     InitialBase.metadata.create_all(engine)
     _upgrade_db(engine)

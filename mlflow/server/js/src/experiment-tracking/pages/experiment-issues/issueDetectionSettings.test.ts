@@ -5,8 +5,13 @@ import {
   defaultIssueDetectionSettings,
   noFocusAreaSelected,
   readIssueDetectionSettingsFromTags,
-  selectedDetectionCategories,
+  type IssueDetectionSettings,
 } from './issueDetectionSettings';
+
+const selectedCategories = (settings: IssueDetectionSettings) =>
+  Object.entries(settings.categories)
+    .filter(([, isSelected]) => isSelected)
+    .map(([category]) => category);
 
 const tag = (value: unknown) => [
   { key: MLFLOW_ISSUE_DETECTION_PRIORITIES_TAG, value: typeof value === 'string' ? value : JSON.stringify(value) },
@@ -17,7 +22,7 @@ describe('readIssueDetectionSettingsFromTags', () => {
     for (const tags of [undefined, null, [], [{ key: 'other.tag', value: 'x' }]]) {
       const settings = readIssueDetectionSettingsFromTags(tags);
       expect(settings.instructions).toBe('');
-      expect(selectedDetectionCategories(settings)).toEqual([...ALL_ISSUE_CATEGORIES]);
+      expect(selectedCategories(settings)).toEqual([...ALL_ISSUE_CATEGORIES]);
     }
   });
 
@@ -35,7 +40,7 @@ describe('readIssueDetectionSettingsFromTags', () => {
     const settings = readIssueDetectionSettingsFromTags(tag({ instructions: '', categories: { 'pii leakage': true } }));
 
     expect(settings.categories['pii leakage']).toBe(true);
-    expect(selectedDetectionCategories(settings)).toEqual(['pii leakage']);
+    expect(selectedCategories(settings)).toEqual(['pii leakage']);
   });
 
   test('a focus area the saved settings never mentioned is not selected', () => {
@@ -45,7 +50,7 @@ describe('readIssueDetectionSettingsFromTags', () => {
     const settings = readIssueDetectionSettingsFromTags(tag({ instructions: '', categories: { correctness: true } }));
 
     expect(settings.categories).toEqual({ correctness: true });
-    expect(selectedDetectionCategories(settings)).toEqual(['correctness']);
+    expect(selectedCategories(settings)).toEqual(['correctness']);
   });
 
   test('a deselected built-in is kept alongside the selected ones', () => {
@@ -58,7 +63,7 @@ describe('readIssueDetectionSettingsFromTags', () => {
     );
 
     expect(settings.categories['cost']).toBe(false);
-    expect(selectedDetectionCategories(settings)).toEqual(ALL_ISSUE_CATEGORIES.filter((id) => id !== 'cost'));
+    expect(selectedCategories(settings)).toEqual(ALL_ISSUE_CATEGORIES.filter((id) => id !== 'cost'));
   });
 
   test('turning everything off is still expressible', () => {
@@ -85,28 +90,7 @@ describe('readIssueDetectionSettingsFromTags', () => {
     expect(settings.instructions).toBe('');
     // 'yes' is not a decision either way, so correctness is dropped rather than read as selected.
     expect(settings.categories).toEqual({ latency: true });
-    expect(selectedDetectionCategories(settings)).toEqual(['latency']);
-  });
-});
-
-describe('selectedDetectionCategories', () => {
-  test('only the selected areas are sent', () => {
-    const settings = readIssueDetectionSettingsFromTags(
-      tag({ instructions: '', categories: Object.fromEntries(ALL_ISSUE_CATEGORIES.map((c) => [c, c === 'safety'])) }),
-    );
-
-    expect(selectedDetectionCategories(settings)).toEqual(['safety']);
-  });
-
-  test('deselecting everything falls back to all of them rather than asking for a run that can report nothing', () => {
-    const allOff = Object.fromEntries(ALL_ISSUE_CATEGORIES.map((category) => [category, false]));
-    const settings = readIssueDetectionSettingsFromTags(tag({ instructions: '', categories: allOff }));
-
-    expect(selectedDetectionCategories(settings)).toEqual([...ALL_ISSUE_CATEGORIES]);
-  });
-
-  test('settings that have not loaded yet still produce a usable run', () => {
-    expect(selectedDetectionCategories(undefined)).toEqual([...ALL_ISSUE_CATEGORIES]);
+    expect(selectedCategories(settings)).toEqual(['latency']);
   });
 });
 
@@ -128,24 +112,5 @@ describe('noFocusAreaSelected', () => {
   test('settings that have not loaded are not an all-deselected state', () => {
     // Otherwise every run would open claiming the experiment had deselected everything.
     expect(noFocusAreaSelected(undefined)).toBe(false);
-  });
-
-  test('is exactly the condition under which stored and sent differ', () => {
-    // The relationship the helper exists to let callers disclose: whenever this is true the
-    // run is given categories the tag does not list, and whenever it is false it is not.
-    const cases = [
-      { instructions: '', categories: allOff },
-      { instructions: '', categories: { ...allOff, safety: true } },
-      { instructions: '', categories: { ...allOff, 'pii leakage': true } },
-      { instructions: '', categories: {} },
-    ];
-    for (const stored of cases) {
-      const settings = readIssueDetectionSettingsFromTags(tag(stored));
-      const storedSelection = Object.entries(settings.categories)
-        .filter(([, selected]) => selected)
-        .map(([category]) => category);
-      const sent = selectedDetectionCategories(settings);
-      expect(noFocusAreaSelected(settings)).toBe(sent.join() !== storedSelection.join());
-    }
   });
 });

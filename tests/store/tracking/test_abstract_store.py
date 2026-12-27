@@ -7,6 +7,8 @@ import pytest
 
 from mlflow.entities import Metric
 from mlflow.entities.metric import MetricWithRunId
+from mlflow.exceptions import MlflowException
+from mlflow.store.tracing.abstract_store import AbstractTraceStore
 from mlflow.store.tracking.abstract_store import AbstractStore
 
 
@@ -41,6 +43,34 @@ def test_supports_workspaces_defaults_to_false(store):
 
 def test_supports_trace_archival_defaults_to_false(store):
     assert store.supports_trace_archival is False
+
+
+def test_attach_trace_store_rejects_backend_without_host_support(store):
+    backend = mock.create_autospec(AbstractTraceStore, instance=True)
+    with pytest.raises(MlflowException, match="does not support trace stores"):
+        store.attach_trace_store(backend)
+    backend.set_tracking_store.assert_not_called()
+
+
+def test_attach_trace_store_binds_before_changing_routing():
+    class SupportingStore(AbstractStore):
+        @staticmethod
+        def supports_trace_stores():
+            return True
+
+    backend = mock.create_autospec(AbstractTraceStore, instance=True)
+    with patch.object(SupportingStore, "__abstractmethods__", set()):
+        store = SupportingStore()
+    store.attach_trace_store(backend)
+    backend.set_tracking_store.assert_called_once_with(store)
+    failing = mock.create_autospec(AbstractTraceStore, instance=True)
+    with mock.patch.object(
+        failing, "set_tracking_store", side_effect=ValueError("bind failed")
+    ) as bind:
+        with pytest.raises(ValueError, match="bind failed"):
+            store.attach_trace_store(failing)
+        bind.assert_called_once_with(store)
+    assert store.trace_store is backend
 
 
 class _SyncOnlySpanStore(AbstractStore, ABC):

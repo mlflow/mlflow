@@ -2,6 +2,7 @@ import pytest
 
 from mlflow.utils.jsonpath_utils import (
     filter_json_by_fields,
+    has_wildcard,
     jsonpath_extract_values,
     split_path_respecting_backticks,
     validate_field_paths,
@@ -148,10 +149,73 @@ def test_filter_json_by_fields_nested_arrays():
     assert filtered == expected
 
 
+def test_filter_json_by_fields_wildcard_preserves_dotted_keys():
+    data = {
+        "info": {"tags": {"mlflow.traceName": "t", "mlflow.user": "u", "plain": "p"}},
+        "data": {
+            "spans": [
+                {"name": "root", "attributes": {"mlflow.spanType": "CHAIN", "other": 1}},
+            ]
+        },
+    }
+    filtered = filter_json_by_fields(data, ["info.tags.*", "data.spans.*.attributes.*"])
+    assert filtered == {
+        "info": {"tags": {"mlflow.traceName": "t", "mlflow.user": "u", "plain": "p"}},
+        "data": {"spans": [{"attributes": {"mlflow.spanType": "CHAIN", "other": 1}}]},
+    }
+
+
+def test_filter_json_by_fields_wildcard_after_backticked_key():
+    data = {"info": {"tags": {"a.b": {"c.d": 1, "e": 2}}}}
+    filtered = filter_json_by_fields(data, ["info.tags.`a.b`.*"])
+    assert filtered == {"info": {"tags": {"a.b": {"c.d": 1, "e": 2}}}}
+
+
+@pytest.mark.parametrize(
+    ("path", "values", "projection"),
+    [
+        ("rows.1.*", [None, "other"], {"rows": [None, {"*": None, "k": "other"}]}),
+        ("rows.*.`*`", [None], {"rows": [None, {"*": None}]}),
+        ("rows.1.`*`", [None], {"rows": [None, {"*": None}]}),
+    ],
+)
+def test_index_and_literal_wildcard_selectors(path, values, projection):
+    data = {"rows": [{"k": 0}, {"*": None, "k": "other"}]}
+    validate_field_paths([path], data)
+    assert jsonpath_extract_values(data, path) == values
+    assert filter_json_by_fields(data, [path]) == projection
+
+
+@pytest.mark.parametrize("path", ["rows.0.`*`", "rows.0.a*b", "rows.1"])
+def test_unmatched_literal_selectors_are_invalid(path):
+    with pytest.raises(ValueError, match="Invalid field path"):
+        validate_field_paths([path], {"rows": [{"k": 1}]})
+
+
+@pytest.mark.parametrize("paths", [["rows", "rows.*.a"], ["rows.*.a", "rows"]])
+def test_overlapping_selections_copy_complete_parent(paths):
+    data = {"rows": [{"a": [1], "b": 2}], "unused": 0}
+    filtered = filter_json_by_fields(data, paths)
+    assert filtered == {"rows": [{"a": [1], "b": 2}]}
+    filtered["rows"][0]["a"].append(3)
+    assert data["rows"] == [{"a": [1], "b": 2}]
+
+
 def test_filter_json_by_fields_missing_paths():
     data = {"info": {"trace_id": "tr-123"}}
     filtered = filter_json_by_fields(data, ["info.nonexistent", "missing.path"])
     assert filtered == {}
+
+
+def test_wildcards_preserve_literal_keys():
+    data = {
+        "info": {"tags": {"mlflow.traceName": "answer", "2026": "tag"}},
+        "data": {"spans": [{"attributes": {"llm.model.name": "model", "0": "attribute"}}]},
+    }
+    assert filter_json_by_fields(data, ["info.tags.*", "data.spans.*.attributes.*"]) == data
+    assert filter_json_by_fields(data, ["data.spans.0.attributes.0"]) == {
+        "data": {"spans": [{"attributes": {"0": "attribute"}}]}
+    }
 
 
 def test_filter_json_by_fields_partial_matches():
@@ -263,3 +327,21 @@ def test_complex_trace_structure():
     # Should not contain other fields
     assert "source" not in filtered["info"]["assessments"][0]
     assert "attributes" not in filtered["data"]["spans"][0]
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("*", True),
+        ("info.tags.*", True),
+        ("data.spans.*.name", True),
+        ("info.tags.`*`", False),
+        ("info.trace_i*", False),
+        ("info.tags.a*b", False),
+        ("info.tags.`a.*`", False),
+        ("info.tags.`*`.*", True),
+        ("info.trace_id", False),
+    ],
+)
+def test_has_wildcard(path, expected):
+    assert has_wildcard(path) is expected

@@ -1,6 +1,7 @@
 ---
 name: analyze-ci
 description: Analyze failed GitHub Action jobs. Takes one or more GitHub URLs (job, workflow-run, or PR) and summarizes each failure with root cause and log paths.
+disable-model-invocation: false
 when_to_use: When CI is red or a check failed, when the user pastes a GitHub Actions job or run URL, or when asked why a PR's checks are failing.
 argument-hint: "url(s) of failed GitHub Action jobs, workflow runs, or PRs"
 ---

@@ -31,10 +31,10 @@ OpenCode tracing is configured using the `@mlflow/opencode` plugin and plugin op
 
 - [OpenCode CLI](https://opencode.ai) V2 installed
 - The `@mlflow/opencode` npm package, version 1.x
-- An MLflow tracking server running
+- An MLflow server running
 
 :::note OpenCode V1
-`@mlflow/opencode` 1.x supports only OpenCode V2. For OpenCode V1, pin `@mlflow/opencode@0.4` in the `plugin` list of your `opencode.json` and use the environment variables below. When 1.x is loaded on OpenCode V1, it does not trace and prints a message that tells you to pin `0.4`.
+`@mlflow/opencode` 1.x supports only OpenCode V2. For OpenCode V1, pin `@mlflow/opencode@0.5` in the `plugin` list of your `opencode.json` and use the environment variables below. When 1.x is loaded on OpenCode V1, it does not trace and prints a message that tells you to pin `0.5`.
 :::
 
 ### Step 1: Install the Plugin
@@ -103,11 +103,11 @@ A trace is created when each session run ends, also when the run fails or is int
 
 The plugin is configured via plugin options or environment variables. Plugin options take precedence:
 
-| Plugin Option  | Environment Variable    | Required | Description                                                |
-| -------------- | ----------------------- | -------- | ---------------------------------------------------------- |
-| `trackingUri`  | `MLFLOW_TRACKING_URI`   | Yes      | MLflow tracking server URI (e.g., `http://localhost:5000`) |
-| `experimentId` | `MLFLOW_EXPERIMENT_ID`  | Yes      | Experiment ID to log traces to                             |
-| `debug`        | `MLFLOW_OPENCODE_DEBUG` | No       | Set to `true` to enable debug logging to stderr            |
+| Plugin Option  | Environment Variable    | Required | Description                                       |
+| -------------- | ----------------------- | -------- | ------------------------------------------------- |
+| `trackingUri`  | `MLFLOW_TRACKING_URI`   | Yes      | MLflow server URI (e.g., `http://localhost:5000`) |
+| `experimentId` | `MLFLOW_EXPERIMENT_ID`  | Yes      | Experiment ID to log traces to                    |
+| `debug`        | `MLFLOW_OPENCODE_DEBUG` | No       | Set to `true` to enable debug logging to stderr   |
 
 :::note One destination per OpenCode server
 The MLflow SDK sends traces to one tracking server and experiment per process. When one OpenCode server runs several projects, the first project that traces sets the destination for all of them. A project configured with a different `trackingUri` or `experimentId` is not traced, and the plugin prints a warning. To trace projects to different experiments, run a separate OpenCode server for each destination.
@@ -191,7 +191,7 @@ Debug output is written to stderr to avoid interfering with OpenCode's TUI.
 
 2. Check that `opencode.json` contains the plugin in the `plugins` list.
 
-3. On OpenCode V1, pin `@mlflow/opencode@0.4`. Version 1.x requires OpenCode V2.
+3. On OpenCode V1, pin `@mlflow/opencode@0.5`. Version 1.x requires OpenCode V2.
 
 **Missing token usage:**
 

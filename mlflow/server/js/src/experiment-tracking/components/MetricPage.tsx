@@ -119,16 +119,13 @@ export class MetricPageImpl extends Component<MetricPageImplProps> {
 
 const mapStateToProps = (state: any, ownProps: WithRouterNextProps<{ metricKey: string }>) => {
   const { location } = ownProps;
-  const searchValues = qs.parse(location.search);
+  const searchValues = qs.parse(location.search, { ignoreQueryPrefix: true });
   try {
-    // @ts-expect-error TS(2345): Argument of type 'string | string[] | ParsedQs | P... Remove this comment to see the full error message
-    const runUuids = JSON.parse(searchValues['?runs']);
-    // @ts-expect-error TS(2345): Argument of type 'string | string[] | ParsedQs | P... Remove this comment to see the full error message
-    const metricKey = JSON.parse(searchValues['metric']);
+    const runUuids = JSON.parse(String(searchValues['runs']));
+    const metricKey = JSON.parse(String(searchValues['metric']));
     let experimentIds = null;
     if (searchValues.hasOwnProperty('experiments')) {
-      // @ts-expect-error TS(2345): Argument of type 'string | string[] | ParsedQs | P... Remove this comment to see the full error message
-      experimentIds = JSON.parse(searchValues['experiments']);
+      experimentIds = JSON.parse(String(searchValues['experiments']));
     }
 
     return {

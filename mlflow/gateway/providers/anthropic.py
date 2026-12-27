@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 import time
 from typing import Any, AsyncIterable
 
@@ -18,6 +19,7 @@ from mlflow.gateway.providers.base import (
 )
 from mlflow.gateway.providers.utils import (
     _error_detail,
+    clamp_reasoning_effort,
     parse_base64_data_url,
     proxy_root_url,
     rename_payload_keys,
@@ -33,6 +35,17 @@ from mlflow.types.chat import Function, ToolCallDelta
 _logger = logging.getLogger(__name__)
 
 
+def _get_supported_efforts(model_name: str) -> tuple[str, ...]:
+    # https://platform.claude.com/docs/en/build-with-claude/effort
+    model_name = model_name.lower()
+    if re.search(r"claude-opus-4[-.]5", model_name):
+        return ("low", "medium", "high")
+    if re.search(r"claude-((opus|sonnet)-4[-.]6|mythos-preview)", model_name):
+        return ("low", "medium", "high", "max")
+    # Claude 4.7 and later support every level.
+    return ("low", "medium", "high", "xhigh", "max")
+
+
 def _to_anthropic_content_parts(content: list[Any]) -> list[dict[str, Any]]:
     """Translate OpenAI-format multimodal content parts to Anthropic's shape.
 
@@ -46,15 +59,50 @@ def _to_anthropic_content_parts(content: list[Any]) -> list[dict[str, Any]]:
             url = part.get("image_url", {}).get("url", "")
             if parsed := parse_base64_data_url(url):
                 mime, data = parsed
-                parts.append({
+                converted = {
                     "type": "image",
                     "source": {"type": "base64", "media_type": mime, "data": data},
-                })
+                }
             else:
-                parts.append({"type": "text", "text": f"[unsupported image reference: {url}]"})
+                converted = {"type": "text", "text": f"[unsupported image reference: {url}]"}
+            # Keep the prompt caching marker on the converted block.
+            if cache_control := part.get("cache_control"):
+                converted["cache_control"] = cache_control
+            parts.append(converted)
         else:
             parts.append(part)
     return parts
+
+
+def _to_anthropic_system(system_messages: list[dict[str, Any]]) -> str | list[dict[str, Any]]:
+    """Build Anthropic's ``system`` field from the system messages.
+
+    String contents are joined with newlines into one string. If any system message has a
+    list of content parts, ``system`` becomes a list of text blocks instead, so a
+    ``cache_control`` marker on a part reaches Anthropic.
+    """
+    contents = [m["content"] for m in system_messages]
+    if all(isinstance(content, str) for content in contents):
+        return "\n".join(contents)
+
+    blocks: list[dict[str, Any]] = []
+    for content in contents:
+        if isinstance(content, str):
+            # Anthropic rejects empty text blocks, and an empty string adds nothing.
+            if content:
+                blocks.append({"type": "text", "text": content})
+            continue
+        for part in content:
+            if part.get("type") != "text":
+                raise AIGatewayException(
+                    status_code=422,
+                    detail=(
+                        "System messages for Anthropic models only support text content parts, "
+                        f"but received a '{part.get('type')}' part."
+                    ),
+                )
+            blocks.append(part)
+    return blocks
 
 
 def _normalize_anthropic_input_tokens(
@@ -233,10 +281,10 @@ class AnthropicAdapter(ProviderAdapter):
                 detail=f"'n' must be '1' for the Anthropic provider. Received value: '{n}'.",
             )
 
-        # Cohere uses `system` to set the system message
-        # we concatenate all system messages from the user with a newline
+        # Anthropic uses `system` to set the system message. String system messages are
+        # concatenated with a newline; content parts become a list of text blocks.
         if system_messages := [m for m in payload["messages"] if m["role"] == "system"]:
-            payload["system"] = "\n".join(m["content"] for m in system_messages)
+            payload["system"] = _to_anthropic_system(system_messages)
 
         # remaining messages are chat history
         # we want to include only user, assistant or tool messages
@@ -253,7 +301,14 @@ class AnthropicAdapter(ProviderAdapter):
                     m = {**m, "content": _to_anthropic_content_parts(m["content"])}
                 converted_messages.append(m)
             elif m["role"] == "assistant":
-                if m.get("tool_calls") is not None:
+                if tool_calls := m.pop("tool_calls", None):
+                    content = m.get("content") or []
+                    if isinstance(content, str):
+                        content = [{"type": "text", "text": content}]
+                    # Anthropic rejects `reasoning` and image parts in assistant turns.
+                    content_parts = [
+                        part for part in content if part.get("type") == "text" and part.get("text")
+                    ]
                     tool_use_contents = [
                         {
                             "type": "tool_use",
@@ -261,10 +316,9 @@ class AnthropicAdapter(ProviderAdapter):
                             "name": tool_call["function"]["name"],
                             "input": json.loads(tool_call["function"]["arguments"]),
                         }
-                        for tool_call in m["tool_calls"]
+                        for tool_call in tool_calls
                     ]
-                    m["content"] = tool_use_contents
-                    m.pop("tool_calls")
+                    m["content"] = content_parts + tool_use_contents
                 converted_messages.append(m)
             elif m["role"] == "tool":
                 converted_messages.append({
@@ -333,6 +387,14 @@ class AnthropicAdapter(ProviderAdapter):
             if isinstance(tool_choice, dict) and tool_choice.get("type") in ("auto", "any", "tool"):
                 tool_choice["disable_parallel_tool_use"] = True
 
+        # The Messages API rejects `reasoning_effort`; its counterpart is `output_config.effort`,
+        # whose supported levels depend on the model.
+        if (reasoning_effort := payload.pop("reasoning_effort", None)) is not None:
+            effort = clamp_reasoning_effort(
+                reasoning_effort, _get_supported_efforts(config.model.name or "")
+            )
+            payload.setdefault("output_config", {})["effort"] = effort
+
         # Transform response_format for Anthropic structured outputs
         # Anthropic uses output_config.format with {"type": "json_schema", "schema": {...}}
         if response_format := payload.pop("response_format", None):
@@ -351,11 +413,9 @@ class AnthropicAdapter(ProviderAdapter):
                         "outputs (e.g. free-form dict). Falling back to plain text."
                     )
                 else:
-                    payload["output_config"] = {
-                        "format": {
-                            "type": "json_schema",
-                            "schema": schema,
-                        }
+                    payload.setdefault("output_config", {})["format"] = {
+                        "type": "json_schema",
+                        "schema": schema,
                     }
             elif response_format_type == "json_object":
                 # Anthropic has no schema-less JSON mode (its output_config.format
@@ -365,7 +425,13 @@ class AnthropicAdapter(ProviderAdapter):
                     "Respond with only a single valid JSON object. Do not include any "
                     "explanatory text, markdown, or code fences before or after the JSON object."
                 )
-                if existing_system := payload.get("system"):
+                existing_system = payload.get("system")
+                if isinstance(existing_system, list):
+                    payload["system"] = [
+                        *existing_system,
+                        {"type": "text", "text": json_instruction},
+                    ]
+                elif existing_system:
                     payload["system"] = f"{existing_system}\n{json_instruction}"
                 else:
                     payload["system"] = json_instruction
@@ -639,6 +705,7 @@ class AnthropicAdapter(ProviderAdapter):
 class AnthropicProvider(BaseProvider, AnthropicAdapter):
     DISPLAY_NAME = "Anthropic"
     CONFIG_TYPE = AnthropicConfig
+    SUPPORTS_CACHE_CONTROL = True
 
     PASSTHROUGH_PROVIDER_PATHS = {
         PassthroughAction.ANTHROPIC_MESSAGES: "messages",
@@ -849,7 +916,7 @@ class AnthropicProvider(BaseProvider, AnthropicAdapter):
         return AnthropicAdapter.model_to_completions(resp, self.config)
 
     def _extract_passthrough_token_usage(
-        self, action: PassthroughAction, result: dict[str, Any]
+        self, action: PassthroughAction | None, result: dict[str, Any]
     ) -> dict[str, int] | None:
         return _extract_anthropic_passthrough_token_usage(result)
 
@@ -870,7 +937,7 @@ class AnthropicProvider(BaseProvider, AnthropicAdapter):
         )
         meta = await gen.__anext__()
         if meta["is_streaming"]:
-            return gen
+            return self._stream_passthrough_with_usage(gen)
         body = await gen.__anext__()
         await gen.aclose()
         return body

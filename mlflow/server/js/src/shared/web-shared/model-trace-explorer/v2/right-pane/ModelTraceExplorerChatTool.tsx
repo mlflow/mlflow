@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useRevealTraceSearchMatch } from '../ModelTraceExplorerSearchHighlights';
 
 import { Typography, useDesignSystemTheme } from '@databricks/design-system';
 
@@ -9,6 +10,7 @@ import { ModelTraceExplorerIcon } from '../ModelTraceExplorerIcon';
 export function ModelTraceExplorerChatTool({ tool }: { tool: ModelTraceChatTool }): React.ReactElement | null {
   const { theme } = useDesignSystemTheme();
   const [expanded, setExpanded] = useState(false);
+  useRevealTraceSearchMatch(tool.function, setExpanded);
 
   const description = tool.function.description;
   const paramProperties = tool.function.parameters?.properties;
@@ -36,6 +38,7 @@ export function ModelTraceExplorerChatTool({ tool }: { tool: ModelTraceChatTool 
     >
       <div
         role="button"
+        data-trace-search-payload
         css={{
           display: 'flex',
           flexDirection: 'row',

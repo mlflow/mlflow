@@ -421,6 +421,98 @@ describe('wal/daemon', () => {
       expect(pending).toHaveLength(0);
     });
 
+    describe('when the SDK cannot write to the artifact location', () => {
+      const s3Location = 's3://bucket/mlflow/0/traces/tr-1/artifacts';
+      const createTrace = () =>
+        jest
+          .fn()
+          .mockImplementation((info: TraceInfo) =>
+            Promise.resolve({ ...info, tags: { 'mlflow.artifactLocation': s3Location } }),
+          );
+
+      it('skips the upload and tombstones the record once the spans are ingested', async () => {
+        const uploadTraceData = jest.fn();
+        const exportOtlpSpans = jest.fn().mockResolvedValue(undefined);
+        const client = makeClient({ createTrace: createTrace(), uploadTraceData, exportOtlpSpans });
+
+        await uploadOne(
+          makeRecord({
+            id: 'row-s3-ok',
+            otlpSpans: Buffer.from([0x0a, 0x01]).toString('base64'),
+          }),
+          client,
+          new BatchingWriter(),
+        );
+
+        expect(uploadTraceData).not.toHaveBeenCalled();
+        expect(exportOtlpSpans).toHaveBeenCalledTimes(1);
+        expect(await readPending()).toHaveLength(0);
+      });
+
+      it('schedules a retry when the server does not accept the spans', async () => {
+        const uploadTraceData = jest.fn();
+        const exportOtlpSpans = jest.fn().mockRejectedValue(new Error('connection reset'));
+        const client = makeClient({ createTrace: createTrace(), uploadTraceData, exportOtlpSpans });
+
+        await uploadOne(
+          makeRecord({
+            id: 'row-s3-fail',
+            otlpSpans: Buffer.from([0x0a, 0x01]).toString('base64'),
+          }),
+          client,
+          new BatchingWriter(),
+        );
+
+        expect(uploadTraceData).not.toHaveBeenCalled();
+        const pending = await readPending();
+        expect(pending).toHaveLength(1);
+        expect(pending[0].attempts).toBe(1);
+        const logContents = readFileSync(getDaemonLogPath(), 'utf8');
+        expect(logContents).toContain('has no span data');
+        expect(logContents).toContain(`"${s3Location}"`);
+        expect(logContents).toContain('the tracking server did not accept the spans');
+      });
+
+      it('refreshes credentials when span ingestion returns an auth error', async () => {
+        const staleExportOtlpSpans = jest
+          .fn()
+          .mockRejectedValue(new MlflowHttpError(401, 'Unauthorized', ''));
+        const freshExportOtlpSpans = jest.fn().mockResolvedValue(undefined);
+        const stale = makeClient({
+          createTrace: createTrace(),
+          exportOtlpSpans: staleExportOtlpSpans,
+        });
+        const fresh = makeClient({
+          createTrace: createTrace(),
+          exportOtlpSpans: freshExportOtlpSpans,
+        });
+        const factory = jest.fn(() => fresh);
+
+        const record = makeRecord({
+          id: 'row-s3-auth',
+          otlpSpans: Buffer.from([0x0a, 0x01]).toString('base64'),
+        });
+        await uploadOne(record, stale, new BatchingWriter(), factory);
+
+        expect(factory).toHaveBeenCalledWith(record.trackingUri);
+        expect(freshExportOtlpSpans).toHaveBeenCalledTimes(1);
+        expect(await readPending()).toHaveLength(0);
+      });
+
+      it('schedules a retry when the record has no spans to send', async () => {
+        const uploadTraceData = jest.fn();
+        const client = makeClient({ createTrace: createTrace(), uploadTraceData });
+
+        await uploadOne(makeRecord({ id: 'row-s3-no-spans' }), client, new BatchingWriter());
+
+        expect(uploadTraceData).not.toHaveBeenCalled();
+        expect(await readPending()).toHaveLength(1);
+        expect(readFileSync(getDaemonLogPath(), 'utf8')).toContain(
+          'the spans were not sent to the tracking server',
+        );
+      });
+    });
+
     it('re-appends a fresh row with bumped attempts on transient failure', async () => {
       const createTrace = jest.fn().mockRejectedValue(new Error('5xx'));
       const client = makeClient({ createTrace });

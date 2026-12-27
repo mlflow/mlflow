@@ -40,9 +40,18 @@ describe('extractPriorAnswers', () => {
 
   it('reads a serialized expectation value', () => {
     const raw: RawTraceAssessment[] = [
+      { assessment_name: 'expected', expectation: { serialized_value: { value: '["a", "b"]' } } },
+    ];
+    expect(extractPriorAnswers(raw)).toEqual([
+      { name: 'expected', kind: 'expectation', value: '["a", "b"]', valid: true },
+    ]);
+  });
+
+  it('reads a serialized expectation number as a number, so it can prefill a numeric input', () => {
+    const raw: RawTraceAssessment[] = [
       { assessment_name: 'expected', expectation: { serialized_value: { value: '42' } } },
     ];
-    expect(extractPriorAnswers(raw)).toEqual([{ name: 'expected', kind: 'expectation', value: '42', valid: true }]);
+    expect(extractPriorAnswers(raw)).toEqual([{ name: 'expected', kind: 'expectation', value: 42, valid: true }]);
   });
 
   it('marks valid:false assessments and drops nameless / valueless / non-answer ones', () => {

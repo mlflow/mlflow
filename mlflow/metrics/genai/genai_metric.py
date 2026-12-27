@@ -5,9 +5,7 @@ import warnings
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from inspect import Parameter, Signature
 from tempfile import TemporaryDirectory
-from typing import Any
-
-import pandas as pd
+from typing import TYPE_CHECKING, Any
 
 import mlflow
 from mlflow.exceptions import MlflowException
@@ -32,6 +30,9 @@ from mlflow.protos.databricks_pb2 import (
 from mlflow.utils.annotations import deprecated
 from mlflow.utils.class_utils import _get_class_from_string
 from mlflow.version import VERSION
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 _logger = logging.getLogger(__name__)
 
@@ -289,6 +290,7 @@ def make_genai_metric_from_prompt(
         )
     """
     import numpy as np
+    import pandas as pd
 
     prompt_template = PromptTemplate([judge_prompt, _PROMPT_FORMATTING_WRAPPER])
     allowed_variables = prompt_template.variables

@@ -615,6 +615,21 @@ class ArtifactRepository:
         with _write_local_temp_trace_data_pb_file(data) as temp_file:
             self.log_artifact(temp_file)
 
+    def _upload_archived_trace_data_file(self, local_file: Path) -> None:
+        """
+        Upload a local ``traces.pb`` file without loading it into memory.
+
+        Repositories that only override ``upload_archived_trace_data_bytes`` keep receiving the
+        payload through that hook.
+        """
+        if (
+            type(self).upload_archived_trace_data_bytes
+            is not ArtifactRepository.upload_archived_trace_data_bytes
+        ):
+            self.upload_archived_trace_data_bytes(local_file.read_bytes())
+        else:
+            self.log_artifact(str(local_file))
+
     def upload_attachment(self, attachment_id: str, content_bytes: bytes) -> None:
         _validate_attachment_path(attachment_id)
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -668,6 +683,13 @@ def _try_read_trace_data_pb(trace_data_path) -> list["Span"]:
         raise MlflowTraceDataCorrupted(artifact_path=trace_data_path) from e
 
 
+def _validate_multipart_upload_num_parts(num_parts: int, max_num_parts: int) -> None:
+    if not 1 <= num_parts <= max_num_parts:
+        raise MlflowException.invalid_parameter_value(
+            f"num_parts must be between 1 and {max_num_parts}, got {num_parts}."
+        )
+
+
 class MultipartUploadMixin(ABC):
     @abstractmethod
     def create_multipart_upload(
@@ -678,7 +700,8 @@ class MultipartUploadMixin(ABC):
 
         Args:
             local_file: Path of artifact to upload.
-            num_parts: Number of parts to upload. Only required by S3 and GCS.
+            num_parts: Number of parts to upload. Must be at least 1 and at most the
+                storage service's part limit (10,000 for S3 and GCS, 50,000 for Azure Blob).
             artifact_path: Directory within the run's artifact directory in which to upload the
                 artifact.
 

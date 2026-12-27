@@ -38,6 +38,17 @@ const matches = (trace: ModelTraceInfoV3, filter: FilterClause) =>
   filterEvalRunComparisonRows([group(trace)], [filter], '').length === 1;
 
 describe('filterEvalRunComparisonRows', () => {
+  it('matches IN against any selected trace name or state', () => {
+    const trace = makeTrace('a', { state: 'ERROR', tags: { 'mlflow.traceName': 'agent' } });
+    const matchesList = (field: string, values: string[]) =>
+      matches(trace, { field, operator: FilterOp.IN, value: '', values });
+
+    expect(matchesList('state', ['OK', 'ERROR'])).toBe(true);
+    expect(matchesList('state', ['OK', 'IN_PROGRESS'])).toBe(false);
+    expect(matchesList('trace_name', ['chat', 'agent'])).toBe(true);
+    expect(matchesList('trace_name', ['Chat', 'Agent'])).toBe(false);
+  });
+
   it('requires search and every condition on the same trace, retaining complete matched duplicates', () => {
     const baseline = [
       makeTrace('a1', { request_preview: 'same', state: 'OK', tags: { env: 'prod' } }),
@@ -90,7 +101,7 @@ describe('filterEvalRunComparisonRows', () => {
         'mlflow.trace.service': 'Root',
         'mlflow.trace.user': 'alice',
         'mlflow.trace.session': 'session',
-        'mlflow.source.name': 'app',
+        'mlflow.source.name': '/Users/me/app',
         'mlflow.sourceRun': 'original',
       },
     });
@@ -131,6 +142,19 @@ describe('filterEvalRunComparisonRows', () => {
     expect(matches(trace, clause('assessment', '0.0', FilterOp.EQUALS, 'quality'))).toBe(true);
     expect(matches(trace, clause('expectation', '10', FilterOp.EQUALS, 'quality'))).toBe(true);
     expect(matches(trace, clause('assessment', '00', FilterOp.EQUALS, 'quality'))).toBe(false);
+    expect(matches(trace, clause('assessment', '0', FilterOp.GREATER_THAN, 'quality'))).toBe(false);
+    expect(matches(trace, clause('assessment', '0', FilterOp.GREATER_THAN_OR_EQUALS, 'quality'))).toBe(true);
+    expect(matches(trace, clause('assessment', '1', FilterOp.LESS_THAN, 'quality'))).toBe(true);
+    expect(matches(trace, clause('assessment', '0', FilterOp.LESS_THAN_OR_EQUALS, 'quality'))).toBe(true);
+    expect(matches(trace, clause('expectation', '10', FilterOp.GREATER_THAN_OR_EQUALS, 'quality'))).toBe(true);
+    expect(matches(trace, clause('expectation', '10', FilterOp.LESS_THAN, 'quality'))).toBe(false);
+    expect(matches(trace, clause('assessment', 'abc', FilterOp.LESS_THAN, 'quality'))).toBe(false);
+    expect(
+      matches(
+        makeTrace('str', { assessments: [makeFeedbackAssessment('quality', '0.4')] }),
+        clause('assessment', '0.5', FilterOp.LESS_THAN, 'quality'),
+      ),
+    ).toBe(false);
   });
 
   it.each([
@@ -206,7 +230,42 @@ describe('validateComparisonFilters', () => {
     { id: 'duration', label: 'Duration', operators: [FilterOp.EQUALS], valueInput: 'number' },
     { id: 'input', label: 'Input', operators: [FilterOp.RLIKE], valueInput: 'text' },
     { id: 'tag', label: 'Tag', operators: [FilterOp.EQUALS], valueInput: 'text', requiresKey: true },
+    {
+      id: 'assessment',
+      label: 'Feedback',
+      operators: [
+        FilterOp.EQUALS,
+        FilterOp.NOT_EQUALS,
+        FilterOp.GREATER_THAN,
+        FilterOp.LESS_THAN,
+        FilterOp.GREATER_THAN_OR_EQUALS,
+        FilterOp.LESS_THAN_OR_EQUALS,
+      ],
+      valueInput: 'combobox',
+      requiresKey: true,
+    },
+    {
+      id: 'expectation',
+      label: 'Expectation',
+      operators: [
+        FilterOp.EQUALS,
+        FilterOp.NOT_EQUALS,
+        FilterOp.GREATER_THAN,
+        FilterOp.LESS_THAN,
+        FilterOp.GREATER_THAN_OR_EQUALS,
+        FilterOp.LESS_THAN_OR_EQUALS,
+      ],
+      valueInput: 'combobox',
+      requiresKey: true,
+    },
+    { id: 'metadata', label: 'Metadata', operators: [FilterOp.EQUALS], valueInput: 'text', requiresKey: true },
   ];
+  it.each(['my`key', 'my"key'])('keeps browser-only metadata key %j after serialization', (key) => {
+    const filters: FilterClause[] = JSON.parse(JSON.stringify([clause('metadata', 'match', FilterOp.EQUALS, key)]));
+    expect(validateComparisonFilters(filters, fields, intl)).toBeUndefined();
+    expect(matches(makeTrace('match', { trace_metadata: { [key]: 'match' } }), filters[0])).toBe(true);
+    expect(matches(makeTrace('other', { trace_metadata: { [key]: 'other' } }), filters[0])).toBe(false);
+  });
   it.each([
     clause('span_name', 'ignored'),
     clause('duration', 'Infinity'),
@@ -217,6 +276,9 @@ describe('validateComparisonFilters', () => {
     clause('input', '[', FilterOp.RLIKE),
     clause('input', '\\Ahello', FilterOp.RLIKE),
     clause('input', '(?i)hello', FilterOp.RLIKE),
+    clause('assessment', 'abc', FilterOp.GREATER_THAN, 'quality'),
+    clause('assessment', '+1', FilterOp.LESS_THAN, 'quality'),
+    clause('expectation', 'Infinity', FilterOp.GREATER_THAN_OR_EQUALS, 'target'),
   ])('rejects invalid $field $operator $value', (filter) =>
     expect(validateComparisonFilters([filter], fields, intl)).toEqual(expect.any(String)),
   );
@@ -227,6 +289,8 @@ describe('validateComparisonFilters', () => {
           clause('duration', '1e3'),
           clause('tag', 'prod', FilterOp.EQUALS, 'env'),
           clause('input', '你好.*', FilterOp.RLIKE),
+          clause('assessment', '0.4', FilterOp.LESS_THAN, 'quality'),
+          clause('expectation', '10', FilterOp.GREATER_THAN_OR_EQUALS, 'target'),
         ],
         fields,
         intl,

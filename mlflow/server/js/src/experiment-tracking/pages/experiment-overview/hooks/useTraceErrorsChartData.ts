@@ -46,7 +46,7 @@ export interface UseTraceErrorsChartDataResult {
  * @returns Processed chart data, loading state, and error state
  */
 export function useTraceErrorsChartData(): UseTraceErrorsChartDataResult {
-  const { experimentIds, startTimeMs, endTimeMs, timeIntervalSeconds, timeBuckets, filters } =
+  const { experimentIds, startTimeMs, timeSeriesStartTimeMs, endTimeMs, timeIntervalSeconds, timeBuckets, filters } =
     useOverviewChartContext();
 
   // This query uses the same params as useTraceRequestsChartData, so React Query
@@ -57,7 +57,7 @@ export function useTraceErrorsChartData(): UseTraceErrorsChartDataResult {
     error,
   } = useTraceMetricsQuery({
     experimentIds,
-    startTimeMs,
+    startTimeMs: timeSeriesStartTimeMs,
     endTimeMs,
     viewType: MetricViewType.TRACES,
     metricName: TraceMetricKey.TRACE_COUNT,
@@ -67,14 +67,32 @@ export function useTraceErrorsChartData(): UseTraceErrorsChartDataResult {
     filters,
   });
 
+  // The series can start before the selected range (aligned to the oldest bucket), so the header
+  // totals come from a whole-range query. Same params as in useTraceRequestsChartData, so React
+  // Query deduplicates it.
+  const hasAlignedSeriesStart = timeSeriesStartTimeMs !== startTimeMs;
+  const {
+    data: wholeRangeTraceCountData,
+    isLoading: isLoadingWholeRange,
+    error: wholeRangeError,
+  } = useTraceMetricsQuery({
+    experimentIds,
+    startTimeMs,
+    endTimeMs,
+    viewType: MetricViewType.TRACES,
+    metricName: TraceMetricKey.TRACE_COUNT,
+    aggregations: [{ aggregation_type: AggregationType.COUNT }],
+    dimensions: [TraceDimensionKey.TRACE_STATUS],
+    filters,
+    enabled: hasAlignedSeriesStart,
+  });
+
   const dataPoints = useMemo(() => traceCountData?.data_points || [], [traceCountData?.data_points]);
 
   // Build per-timestamp maps for error counts and total counts from the status-dimensioned data
-  const { errorByTimestamp, totalByTimestamp, totalErrors, totalTraces } = useMemo(() => {
+  const { errorByTimestamp, totalByTimestamp } = useMemo(() => {
     const errorMap = new Map<number, number>();
     const totalMap = new Map<number, number>();
-    let errors = 0;
-    let total = 0;
 
     for (const dp of dataPoints) {
       const ts = new Date(dp.dimensions?.[TIME_BUCKET_DIMENSION_KEY]).getTime();
@@ -84,16 +102,28 @@ export function useTraceErrorsChartData(): UseTraceErrorsChartDataResult {
       const status = dp.dimensions?.[TraceDimensionKey.TRACE_STATUS];
 
       totalMap.set(ts, (totalMap.get(ts) || 0) + count);
-      total += count;
 
       if (status === TraceStatus.ERROR) {
         errorMap.set(ts, (errorMap.get(ts) || 0) + count);
-        errors += count;
       }
     }
 
-    return { errorByTimestamp: errorMap, totalByTimestamp: totalMap, totalErrors: errors, totalTraces: total };
+    return { errorByTimestamp: errorMap, totalByTimestamp: totalMap };
   }, [dataPoints]);
+
+  const { totalErrors, totalTraces } = useMemo(() => {
+    const points = hasAlignedSeriesStart ? wholeRangeTraceCountData?.data_points || [] : dataPoints;
+    let errors = 0;
+    let total = 0;
+    for (const dp of points) {
+      const count = dp.values?.[AggregationType.COUNT] || 0;
+      total += count;
+      if (dp.dimensions?.[TraceDimensionKey.TRACE_STATUS] === TraceStatus.ERROR) {
+        errors += count;
+      }
+    }
+    return { totalErrors: errors, totalTraces: total };
+  }, [hasAlignedSeriesStart, wholeRangeTraceCountData?.data_points, dataPoints]);
 
   const overallErrorRate = totalTraces > 0 ? (totalErrors / totalTraces) * 100 : 0;
 
@@ -125,8 +155,8 @@ export function useTraceErrorsChartData(): UseTraceErrorsChartDataResult {
     totalErrors,
     overallErrorRate,
     avgErrorRate,
-    isLoading,
-    error,
+    isLoading: isLoading || isLoadingWholeRange,
+    error: error || wholeRangeError,
     hasData: dataPoints.length > 0,
   };
 }

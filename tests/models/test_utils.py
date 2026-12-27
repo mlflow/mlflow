@@ -1,6 +1,7 @@
 import datetime
 import os
 import random
+import re
 from typing import Any, NamedTuple
 from unittest import mock
 
@@ -25,6 +26,7 @@ from mlflow.models.utils import (
     _enforce_object,
     _enforce_property,
     _flatten_nested_params,
+    _load_model_code_path,
     _validate_and_get_model_code_path,
     _validate_model_code_from_notebook,
     get_model_version_from_model_uri,
@@ -440,6 +442,19 @@ def test_enforce_datetime_array(data, container):
     )
 
 
+@pytest.mark.parametrize(
+    ("dtype", "expected"),
+    [
+        (DataType.string, ["Question 1", "None", "Question 2"]),
+        (DataType.binary, [b"Question 1", b"None", b"Question 2"]),
+    ],
+)
+@pytest.mark.parametrize("container", [list, lambda d: np.array(d, dtype=object)])
+def test_enforce_string_array_with_none(dtype, expected, container):
+    result = _enforce_array(container(["Question 1", None, "Question 2"]), Array(dtype))
+    assert list(result) == expected
+
+
 def test_enforce_array_with_errors():
     with pytest.raises(MlflowException, match=r"Expected data to be list or numpy array, got str"):
         _enforce_array("abc", Array(DataType.string))
@@ -693,3 +708,13 @@ def test_enforce_schema_with_missing_and_extra_columns(monkeypatch):
         MlflowException, match=r"Input schema validation failed.*extra inputs provided"
     ):
         _enforce_schema(input_data, schema)
+
+
+def test_load_model_code_path_without_set_model(tmp_path, monkeypatch):
+    monkeypatch.setattr(mlflow.models.model, "__mlflow_model__", None)
+    code_path = tmp_path / "no_set_model.py"
+    code_path.write_text("x = 1\n")
+    with pytest.raises(
+        MlflowException, match=rf"within the code file {re.escape(str(code_path))}\.$"
+    ):
+        _load_model_code_path(str(code_path), None)

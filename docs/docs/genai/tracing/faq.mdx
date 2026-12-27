@@ -234,7 +234,7 @@ There are multiple possible reasons why a trace may not be viewable in the MLflo
 
 2. **The browser cache is outdated**: When you upgrade MLflow to a new version, the browser cache may contain outdated data and prevent the UI from displaying traces correctly. Clear your browser cache (Shift+F5) and refresh the page.
 
-3. **MLflow server connectivity**: Ensure your MLflow tracking server is running and accessible:
+3. **MLflow server connectivity**: Ensure your MLflow server is running and accessible:
 
    ```bash
    mlflow server --host 0.0.0.0 --port 5000
@@ -393,25 +393,21 @@ my_function()  # This will generate a trace
 
 ### Q: Can I enable/disable tracing for my application without modifying code?
 
-Yes, you can use environment variables and global configuration:
+Yes. Set one of the following environment variables when you start the application.
 
-**Environment variable**: Set `MLFLOW_TRACING_ENABLED=false` to disable all tracing:
+`MLFLOW_TRACE_SAMPLING_RATIO=0` stops MLflow from recording traces and leaves other OpenTelemetry instrumentation in the process untouched. Functions decorated with a `sampling_ratio_override`, such as `@mlflow.trace(sampling_ratio_override=1.0)`, still record traces at their own rate.
 
 ```bash
-export MLFLOW_TRACING_ENABLED=false
-python your_app.py  # No traces will be generated
+MLFLOW_TRACE_SAMPLING_RATIO=0 python your_app.py
 ```
 
-**Conditional tracing**: Use programmatic control:
+With `opentelemetry-sdk` 1.24.0 or later, `OTEL_SDK_DISABLED=true` disables the OpenTelemetry SDK for the entire process. This stops all MLflow traces, including those from functions with a `sampling_ratio_override`, and also disables any other OpenTelemetry instrumentation in the process.
 
-```python
-import mlflow
-import os
-
-# Only trace in development
-if os.getenv("ENVIRONMENT") == "development":
-    mlflow.openai.autolog()
+```bash
+OTEL_SDK_DISABLED=true python your_app.py
 ```
+
+To re-enable tracing, start the application again with the variable unset. To disable tracing from code instead, call <APILink fn="mlflow.tracing.disable" /> as shown above.
 
 ## MLflow Runs Integration
 
@@ -474,7 +470,7 @@ Traces are stored in your MLflow tracking backend:
 
 **Local filesystem**: When using `mlflow server` locally, traces are stored in the `mlruns` directory
 
-**Remote tracking server**: When using a remote MLflow server, traces are stored in the configured backend database
+**Remote MLflow server**: When using a remote MLflow server, traces are stored in the configured backend database
 
 **Database**: Both trace metadata (`TraceInfo`) and span data (`TraceData`) are stored in the MLflow tracking database. Trace metadata is stored in the `trace_info` table, while individual spans are stored in the `spans` table with their content serialized as JSON
 

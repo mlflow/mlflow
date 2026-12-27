@@ -5,19 +5,12 @@ import numpy as np
 import pandas as pd
 import pytest
 import tensorflow as tf
-from packaging.version import Version
 from pyspark.sql.functions import struct
 from sklearn import datasets
 from tensorflow.keras.layers import Concatenate, Dense, Input, Lambda
 from tensorflow.keras.models import Model, Sequential
 from tensorflow.keras.optimizers import SGD
-
-# Tensorflow >= 2.16 removed register_keras_serializable from
-# keras.utils and only export it from keras.saving.
-if Version(tf.__version__).release >= (2, 16):
-    from tensorflow.keras.saving import register_keras_serializable
-else:
-    from tensorflow.keras.utils import register_keras_serializable
+from tensorflow.keras.saving import register_keras_serializable
 
 import mlflow
 import mlflow.pyfunc.scoring_server as pyfunc_scoring_server
@@ -278,10 +271,6 @@ def test_model_multi_multidim_tensor_input(
 
 
 @pytest.mark.parametrize("env_manager", ["local", "virtualenv"])
-@pytest.mark.skipif(
-    Version(tf.__version__) in [Version("2.16.2"), Version("2.17.0")],
-    reason="model concurrent loading fails due to https://github.com/keras-team/keras/issues/19976",
-)
 def test_single_multidim_input_model_spark_udf(
     env_manager, single_multidim_tensor_input_model, spark_session, data
 ):
@@ -310,10 +299,6 @@ def test_single_multidim_input_model_spark_udf(
 
 
 @pytest.mark.parametrize("env_manager", ["local", "virtualenv"])
-@pytest.mark.skipif(
-    Version(tf.__version__) in [Version("2.16.2"), Version("2.17.0")],
-    reason="model loading fails due to https://github.com/keras-team/keras/issues/19976",
-)
 def test_multi_multidim_input_model_spark_udf(
     env_manager, multi_multidim_tensor_input_model, spark_session, data
 ):

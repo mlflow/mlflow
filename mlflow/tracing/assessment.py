@@ -1,5 +1,6 @@
 from typing import Any
 
+import mlflow
 from mlflow.entities.assessment import (
     DEFAULT_FEEDBACK_NAME,
     Assessment,
@@ -12,6 +13,12 @@ from mlflow.entities.assessment import (
 from mlflow.entities.assessment_source import AssessmentSource
 from mlflow.entities.issue_evidence import IssueEvidence
 from mlflow.exceptions import MlflowException
+from mlflow.protos.databricks_pb2 import (
+    NOT_FOUND,
+    PERMISSION_DENIED,
+    RESOURCE_DOES_NOT_EXIST,
+    ErrorCode,
+)
 from mlflow.tracing.client import TracingClient
 from mlflow.tracing.trace_manager import InMemoryTraceManager
 
@@ -348,7 +355,22 @@ def _get_trace_span_ids(trace_id: str) -> list[str]:
     with InMemoryTraceManager.get_instance().get_trace(trace_id) as trace:
         if trace is not None:
             return list(trace.span_dict)
-    return [span.span_id for span in TracingClient().get_trace(trace_id).data.spans]
+    client = TracingClient()
+    try:
+        trace = client.get_trace(trace_id)
+    except MlflowException as e:
+        if e.error_code not in (
+            ErrorCode.Name(RESOURCE_DOES_NOT_EXIST),
+            ErrorCode.Name(NOT_FOUND),
+            ErrorCode.Name(PERMISSION_DENIED),
+        ):
+            raise
+        # A trace that just ended in this process may not have been exported yet when async
+        # trace logging is enabled, so flush pending trace writes and retry once. As in
+        # ``TracingClient.log_assessment``, PERMISSION_DENIED may also mean a missing trace.
+        mlflow.flush_trace_async_logging()
+        trace = client.get_trace(trace_id)
+    return [span.span_id for span in trace.data.spans]
 
 
 def log_issue(

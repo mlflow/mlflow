@@ -3,6 +3,7 @@ from unittest.mock import Mock
 import pytest
 
 import mlflow
+from mlflow.entities.document import Document
 from mlflow.entities.span import Span, SpanAttributeKey, SpanType
 from mlflow.exceptions import MlflowException
 from mlflow.genai.scorers.deepeval.models import create_deepeval_model
@@ -105,6 +106,22 @@ def test_extract_tool_calls_from_trace_skips_google_adk_merged_tool_span():
     assert tool_calls[0].input_parameters == {"food": "bread"}
 
 
+def test_extract_tool_calls_from_trace_normalizes_llama_index_tool_span():
+    with mlflow.start_span(name="root") as root_span:
+        with mlflow.start_span(
+            name="FunctionTool.acall",
+            span_type=SpanType.TOOL,
+            attributes={"name": "get_weather"},
+        ) as span:
+            span.set_inputs({"kwargs": {"location": "Paris"}})
+
+    trace = mlflow.get_trace(root_span.trace_id)
+    [tool_call] = _extract_tool_calls_from_trace(trace)
+
+    assert tool_call.name == "get_weather"
+    assert tool_call.input_parameters == {"location": "Paris"}
+
+
 def test_extract_tool_calls_from_trace_returns_none_when_no_tools():
     trace = Mock()
     trace.search_spans.return_value = []
@@ -122,6 +139,29 @@ def test_map_mlflow_to_test_case_basic():
     assert test_case.actual_output == "MLflow is a platform"
     assert test_case.expected_output is None
     assert test_case.retrieval_context == []
+
+
+def test_map_mlflow_to_test_case_retrieval_context_has_one_text_per_document():
+    with mlflow.start_span(name="root") as root_span:
+        with mlflow.start_span(name="retrieve_1", span_type=SpanType.RETRIEVER) as span:
+            span.set_outputs([
+                Document(page_content="Berlin", metadata={"doc_uri": "doc://berlin"}),
+                Document(page_content="Paris", metadata={"doc_uri": "doc://paris"}),
+            ])
+        with mlflow.start_span(name="retrieve_2", span_type=SpanType.RETRIEVER) as span:
+            span.set_outputs([
+                {"metadata": {"doc_uri": "doc://no-text"}},
+                {"page_content": "Madrid"},
+            ])
+        with mlflow.start_span(name="retrieve_3", span_type=SpanType.RETRIEVER) as span:
+            span.set_outputs([])
+    trace = mlflow.get_trace(root_span.trace_id)
+
+    test_case = map_scorer_inputs_to_deepeval_test_case(
+        metric_name="ContextualPrecision", trace=trace
+    )
+
+    assert test_case.retrieval_context == ["Berlin", "Paris", "Madrid"]
 
 
 def test_map_mlflow_to_test_case_with_expectations():

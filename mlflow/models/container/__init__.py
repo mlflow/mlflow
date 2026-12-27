@@ -18,7 +18,6 @@ from subprocess import Popen, check_call
 import mlflow
 from mlflow import pyfunc
 from mlflow.environment_variables import MLFLOW_DISABLE_ENV_CREATION
-from mlflow.exceptions import MlflowException
 from mlflow.models import Model
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.pyfunc import _extract_conda_env, scoring_server
@@ -145,11 +144,7 @@ def _install_model_dependencies_to_env(model_path, env_manager) -> list[str]:
 
     # Checked before the environment file is copied below, so an unsupported manager fails
     # with this message rather than partway through a copy it was never going to use.
-    if env_manager not in (em.CONDA, em.VIRTUALENV):
-        raise MlflowException.invalid_parameter_value(
-            f"Invalid value for `env_manager`: {env_manager}. Building a model container "
-            f"supports one of {[em.LOCAL, em.CONDA, em.VIRTUALENV]}.",
-        )
+    em.validate_for_container(env_manager)
 
     _logger.info("creating and activating custom environment")
 
@@ -161,8 +156,8 @@ def _install_model_dependencies_to_env(model_path, env_manager) -> list[str]:
     shutil.copy2(os.path.join(MODEL_PATH, env), env_path_dst)
 
     if env_manager == em.CONDA:
-        conda_create_model_env = f"conda env create -n custom_env -f {env_path_dst}"
-        if Popen(["bash", "-c", conda_create_model_env]).wait() != 0:
+        conda_create_model_env = ["conda", "env", "create", "-n", "custom_env", "-f", env_path_dst]
+        if Popen(conda_create_model_env).wait() != 0:
             raise Exception("Failed to create model environment.")
         activate_cmd = ["source /miniconda/bin/activate custom_env"]
 
@@ -218,9 +213,18 @@ def _serve_pyfunc(model, env_manager):
 
     cpu_count = multiprocessing.cpu_count()
     nworkers = int(os.environ.get("MLFLOW_MODELS_WORKERS", cpu_count))
-    port = DEFAULT_INFERENCE_SERVER_PORT
+    if start_nginx:
+        # nginx listens on DEFAULT_NGINX_SERVER_PORT and proxies to uvicorn on localhost.
+        host = None
+        port = DEFAULT_INFERENCE_SERVER_PORT
+    else:
+        # Without nginx, uvicorn must be reachable from outside the container.
+        host = "0.0.0.0"
+        port = DEFAULT_SAGEMAKER_SERVER_PORT
 
-    cmd, cmd_env = scoring_server.get_cmd(model_uri=MODEL_PATH, nworkers=nworkers, port=port)
+    cmd, cmd_env = scoring_server.get_cmd(
+        model_uri=MODEL_PATH, nworkers=nworkers, port=port, host=host
+    )
 
     bash_cmds.append(cmd)
     inference_server_process = Popen(["/bin/bash", "-c", " && ".join(bash_cmds)], env=cmd_env)

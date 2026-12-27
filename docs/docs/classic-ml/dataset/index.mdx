@@ -243,6 +243,40 @@ Dataset source: <DatasetSource object>
 The `profile` and `schema` properties are implementation-specific and may vary depending on the dataset type (PandasDataset, SparkDataset, etc.). Some dataset types may return `None` for these properties.
 :::
 
+### Add tags to dataset inputs
+
+Use `mlflow.log_input(..., tags=...)` to attach tags to a specific dataset input, such as where the data came from or the result of a quality check. The example below records an audit status for each split: the training split passes, while the validation split needs review.
+
+```python
+import mlflow
+import pandas as pd
+
+train_dataset = mlflow.data.from_pandas(
+    pd.DataFrame({"quality": [5.0, 6.0]}), name="wine-quality-train"
+)
+val_dataset = mlflow.data.from_pandas(
+    pd.DataFrame({"quality": [7.0, 8.0]}), name="wine-quality-val"
+)
+
+with mlflow.start_run() as run:
+    mlflow.log_input(train_dataset, context="training", tags={"audit.status": "pass"})
+    mlflow.log_input(val_dataset, context="validation", tags={"audit.status": "review"})
+
+saved_run = mlflow.get_run(run.info.run_id)
+for entry in sorted(saved_run.inputs.dataset_inputs, key=lambda e: e.dataset.name):
+    tags = {tag.key: tag.value for tag in entry.tags}
+    print(f"{entry.dataset.name}: {tags['audit.status']}")
+```
+
+Expected output:
+
+```text
+wine-quality-train: pass
+wine-quality-val: review
+```
+
+Input tags are available through the API. Supply them the first time you log each dataset in a run; logging the same input again does not update its tags.
+
 ## Dataset Sources and Lineage
 
 <Tabs>

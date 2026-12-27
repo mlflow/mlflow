@@ -329,6 +329,8 @@ def _invoke_litellm_and_handle_tools(
     max_iterations = MLFLOW_JUDGE_MAX_ITERATIONS.get()
     iteration_count = 0
     total_cost = None
+    total_prompt_tokens = None
+    total_completion_tokens = None
 
     while True:
         iteration_count += 1
@@ -389,17 +391,19 @@ def _invoke_litellm_and_handle_tools(
                     total_cost = 0
                 total_cost += cost
 
+            if usage := getattr(response, "usage", None):
+                if (prompt_tokens := getattr(usage, "prompt_tokens", None)) is not None:
+                    total_prompt_tokens = (total_prompt_tokens or 0) + prompt_tokens
+                if (completion_tokens := getattr(usage, "completion_tokens", None)) is not None:
+                    total_completion_tokens = (total_completion_tokens or 0) + completion_tokens
+
             message = response.choices[0].message
             if not message.tool_calls:
-                request_id = getattr(response, "id", None)
-                usage = getattr(response, "usage", None)
-                prompt_tokens = getattr(usage, "prompt_tokens", None) if usage else None
-                completion_tokens = getattr(usage, "completion_tokens", None) if usage else None
                 return InvokeLiteLLMOutput(
                     response=message.content,
-                    request_id=request_id,
-                    num_prompt_tokens=prompt_tokens,
-                    num_completion_tokens=completion_tokens,
+                    request_id=getattr(response, "id", None),
+                    num_prompt_tokens=total_prompt_tokens,
+                    num_completion_tokens=total_completion_tokens,
                     cost=total_cost,
                 )
 
@@ -456,7 +460,10 @@ def _extract_litellm_error(e: Exception) -> tuple[str, str]:
     Returns (message, error_code).
     """
     error_str = str(e)
-    if match := re.search(r"\{'detail':\s*\{[^}]+\}\}", error_str):
+    # Consume incomplete candidates too, so repeated opening markers cannot make
+    # unsuccessful searches scan the same suffix over and over.
+    candidates = re.finditer(r"\{'detail':\s*\{([^}]*)(\}\})?", error_str)
+    if match := next((m for m in candidates if m[1] and m[2] is not None), None):
         try:
             parsed = json.loads(match.group(0).replace("'", '"'))
             detail = parsed.get("detail", {})

@@ -193,14 +193,16 @@ probes:
 
 ### Ingress
 
-MLflow's host-validation middleware only allows `localhost` and private-IP hosts by default.
-When exposing MLflow through an Ingress with a public hostname, set `allowed_hosts` to match
-that hostname, otherwise requests will be rejected with HTTP 403.
+MLflow's host-validation middleware allows `localhost`, private IPs, and Kubernetes Service FQDNs (`*.svc.cluster.local`) by default.
+When exposing MLflow through an Ingress with a public hostname, set `allowed_hosts` to include
+that hostname, otherwise requests will be rejected with HTTP 403. Setting `allowed_hosts` replaces
+the default list, so include any in-cluster hosts needed by garbage collection (the Service FQDN)
+or Prometheus `/metrics` scrapes (e.g., private pod IP ranges):
 
 ```yaml
 server:
   value_options:
-    allowed_hosts: "mlflow.example.com"
+    allowed_hosts: "mlflow.example.com,mlflow-mlflow.mlflow.svc.cluster.local:*,10.*"
 
 ingress:
   enabled: true

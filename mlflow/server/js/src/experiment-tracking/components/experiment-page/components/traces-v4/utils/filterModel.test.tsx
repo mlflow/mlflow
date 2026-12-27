@@ -1,8 +1,14 @@
 import { describe, expect, jest, test } from '@jest/globals';
-import { renderHook } from '@testing-library/react';
-import { IntlProvider } from 'react-intl';
 import { FilterOp, type FilterClause } from '@databricks/web-shared/traces-table';
-import { compileFilterModel, compileTagFilters, useMlflowTraceFilterFields } from './filterModel';
+import { renderHook } from '@testing-library/react';
+import { createIntl, IntlProvider } from '@databricks/i18n';
+import {
+  compileFilterModel,
+  compileTagFilters,
+  isSupportedFilterClause,
+  useMlflowTraceFilterFields,
+  validateMetadataFilters,
+} from './filterModel';
 
 // These tests cover the filter fields with the new eval runs UI off; filterModel.newEvalRunsUi.test.tsx covers it on.
 jest.mock('@mlflow/mlflow/src/common/utils/FeatureUtils', () => ({
@@ -12,6 +18,32 @@ jest.mock('@mlflow/mlflow/src/common/utils/FeatureUtils', () => ({
   shouldEnableNewEvalRunsUi: jest.fn(() => false),
 }));
 
+test.each([
+  ['input', 'request'],
+  ['output', 'response'],
+])('offers and compiles preview filters for %s', (field, previewField) => {
+  const { result, rerender } = renderHook(
+    ({ supported }) => useMlflowTraceFilterFields(undefined, undefined, { previewRegexSupported: supported }),
+    {
+      initialProps: { supported: false },
+      wrapper: ({ children }) => <IntlProvider locale="en">{children}</IntlProvider>,
+    },
+  );
+  expect(result.current.find(({ id }) => id === field)?.operators).toEqual([FilterOp.CONTAINS, FilterOp.EQUALS]);
+  rerender({ supported: true });
+  expect(result.current.find(({ id }) => id === field)?.operators).toEqual([
+    FilterOp.CONTAINS,
+    FilterOp.RLIKE,
+    FilterOp.EQUALS,
+  ]);
+  expect(compileFilterModel([{ field, operator: FilterOp.RLIKE, value: "^O'Reilly[0-9]+$" }])).toEqual([
+    `${previewField} RLIKE '^O''Reilly[0-9]+$'`,
+  ]);
+  expect(compileFilterModel([{ field, operator: FilterOp.EQUALS, value: 'Order 42' }])).toEqual([
+    `${previewField} = 'Order 42'`,
+  ]);
+});
+
 describe('compileFilterModel', () => {
   test('the empty model compiles to no clauses', () => {
     expect(compileFilterModel([])).toEqual([]);
@@ -19,6 +51,12 @@ describe('compileFilterModel', () => {
 
   test('an incomplete clause (empty value) drops from compilation', () => {
     expect(compileFilterModel([{ field: 'state', operator: FilterOp.EQUALS, value: '' }])).toEqual([]);
+  });
+
+  test.each([FilterOp.EQUALS, FilterOp.NOT_EQUALS])('defaults source %s to an exact comparison', (operator) => {
+    expect(compileFilterModel([{ field: 'source', operator, value: 'app.py' }])).toEqual([
+      `request_metadata."mlflow.source.name" ${operator} 'app.py'`,
+    ]);
   });
 
   describe('per-field clause compilation (matches createMlflowSearchFilter)', () => {
@@ -64,9 +102,29 @@ describe('compileFilterModel', () => {
         expected: "attributes.run_id = 'run-9'",
       },
       {
-        name: 'source → quoted source name with the chosen operator',
-        clause: { field: 'source', operator: FilterOp.NOT_EQUALS, value: 'app.py' },
-        expected: `request_metadata."mlflow.source.name" != 'app.py'`,
+        name: 'source equals → full name or its last path segment (what the Source column shows)',
+        clause: { field: 'source', operator: FilterOp.EQUALS, value: 'app.py' },
+        expected: `request_metadata."mlflow.source.name" RLIKE '(^|/)app\\.py$'`,
+      },
+      {
+        name: 'source equals → regex and SQL-escaped displayed name',
+        clause: { field: 'source', operator: FilterOp.EQUALS, value: "O'Reilly.app" },
+        expected: `request_metadata."mlflow.source.name" RLIKE '(^|/)O''Reilly\\.app$'`,
+      },
+      {
+        name: 'source not-equals → excludes the full name and the last path segment',
+        clause: { field: 'source', operator: FilterOp.NOT_EQUALS, value: 'my_app.py' },
+        expected: `request_metadata."mlflow.source.name" RLIKE '^(?!(?:.*/)?my_app\\.py$).*'`,
+      },
+      {
+        name: 'source equals a path → exact full-name match',
+        clause: { field: 'source', operator: FilterOp.EQUALS, value: '/Users/me/app.py' },
+        expected: `request_metadata."mlflow.source.name" = '/Users/me/app.py'`,
+      },
+      {
+        name: 'source not-equals a path → exact full-name exclusion',
+        clause: { field: 'source', operator: FilterOp.NOT_EQUALS, value: '/Users/me/app.py' },
+        expected: `request_metadata."mlflow.source.name" != '/Users/me/app.py'`,
       },
       {
         name: 'source contains → ILIKE substring (backend has no CONTAINS token)',
@@ -119,7 +177,7 @@ describe('compileFilterModel', () => {
         expected: "span.status != 'OK'",
       },
     ])('$name', ({ clause, expected }) => {
-      expect(compileFilterModel([clause])).toEqual([expected]);
+      expect(compileFilterModel([clause], undefined, true)).toEqual([expected]);
     });
   });
 
@@ -132,6 +190,36 @@ describe('compileFilterModel', () => {
   });
 
   describe('arbitrary tag / metadata key clauses (read clause.key)', () => {
+    test.each(['my key', 'my-key', '1key', 'v1.0', 'model.2b', 'in', 'from', 'case', '日本語'])(
+      'quotes the metadata key %j',
+      (key) => {
+        expect(compileFilterModel([{ field: 'metadata', operator: FilterOp.CONTAINS, value: 'v', key }])).toEqual([
+          `request_metadata.\`${key}\` ILIKE '%v%'`,
+        ]);
+      },
+    );
+
+    test.each(['my`key', 'my"key', 'my;key', 'my\\key', 'notes--v2', 'my/*key', 'my*/key', 'my\nkey'])(
+      'rejects an unsupported metadata key %j before applying the draft',
+      (key) => {
+        const model = [{ field: 'metadata', operator: FilterOp.EQUALS, value: 'v', key }];
+        expect(validateMetadataFilters(model, createIntl({ locale: 'en' }))).toContain('Metadata keys cannot');
+        expect(compileFilterModel(model)).toEqual([]);
+      },
+    );
+
+    test('quotes dotted metadata keys without changing valid values', () => {
+      const model = [
+        { field: 'metadata', operator: FilterOp.EQUALS, value: "O'Reilly", key: 'my key' },
+        { field: 'metadata', operator: FilterOp.EQUALS, value: 'prod', key: 'custom.key' },
+      ];
+      expect(validateMetadataFilters(model, createIntl({ locale: 'en' }))).toBeUndefined();
+      expect(compileFilterModel(model)).toEqual([
+        "request_metadata.`my key` = 'O''Reilly'",
+        "request_metadata.`custom.key` = 'prod'",
+      ]);
+    });
+
     test('a tag clause compiles to a tags.<key> clause with the chosen operator', () => {
       expect(compileFilterModel([{ field: 'tag', operator: FilterOp.EQUALS, value: 'prod', key: 'env' }])).toEqual([
         "tags.env = 'prod'",
@@ -147,13 +235,13 @@ describe('compileFilterModel', () => {
     test('a metadata clause compiles to a request_metadata.<key> clause', () => {
       expect(
         compileFilterModel([{ field: 'metadata', operator: FilterOp.EQUALS, value: 'v1', key: 'custom.key' }]),
-      ).toEqual(["request_metadata.custom.key = 'v1'"]);
+      ).toEqual(["request_metadata.`custom.key` = 'v1'"]);
     });
 
     test('a metadata CONTAINS clause compiles to ILIKE (backend has no CONTAINS token)', () => {
       expect(
         compileFilterModel([{ field: 'metadata', operator: FilterOp.CONTAINS, value: 'abc', key: 'custom.key' }]),
-      ).toEqual(["request_metadata.custom.key ILIKE '%abc%'"]);
+      ).toEqual(["request_metadata.`custom.key` ILIKE '%abc%'"]);
     });
 
     test('a tag clause with a blank key is dropped (incomplete)', () => {
@@ -185,6 +273,33 @@ describe('compileFilterModel', () => {
         [],
       );
     });
+
+    test.each([
+      [FilterOp.GREATER_THAN, '0.4', 'feedback.`conciseness` > 0.4'],
+      [FilterOp.LESS_THAN, '0.4', 'feedback.`conciseness` < 0.4'],
+      [FilterOp.GREATER_THAN_OR_EQUALS, '1', 'feedback.`conciseness` >= 1'],
+      [FilterOp.LESS_THAN_OR_EQUALS, '-2.5', 'feedback.`conciseness` <= -2.5'],
+    ])('compiles an assessment %s clause as an unquoted number', (operator, value, expected) => {
+      expect(compileFilterModel([{ field: 'assessment', operator, value, key: 'conciseness' }])).toEqual([expected]);
+    });
+
+    test('backtick-escapes dotted assessment names for numeric range operators', () => {
+      expect(
+        compileFilterModel([
+          { field: 'assessment', operator: FilterOp.GREATER_THAN_OR_EQUALS, value: '0.8', key: 'my.judge score' },
+        ]),
+      ).toEqual(['feedback.`my.judge score` >= 0.8']);
+    });
+
+    test('drops invalid assessment range clauses while keeping valid siblings', () => {
+      expect(
+        compileFilterModel([
+          { field: 'state', operator: FilterOp.EQUALS, value: 'OK' },
+          { field: 'assessment', operator: FilterOp.LESS_THAN, value: 'abc', key: 'conciseness' },
+          { field: 'assessment', operator: FilterOp.GREATER_THAN, value: '0.5', key: 'conciseness' },
+        ]),
+      ).toEqual(["attributes.status = 'OK'", 'feedback.`conciseness` > 0.5']);
+    });
   });
 
   describe('expectation clauses (single field, key = expectation name, expectation.`<name>` with backtick-escaping)', () => {
@@ -211,6 +326,32 @@ describe('compileFilterModel', () => {
         [],
       );
     });
+
+    test.each([
+      [FilterOp.GREATER_THAN, '2', 'expectation.`target` > 2'],
+      [FilterOp.LESS_THAN, '2.5', 'expectation.`target` < 2.5'],
+      [FilterOp.GREATER_THAN_OR_EQUALS, '0', 'expectation.`target` >= 0'],
+      [FilterOp.LESS_THAN_OR_EQUALS, '10', 'expectation.`target` <= 10'],
+    ])('compiles an expectation %s clause as an unquoted number', (operator, value, expected) => {
+      expect(compileFilterModel([{ field: 'expectation', operator, value, key: 'target' }])).toEqual([expected]);
+    });
+
+    test('backtick-escapes dotted expectation names for numeric range operators', () => {
+      expect(
+        compileFilterModel([
+          { field: 'expectation', operator: FilterOp.LESS_THAN_OR_EQUALS, value: '3.5', key: 'my.expected score' },
+        ]),
+      ).toEqual(['expectation.`my.expected score` <= 3.5']);
+    });
+
+    test('drops invalid expectation range clauses while keeping valid siblings', () => {
+      expect(
+        compileFilterModel([
+          { field: 'expectation', operator: FilterOp.GREATER_THAN, value: 'not-a-number', key: 'target' },
+          { field: 'expectation', operator: FilterOp.LESS_THAN_OR_EQUALS, value: '2.5', key: 'target' },
+        ]),
+      ).toEqual(['expectation.`target` <= 2.5']);
+    });
   });
 });
 
@@ -230,71 +371,6 @@ describe.each(['span_name', 'span_type'])('%s literal values', (field) => {
     expect(compileFilterModel([{ field, operator: FilterOp.NOT_EQUALS, value }])).toEqual([
       `${ref} != '${value.replace(/'/g, "''")}'`,
     ]);
-  });
-});
-
-describe('useMlflowTraceFilterFields', () => {
-  const wrapper = ({ children }: { children: React.ReactNode }) => <IntlProvider locale="en">{children}</IntlProvider>;
-
-  test('offers one combobox "Feedback" field whose keyOptions are the assessment names', () => {
-    const { result } = renderHook(() => useMlflowTraceFilterFields(['relevance', 'safety']), { wrapper });
-
-    const assessmentFields = result.current.filter((field) => field.id === 'assessment');
-    expect(assessmentFields).toHaveLength(1);
-    expect(assessmentFields[0]).toEqual({
-      id: 'assessment',
-      label: 'Feedback',
-      operators: [FilterOp.EQUALS, FilterOp.NOT_EQUALS],
-      valueInput: 'text',
-      requiresKey: true,
-      keyInput: 'combobox',
-      keyOptions: [
-        { value: 'relevance', label: 'relevance' },
-        { value: 'safety', label: 'safety' },
-      ],
-      keyPlaceholder: 'Feedback name',
-    });
-  });
-
-  test('still offers the "Feedback" field with empty keyOptions when no names are given', () => {
-    const { result } = renderHook(() => useMlflowTraceFilterFields(), { wrapper });
-    const assessment = result.current.find((field) => field.id === 'assessment');
-    expect(assessment?.keyInput).toBe('combobox');
-    expect(assessment?.keyOptions).toEqual([]);
-    // No legacy per-name assessment:<name> fields remain.
-    expect(result.current.some((field) => field.id.startsWith('assessment:'))).toBe(false);
-  });
-
-  test('offers one combobox "Expectation" field whose keyOptions are the assessment names', () => {
-    const { result } = renderHook(() => useMlflowTraceFilterFields(['expected_answer', 'ground_truth']), { wrapper });
-
-    const expectationFields = result.current.filter((field) => field.id === 'expectation');
-    expect(expectationFields).toHaveLength(1);
-    expect(expectationFields[0]).toEqual({
-      id: 'expectation',
-      label: 'Expectation',
-      operators: [FilterOp.EQUALS, FilterOp.NOT_EQUALS],
-      valueInput: 'text',
-      requiresKey: true,
-      keyInput: 'combobox',
-      keyOptions: [
-        { value: 'expected_answer', label: 'expected_answer' },
-        { value: 'ground_truth', label: 'ground_truth' },
-      ],
-      keyPlaceholder: 'Expectation name',
-    });
-  });
-
-  test('offers span fields and requiresKey tag/metadata fields', () => {
-    const { result } = renderHook(() => useMlflowTraceFilterFields(), { wrapper });
-
-    expect(result.current.map((field) => field.id)).toEqual(
-      expect.arrayContaining(['span_name', 'span_type', 'span_status', 'tag', 'metadata']),
-    );
-    // Tag and Metadata carry the free-text key sub-input; the other fields do not.
-    expect(result.current.find((field) => field.id === 'tag')?.requiresKey).toBe(true);
-    expect(result.current.find((field) => field.id === 'metadata')?.requiresKey).toBe(true);
-    expect(result.current.find((field) => field.id === 'span_name')?.requiresKey).toBeUndefined();
   });
 });
 
@@ -350,5 +426,15 @@ describe('single-quote escaping in compiled clauses', () => {
     },
   ])('escapes the value for $name', ({ clause, expected }) => {
     expect(compileFilterModel([clause])).toEqual([expected]);
+  });
+});
+
+describe('IN operator with the new evaluation runs UI off', () => {
+  test('is neither offered nor compiled', () => {
+    const { result } = renderHook(() => useMlflowTraceFilterFields(), {
+      wrapper: ({ children }) => <IntlProvider locale="en">{children}</IntlProvider>,
+    });
+    expect(result.current.some((field) => field.operators.includes(FilterOp.IN))).toBe(false);
+    expect(compileFilterModel([{ field: 'state', operator: FilterOp.IN, value: '', values: ['OK'] }])).toEqual([]);
   });
 });

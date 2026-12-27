@@ -170,7 +170,7 @@ export function ApiKeyConfigurator({
       </Radio.Group>
 
       {!hasExistingSecrets && (
-        <Typography.Text color="secondary" css={{ fontSize: theme.typography.fontSizeSm }}>
+        <Typography.Text color="secondary">
           <FormattedMessage
             defaultMessage="No existing API keys for this provider."
             description="Message when no existing API keys"

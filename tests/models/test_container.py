@@ -1,13 +1,16 @@
 import os
+import re
 import sys
+from pathlib import Path
 from unittest import mock
 
 import pytest
 import yaml
 
+import mlflow.models
 from mlflow.environment_variables import MLFLOW_ALLOW_MODEL_CODE_EXECUTION
 from mlflow.exceptions import MlflowException
-from mlflow.models.container import _install_model_dependencies_to_env
+from mlflow.models.container import _install_model_dependencies_to_env, _serve_pyfunc
 from mlflow.utils import env_manager as em
 
 
@@ -241,6 +244,39 @@ def test_no_shell_execution(tmp_path):
         assert call_args[1].get("shell") is not True
 
 
+@pytest.mark.parametrize("conda_file", ["conda env.yaml", "conda; touch injected.yaml"])
+def test_conda_env_create_runs_without_shell(monkeypatch, tmp_path, conda_file):
+    monkeypatch.setenv(MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name, "true")
+    model = mlflow.models.Model(flavors={"python_function": {"env": {"conda": conda_file}}})
+    env_path_dst = os.path.join("/opt/mlflow/", conda_file)
+    with (
+        mock.patch("mlflow.models.container.Model.load", return_value=model) as load,
+        mock.patch("mlflow.models.container.os.path.exists", return_value=False) as exists,
+        mock.patch("mlflow.models.container.os.makedirs") as makedirs,
+        mock.patch("mlflow.models.container.shutil.copy2") as copy2,
+        mock.patch(
+            "mlflow.models.container.Popen", **{"return_value.wait.return_value": 0}
+        ) as popen,
+    ):
+        result = _install_model_dependencies_to_env(str(tmp_path), em.CONDA)
+
+    load.assert_called_once_with(os.path.join(str(tmp_path), "MLmodel"))
+    exists.assert_called_once_with("/opt/mlflow")
+    makedirs.assert_called_once_with("/opt/mlflow")
+    copy2.assert_called_once_with(os.path.join("/opt/ml/model", conda_file), env_path_dst)
+    popen.assert_called_once_with([
+        "conda",
+        "env",
+        "create",
+        "-n",
+        "custom_env",
+        "-f",
+        env_path_dst,
+    ])
+    popen.return_value.wait.assert_called_once_with()
+    assert result == ["source /miniconda/bin/activate custom_env"]
+
+
 def test_build_dependencies_processed(tmp_path):
     model_path = str(tmp_path)
     _create_model_artifact(
@@ -285,3 +321,58 @@ def test_unsupported_env_manager_raises(tmp_path, env_manager):
 
     with pytest.raises(MlflowException, match=r"Building a model container supports one of"):
         _install_model_dependencies_to_env(model_path, env_manager=env_manager)
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("/ping", True),
+        ("/health", True),
+        ("/version", True),
+        ("/invocations", True),
+        ("/", False),
+        ("/foo", False),
+        ("/metrics", False),
+    ],
+)
+def test_nginx_proxies_scoring_server_endpoints(path, expected):
+    nginx_conf = Path(mlflow.models.__file__).parent.joinpath(
+        "container", "scoring_server", "nginx.conf"
+    )
+    proxied = re.findall(r"location ~ (\S+) \{", nginx_conf.read_text())
+    assert proxied
+    assert any(re.search(pattern, path) for pattern in proxied) is expected
+
+
+@pytest.mark.parametrize(
+    ("disable_nginx", "expected_args"),
+    [
+        ("false", "uvicorn --port 8000 --workers 1 "),
+        ("true", "uvicorn --host 0.0.0.0 --port 8080 --workers 1 "),
+    ],
+)
+def test_serve_pyfunc_inference_server_address(monkeypatch, disable_nginx, expected_args):
+    monkeypatch.setenv("DISABLE_NGINX", disable_nginx)
+    monkeypatch.setenv("MLFLOW_MODELS_WORKERS", "1")
+    model = mock.Mock(flavors={"python_function": {}})
+    with (
+        mock.patch("mlflow.models.container.Popen") as popen,
+        mock.patch("mlflow.models.container.check_call") as check_call,
+        mock.patch("mlflow.models.container.signal.signal") as signal,
+        mock.patch("mlflow.models.container._await_subprocess_exit_any") as await_exit,
+        mock.patch("mlflow.models.container._sigterm_handler") as sigterm_handler,
+    ):
+        _serve_pyfunc(model, em.LOCAL)
+
+    inference_server_cmd = popen.call_args_list[-1].args[0]
+    assert inference_server_cmd[:2] == ["/bin/bash", "-c"]
+    assert inference_server_cmd[2].startswith(expected_args)
+    if disable_nginx == "true":
+        popen.assert_called_once()
+        check_call.assert_not_called()
+    else:
+        assert popen.call_count == 2
+        assert check_call.call_count == 2
+    signal.assert_called_once()
+    await_exit.assert_called_once()
+    sigterm_handler.assert_called_once_with(await_exit.return_value)

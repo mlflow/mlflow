@@ -36,6 +36,10 @@ export const SPAN_ATTRIBUTE_LINKED_GATEWAY_TRACE_ID_KEY = 'mlflow.gateway.linked
 
 // Internal assessment names that should be hidden from the UI
 export const INTERNAL_ASSESSMENT_ISSUE_DISCOVERY_JUDGE = '_issue_discovery_judge';
+export const INTERNAL_ASSESSMENT_TRACE_ANALYSIS = 'mlflow.trace_analysis';
+
+export const isInternalAssessmentName = (name: string | undefined): boolean =>
+  name === INTERNAL_ASSESSMENT_ISSUE_DISCOVERY_JUDGE || name === INTERNAL_ASSESSMENT_TRACE_ANALYSIS;
 
 // Key used in assessment metadata to indicate which document (by index) the assessment references
 export const MLFLOW_SPAN_OUTPUT_KEY = 'span_output_key';
@@ -44,3 +48,5 @@ export const CHUNK_INDEX_KEY = 'chunk_index';
 // Threshold (in characters) above which markdown rendering is skipped to prevent
 // browser freezes from extremely large strings (e.g., un-extracted base64 data).
 export const MARKDOWN_RENDER_SIZE_LIMIT = 1_000_000;
+
+export const NOTES_ASSESSMENT_NAME = 'mlflow.notes';

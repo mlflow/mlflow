@@ -31,6 +31,10 @@ defaults:
     shell: bash
     working-directory: docs
 
+env:
+  # DeepEval 2.9.3 initializes Sentry with an option removed in sentry-sdk 3.x.
+  DEEPEVAL_TELEMETRY_OPT_OUT: "YES"
+
 permissions: {}
 cache-mode: none
 

@@ -66,10 +66,14 @@ def _mock_workspace_client(
     catalog_name="main",
     catalog_privileges=("USE_CATALOG",),
     schema_privileges=("USE_SCHEMA", "CREATE_TABLE"),
+    catalog_owner="owner@example.com",
+    schema_owner="owner@example.com",
 ):
     w = mock.MagicMock()
     w.settings.default_namespace.get.return_value.namespace.value = catalog_name
     w.current_user.me.return_value.user_name = "user@example.com"
+    w.catalogs.get.return_value.owner = catalog_owner
+    w.schemas.get.return_value.owner = schema_owner
     privileges = {"catalog": catalog_privileges, "schema": schema_privileges}
     w.grants.get_effective.side_effect = lambda securable_type, full_name, principal: (
         EffectivePermissionsList(
@@ -122,6 +126,24 @@ def test_get_default_trace_location_accepts_all_privileges():
     )
     with mock.patch("databricks.sdk.WorkspaceClient", return_value=w):
         assert get_default_trace_location() == UnityCatalog("main", "default")
+
+
+@pytest.mark.usefixtures("databricks_tracking_uri")
+def test_get_default_trace_location_accepts_catalog_owner():
+    w = _mock_workspace_client(catalog_privileges=(), catalog_owner="user@example.com")
+    with mock.patch("databricks.sdk.WorkspaceClient", return_value=w):
+        assert get_default_trace_location() == UnityCatalog("main", "default")
+    w.catalogs.get.assert_called_once_with("main")
+    w.schemas.get.assert_not_called()
+
+
+@pytest.mark.usefixtures("databricks_tracking_uri")
+def test_get_default_trace_location_accepts_schema_owner():
+    w = _mock_workspace_client(schema_privileges=(), schema_owner="user@example.com")
+    with mock.patch("databricks.sdk.WorkspaceClient", return_value=w):
+        assert get_default_trace_location() == UnityCatalog("main", "default")
+    w.catalogs.get.assert_not_called()
+    w.schemas.get.assert_called_once_with("main.default")
 
 
 @pytest.mark.usefixtures("databricks_tracking_uri")

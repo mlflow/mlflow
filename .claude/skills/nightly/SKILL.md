@@ -4,16 +4,6 @@ description: Investigate supplied workflow runs and summarize failures by root c
 disable-model-invocation: true
 argument-hint: '<out_dir> "<run_ids>"'
 arguments: [out_dir, run_ids]
-hooks:
-  PreToolUse:
-    - matcher: Bash
-      hooks:
-        - type: command
-          command: '"$CLAUDE_PROJECT_DIR/.claude/hooks/cap-timeout.sh"'
-  Stop:
-    - hooks:
-        - type: command
-          command: '"$CLAUDE_PROJECT_DIR/.claude/hooks/stop.sh"'
 ---
 
 # Nightly
@@ -70,8 +60,9 @@ these cached paths and the saved nightly inputs instead of fetching them again.
 
 ## Investigate
 
-1. Ignore obvious transient errors. Group remaining symptoms by likely cause and match
+1. Group symptoms by likely cause and match
    groups against open `nightly` issues using evidence rather than titles alone.
+   For obvious transient errors, apply the retry rules below without creating a worktree.
 2. Create a worktree at the run's head SHA for each remaining group, numbered from 1:
 
    ```bash
@@ -92,9 +83,23 @@ A `new` verdict requires a reproduction or clear log evidence of the cause; use
 choosing `new`, check whether a later scheduled run passed the same jobs and whether a
 closed issue covers the cause; if so, use `already_resolved` and cite it.
 
+Use `rerun` for transient errors (such as a temporary network outage) and suspected
+flaky failures. Explain the signal in `evidence`. Prefer existing issue matches and
+confirmed persistent causes over retries. Do not open issues for transient errors.
+
+Only select jobs from a completed first attempt (`run_attempt == 1`) with conclusion
+`failure`, `timed_out`, or `cancelled`. GitHub can report job timeouts as `cancelled`.
+For cancelled jobs, check `gh api repos/mlflow/mlflow/check-runs/{job_id}/annotations`
+and only retry if an annotation confirms the job exceeded its maximum execution time.
+
+Select at most one representative job per run across all
+`rerun` groups. Use the other verdicts for remaining jobs and later attempts.
+Never trigger retries yourself. The publisher requests the selected job and
+GitHub also reruns its dependents.
+
 ## Summarize and validate
 
-Reconcile findings across groups and cover every non-transient failed job. Separate
+Reconcile findings across groups and cover every failed job. Separate
 causes may share a job; several jobs may share one cause.
 Format `evidence` as Markdown. Link code references as permalinks pinned to the run's
 head SHA, with line anchors (e.g.

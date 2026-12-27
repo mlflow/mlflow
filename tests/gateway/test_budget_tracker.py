@@ -1,3 +1,5 @@
+import dataclasses
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
@@ -16,6 +18,7 @@ from mlflow.gateway.budget_tracker import (
     _compute_window_end,
     _compute_window_start,
     _policy_applies,
+    is_trackable_duration,
 )
 from mlflow.gateway.budget_tracker.in_memory import InMemoryBudgetTracker
 
@@ -570,6 +573,29 @@ def test_get_all_windows_after_policy_removed():
     assert windows[0].policy.budget_policy_id == "bp-1"
 
 
+def test_get_all_windows_reports_the_current_window_after_the_stored_one_ends():
+    tracker = InMemoryBudgetTracker()
+    policy = _make_policy(
+        budget_amount=10.0,
+        duration=BudgetDuration(unit=BudgetDurationUnit.MINUTES, value=15),
+    )
+    tracker.refresh_policies([policy])
+    tracker.record_cost(12.0)
+    [ended] = tracker.get_all_windows()
+    assert ended.cumulative_spend == 12.0
+    assert ended.exceeded is True
+
+    # No cost and no refresh after the window ended, so the tracker still stores the ended one.
+    with patch("mlflow.gateway.budget_tracker.in_memory.datetime") as mock_dt:
+        mock_dt.now.return_value = ended.window_end + timedelta(minutes=20)
+        [current] = tracker.get_all_windows()
+
+    assert current.window_start == ended.window_end + timedelta(minutes=15)
+    assert current.window_end == current.window_start + timedelta(minutes=15)
+    assert current.cumulative_spend == 0.0
+    assert current.exceeded is False
+
+
 # --- InMemoryBudgetTracker endpoint-scoped tests ---
 
 
@@ -869,3 +895,102 @@ def test_user_scoped_exceeded_flips_once_then_keeps_accumulating():
     window = tracker._get_window_info("bp-test")
     assert window.cumulative_spend == 200.0
     assert window.exceeded is True
+
+
+def test_compute_window_end_months_past_year_9999_fails_fast():
+    start = datetime(1970, 1, 1, tzinfo=timezone.utc)
+    # A month-by-month loop would take minutes for this length.
+    with pytest.raises(ValueError, match="year"):
+        _compute_window_end(BudgetDuration(unit=BudgetDurationUnit.MONTHS, value=2**31 - 1), start)
+
+
+@pytest.mark.parametrize(
+    ("unit", "value", "trackable"),
+    [
+        (BudgetDurationUnit.MINUTES, 2**31 - 1, True),
+        (BudgetDurationUnit.HOURS, 70_000_000, True),
+        (BudgetDurationUnit.HOURS, 80_000_000, False),
+        (BudgetDurationUnit.DAYS, 3_000_000, False),
+        (BudgetDurationUnit.WEEKS, 500_000, False),
+        (BudgetDurationUnit.MONTHS, 96_000, True),
+        (BudgetDurationUnit.MONTHS, 100_000, False),
+    ],
+)
+def test_is_trackable_duration(unit, value, trackable):
+    assert is_trackable_duration(BudgetDuration(unit=unit, value=value)) is trackable
+
+
+def test_refresh_policies_skips_policy_whose_window_cannot_be_computed(caplog):
+    tracker = InMemoryBudgetTracker()
+    bad = _make_policy(
+        budget_policy_id="bp-bad",
+        duration=BudgetDuration(unit=BudgetDurationUnit.MONTHS, value=100_000),
+    )
+    good = _make_policy(
+        budget_policy_id="bp-good",
+        budget_amount=3.0,
+        budget_action=BudgetAction.REJECT,
+        duration=BudgetDuration(unit=BudgetDurationUnit.HOURS, value=1),
+    )
+
+    tracker.refresh_policies([bad, good])
+
+    assert [w.policy.budget_policy_id for w in tracker.get_all_windows()] == ["bp-good"]
+    assert "Not tracking budget policy bp-bad" in caplog.text
+    tracker.record_cost(5.0)
+    exceeded, window = tracker.should_reject_request()
+    assert exceeded is True
+    assert window.policy.budget_policy_id == "bp-good"
+
+
+# --- Backfill applies only to the window its spend was calculated for ---
+
+
+@contextmanager
+def _in_memory_clock(moment):
+    class _FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return moment
+
+    with patch("mlflow.gateway.budget_tracker.in_memory.datetime", _FrozenDatetime):
+        yield
+
+
+_ONE_MINUTE = BudgetDuration(unit=BudgetDurationUnit.MINUTES, value=1)
+
+
+def test_backfill_applies_spend_to_the_window_it_was_calculated_for():
+    tracker = InMemoryBudgetTracker()
+    windows = [dataclasses.replace(w) for w in tracker.refresh_policies([_make_policy()])]
+
+    [crossed] = tracker.backfill_spend({"bp-test": 150.0}, windows)
+
+    assert crossed.cumulative_spend == 150.0
+
+
+def test_backfill_skips_spend_for_a_window_that_rolled_over():
+    tracker = InMemoryBudgetTracker()
+    start = datetime(2026, 12, 2, 12, 0, 30, tzinfo=timezone.utc)
+    with _in_memory_clock(start):
+        refreshed = tracker.refresh_policies([_make_policy(duration=_ONE_MINUTE)])
+    windows = [dataclasses.replace(w) for w in refreshed]
+    # While the history for 12:00-12:01 is read, a request rolls the window to 12:01.
+    with _in_memory_clock(start + timedelta(minutes=1)):
+        tracker.record_cost(1.0)
+
+    assert tracker.backfill_spend({"bp-test": 150.0}, windows) == []
+    window = tracker._get_window_info("bp-test")
+    assert window.window_start == datetime(2026, 12, 2, 12, 1, tzinfo=timezone.utc)
+    assert window.cumulative_spend == 1.0
+
+
+def test_backfill_skips_spend_calculated_before_a_duration_change():
+    tracker = InMemoryBudgetTracker()
+    windows = [dataclasses.replace(w) for w in tracker.refresh_policies([_make_policy()])]
+    # Another refresh picked up a duration edit while the history was read.
+    weekly = BudgetDuration(unit=BudgetDurationUnit.WEEKS, value=1)
+    tracker.refresh_policies([_make_policy(duration=weekly)])
+
+    assert tracker.backfill_spend({"bp-test": 150.0}, windows) == []
+    assert tracker._get_window_info("bp-test").cumulative_spend == 0.0

@@ -394,7 +394,7 @@ def explain(target, name, input_path, output_path, endpoint):
 )
 @required_endpoint_param
 @target_details
-def create_endpoint(target, name, config):
+def create_endpoint(target, endpoint, config):
     """
     Create an endpoint with the specified name at the specified target.
 
@@ -402,7 +402,7 @@ def create_endpoint(target, name, config):
     """
     config_dict = _user_args_to_dict(config)
     client = interface.get_deploy_client(target)
-    endpoint = client.create_endpoint(name, config=config_dict)
+    endpoint = client.create_endpoint(endpoint, config=config_dict)
     click.echo("\nEndpoint {} is created".format(endpoint["name"]))
 
 

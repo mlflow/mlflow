@@ -12,6 +12,10 @@ from mlflow.gateway.exceptions import AIGatewayException
 from mlflow.gateway.providers.base import PassthroughAction
 from mlflow.gateway.providers.openai import OpenAIAdapter, OpenAIProvider
 from mlflow.gateway.schemas import chat, completions, embeddings
+from mlflow.tracing.client import TracingClient
+from mlflow.tracing.constant import SpanAttributeKey
+from mlflow.tracking.fluent import _get_experiment_id
+from mlflow.utils.uri import append_to_uri_path
 
 from tests.gateway.tools import (
     MockAsyncResponse,
@@ -126,7 +130,6 @@ async def _run_test_chat(provider):
             "https://api.openai.com/v1/chat/completions",
             json={
                 "model": "gpt-4o-mini",
-                "n": 1,
                 **payload,
             },
             timeout=ClientTimeout(total=MLFLOW_GATEWAY_ROUTE_TIMEOUT_SECONDS.get()),
@@ -189,6 +192,26 @@ async def test_chat():
     await _run_test_chat(provider)
 
 
+@pytest.mark.parametrize(
+    ("request_n", "forwarded_n"),
+    [({}, {}), ({"n": 1}, {}), ({"n": 2}, {"n": 2})],
+)
+@pytest.mark.asyncio
+async def test_chat_forwards_only_non_default_n(request_n, forwarded_n):
+    provider = OpenAIProvider(EndpointConfig(**chat_config()))
+    mock_client = mock_http_client(MockAsyncResponse(chat_response()))
+    payload = {"messages": [{"role": "user", "content": "Tell me a joke"}]}
+
+    with mock.patch("aiohttp.ClientSession", return_value=mock_client):
+        await provider.chat(chat.RequestPayload(**payload, **request_n))
+
+    assert mock_client.post.call_args.kwargs["json"] == {
+        "model": "gpt-4o-mini",
+        **payload,
+        **forwarded_n,
+    }
+
+
 def chat_stream_response():
     return [
         b'data: {"id":"test-id","object":"chat.completion.chunk","created":1,"model":"test",'
@@ -219,6 +242,12 @@ def chat_stream_response_incomplete():
         b"\n",
         b"data: [DONE]\n",
     ]
+
+
+def chat_stream_response_without_space():
+    # The SSE spec makes the space after "data:" optional, and some OpenAI-compatible
+    # servers omit it.
+    return [chunk.replace(b"data: ", b"data:", 1) for chunk in chat_stream_response()]
 
 
 async def _run_test_chat_stream(resp, provider):
@@ -296,7 +325,6 @@ async def _run_test_chat_stream(resp, provider):
             "https://api.openai.com/v1/chat/completions",
             json={
                 "model": "gpt-4o-mini",
-                "n": 1,
                 "stream_options": {"include_usage": True},
                 **payload,
             },
@@ -305,7 +333,14 @@ async def _run_test_chat_stream(resp, provider):
         )
 
 
-@pytest.mark.parametrize("resp", [chat_stream_response(), chat_stream_response_incomplete()])
+@pytest.mark.parametrize(
+    "resp",
+    [
+        chat_stream_response(),
+        chat_stream_response_incomplete(),
+        chat_stream_response_without_space(),
+    ],
+)
 @pytest.mark.asyncio
 async def test_chat_stream(resp):
     config = chat_config()
@@ -1097,6 +1132,40 @@ async def test_openai_passthrough_responses():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("api_type", ["azure", "azuread"])
+@pytest.mark.parametrize("payload", [{}, {"model": "x"}])
+@pytest.mark.parametrize(
+    ("deployment", "expected_model"),
+    [
+        # The endpoint's deployment is priced by the endpoint's model, however it is spelled.
+        ("test-gpt35", "gpt-4o-mini"),
+        ("/test-gpt35", "gpt-4o-mini"),
+        ("Test-GPT35", "gpt-4o-mini"),
+        ("test%2Dgpt35", "gpt-4o-mini"),
+        ("test\t-gpt35", "gpt-4o-mini"),
+        ("gpt-5", "gpt-5"),
+    ],
+)
+async def test_azure_proxy_records_model_of_deployment_in_path(
+    api_type, payload, deployment, expected_model
+):
+    provider = OpenAIProvider(EndpointConfig(**azure_config(api_type)), enable_tracing=True)
+    mock_client = mock_http_client(MockAsyncResponse(chat_response()))
+    path = f"{deployment}/chat/completions"
+
+    with mock.patch("aiohttp.ClientSession", return_value=mock_client):
+        await provider.proxy(path, payload)
+
+    mock_client.post.assert_called_once()
+    assert mock_client.post.call_args.args[0] == append_to_uri_path(
+        "https://test-azureopenai.openai.azure.com/openai/deployments?api-version=2023-05-15", path
+    )
+    [trace] = TracingClient().search_traces(locations=[_get_experiment_id()])
+    [span] = trace.data.spans
+    assert span.attributes[SpanAttributeKey.MODEL] == expected_model
+
+
+@pytest.mark.asyncio
 async def test_azure_openai_passthrough_chat_removes_model():
     azure_chat_config = {
         "name": "chat",
@@ -1369,6 +1438,32 @@ def test_extract_passthrough_token_usage_responses_api_with_cached_tokens():
     }
 
 
+_CHAT_USAGE = {"prompt_tokens": 20, "completion_tokens": 10}
+_RESPONSES_USAGE = {"input_tokens": 20, "output_tokens": 10}
+
+
+@pytest.mark.parametrize(
+    ("action", "usage"),
+    [
+        (PassthroughAction.OPENAI_CHAT, {**_CHAT_USAGE, "input_tokens": 0, "output_tokens": 0}),
+        (None, {**_CHAT_USAGE, "input_tokens": 0, "output_tokens": 0}),
+        (
+            PassthroughAction.OPENAI_RESPONSES,
+            {**_RESPONSES_USAGE, "prompt_tokens": 0, "completion_tokens": 0},
+        ),
+        (None, {**_RESPONSES_USAGE, "prompt_tokens": 0, "completion_tokens": 0}),
+    ],
+)
+def test_extract_passthrough_token_usage_ignores_zeroed_keys_of_other_format(action, usage):
+    provider = OpenAIProvider(EndpointConfig(**chat_config()))
+    result = {"usage": {**usage, "total_tokens": 30}}
+    assert provider._extract_passthrough_token_usage(action, result) == {
+        "input_tokens": 20,
+        "output_tokens": 10,
+        "total_tokens": 30,
+    }
+
+
 def test_extract_streaming_token_usage_with_cached_tokens():
     provider = OpenAIProvider(EndpointConfig(**chat_config()))
     chunk = (
@@ -1518,3 +1613,86 @@ async def test_proxy_streaming():
     assert len(collected) == 2
     assert b"chatcmpl-1" in collected[0]
     assert b"[DONE]" in collected[1]
+
+
+def _cache_control_payload(stream: bool = False):
+    payload = {
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "Doc", "cache_control": {"type": "ephemeral"}},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": "https://example.com/a.png"},
+                        "cache_control": {"type": "ephemeral", "ttl": "1h"},
+                    },
+                ],
+            }
+        ],
+    }
+    if stream:
+        payload["stream"] = True
+    return payload
+
+
+_MESSAGES_WITHOUT_CACHE_CONTROL = [
+    {
+        "role": "user",
+        "content": [
+            {"type": "text", "text": "Doc"},
+            {"type": "image_url", "image_url": {"url": "https://example.com/a.png"}},
+        ],
+    }
+]
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.asyncio
+async def test_chat_does_not_send_cache_control(stream):
+    provider = OpenAIProvider(EndpointConfig(**chat_config()))
+    payload = chat.RequestPayload(**_cache_control_payload(stream))
+    if stream:
+        mock_client = mock_http_client(MockAsyncStreamingResponse(chat_stream_response()))
+        with mock.patch("aiohttp.ClientSession", return_value=mock_client):
+            [chunk async for chunk in provider.chat_stream(payload)]
+    else:
+        mock_client = mock_http_client(MockAsyncResponse(chat_response()))
+        with mock.patch("aiohttp.ClientSession", return_value=mock_client):
+            await provider.chat(payload)
+
+    assert mock_client.post.call_args.kwargs["json"]["messages"] == _MESSAGES_WITHOUT_CACHE_CONTROL
+    # The caller's payload keeps its markers, e.g. for the next provider of a fallback route.
+    assert payload.messages[0].content[0].cache_control is not None
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.asyncio
+async def test_chat_does_not_send_thought_signature(stream):
+    provider = OpenAIProvider(EndpointConfig(**chat_config()))
+    tool_call = {
+        "id": "call_1",
+        "type": "function",
+        "function": {"name": "get_weather", "arguments": '{"city": "Paris"}'},
+    }
+    payload = chat.RequestPayload(
+        messages=[
+            {"role": "user", "content": "What's the weather in Paris?"},
+            {"role": "assistant", "tool_calls": [{**tool_call, "thought_signature": "sig_1"}]},
+            {"role": "tool", "tool_call_id": "call_1", "content": '{"temperature": 20}'},
+        ],
+        stream=stream,
+    )
+    if stream:
+        mock_client = mock_http_client(MockAsyncStreamingResponse(chat_stream_response()))
+        with mock.patch("aiohttp.ClientSession", return_value=mock_client):
+            [chunk async for chunk in provider.chat_stream(payload)]
+    else:
+        mock_client = mock_http_client(MockAsyncResponse(chat_response()))
+        with mock.patch("aiohttp.ClientSession", return_value=mock_client):
+            await provider.chat(payload)
+
+    sent_messages = mock_client.post.call_args.kwargs["json"]["messages"]
+    assert sent_messages[1] == {"role": "assistant", "tool_calls": [tool_call]}
+    # The caller's payload keeps the signature, e.g. for a Gemini fallback provider.
+    assert payload.messages[1].tool_calls[0].thought_signature == "sig_1"

@@ -39,7 +39,9 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from mlflow.entities import RunStatus
+from mlflow.entities.assessment import ExpectationValue, FeedbackValue, IssueReferenceValue
 from mlflow.entities.logged_model_status import LoggedModelStatus
+from mlflow.exceptions import MlflowException
 from mlflow.store.fs2db._utils import (
     MigrationStats,
     for_each_experiment,
@@ -78,9 +80,11 @@ from mlflow.store.tracking.utils.trace_analytics import (
 from mlflow.tracing.constant import (
     MAX_CHARS_IN_TRACE_INFO_METADATA,
     MAX_CHARS_IN_TRACE_INFO_TAGS_VALUE,
+    AssessmentMetadataKey,
     TraceMetadataKey,
     TraceTagKey,
 )
+from mlflow.utils.proto_json_utils import proto_timestamp_to_milliseconds
 
 _logger = logging.getLogger(__name__)
 
@@ -255,10 +259,16 @@ def _migrate_run_metrics(
         # Track the "latest" metric for this key: max by (step, timestamp, value)
         latest: tuple[int, int, float] | None = None  # (step, timestamp, value)
         latest_is_nan = False
+        # FileStore appends a duplicate line when `log_model` re-logs the run's metrics
+        seen: set[tuple[int, int, bool, float]] = set()
 
         for line in lines:
             ts, raw_val, step = _parse_metric_line(line)
             is_nan, db_val = _sanitize_metric_value(raw_val)
+            metric_id = (ts, step, is_nan, db_val)
+            if metric_id in seen:
+                continue
+            seen.add(metric_id)
 
             session.add(
                 SqlMetric(
@@ -577,6 +587,25 @@ def _migrate_assessments_for_experiment(
             )
 
 
+def _parse_assessment_timestamp_ms(
+    meta: dict[str, Any], key: str, assessment_id: str, default: int
+) -> int:
+    if not meta.get(key):
+        return default
+    try:
+        return proto_timestamp_to_milliseconds(meta[key])
+    except ValueError as e:
+        _logger.warning(
+            "Invalid %s %r for assessment %s, using %d: %s",
+            key,
+            meta[key],
+            assessment_id,
+            default,
+            e,
+        )
+        return default
+
+
 def _migrate_one_assessment(
     session: Session,
     meta: dict[str, Any],
@@ -588,16 +617,34 @@ def _migrate_one_assessment(
 ) -> None:
     feedback_data = meta.get("feedback")
     expectation_data = meta.get("expectation")
+    issue_data = meta.get("issue")
 
     if feedback_data is not None:
         assessment_type = "feedback"
-        value = feedback_data.get("value")
+        # `serialized_value` holds an int that `value` holds as a float
+        value = FeedbackValue.from_dictionary({
+            "value": feedback_data.get("value"),
+            "serialized_value": feedback_data.get("serialized_value"),
+        }).value
         value_json = json.dumps(value)
         error_data = feedback_data.get("error")
         error_json = json.dumps(error_data) if error_data else None
     elif expectation_data is not None:
         assessment_type = "expectation"
-        value = expectation_data.get("value")
+        try:
+            value = ExpectationValue.from_dictionary(expectation_data).value
+        except (MlflowException, KeyError, TypeError, ValueError) as e:
+            _logger.warning("Skipping malformed expectation %s: %s", assessment_id, e)
+            return
+        value_json = json.dumps(value)
+        error_json = None
+    elif issue_data is not None:
+        assessment_type = "issue"
+        try:
+            value = IssueReferenceValue.from_dictionary(issue_data).to_dictionary()
+        except (KeyError, TypeError) as e:
+            _logger.warning("Skipping malformed issue reference %s: %s", assessment_id, e)
+            return
         value_json = json.dumps(value)
         error_json = None
     else:
@@ -607,11 +654,17 @@ def _migrate_one_assessment(
     source_type = source.get("source_type", "CODE")
     source_id = source.get("source_id")
 
-    create_time = meta.get("create_time_ms", 0)
-    last_update_time = meta.get("last_update_time_ms", create_time)
+    create_time = _parse_assessment_timestamp_ms(meta, "create_time", assessment_id, 0)
+    last_update_time = _parse_assessment_timestamp_ms(
+        meta, "last_update_time", assessment_id, create_time
+    )
 
     assessment_metadata = meta.get("metadata")
     metadata_json = json.dumps(assessment_metadata) if assessment_metadata else None
+    # `Assessment` derives `run_id` from the metadata and never serializes it as a top-level field
+    run_id = meta.get("run_id") or (assessment_metadata or {}).get(
+        AssessmentMetadataKey.SOURCE_RUN_ID
+    )
     aggregate_value, is_numeric_value = assessment_aggregate(value)
 
     session.add(
@@ -628,7 +681,7 @@ def _migrate_one_assessment(
             last_updated_timestamp=last_update_time,
             source_type=source_type,
             source_id=source_id,
-            run_id=meta.get("run_id"),
+            run_id=run_id,
             span_id=meta.get("span_id"),
             rationale=meta.get("rationale"),
             overrides=meta.get("overrides"),
@@ -723,6 +776,7 @@ def _migrate_logged_model_metrics(
     all_metrics = read_metric_lines(metrics_dir)
 
     for key, lines in all_metrics.items():
+        seen: set[tuple[Any, ...]] = set()
         for line in lines:
             # Format: timestamp value step run_id [dataset_name dataset_digest]
             match line.strip().split(" "):
@@ -737,13 +791,20 @@ def _migrate_logged_model_metrics(
                     )
                     continue
 
+            # Normalize NaN to None because NaN != NaN
+            value = None if math.isnan(float(val)) else float(val)
+            metric_id = (int(ts), int(step), run_id, value, dataset_name, dataset_digest)
+            if metric_id in seen:
+                continue
+            seen.add(metric_id)
+
             session.add(
                 SqlLoggedModelMetric(
                     model_id=model_id,
                     metric_name=key,
                     metric_timestamp_ms=int(ts),
                     metric_step=int(step),
-                    metric_value=float(val),
+                    metric_value=value,
                     experiment_id=exp_id,
                     run_id=run_id,
                     dataset_uuid=None,

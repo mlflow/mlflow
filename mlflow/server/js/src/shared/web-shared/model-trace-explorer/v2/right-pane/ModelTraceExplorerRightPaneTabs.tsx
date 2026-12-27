@@ -4,6 +4,7 @@ import React, { useCallback, useMemo, useState } from 'react';
 
 import { Empty, Tabs, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from '@databricks/i18n';
+import { TraceAnalysis } from '@mlflow/mlflow/src/experiment-tracking/components/TraceAnalysis';
 
 import { ModelTraceExplorerAttributesTab, normalizeSpanAttributes } from './ModelTraceExplorerAttributesTab';
 import { ModelTraceExplorerContentTab } from './ModelTraceExplorerContentTab';
@@ -14,10 +15,17 @@ import { ModelTraceExplorerRightPaneHeader } from './ModelTraceExplorerRightPane
 import { ModelTraceExplorerPayloadCacheProvider } from './ModelTraceExplorerPayloadCache';
 import { SimplifiedAssessmentView } from './SimplifiedAssessmentView';
 import type { ModelTrace, ModelTraceExplorerTab, ModelTraceSpanNode, SearchMatch } from '../ModelTrace.types';
-import { getDefaultActiveTab, getSpanExceptionCount, getTraceLevelAssessments } from '../ModelTraceExplorer.utils';
+import {
+  getAssessmentMap,
+  getSpanExceptionCount,
+  getTraceLevelAssessments,
+  hasSpanContent,
+  isV3ModelTraceInfo,
+} from '../ModelTraceExplorer.utils';
 import { ModelTraceExplorerBadge } from '../../ModelTraceExplorerBadge';
 import ModelTraceExplorerResizablePane from '../ModelTraceExplorerResizablePane';
 import { useModelTraceExplorerViewState } from '../ModelTraceExplorerViewStateContext';
+import { TraceSearchContext, useTraceSearchHighlights } from '../ModelTraceExplorerSearchHighlights';
 import { AssessmentsPane } from '../assessments-pane/AssessmentsPane';
 import { ASSESSMENT_PANE_MIN_WIDTH } from '../../assessments-pane/AssessmentsPane.utils';
 import {
@@ -97,6 +105,10 @@ function ModelTraceExplorerRightPaneTabsImpl({
     selectedNodeComparisonRole,
   } = useModelTraceExplorerViewState();
   const [paneWidth, setPaneWidth] = useState(500);
+  const query = selectedNodeComparisonRole ? '' : searchFilter;
+  const selectedMatch = activeSpan && activeMatch?.span.key === activeSpan.key ? activeMatch : null;
+  const searchContext = useMemo(() => ({ query, activeMatch: selectedMatch }), [query, selectedMatch]);
+  const { setRoot, styles: highlightStyles } = useTraceSearchHighlights(query, selectedMatch);
   const showReadOnlyAssessments = displayReadOnlyAssessments && !hideAssessments;
   const rightPaneHorizontalPadding = theme.spacing.md + theme.spacing.xs;
   const contentStyle: Interpolation<Theme> = {
@@ -109,6 +121,10 @@ function ModelTraceExplorerRightPaneTabsImpl({
   const displayedAssessments = useMemo(
     () => getTraceLevelAssessments(activeSpan?.assessments),
     [activeSpan?.assessments],
+  );
+  const traceAssessments = useMemo(
+    () => getTraceLevelAssessments(modelTraceInfo ? getAssessmentMap(modelTraceInfo)[''] : undefined),
+    [modelTraceInfo],
   );
 
   const onSizeRatioChange = useCallback(
@@ -135,10 +151,7 @@ function ModelTraceExplorerRightPaneTabsImpl({
     (activeSpan.events?.length ?? 0) > 0 || hasException || hasComparisonEvents || hasComparisonException;
   const linkCount = activeSpan.links?.length ?? 0;
   const hasLinks = linkCount > 0;
-  const hasComparisonContent = selectedComparisonNode
-    ? getDefaultActiveTab({ ...selectedComparisonNode, events: [] }) === 'content'
-    : false;
-  const hasContent = getDefaultActiveTab({ ...activeSpan, events: [] }) === 'content' || hasComparisonContent;
+  const hasContent = hasSpanContent(activeSpan) || hasSpanContent(selectedComparisonNode);
   const contentLineCounts = selectedNodeComparisonRole
     ? sumLineCounts([
         getFieldLineCounts(baselineFields.inputs, candidateFields.inputs),
@@ -261,32 +274,50 @@ function ModelTraceExplorerRightPaneTabsImpl({
           </Tabs.Trigger>
         )}
       </Tabs.List>
-      <Tabs.Content css={contentStyle} value="content">
-        <ModelTraceExplorerContentTab activeSpan={activeSpan} searchFilter={searchFilter} activeMatch={activeMatch} />
-      </Tabs.Content>
-      <Tabs.Content css={contentStyle} value="attributes">
-        <ModelTraceExplorerAttributesTab
-          activeSpan={activeSpan}
-          searchFilter={searchFilter}
-          activeMatch={activeMatch}
-        />
-      </Tabs.Content>
-      {hasEvents && (
-        <Tabs.Content css={contentStyle} value="events">
-          <ModelTraceExplorerEventsTab activeSpan={activeSpan} searchFilter={searchFilter} activeMatch={activeMatch} />
+      <TraceSearchContext.Provider value={searchContext}>
+        <Tabs.Content
+          ref={activeTab === 'content' ? setRoot : undefined}
+          css={[contentStyle, highlightStyles]}
+          value="content"
+        >
+          <ModelTraceExplorerContentTab activeSpan={activeSpan} searchFilter={searchFilter} activeMatch={activeMatch} />
         </Tabs.Content>
-      )}
-      {hasLinks && (
-        <Tabs.Content css={contentStyle} value="links">
-          <ModelTraceExplorerLinksTab
+        <Tabs.Content
+          ref={activeTab === 'attributes' ? setRoot : undefined}
+          css={[contentStyle, highlightStyles]}
+          value="attributes"
+        >
+          <ModelTraceExplorerAttributesTab
             activeSpan={activeSpan}
             searchFilter={searchFilter}
             activeMatch={activeMatch}
-            onSelectSpan={onSelectSpan}
-            spanNodes={nodeMap}
           />
         </Tabs.Content>
-      )}
+        {hasEvents && (
+          <Tabs.Content css={contentStyle} value="events">
+            <ModelTraceExplorerEventsTab
+              activeSpan={activeSpan}
+              searchFilter={searchFilter}
+              activeMatch={activeMatch}
+            />
+          </Tabs.Content>
+        )}
+        {hasLinks && (
+          <Tabs.Content
+            ref={activeTab === 'links' ? setRoot : undefined}
+            css={[contentStyle, highlightStyles]}
+            value="links"
+          >
+            <ModelTraceExplorerLinksTab
+              activeSpan={activeSpan}
+              searchFilter={searchFilter}
+              activeMatch={activeMatch}
+              onSelectSpan={onSelectSpan}
+              spanNodes={nodeMap}
+            />
+          </Tabs.Content>
+        )}
+      </TraceSearchContext.Provider>
       {showReadOnlyAssessments && (
         <Tabs.Content css={contentStyle} value="assessments">
           <SimplifiedAssessmentView
@@ -298,14 +329,30 @@ function ModelTraceExplorerRightPaneTabsImpl({
     </Tabs.Root>
   );
 
-  const AssessmentsPaneComponent = (
+  const renderAssessments = (traceAnalysis?: React.ReactNode) => (
     <AssessmentsPane
       key={activeSpan.key}
       assessments={displayedAssessments}
       traceId={activeSpan.traceId}
       activeSpanId={activeSpan.parentId ? String(activeSpan.key) : undefined}
+      traceAnalysis={traceAnalysis}
     />
   );
+  const traceInfo = isV3ModelTraceInfo(modelTraceInfo) ? modelTraceInfo : undefined;
+  const location = traceInfo?.trace_location;
+  const assessmentsPane =
+    displayReadOnlyAssessments || selectedNodeComparisonRole ? (
+      renderAssessments()
+    ) : (
+      <TraceAnalysis
+        traceId={activeSpan.traceId}
+        experimentId={location?.type === 'MLFLOW_EXPERIMENT' ? location.mlflow_experiment.experiment_id : undefined}
+        spans={nodeMap}
+        assessments={traceAssessments}
+        onSelectSpan={onSelectSpan}
+        renderAssessments={renderAssessments}
+      />
+    );
 
   return !hideAssessments && assessmentsPaneEnabled && assessmentsPaneExpanded ? (
     <ModelTraceExplorerResizablePane
@@ -314,7 +361,7 @@ function ModelTraceExplorerRightPaneTabsImpl({
       setPaneWidth={setPaneWidth}
       leftChild={tabContent}
       leftMinWidth={CONTENT_PANE_MIN_WIDTH}
-      rightChild={AssessmentsPaneComponent}
+      rightChild={assessmentsPane}
       rightMinWidth={ASSESSMENT_PANE_MIN_WIDTH + 2 * theme.spacing.sm}
       onRatioChange={onSizeRatioChange}
     />

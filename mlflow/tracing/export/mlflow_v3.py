@@ -13,7 +13,7 @@ from mlflow.entities.span import Span
 from mlflow.entities.trace import Trace
 from mlflow.entities.trace_info import TraceInfo
 from mlflow.environment_variables import MLFLOW_ENABLE_ASYNC_TRACE_LOGGING
-from mlflow.exceptions import MlflowException, RestException
+from mlflow.exceptions import MlflowException, MlflowNotImplementedException, RestException
 from mlflow.tracing.client import TracingClient
 from mlflow.tracing.constant import SpansLocation, TraceTagKey
 from mlflow.tracing.display import get_display_handler
@@ -99,6 +99,7 @@ class MlflowV3SpanExporter(SpanExporter):
         # span's own thread, so concurrent calls from multiple threads are possible.
         self._deferred_root_spans: dict[int, ReadableSpan] = {}
         self._deferred_lock = threading.Lock()
+        self._trace_export_lock = threading.Lock()
 
     def export(self, spans: Sequence[ReadableSpan]) -> None:
         """
@@ -210,6 +211,17 @@ class MlflowV3SpanExporter(SpanExporter):
         """
         manager = InMemoryTraceManager.get_instance()
 
+        # Serialize deferral decisions so a child's export cannot miss a root being deferred.
+        # Perform logging outside the lock to keep concurrent backend requests independent.
+        with self._trace_export_lock:
+            roots = self._get_roots_to_export(manager, spans)
+        for span in roots:
+            self._do_export_trace(manager, span)
+
+    def _get_roots_to_export(
+        self, manager: InMemoryTraceManager, spans: Sequence[ReadableSpan]
+    ) -> list[ReadableSpan]:
+        roots = []
         # Flush any previously deferred root spans whose background spans have now ended.
         # Copy the keys under the lock, then check has_open_spans() outside the lock to
         # avoid holding _deferred_lock while acquiring InMemoryTraceManager._lock (deadlock risk).
@@ -220,7 +232,7 @@ class MlflowV3SpanExporter(SpanExporter):
                 with self._deferred_lock:
                     deferred_span = self._deferred_root_spans.pop(otel_trace_id, None)
                 if deferred_span is not None:
-                    self._do_export_trace(manager, deferred_span)
+                    roots.append(deferred_span)
 
         for span in spans:
             if span._parent is not None:
@@ -235,7 +247,8 @@ class MlflowV3SpanExporter(SpanExporter):
                     self._deferred_root_spans[span.context.trace_id] = span
                 continue
 
-            self._do_export_trace(manager, span)
+            roots.append(span)
+        return roots
 
     def _do_export_trace(self, manager: InMemoryTraceManager, span: ReadableSpan) -> None:
         manager_trace = manager.pop_trace(span.context.trace_id)
@@ -300,7 +313,7 @@ class MlflowV3SpanExporter(SpanExporter):
         with ServerWorkspaceContext(workspace) if workspace else nullcontext():
             try:
                 self._client.log_spans(experiment_id, spans)
-            except NotImplementedError:
+            except (NotImplementedError, MlflowNotImplementedException):
                 # Silently skip if the store doesn't support log_spans. This is expected for stores
                 # that don't implement span-level logging, and we don't want to spam warnings for
                 # every span.
@@ -310,7 +323,10 @@ class MlflowV3SpanExporter(SpanExporter):
                 # However, the OTLP endpoint returns general HTTP error, not MlflowException, which
                 # does not include error_code in the body and handled as a general server side
                 # error. Hence, we need to check the message to handle this case.
-                if "REST OTLP span logging is not supported" in e.message:
+                if (
+                    e.error_code == "NOT_IMPLEMENTED"
+                    or "REST OTLP span logging is not supported" in e.message
+                ):
                     self._store_supports_log_spans = False
                 else:
                     _logger.debug(f"Failed to log span to MLflow backend: {e}")

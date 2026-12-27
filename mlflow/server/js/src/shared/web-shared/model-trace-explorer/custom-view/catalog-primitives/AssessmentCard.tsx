@@ -67,6 +67,12 @@ export const AssessmentCard: ReactComponentImplementation = createComponentImple
 
     const accent = accentBySentiment[sentiment];
     const VerdictIcon = verdictIconBySentiment[sentiment];
+    // The neutral accent is a border color, which is unreadable as text, so the neutral badge
+    // uses the standard tag colors instead of a tint of the accent.
+    const badgeColors =
+      sentiment === 'neutral'
+        ? { backgroundColor: theme.colors.tagDefault, color: theme.colors.textSecondary }
+        : { backgroundColor: `${accent}1A`, color: accent };
 
     return (
       <div
@@ -98,8 +104,7 @@ export const AssessmentCard: ReactComponentImplementation = createComponentImple
                 gap: theme.spacing.xs,
                 padding: `2px ${theme.spacing.sm}px`,
                 borderRadius: theme.borders.borderRadiusMd,
-                backgroundColor: `${accent}1A`,
-                color: accent,
+                ...badgeColors,
                 fontSize: theme.typography.fontSizeSm,
                 fontWeight: 600,
                 flexShrink: 0,

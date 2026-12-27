@@ -15,6 +15,7 @@ AZURE_ANNOTATIONS = "AZURE_ANNOTATIONS"
 EMPTY_STREAM = "EMPTY_STREAM"
 ERROR_MID_STREAM = "ERROR_MID_STREAM"
 TOOL_CALL_STREAM = "TOOL_CALL_STREAM"
+TOOL_CALL_WITHOUT_INDEX_STREAM = "TOOL_CALL_WITHOUT_INDEX_STREAM"
 
 app = fastapi.FastAPI()
 
@@ -200,6 +201,22 @@ async def chat_response_stream_with_tool_calls(include_usage: bool = False):
         yield _make_chat_stream_usage_chunk()
 
 
+async def chat_response_stream_with_tool_calls_without_index():
+    # Gemini's OpenAI-compatible endpoint streams each tool call whole, without `index`
+    for call_id, city in [("call_1", "Paris"), ("call_2", "Tokyo")]:
+        yield _make_chat_stream_delta_chunk({
+            "role": "assistant",
+            "tool_calls": [
+                {
+                    "id": call_id,
+                    "type": "function",
+                    "function": {"name": "get_weather", "arguments": json.dumps({"city": city})},
+                }
+            ],
+        })
+    yield _make_chat_stream_delta_chunk({"role": "assistant"}, finish_reason="stop")
+
+
 async def chat_response_stream_empty_choices():
     yield _make_chat_stream_chunk_empty_choices()
     yield _make_chat_stream_chunk("Hello")
@@ -253,6 +270,11 @@ async def chat(payload: ChatCompletionRequest):
                 async for d in chat_response_stream_with_tool_calls(
                     include_usage=(payload.stream_options or {}).get("include_usage", False)
                 )
+            )
+        elif TOOL_CALL_WITHOUT_INDEX_STREAM == payload.messages[0].content:
+            content = (
+                f"data: {json.dumps(d)}\n\n"
+                async for d in chat_response_stream_with_tool_calls_without_index()
             )
         elif LIST_CONTENT == payload.messages[0].content:
             content = (
@@ -439,6 +461,39 @@ _DUMMY_RESPONSES_STREAM_EVENTS = [
 ]
 
 
+_DUMMY_IMAGE_GENERATION_OUTPUTS = [
+    {
+        "type": "image_generation_call",
+        "id": "ig_1",
+        "status": "completed",
+        "result": "aGk=",
+    },
+    {
+        "type": "message",
+        "id": "msg_1",
+        "role": "assistant",
+        "status": "completed",
+        "content": [{"type": "output_text", "text": "Here is your cat.", "annotations": []}],
+    },
+]
+
+_DUMMY_IMAGE_GENERATION_STREAM_EVENTS = [
+    *(
+        {
+            "type": "response.output_item.done",
+            "sequence_number": index,
+            "output_index": index,
+            "item": item,
+        }
+        for index, item in enumerate(_DUMMY_IMAGE_GENERATION_OUTPUTS)
+    ),
+    {
+        "type": "response.completed",
+        "response": _make_responses_payload(outputs=_DUMMY_IMAGE_GENERATION_OUTPUTS),
+    },
+]
+
+
 class ResponsesPayload(BaseModel):
     input: Any
     tools: list[Any] | None = None
@@ -448,9 +503,12 @@ class ResponsesPayload(BaseModel):
 @app.post("/responses", response_model_exclude_unset=True)
 async def responses(payload: ResponsesPayload):
     if payload.stream:
-        content = (
-            f"event: {d['type']}\ndata: {json.dumps(d)}\n\n" for d in _DUMMY_RESPONSES_STREAM_EVENTS
+        events = (
+            _DUMMY_IMAGE_GENERATION_STREAM_EVENTS
+            if payload.tools and payload.tools[0]["type"] == "image_generation"
+            else _DUMMY_RESPONSES_STREAM_EVENTS
         )
+        content = (f"event: {d['type']}\ndata: {json.dumps(d)}\n\n" for d in events)
         return StreamingResponse(content, media_type="text/event-stream")
 
     if tools := payload.tools or []:

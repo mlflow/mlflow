@@ -56,13 +56,13 @@ def experiment_id(store: SqlAlchemyStore) -> str:
 
 
 def _search_with_sleep(store: SqlAlchemyStore, experiment_id: str):
-    apply_filters = store._apply_trace_filter_clauses
+    apply_filters = store.trace_store._apply_trace_filter_clauses
 
     def apply_filters_with_sleep(stmt, *args):
         return apply_filters(stmt, *args).filter(sql.text(_SLEEP_CONDITIONS[store.db_type]))
 
     with mock.patch.object(
-        store, "_apply_trace_filter_clauses", side_effect=apply_filters_with_sleep
+        store.trace_store, "_apply_trace_filter_clauses", side_effect=apply_filters_with_sleep
     ) as mock_apply_filters:
         try:
             return store.search_traces(locations=[experiment_id])
