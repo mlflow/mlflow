@@ -644,6 +644,48 @@ class RemoveItemsFromReviewQueue(_message.Message):
 Global___RemoveItemsFromReviewQueue: _TypeAlias = RemoveItemsFromReviewQueue  # noqa: Y015
 
 @_typing.final
+class GetReviewQueueItem(_message.Message):
+    """Fetch one item attached to a queue by `(queue_id, item_id)`."""
+
+    DESCRIPTOR: _descriptor.Descriptor
+
+    @_typing.final
+    class Response(_message.Message):
+        DESCRIPTOR: _descriptor.Descriptor
+
+        ITEM_FIELD_NUMBER: _builtins.int
+        @_builtins.property
+        def item(self) -> Global___ReviewQueueItem: ...
+        def __init__(
+            self,
+            *,
+            item: Global___ReviewQueueItem | None = ...,
+        ) -> None: ...
+        _HasFieldArgType: _TypeAlias = _typing.Literal["item", b"item"]  # noqa: Y015
+        def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+        _ClearFieldArgType: _TypeAlias = _typing.Literal["item", b"item"]  # noqa: Y015
+        def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+        def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+    QUEUE_ID_FIELD_NUMBER: _builtins.int
+    ITEM_ID_FIELD_NUMBER: _builtins.int
+    queue_id: _builtins.str
+    item_id: _builtins.str
+    def __init__(
+        self,
+        *,
+        queue_id: _builtins.str | None = ...,
+        item_id: _builtins.str | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["item_id", b"item_id", "queue_id", b"queue_id"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["item_id", b"item_id", "queue_id", b"queue_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___GetReviewQueueItem: _TypeAlias = GetReviewQueueItem  # noqa: Y015
+
+@_typing.final
 class ListReviewQueueItems(_message.Message):
     """List a queue's attached items, newest-attached first, optionally
     filtered by status.

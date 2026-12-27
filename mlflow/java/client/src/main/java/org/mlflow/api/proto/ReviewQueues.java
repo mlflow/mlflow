@@ -19293,6 +19293,1434 @@ public final class ReviewQueues {
 
   }
 
+  public interface GetReviewQueueItemOrBuilder extends
+      // @@protoc_insertion_point(interface_extends:mlflow.review_queues.GetReviewQueueItem)
+      com.google.protobuf.MessageOrBuilder {
+
+    /**
+     * <code>optional string queue_id = 1 [(.mlflow.validate_required) = true];</code>
+     * @return Whether the queueId field is set.
+     */
+    boolean hasQueueId();
+    /**
+     * <code>optional string queue_id = 1 [(.mlflow.validate_required) = true];</code>
+     * @return The queueId.
+     */
+    java.lang.String getQueueId();
+    /**
+     * <code>optional string queue_id = 1 [(.mlflow.validate_required) = true];</code>
+     * @return The bytes for queueId.
+     */
+    com.google.protobuf.ByteString
+        getQueueIdBytes();
+
+    /**
+     * <code>optional string item_id = 2 [(.mlflow.validate_required) = true];</code>
+     * @return Whether the itemId field is set.
+     */
+    boolean hasItemId();
+    /**
+     * <code>optional string item_id = 2 [(.mlflow.validate_required) = true];</code>
+     * @return The itemId.
+     */
+    java.lang.String getItemId();
+    /**
+     * <code>optional string item_id = 2 [(.mlflow.validate_required) = true];</code>
+     * @return The bytes for itemId.
+     */
+    com.google.protobuf.ByteString
+        getItemIdBytes();
+  }
+  /**
+   * <pre>
+   * Fetch one item attached to a queue by `(queue_id, item_id)`.
+   * </pre>
+   *
+   * Protobuf type {@code mlflow.review_queues.GetReviewQueueItem}
+   */
+  public static final class GetReviewQueueItem extends
+      com.google.protobuf.GeneratedMessageV3 implements
+      // @@protoc_insertion_point(message_implements:mlflow.review_queues.GetReviewQueueItem)
+      GetReviewQueueItemOrBuilder {
+  private static final long serialVersionUID = 0L;
+    // Use GetReviewQueueItem.newBuilder() to construct.
+    private GetReviewQueueItem(com.google.protobuf.GeneratedMessageV3.Builder<?> builder) {
+      super(builder);
+    }
+    private GetReviewQueueItem() {
+      queueId_ = "";
+      itemId_ = "";
+    }
+
+    @java.lang.Override
+    @SuppressWarnings({"unused"})
+    protected java.lang.Object newInstance(
+        UnusedPrivateParameter unused) {
+      return new GetReviewQueueItem();
+    }
+
+    @java.lang.Override
+    public final com.google.protobuf.UnknownFieldSet
+    getUnknownFields() {
+      return this.unknownFields;
+    }
+    private GetReviewQueueItem(
+        com.google.protobuf.CodedInputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      this();
+      if (extensionRegistry == null) {
+        throw new java.lang.NullPointerException();
+      }
+      int mutable_bitField0_ = 0;
+      com.google.protobuf.UnknownFieldSet.Builder unknownFields =
+          com.google.protobuf.UnknownFieldSet.newBuilder();
+      try {
+        boolean done = false;
+        while (!done) {
+          int tag = input.readTag();
+          switch (tag) {
+            case 0:
+              done = true;
+              break;
+            case 10: {
+              com.google.protobuf.ByteString bs = input.readBytes();
+              bitField0_ |= 0x00000001;
+              queueId_ = bs;
+              break;
+            }
+            case 18: {
+              com.google.protobuf.ByteString bs = input.readBytes();
+              bitField0_ |= 0x00000002;
+              itemId_ = bs;
+              break;
+            }
+            default: {
+              if (!parseUnknownField(
+                  input, unknownFields, extensionRegistry, tag)) {
+                done = true;
+              }
+              break;
+            }
+          }
+        }
+      } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+        throw e.setUnfinishedMessage(this);
+      } catch (java.io.IOException e) {
+        throw new com.google.protobuf.InvalidProtocolBufferException(
+            e).setUnfinishedMessage(this);
+      } finally {
+        this.unknownFields = unknownFields.build();
+        makeExtensionsImmutable();
+      }
+    }
+    public static final com.google.protobuf.Descriptors.Descriptor
+        getDescriptor() {
+      return org.mlflow.api.proto.ReviewQueues.internal_static_mlflow_review_queues_GetReviewQueueItem_descriptor;
+    }
+
+    @java.lang.Override
+    protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+        internalGetFieldAccessorTable() {
+      return org.mlflow.api.proto.ReviewQueues.internal_static_mlflow_review_queues_GetReviewQueueItem_fieldAccessorTable
+          .ensureFieldAccessorsInitialized(
+              org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.class, org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Builder.class);
+    }
+
+    public interface ResponseOrBuilder extends
+        // @@protoc_insertion_point(interface_extends:mlflow.review_queues.GetReviewQueueItem.Response)
+        com.google.protobuf.MessageOrBuilder {
+
+      /**
+       * <code>optional .mlflow.review_queues.ReviewQueueItem item = 1;</code>
+       * @return Whether the item field is set.
+       */
+      boolean hasItem();
+      /**
+       * <code>optional .mlflow.review_queues.ReviewQueueItem item = 1;</code>
+       * @return The item.
+       */
+      org.mlflow.api.proto.ReviewQueues.ReviewQueueItem getItem();
+      /**
+       * <code>optional .mlflow.review_queues.ReviewQueueItem item = 1;</code>
+       */
+      org.mlflow.api.proto.ReviewQueues.ReviewQueueItemOrBuilder getItemOrBuilder();
+    }
+    /**
+     * Protobuf type {@code mlflow.review_queues.GetReviewQueueItem.Response}
+     */
+    public static final class Response extends
+        com.google.protobuf.GeneratedMessageV3 implements
+        // @@protoc_insertion_point(message_implements:mlflow.review_queues.GetReviewQueueItem.Response)
+        ResponseOrBuilder {
+    private static final long serialVersionUID = 0L;
+      // Use Response.newBuilder() to construct.
+      private Response(com.google.protobuf.GeneratedMessageV3.Builder<?> builder) {
+        super(builder);
+      }
+      private Response() {
+      }
+
+      @java.lang.Override
+      @SuppressWarnings({"unused"})
+      protected java.lang.Object newInstance(
+          UnusedPrivateParameter unused) {
+        return new Response();
+      }
+
+      @java.lang.Override
+      public final com.google.protobuf.UnknownFieldSet
+      getUnknownFields() {
+        return this.unknownFields;
+      }
+      private Response(
+          com.google.protobuf.CodedInputStream input,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws com.google.protobuf.InvalidProtocolBufferException {
+        this();
+        if (extensionRegistry == null) {
+          throw new java.lang.NullPointerException();
+        }
+        int mutable_bitField0_ = 0;
+        com.google.protobuf.UnknownFieldSet.Builder unknownFields =
+            com.google.protobuf.UnknownFieldSet.newBuilder();
+        try {
+          boolean done = false;
+          while (!done) {
+            int tag = input.readTag();
+            switch (tag) {
+              case 0:
+                done = true;
+                break;
+              case 10: {
+                org.mlflow.api.proto.ReviewQueues.ReviewQueueItem.Builder subBuilder = null;
+                if (((bitField0_ & 0x00000001) != 0)) {
+                  subBuilder = item_.toBuilder();
+                }
+                item_ = input.readMessage(org.mlflow.api.proto.ReviewQueues.ReviewQueueItem.PARSER, extensionRegistry);
+                if (subBuilder != null) {
+                  subBuilder.mergeFrom(item_);
+                  item_ = subBuilder.buildPartial();
+                }
+                bitField0_ |= 0x00000001;
+                break;
+              }
+              default: {
+                if (!parseUnknownField(
+                    input, unknownFields, extensionRegistry, tag)) {
+                  done = true;
+                }
+                break;
+              }
+            }
+          }
+        } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+          throw e.setUnfinishedMessage(this);
+        } catch (java.io.IOException e) {
+          throw new com.google.protobuf.InvalidProtocolBufferException(
+              e).setUnfinishedMessage(this);
+        } finally {
+          this.unknownFields = unknownFields.build();
+          makeExtensionsImmutable();
+        }
+      }
+      public static final com.google.protobuf.Descriptors.Descriptor
+          getDescriptor() {
+        return org.mlflow.api.proto.ReviewQueues.internal_static_mlflow_review_queues_GetReviewQueueItem_Response_descriptor;
+      }
+
+      @java.lang.Override
+      protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+          internalGetFieldAccessorTable() {
+        return org.mlflow.api.proto.ReviewQueues.internal_static_mlflow_review_queues_GetReviewQueueItem_Response_fieldAccessorTable
+            .ensureFieldAccessorsInitialized(
+                org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response.class, org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response.Builder.class);
+      }
+
+      private int bitField0_;
+      public static final int ITEM_FIELD_NUMBER = 1;
+      private org.mlflow.api.proto.ReviewQueues.ReviewQueueItem item_;
+      /**
+       * <code>optional .mlflow.review_queues.ReviewQueueItem item = 1;</code>
+       * @return Whether the item field is set.
+       */
+      @java.lang.Override
+      public boolean hasItem() {
+        return ((bitField0_ & 0x00000001) != 0);
+      }
+      /**
+       * <code>optional .mlflow.review_queues.ReviewQueueItem item = 1;</code>
+       * @return The item.
+       */
+      @java.lang.Override
+      public org.mlflow.api.proto.ReviewQueues.ReviewQueueItem getItem() {
+        return item_ == null ? org.mlflow.api.proto.ReviewQueues.ReviewQueueItem.getDefaultInstance() : item_;
+      }
+      /**
+       * <code>optional .mlflow.review_queues.ReviewQueueItem item = 1;</code>
+       */
+      @java.lang.Override
+      public org.mlflow.api.proto.ReviewQueues.ReviewQueueItemOrBuilder getItemOrBuilder() {
+        return item_ == null ? org.mlflow.api.proto.ReviewQueues.ReviewQueueItem.getDefaultInstance() : item_;
+      }
+
+      private byte memoizedIsInitialized = -1;
+      @java.lang.Override
+      public final boolean isInitialized() {
+        byte isInitialized = memoizedIsInitialized;
+        if (isInitialized == 1) return true;
+        if (isInitialized == 0) return false;
+
+        memoizedIsInitialized = 1;
+        return true;
+      }
+
+      @java.lang.Override
+      public void writeTo(com.google.protobuf.CodedOutputStream output)
+                          throws java.io.IOException {
+        if (((bitField0_ & 0x00000001) != 0)) {
+          output.writeMessage(1, getItem());
+        }
+        unknownFields.writeTo(output);
+      }
+
+      @java.lang.Override
+      public int getSerializedSize() {
+        int size = memoizedSize;
+        if (size != -1) return size;
+
+        size = 0;
+        if (((bitField0_ & 0x00000001) != 0)) {
+          size += com.google.protobuf.CodedOutputStream
+            .computeMessageSize(1, getItem());
+        }
+        size += unknownFields.getSerializedSize();
+        memoizedSize = size;
+        return size;
+      }
+
+      @java.lang.Override
+      public boolean equals(final java.lang.Object obj) {
+        if (obj == this) {
+         return true;
+        }
+        if (!(obj instanceof org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response)) {
+          return super.equals(obj);
+        }
+        org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response other = (org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response) obj;
+
+        if (hasItem() != other.hasItem()) return false;
+        if (hasItem()) {
+          if (!getItem()
+              .equals(other.getItem())) return false;
+        }
+        if (!unknownFields.equals(other.unknownFields)) return false;
+        return true;
+      }
+
+      @java.lang.Override
+      public int hashCode() {
+        if (memoizedHashCode != 0) {
+          return memoizedHashCode;
+        }
+        int hash = 41;
+        hash = (19 * hash) + getDescriptor().hashCode();
+        if (hasItem()) {
+          hash = (37 * hash) + ITEM_FIELD_NUMBER;
+          hash = (53 * hash) + getItem().hashCode();
+        }
+        hash = (29 * hash) + unknownFields.hashCode();
+        memoizedHashCode = hash;
+        return hash;
+      }
+
+      public static org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response parseFrom(
+          java.nio.ByteBuffer data)
+          throws com.google.protobuf.InvalidProtocolBufferException {
+        return PARSER.parseFrom(data);
+      }
+      public static org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response parseFrom(
+          java.nio.ByteBuffer data,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws com.google.protobuf.InvalidProtocolBufferException {
+        return PARSER.parseFrom(data, extensionRegistry);
+      }
+      public static org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response parseFrom(
+          com.google.protobuf.ByteString data)
+          throws com.google.protobuf.InvalidProtocolBufferException {
+        return PARSER.parseFrom(data);
+      }
+      public static org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response parseFrom(
+          com.google.protobuf.ByteString data,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws com.google.protobuf.InvalidProtocolBufferException {
+        return PARSER.parseFrom(data, extensionRegistry);
+      }
+      public static org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response parseFrom(byte[] data)
+          throws com.google.protobuf.InvalidProtocolBufferException {
+        return PARSER.parseFrom(data);
+      }
+      public static org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response parseFrom(
+          byte[] data,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws com.google.protobuf.InvalidProtocolBufferException {
+        return PARSER.parseFrom(data, extensionRegistry);
+      }
+      public static org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response parseFrom(java.io.InputStream input)
+          throws java.io.IOException {
+        return com.google.protobuf.GeneratedMessageV3
+            .parseWithIOException(PARSER, input);
+      }
+      public static org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response parseFrom(
+          java.io.InputStream input,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws java.io.IOException {
+        return com.google.protobuf.GeneratedMessageV3
+            .parseWithIOException(PARSER, input, extensionRegistry);
+      }
+      public static org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response parseDelimitedFrom(java.io.InputStream input)
+          throws java.io.IOException {
+        return com.google.protobuf.GeneratedMessageV3
+            .parseDelimitedWithIOException(PARSER, input);
+      }
+      public static org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response parseDelimitedFrom(
+          java.io.InputStream input,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws java.io.IOException {
+        return com.google.protobuf.GeneratedMessageV3
+            .parseDelimitedWithIOException(PARSER, input, extensionRegistry);
+      }
+      public static org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response parseFrom(
+          com.google.protobuf.CodedInputStream input)
+          throws java.io.IOException {
+        return com.google.protobuf.GeneratedMessageV3
+            .parseWithIOException(PARSER, input);
+      }
+      public static org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response parseFrom(
+          com.google.protobuf.CodedInputStream input,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws java.io.IOException {
+        return com.google.protobuf.GeneratedMessageV3
+            .parseWithIOException(PARSER, input, extensionRegistry);
+      }
+
+      @java.lang.Override
+      public Builder newBuilderForType() { return newBuilder(); }
+      public static Builder newBuilder() {
+        return DEFAULT_INSTANCE.toBuilder();
+      }
+      public static Builder newBuilder(org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response prototype) {
+        return DEFAULT_INSTANCE.toBuilder().mergeFrom(prototype);
+      }
+      @java.lang.Override
+      public Builder toBuilder() {
+        return this == DEFAULT_INSTANCE
+            ? new Builder() : new Builder().mergeFrom(this);
+      }
+
+      @java.lang.Override
+      protected Builder newBuilderForType(
+          com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
+        Builder builder = new Builder(parent);
+        return builder;
+      }
+      /**
+       * Protobuf type {@code mlflow.review_queues.GetReviewQueueItem.Response}
+       */
+      public static final class Builder extends
+          com.google.protobuf.GeneratedMessageV3.Builder<Builder> implements
+          // @@protoc_insertion_point(builder_implements:mlflow.review_queues.GetReviewQueueItem.Response)
+          org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.ResponseOrBuilder {
+        public static final com.google.protobuf.Descriptors.Descriptor
+            getDescriptor() {
+          return org.mlflow.api.proto.ReviewQueues.internal_static_mlflow_review_queues_GetReviewQueueItem_Response_descriptor;
+        }
+
+        @java.lang.Override
+        protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+            internalGetFieldAccessorTable() {
+          return org.mlflow.api.proto.ReviewQueues.internal_static_mlflow_review_queues_GetReviewQueueItem_Response_fieldAccessorTable
+              .ensureFieldAccessorsInitialized(
+                  org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response.class, org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response.Builder.class);
+        }
+
+        // Construct using org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response.newBuilder()
+        private Builder() {
+          maybeForceBuilderInitialization();
+        }
+
+        private Builder(
+            com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
+          super(parent);
+          maybeForceBuilderInitialization();
+        }
+        private void maybeForceBuilderInitialization() {
+          if (com.google.protobuf.GeneratedMessageV3
+                  .alwaysUseFieldBuilders) {
+            getItemFieldBuilder();
+          }
+        }
+        @java.lang.Override
+        public Builder clear() {
+          super.clear();
+          if (itemBuilder_ == null) {
+            item_ = null;
+          } else {
+            itemBuilder_.clear();
+          }
+          bitField0_ = (bitField0_ & ~0x00000001);
+          return this;
+        }
+
+        @java.lang.Override
+        public com.google.protobuf.Descriptors.Descriptor
+            getDescriptorForType() {
+          return org.mlflow.api.proto.ReviewQueues.internal_static_mlflow_review_queues_GetReviewQueueItem_Response_descriptor;
+        }
+
+        @java.lang.Override
+        public org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response getDefaultInstanceForType() {
+          return org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response.getDefaultInstance();
+        }
+
+        @java.lang.Override
+        public org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response build() {
+          org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response result = buildPartial();
+          if (!result.isInitialized()) {
+            throw newUninitializedMessageException(result);
+          }
+          return result;
+        }
+
+        @java.lang.Override
+        public org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response buildPartial() {
+          org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response result = new org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response(this);
+          int from_bitField0_ = bitField0_;
+          int to_bitField0_ = 0;
+          if (((from_bitField0_ & 0x00000001) != 0)) {
+            if (itemBuilder_ == null) {
+              result.item_ = item_;
+            } else {
+              result.item_ = itemBuilder_.build();
+            }
+            to_bitField0_ |= 0x00000001;
+          }
+          result.bitField0_ = to_bitField0_;
+          onBuilt();
+          return result;
+        }
+
+        @java.lang.Override
+        public Builder clone() {
+          return super.clone();
+        }
+        @java.lang.Override
+        public Builder setField(
+            com.google.protobuf.Descriptors.FieldDescriptor field,
+            java.lang.Object value) {
+          return super.setField(field, value);
+        }
+        @java.lang.Override
+        public Builder clearField(
+            com.google.protobuf.Descriptors.FieldDescriptor field) {
+          return super.clearField(field);
+        }
+        @java.lang.Override
+        public Builder clearOneof(
+            com.google.protobuf.Descriptors.OneofDescriptor oneof) {
+          return super.clearOneof(oneof);
+        }
+        @java.lang.Override
+        public Builder setRepeatedField(
+            com.google.protobuf.Descriptors.FieldDescriptor field,
+            int index, java.lang.Object value) {
+          return super.setRepeatedField(field, index, value);
+        }
+        @java.lang.Override
+        public Builder addRepeatedField(
+            com.google.protobuf.Descriptors.FieldDescriptor field,
+            java.lang.Object value) {
+          return super.addRepeatedField(field, value);
+        }
+        @java.lang.Override
+        public Builder mergeFrom(com.google.protobuf.Message other) {
+          if (other instanceof org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response) {
+            return mergeFrom((org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response)other);
+          } else {
+            super.mergeFrom(other);
+            return this;
+          }
+        }
+
+        public Builder mergeFrom(org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response other) {
+          if (other == org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response.getDefaultInstance()) return this;
+          if (other.hasItem()) {
+            mergeItem(other.getItem());
+          }
+          this.mergeUnknownFields(other.unknownFields);
+          onChanged();
+          return this;
+        }
+
+        @java.lang.Override
+        public final boolean isInitialized() {
+          return true;
+        }
+
+        @java.lang.Override
+        public Builder mergeFrom(
+            com.google.protobuf.CodedInputStream input,
+            com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+            throws java.io.IOException {
+          org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response parsedMessage = null;
+          try {
+            parsedMessage = PARSER.parsePartialFrom(input, extensionRegistry);
+          } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+            parsedMessage = (org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response) e.getUnfinishedMessage();
+            throw e.unwrapIOException();
+          } finally {
+            if (parsedMessage != null) {
+              mergeFrom(parsedMessage);
+            }
+          }
+          return this;
+        }
+        private int bitField0_;
+
+        private org.mlflow.api.proto.ReviewQueues.ReviewQueueItem item_;
+        private com.google.protobuf.SingleFieldBuilderV3<
+            org.mlflow.api.proto.ReviewQueues.ReviewQueueItem, org.mlflow.api.proto.ReviewQueues.ReviewQueueItem.Builder, org.mlflow.api.proto.ReviewQueues.ReviewQueueItemOrBuilder> itemBuilder_;
+        /**
+         * <code>optional .mlflow.review_queues.ReviewQueueItem item = 1;</code>
+         * @return Whether the item field is set.
+         */
+        public boolean hasItem() {
+          return ((bitField0_ & 0x00000001) != 0);
+        }
+        /**
+         * <code>optional .mlflow.review_queues.ReviewQueueItem item = 1;</code>
+         * @return The item.
+         */
+        public org.mlflow.api.proto.ReviewQueues.ReviewQueueItem getItem() {
+          if (itemBuilder_ == null) {
+            return item_ == null ? org.mlflow.api.proto.ReviewQueues.ReviewQueueItem.getDefaultInstance() : item_;
+          } else {
+            return itemBuilder_.getMessage();
+          }
+        }
+        /**
+         * <code>optional .mlflow.review_queues.ReviewQueueItem item = 1;</code>
+         */
+        public Builder setItem(org.mlflow.api.proto.ReviewQueues.ReviewQueueItem value) {
+          if (itemBuilder_ == null) {
+            if (value == null) {
+              throw new NullPointerException();
+            }
+            item_ = value;
+            onChanged();
+          } else {
+            itemBuilder_.setMessage(value);
+          }
+          bitField0_ |= 0x00000001;
+          return this;
+        }
+        /**
+         * <code>optional .mlflow.review_queues.ReviewQueueItem item = 1;</code>
+         */
+        public Builder setItem(
+            org.mlflow.api.proto.ReviewQueues.ReviewQueueItem.Builder builderForValue) {
+          if (itemBuilder_ == null) {
+            item_ = builderForValue.build();
+            onChanged();
+          } else {
+            itemBuilder_.setMessage(builderForValue.build());
+          }
+          bitField0_ |= 0x00000001;
+          return this;
+        }
+        /**
+         * <code>optional .mlflow.review_queues.ReviewQueueItem item = 1;</code>
+         */
+        public Builder mergeItem(org.mlflow.api.proto.ReviewQueues.ReviewQueueItem value) {
+          if (itemBuilder_ == null) {
+            if (((bitField0_ & 0x00000001) != 0) &&
+                item_ != null &&
+                item_ != org.mlflow.api.proto.ReviewQueues.ReviewQueueItem.getDefaultInstance()) {
+              item_ =
+                org.mlflow.api.proto.ReviewQueues.ReviewQueueItem.newBuilder(item_).mergeFrom(value).buildPartial();
+            } else {
+              item_ = value;
+            }
+            onChanged();
+          } else {
+            itemBuilder_.mergeFrom(value);
+          }
+          bitField0_ |= 0x00000001;
+          return this;
+        }
+        /**
+         * <code>optional .mlflow.review_queues.ReviewQueueItem item = 1;</code>
+         */
+        public Builder clearItem() {
+          if (itemBuilder_ == null) {
+            item_ = null;
+            onChanged();
+          } else {
+            itemBuilder_.clear();
+          }
+          bitField0_ = (bitField0_ & ~0x00000001);
+          return this;
+        }
+        /**
+         * <code>optional .mlflow.review_queues.ReviewQueueItem item = 1;</code>
+         */
+        public org.mlflow.api.proto.ReviewQueues.ReviewQueueItem.Builder getItemBuilder() {
+          bitField0_ |= 0x00000001;
+          onChanged();
+          return getItemFieldBuilder().getBuilder();
+        }
+        /**
+         * <code>optional .mlflow.review_queues.ReviewQueueItem item = 1;</code>
+         */
+        public org.mlflow.api.proto.ReviewQueues.ReviewQueueItemOrBuilder getItemOrBuilder() {
+          if (itemBuilder_ != null) {
+            return itemBuilder_.getMessageOrBuilder();
+          } else {
+            return item_ == null ?
+                org.mlflow.api.proto.ReviewQueues.ReviewQueueItem.getDefaultInstance() : item_;
+          }
+        }
+        /**
+         * <code>optional .mlflow.review_queues.ReviewQueueItem item = 1;</code>
+         */
+        private com.google.protobuf.SingleFieldBuilderV3<
+            org.mlflow.api.proto.ReviewQueues.ReviewQueueItem, org.mlflow.api.proto.ReviewQueues.ReviewQueueItem.Builder, org.mlflow.api.proto.ReviewQueues.ReviewQueueItemOrBuilder> 
+            getItemFieldBuilder() {
+          if (itemBuilder_ == null) {
+            itemBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
+                org.mlflow.api.proto.ReviewQueues.ReviewQueueItem, org.mlflow.api.proto.ReviewQueues.ReviewQueueItem.Builder, org.mlflow.api.proto.ReviewQueues.ReviewQueueItemOrBuilder>(
+                    getItem(),
+                    getParentForChildren(),
+                    isClean());
+            item_ = null;
+          }
+          return itemBuilder_;
+        }
+        @java.lang.Override
+        public final Builder setUnknownFields(
+            final com.google.protobuf.UnknownFieldSet unknownFields) {
+          return super.setUnknownFields(unknownFields);
+        }
+
+        @java.lang.Override
+        public final Builder mergeUnknownFields(
+            final com.google.protobuf.UnknownFieldSet unknownFields) {
+          return super.mergeUnknownFields(unknownFields);
+        }
+
+
+        // @@protoc_insertion_point(builder_scope:mlflow.review_queues.GetReviewQueueItem.Response)
+      }
+
+      // @@protoc_insertion_point(class_scope:mlflow.review_queues.GetReviewQueueItem.Response)
+      private static final org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response DEFAULT_INSTANCE;
+      static {
+        DEFAULT_INSTANCE = new org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response();
+      }
+
+      public static org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response getDefaultInstance() {
+        return DEFAULT_INSTANCE;
+      }
+
+      @java.lang.Deprecated public static final com.google.protobuf.Parser<Response>
+          PARSER = new com.google.protobuf.AbstractParser<Response>() {
+        @java.lang.Override
+        public Response parsePartialFrom(
+            com.google.protobuf.CodedInputStream input,
+            com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+            throws com.google.protobuf.InvalidProtocolBufferException {
+          return new Response(input, extensionRegistry);
+        }
+      };
+
+      public static com.google.protobuf.Parser<Response> parser() {
+        return PARSER;
+      }
+
+      @java.lang.Override
+      public com.google.protobuf.Parser<Response> getParserForType() {
+        return PARSER;
+      }
+
+      @java.lang.Override
+      public org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Response getDefaultInstanceForType() {
+        return DEFAULT_INSTANCE;
+      }
+
+    }
+
+    private int bitField0_;
+    public static final int QUEUE_ID_FIELD_NUMBER = 1;
+    private volatile java.lang.Object queueId_;
+    /**
+     * <code>optional string queue_id = 1 [(.mlflow.validate_required) = true];</code>
+     * @return Whether the queueId field is set.
+     */
+    @java.lang.Override
+    public boolean hasQueueId() {
+      return ((bitField0_ & 0x00000001) != 0);
+    }
+    /**
+     * <code>optional string queue_id = 1 [(.mlflow.validate_required) = true];</code>
+     * @return The queueId.
+     */
+    @java.lang.Override
+    public java.lang.String getQueueId() {
+      java.lang.Object ref = queueId_;
+      if (ref instanceof java.lang.String) {
+        return (java.lang.String) ref;
+      } else {
+        com.google.protobuf.ByteString bs = 
+            (com.google.protobuf.ByteString) ref;
+        java.lang.String s = bs.toStringUtf8();
+        if (bs.isValidUtf8()) {
+          queueId_ = s;
+        }
+        return s;
+      }
+    }
+    /**
+     * <code>optional string queue_id = 1 [(.mlflow.validate_required) = true];</code>
+     * @return The bytes for queueId.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getQueueIdBytes() {
+      java.lang.Object ref = queueId_;
+      if (ref instanceof java.lang.String) {
+        com.google.protobuf.ByteString b = 
+            com.google.protobuf.ByteString.copyFromUtf8(
+                (java.lang.String) ref);
+        queueId_ = b;
+        return b;
+      } else {
+        return (com.google.protobuf.ByteString) ref;
+      }
+    }
+
+    public static final int ITEM_ID_FIELD_NUMBER = 2;
+    private volatile java.lang.Object itemId_;
+    /**
+     * <code>optional string item_id = 2 [(.mlflow.validate_required) = true];</code>
+     * @return Whether the itemId field is set.
+     */
+    @java.lang.Override
+    public boolean hasItemId() {
+      return ((bitField0_ & 0x00000002) != 0);
+    }
+    /**
+     * <code>optional string item_id = 2 [(.mlflow.validate_required) = true];</code>
+     * @return The itemId.
+     */
+    @java.lang.Override
+    public java.lang.String getItemId() {
+      java.lang.Object ref = itemId_;
+      if (ref instanceof java.lang.String) {
+        return (java.lang.String) ref;
+      } else {
+        com.google.protobuf.ByteString bs = 
+            (com.google.protobuf.ByteString) ref;
+        java.lang.String s = bs.toStringUtf8();
+        if (bs.isValidUtf8()) {
+          itemId_ = s;
+        }
+        return s;
+      }
+    }
+    /**
+     * <code>optional string item_id = 2 [(.mlflow.validate_required) = true];</code>
+     * @return The bytes for itemId.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getItemIdBytes() {
+      java.lang.Object ref = itemId_;
+      if (ref instanceof java.lang.String) {
+        com.google.protobuf.ByteString b = 
+            com.google.protobuf.ByteString.copyFromUtf8(
+                (java.lang.String) ref);
+        itemId_ = b;
+        return b;
+      } else {
+        return (com.google.protobuf.ByteString) ref;
+      }
+    }
+
+    private byte memoizedIsInitialized = -1;
+    @java.lang.Override
+    public final boolean isInitialized() {
+      byte isInitialized = memoizedIsInitialized;
+      if (isInitialized == 1) return true;
+      if (isInitialized == 0) return false;
+
+      memoizedIsInitialized = 1;
+      return true;
+    }
+
+    @java.lang.Override
+    public void writeTo(com.google.protobuf.CodedOutputStream output)
+                        throws java.io.IOException {
+      if (((bitField0_ & 0x00000001) != 0)) {
+        com.google.protobuf.GeneratedMessageV3.writeString(output, 1, queueId_);
+      }
+      if (((bitField0_ & 0x00000002) != 0)) {
+        com.google.protobuf.GeneratedMessageV3.writeString(output, 2, itemId_);
+      }
+      unknownFields.writeTo(output);
+    }
+
+    @java.lang.Override
+    public int getSerializedSize() {
+      int size = memoizedSize;
+      if (size != -1) return size;
+
+      size = 0;
+      if (((bitField0_ & 0x00000001) != 0)) {
+        size += com.google.protobuf.GeneratedMessageV3.computeStringSize(1, queueId_);
+      }
+      if (((bitField0_ & 0x00000002) != 0)) {
+        size += com.google.protobuf.GeneratedMessageV3.computeStringSize(2, itemId_);
+      }
+      size += unknownFields.getSerializedSize();
+      memoizedSize = size;
+      return size;
+    }
+
+    @java.lang.Override
+    public boolean equals(final java.lang.Object obj) {
+      if (obj == this) {
+       return true;
+      }
+      if (!(obj instanceof org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem)) {
+        return super.equals(obj);
+      }
+      org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem other = (org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem) obj;
+
+      if (hasQueueId() != other.hasQueueId()) return false;
+      if (hasQueueId()) {
+        if (!getQueueId()
+            .equals(other.getQueueId())) return false;
+      }
+      if (hasItemId() != other.hasItemId()) return false;
+      if (hasItemId()) {
+        if (!getItemId()
+            .equals(other.getItemId())) return false;
+      }
+      if (!unknownFields.equals(other.unknownFields)) return false;
+      return true;
+    }
+
+    @java.lang.Override
+    public int hashCode() {
+      if (memoizedHashCode != 0) {
+        return memoizedHashCode;
+      }
+      int hash = 41;
+      hash = (19 * hash) + getDescriptor().hashCode();
+      if (hasQueueId()) {
+        hash = (37 * hash) + QUEUE_ID_FIELD_NUMBER;
+        hash = (53 * hash) + getQueueId().hashCode();
+      }
+      if (hasItemId()) {
+        hash = (37 * hash) + ITEM_ID_FIELD_NUMBER;
+        hash = (53 * hash) + getItemId().hashCode();
+      }
+      hash = (29 * hash) + unknownFields.hashCode();
+      memoizedHashCode = hash;
+      return hash;
+    }
+
+    public static org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem parseFrom(
+        java.nio.ByteBuffer data)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data);
+    }
+    public static org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem parseFrom(
+        java.nio.ByteBuffer data,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data, extensionRegistry);
+    }
+    public static org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem parseFrom(
+        com.google.protobuf.ByteString data)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data);
+    }
+    public static org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem parseFrom(
+        com.google.protobuf.ByteString data,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data, extensionRegistry);
+    }
+    public static org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem parseFrom(byte[] data)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data);
+    }
+    public static org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem parseFrom(
+        byte[] data,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data, extensionRegistry);
+    }
+    public static org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem parseFrom(java.io.InputStream input)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input);
+    }
+    public static org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem parseFrom(
+        java.io.InputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input, extensionRegistry);
+    }
+    public static org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem parseDelimitedFrom(java.io.InputStream input)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseDelimitedWithIOException(PARSER, input);
+    }
+    public static org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem parseDelimitedFrom(
+        java.io.InputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseDelimitedWithIOException(PARSER, input, extensionRegistry);
+    }
+    public static org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem parseFrom(
+        com.google.protobuf.CodedInputStream input)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input);
+    }
+    public static org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem parseFrom(
+        com.google.protobuf.CodedInputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input, extensionRegistry);
+    }
+
+    @java.lang.Override
+    public Builder newBuilderForType() { return newBuilder(); }
+    public static Builder newBuilder() {
+      return DEFAULT_INSTANCE.toBuilder();
+    }
+    public static Builder newBuilder(org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem prototype) {
+      return DEFAULT_INSTANCE.toBuilder().mergeFrom(prototype);
+    }
+    @java.lang.Override
+    public Builder toBuilder() {
+      return this == DEFAULT_INSTANCE
+          ? new Builder() : new Builder().mergeFrom(this);
+    }
+
+    @java.lang.Override
+    protected Builder newBuilderForType(
+        com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
+      Builder builder = new Builder(parent);
+      return builder;
+    }
+    /**
+     * <pre>
+     * Fetch one item attached to a queue by `(queue_id, item_id)`.
+     * </pre>
+     *
+     * Protobuf type {@code mlflow.review_queues.GetReviewQueueItem}
+     */
+    public static final class Builder extends
+        com.google.protobuf.GeneratedMessageV3.Builder<Builder> implements
+        // @@protoc_insertion_point(builder_implements:mlflow.review_queues.GetReviewQueueItem)
+        org.mlflow.api.proto.ReviewQueues.GetReviewQueueItemOrBuilder {
+      public static final com.google.protobuf.Descriptors.Descriptor
+          getDescriptor() {
+        return org.mlflow.api.proto.ReviewQueues.internal_static_mlflow_review_queues_GetReviewQueueItem_descriptor;
+      }
+
+      @java.lang.Override
+      protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+          internalGetFieldAccessorTable() {
+        return org.mlflow.api.proto.ReviewQueues.internal_static_mlflow_review_queues_GetReviewQueueItem_fieldAccessorTable
+            .ensureFieldAccessorsInitialized(
+                org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.class, org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.Builder.class);
+      }
+
+      // Construct using org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.newBuilder()
+      private Builder() {
+        maybeForceBuilderInitialization();
+      }
+
+      private Builder(
+          com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
+        super(parent);
+        maybeForceBuilderInitialization();
+      }
+      private void maybeForceBuilderInitialization() {
+        if (com.google.protobuf.GeneratedMessageV3
+                .alwaysUseFieldBuilders) {
+        }
+      }
+      @java.lang.Override
+      public Builder clear() {
+        super.clear();
+        queueId_ = "";
+        bitField0_ = (bitField0_ & ~0x00000001);
+        itemId_ = "";
+        bitField0_ = (bitField0_ & ~0x00000002);
+        return this;
+      }
+
+      @java.lang.Override
+      public com.google.protobuf.Descriptors.Descriptor
+          getDescriptorForType() {
+        return org.mlflow.api.proto.ReviewQueues.internal_static_mlflow_review_queues_GetReviewQueueItem_descriptor;
+      }
+
+      @java.lang.Override
+      public org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem getDefaultInstanceForType() {
+        return org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.getDefaultInstance();
+      }
+
+      @java.lang.Override
+      public org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem build() {
+        org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem result = buildPartial();
+        if (!result.isInitialized()) {
+          throw newUninitializedMessageException(result);
+        }
+        return result;
+      }
+
+      @java.lang.Override
+      public org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem buildPartial() {
+        org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem result = new org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem(this);
+        int from_bitField0_ = bitField0_;
+        int to_bitField0_ = 0;
+        if (((from_bitField0_ & 0x00000001) != 0)) {
+          to_bitField0_ |= 0x00000001;
+        }
+        result.queueId_ = queueId_;
+        if (((from_bitField0_ & 0x00000002) != 0)) {
+          to_bitField0_ |= 0x00000002;
+        }
+        result.itemId_ = itemId_;
+        result.bitField0_ = to_bitField0_;
+        onBuilt();
+        return result;
+      }
+
+      @java.lang.Override
+      public Builder clone() {
+        return super.clone();
+      }
+      @java.lang.Override
+      public Builder setField(
+          com.google.protobuf.Descriptors.FieldDescriptor field,
+          java.lang.Object value) {
+        return super.setField(field, value);
+      }
+      @java.lang.Override
+      public Builder clearField(
+          com.google.protobuf.Descriptors.FieldDescriptor field) {
+        return super.clearField(field);
+      }
+      @java.lang.Override
+      public Builder clearOneof(
+          com.google.protobuf.Descriptors.OneofDescriptor oneof) {
+        return super.clearOneof(oneof);
+      }
+      @java.lang.Override
+      public Builder setRepeatedField(
+          com.google.protobuf.Descriptors.FieldDescriptor field,
+          int index, java.lang.Object value) {
+        return super.setRepeatedField(field, index, value);
+      }
+      @java.lang.Override
+      public Builder addRepeatedField(
+          com.google.protobuf.Descriptors.FieldDescriptor field,
+          java.lang.Object value) {
+        return super.addRepeatedField(field, value);
+      }
+      @java.lang.Override
+      public Builder mergeFrom(com.google.protobuf.Message other) {
+        if (other instanceof org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem) {
+          return mergeFrom((org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem)other);
+        } else {
+          super.mergeFrom(other);
+          return this;
+        }
+      }
+
+      public Builder mergeFrom(org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem other) {
+        if (other == org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem.getDefaultInstance()) return this;
+        if (other.hasQueueId()) {
+          bitField0_ |= 0x00000001;
+          queueId_ = other.queueId_;
+          onChanged();
+        }
+        if (other.hasItemId()) {
+          bitField0_ |= 0x00000002;
+          itemId_ = other.itemId_;
+          onChanged();
+        }
+        this.mergeUnknownFields(other.unknownFields);
+        onChanged();
+        return this;
+      }
+
+      @java.lang.Override
+      public final boolean isInitialized() {
+        return true;
+      }
+
+      @java.lang.Override
+      public Builder mergeFrom(
+          com.google.protobuf.CodedInputStream input,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws java.io.IOException {
+        org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem parsedMessage = null;
+        try {
+          parsedMessage = PARSER.parsePartialFrom(input, extensionRegistry);
+        } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+          parsedMessage = (org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem) e.getUnfinishedMessage();
+          throw e.unwrapIOException();
+        } finally {
+          if (parsedMessage != null) {
+            mergeFrom(parsedMessage);
+          }
+        }
+        return this;
+      }
+      private int bitField0_;
+
+      private java.lang.Object queueId_ = "";
+      /**
+       * <code>optional string queue_id = 1 [(.mlflow.validate_required) = true];</code>
+       * @return Whether the queueId field is set.
+       */
+      public boolean hasQueueId() {
+        return ((bitField0_ & 0x00000001) != 0);
+      }
+      /**
+       * <code>optional string queue_id = 1 [(.mlflow.validate_required) = true];</code>
+       * @return The queueId.
+       */
+      public java.lang.String getQueueId() {
+        java.lang.Object ref = queueId_;
+        if (!(ref instanceof java.lang.String)) {
+          com.google.protobuf.ByteString bs =
+              (com.google.protobuf.ByteString) ref;
+          java.lang.String s = bs.toStringUtf8();
+          if (bs.isValidUtf8()) {
+            queueId_ = s;
+          }
+          return s;
+        } else {
+          return (java.lang.String) ref;
+        }
+      }
+      /**
+       * <code>optional string queue_id = 1 [(.mlflow.validate_required) = true];</code>
+       * @return The bytes for queueId.
+       */
+      public com.google.protobuf.ByteString
+          getQueueIdBytes() {
+        java.lang.Object ref = queueId_;
+        if (ref instanceof String) {
+          com.google.protobuf.ByteString b = 
+              com.google.protobuf.ByteString.copyFromUtf8(
+                  (java.lang.String) ref);
+          queueId_ = b;
+          return b;
+        } else {
+          return (com.google.protobuf.ByteString) ref;
+        }
+      }
+      /**
+       * <code>optional string queue_id = 1 [(.mlflow.validate_required) = true];</code>
+       * @param value The queueId to set.
+       * @return This builder for chaining.
+       */
+      public Builder setQueueId(
+          java.lang.String value) {
+        if (value == null) {
+    throw new NullPointerException();
+  }
+  bitField0_ |= 0x00000001;
+        queueId_ = value;
+        onChanged();
+        return this;
+      }
+      /**
+       * <code>optional string queue_id = 1 [(.mlflow.validate_required) = true];</code>
+       * @return This builder for chaining.
+       */
+      public Builder clearQueueId() {
+        bitField0_ = (bitField0_ & ~0x00000001);
+        queueId_ = getDefaultInstance().getQueueId();
+        onChanged();
+        return this;
+      }
+      /**
+       * <code>optional string queue_id = 1 [(.mlflow.validate_required) = true];</code>
+       * @param value The bytes for queueId to set.
+       * @return This builder for chaining.
+       */
+      public Builder setQueueIdBytes(
+          com.google.protobuf.ByteString value) {
+        if (value == null) {
+    throw new NullPointerException();
+  }
+  bitField0_ |= 0x00000001;
+        queueId_ = value;
+        onChanged();
+        return this;
+      }
+
+      private java.lang.Object itemId_ = "";
+      /**
+       * <code>optional string item_id = 2 [(.mlflow.validate_required) = true];</code>
+       * @return Whether the itemId field is set.
+       */
+      public boolean hasItemId() {
+        return ((bitField0_ & 0x00000002) != 0);
+      }
+      /**
+       * <code>optional string item_id = 2 [(.mlflow.validate_required) = true];</code>
+       * @return The itemId.
+       */
+      public java.lang.String getItemId() {
+        java.lang.Object ref = itemId_;
+        if (!(ref instanceof java.lang.String)) {
+          com.google.protobuf.ByteString bs =
+              (com.google.protobuf.ByteString) ref;
+          java.lang.String s = bs.toStringUtf8();
+          if (bs.isValidUtf8()) {
+            itemId_ = s;
+          }
+          return s;
+        } else {
+          return (java.lang.String) ref;
+        }
+      }
+      /**
+       * <code>optional string item_id = 2 [(.mlflow.validate_required) = true];</code>
+       * @return The bytes for itemId.
+       */
+      public com.google.protobuf.ByteString
+          getItemIdBytes() {
+        java.lang.Object ref = itemId_;
+        if (ref instanceof String) {
+          com.google.protobuf.ByteString b = 
+              com.google.protobuf.ByteString.copyFromUtf8(
+                  (java.lang.String) ref);
+          itemId_ = b;
+          return b;
+        } else {
+          return (com.google.protobuf.ByteString) ref;
+        }
+      }
+      /**
+       * <code>optional string item_id = 2 [(.mlflow.validate_required) = true];</code>
+       * @param value The itemId to set.
+       * @return This builder for chaining.
+       */
+      public Builder setItemId(
+          java.lang.String value) {
+        if (value == null) {
+    throw new NullPointerException();
+  }
+  bitField0_ |= 0x00000002;
+        itemId_ = value;
+        onChanged();
+        return this;
+      }
+      /**
+       * <code>optional string item_id = 2 [(.mlflow.validate_required) = true];</code>
+       * @return This builder for chaining.
+       */
+      public Builder clearItemId() {
+        bitField0_ = (bitField0_ & ~0x00000002);
+        itemId_ = getDefaultInstance().getItemId();
+        onChanged();
+        return this;
+      }
+      /**
+       * <code>optional string item_id = 2 [(.mlflow.validate_required) = true];</code>
+       * @param value The bytes for itemId to set.
+       * @return This builder for chaining.
+       */
+      public Builder setItemIdBytes(
+          com.google.protobuf.ByteString value) {
+        if (value == null) {
+    throw new NullPointerException();
+  }
+  bitField0_ |= 0x00000002;
+        itemId_ = value;
+        onChanged();
+        return this;
+      }
+      @java.lang.Override
+      public final Builder setUnknownFields(
+          final com.google.protobuf.UnknownFieldSet unknownFields) {
+        return super.setUnknownFields(unknownFields);
+      }
+
+      @java.lang.Override
+      public final Builder mergeUnknownFields(
+          final com.google.protobuf.UnknownFieldSet unknownFields) {
+        return super.mergeUnknownFields(unknownFields);
+      }
+
+
+      // @@protoc_insertion_point(builder_scope:mlflow.review_queues.GetReviewQueueItem)
+    }
+
+    // @@protoc_insertion_point(class_scope:mlflow.review_queues.GetReviewQueueItem)
+    private static final org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem DEFAULT_INSTANCE;
+    static {
+      DEFAULT_INSTANCE = new org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem();
+    }
+
+    public static org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem getDefaultInstance() {
+      return DEFAULT_INSTANCE;
+    }
+
+    @java.lang.Deprecated public static final com.google.protobuf.Parser<GetReviewQueueItem>
+        PARSER = new com.google.protobuf.AbstractParser<GetReviewQueueItem>() {
+      @java.lang.Override
+      public GetReviewQueueItem parsePartialFrom(
+          com.google.protobuf.CodedInputStream input,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws com.google.protobuf.InvalidProtocolBufferException {
+        return new GetReviewQueueItem(input, extensionRegistry);
+      }
+    };
+
+    public static com.google.protobuf.Parser<GetReviewQueueItem> parser() {
+      return PARSER;
+    }
+
+    @java.lang.Override
+    public com.google.protobuf.Parser<GetReviewQueueItem> getParserForType() {
+      return PARSER;
+    }
+
+    @java.lang.Override
+    public org.mlflow.api.proto.ReviewQueues.GetReviewQueueItem getDefaultInstanceForType() {
+      return DEFAULT_INSTANCE;
+    }
+
+  }
+
   public interface ListReviewQueueItemsOrBuilder extends
       // @@protoc_insertion_point(interface_extends:mlflow.review_queues.ListReviewQueueItems)
       com.google.protobuf.MessageOrBuilder {
@@ -23143,6 +24571,16 @@ public final class ReviewQueues {
     com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
       internal_static_mlflow_review_queues_RemoveItemsFromReviewQueue_Response_fieldAccessorTable;
   private static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_mlflow_review_queues_GetReviewQueueItem_descriptor;
+  private static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_mlflow_review_queues_GetReviewQueueItem_fieldAccessorTable;
+  private static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_mlflow_review_queues_GetReviewQueueItem_Response_descriptor;
+  private static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_mlflow_review_queues_GetReviewQueueItem_Response_fieldAccessorTable;
+  private static final com.google.protobuf.Descriptors.Descriptor
     internal_static_mlflow_review_queues_ListReviewQueueItems_descriptor;
   private static final 
     com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
@@ -23233,27 +24671,31 @@ public final class ReviewQueues {
       "sponse]\"\177\n\032RemoveItemsFromReviewQueue\022\026\n" +
       "\010queue_id\030\001 \001(\tB\004\370\206\031\001\022\020\n\010item_ids\030\002 \003(\t\032" +
       "\n\n\010Response:+\342?(\n&com.databricks.rpc.RPC" +
-      "[$this.Response]\"\223\002\n\024ListReviewQueueItem" +
-      "s\022\026\n\010queue_id\030\001 \001(\tB\004\370\206\031\001\0222\n\006status\030\002 \001(" +
-      "\0162\".mlflow.review_queues.ReviewStatus\022\023\n" +
-      "\013max_results\030\003 \001(\005\022\022\n\npage_token\030\004 \001(\t\032Y" +
-      "\n\010Response\0224\n\005items\030\001 \003(\0132%.mlflow.revie" +
-      "w_queues.ReviewQueueItem\022\027\n\017next_page_to" +
-      "ken\030\002 \001(\t:+\342?(\n&com.databricks.rpc.RPC[$" +
-      "this.Response]\"\207\002\n\030SetReviewQueueItemSta" +
-      "tus\022\026\n\010queue_id\030\001 \001(\tB\004\370\206\031\001\022\025\n\007item_id\030\002" +
-      " \001(\tB\004\370\206\031\001\0228\n\006status\030\003 \001(\0162\".mlflow.revi" +
-      "ew_queues.ReviewStatusB\004\370\206\031\001\022\024\n\014complete" +
-      "d_by\030\004 \001(\t\032?\n\010Response\0223\n\004item\030\001 \001(\0132%.m" +
-      "lflow.review_queues.ReviewQueueItem:+\342?(" +
-      "\n&com.databricks.rpc.RPC[$this.Response]" +
-      "*=\n\016ReviewItemType\022 \n\034REVIEW_ITEM_TYPE_U" +
-      "NSPECIFIED\020\000\022\t\n\005TRACE\020\001*J\n\017ReviewQueueTy" +
-      "pe\022!\n\035REVIEW_QUEUE_TYPE_UNSPECIFIED\020\000\022\010\n" +
-      "\004USER\020\001\022\n\n\006CUSTOM\020\002*V\n\014ReviewStatus\022\035\n\031R" +
-      "EVIEW_STATUS_UNSPECIFIED\020\000\022\013\n\007PENDING\020\001\022" +
-      "\014\n\010COMPLETE\020\002\022\014\n\010DECLINED\020\003B\031\n\024org.mlflo" +
-      "w.api.proto\220\001\001"
+      "[$this.Response]\"\261\001\n\022GetReviewQueueItem\022" +
+      "\026\n\010queue_id\030\001 \001(\tB\004\370\206\031\001\022\025\n\007item_id\030\002 \001(\t" +
+      "B\004\370\206\031\001\032?\n\010Response\0223\n\004item\030\001 \001(\0132%.mlflo" +
+      "w.review_queues.ReviewQueueItem:+\342?(\n&co" +
+      "m.databricks.rpc.RPC[$this.Response]\"\223\002\n" +
+      "\024ListReviewQueueItems\022\026\n\010queue_id\030\001 \001(\tB" +
+      "\004\370\206\031\001\0222\n\006status\030\002 \001(\0162\".mlflow.review_qu" +
+      "eues.ReviewStatus\022\023\n\013max_results\030\003 \001(\005\022\022" +
+      "\n\npage_token\030\004 \001(\t\032Y\n\010Response\0224\n\005items\030" +
+      "\001 \003(\0132%.mlflow.review_queues.ReviewQueue" +
+      "Item\022\027\n\017next_page_token\030\002 \001(\t:+\342?(\n&com." +
+      "databricks.rpc.RPC[$this.Response]\"\207\002\n\030S" +
+      "etReviewQueueItemStatus\022\026\n\010queue_id\030\001 \001(" +
+      "\tB\004\370\206\031\001\022\025\n\007item_id\030\002 \001(\tB\004\370\206\031\001\0228\n\006status" +
+      "\030\003 \001(\0162\".mlflow.review_queues.ReviewStat" +
+      "usB\004\370\206\031\001\022\024\n\014completed_by\030\004 \001(\t\032?\n\010Respon" +
+      "se\0223\n\004item\030\001 \001(\0132%.mlflow.review_queues." +
+      "ReviewQueueItem:+\342?(\n&com.databricks.rpc" +
+      ".RPC[$this.Response]*=\n\016ReviewItemType\022 " +
+      "\n\034REVIEW_ITEM_TYPE_UNSPECIFIED\020\000\022\t\n\005TRAC" +
+      "E\020\001*J\n\017ReviewQueueType\022!\n\035REVIEW_QUEUE_T" +
+      "YPE_UNSPECIFIED\020\000\022\010\n\004USER\020\001\022\n\n\006CUSTOM\020\002*" +
+      "V\n\014ReviewStatus\022\035\n\031REVIEW_STATUS_UNSPECI" +
+      "FIED\020\000\022\013\n\007PENDING\020\001\022\014\n\010COMPLETE\020\002\022\014\n\010DEC" +
+      "LINED\020\003B\031\n\024org.mlflow.api.proto\220\001\001"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,
@@ -23381,8 +24823,20 @@ public final class ReviewQueues {
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_review_queues_RemoveItemsFromReviewQueue_Response_descriptor,
         new java.lang.String[] { });
-    internal_static_mlflow_review_queues_ListReviewQueueItems_descriptor =
+    internal_static_mlflow_review_queues_GetReviewQueueItem_descriptor =
       getDescriptor().getMessageTypes().get(11);
+    internal_static_mlflow_review_queues_GetReviewQueueItem_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_mlflow_review_queues_GetReviewQueueItem_descriptor,
+        new java.lang.String[] { "QueueId", "ItemId", });
+    internal_static_mlflow_review_queues_GetReviewQueueItem_Response_descriptor =
+      internal_static_mlflow_review_queues_GetReviewQueueItem_descriptor.getNestedTypes().get(0);
+    internal_static_mlflow_review_queues_GetReviewQueueItem_Response_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_mlflow_review_queues_GetReviewQueueItem_Response_descriptor,
+        new java.lang.String[] { "Item", });
+    internal_static_mlflow_review_queues_ListReviewQueueItems_descriptor =
+      getDescriptor().getMessageTypes().get(12);
     internal_static_mlflow_review_queues_ListReviewQueueItems_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_review_queues_ListReviewQueueItems_descriptor,
@@ -23394,7 +24848,7 @@ public final class ReviewQueues {
         internal_static_mlflow_review_queues_ListReviewQueueItems_Response_descriptor,
         new java.lang.String[] { "Items", "NextPageToken", });
     internal_static_mlflow_review_queues_SetReviewQueueItemStatus_descriptor =
-      getDescriptor().getMessageTypes().get(12);
+      getDescriptor().getMessageTypes().get(13);
     internal_static_mlflow_review_queues_SetReviewQueueItemStatus_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_review_queues_SetReviewQueueItemStatus_descriptor,

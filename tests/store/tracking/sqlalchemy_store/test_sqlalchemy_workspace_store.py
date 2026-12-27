@@ -3794,6 +3794,8 @@ def test_review_queues_are_workspace_scoped(workspace_tracking_store):
             workspace_tracking_store.add_items_to_review_queue(queue_a.queue_id, item_ids=["tr-x"])
         with pytest.raises(MlflowException, match="not found"):
             workspace_tracking_store.list_review_queue_items(queue_a.queue_id)
+        with pytest.raises(MlflowException, match="not found"):
+            workspace_tracking_store.get_review_queue_item(queue_a.queue_id, item_id="tr-a")
 
         with pytest.raises(MlflowException, match="not found"):
             workspace_tracking_store.set_review_queue_item_assignees(
@@ -3834,6 +3836,8 @@ def test_review_queues_are_workspace_scoped(workspace_tracking_store):
             "tr-a": ["alice"],
             "tr-pending": [],
         }
+        tr_a = workspace_tracking_store.get_review_queue_item(queue_a.queue_id, item_id="tr-a")
+        assert tr_a.assignees == ["alice"]
 
         # Within-workspace list resolves queue A via the experiment join only.
         listed = workspace_tracking_store.list_review_queues(exp_a_id)

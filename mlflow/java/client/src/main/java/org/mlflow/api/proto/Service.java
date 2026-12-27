@@ -311753,7 +311753,7 @@ public final class Service {
       "RAIL_STAGE_UNSPECIFIED\020\000\032\004\360\206\031\003\022\n\n\006BEFORE" +
       "\020\001\022\t\n\005AFTER\020\002*[\n\017GuardrailAction\022&\n\034GUAR" +
       "DRAIL_ACTION_UNSPECIFIED\020\000\032\004\360\206\031\003\022\016\n\nVALI" +
-      "DATION\020\001\022\020\n\014SANITIZATION\020\0022\303\312\001\n\rMlflowSe" +
+      "DATION\020\001\022\020\n\014SANITIZATION\020\0022\216\314\001\n\rMlflowSe" +
       "rvice\022\246\001\n\023getExperimentByName\022\033.mlflow.G" +
       "etExperimentByName\032$.mlflow.GetExperimen" +
       "tByName.Response\"L\362\206\031H\n,\n\003GET\022\037/mlflow/e" +
@@ -312390,19 +312390,24 @@ public final class Service {
       "review_queues.RemoveItemsFromReviewQueue" +
       ".Response\"b\362\206\031^\n0\n\004POST\022\"/mlflow/review-" +
       "queues/items/remove\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001* Rem" +
-      "ove items from a review queue\022\317\001\n\024listRe" +
-      "viewQueueItems\022*.mlflow.review_queues.Li" +
-      "stReviewQueueItems\0323.mlflow.review_queue" +
-      "s.ListReviewQueueItems.Response\"V\362\206\031R\n-\n" +
-      "\003GET\022 /mlflow/review-queues/items/list\032\004" +
-      "\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\027List review queue items\022" +
-      "\347\001\n\030setReviewQueueItemStatus\022..mlflow.re" +
-      "view_queues.SetReviewQueueItemStatus\0327.m" +
-      "lflow.review_queues.SetReviewQueueItemSt" +
-      "atus.Response\"b\362\206\031^\n4\n\004POST\022&/mlflow/rev" +
-      "iew-queues/items/set-status\032\004\010\003\020\000\020\003\030\350\007\030\272" +
-      "\027\030\001*\034Set review queue item statusB\036\n\024org" +
-      ".mlflow.api.proto\220\001\001\342?\002\020\001"
+      "ove items from a review queue\022\310\001\n\022getRev" +
+      "iewQueueItem\022(.mlflow.review_queues.GetR" +
+      "eviewQueueItem\0321.mlflow.review_queues.Ge" +
+      "tReviewQueueItem.Response\"U\362\206\031Q\n,\n\003GET\022\037" +
+      "/mlflow/review-queues/items/get\032\004\010\003\020\000\020\003\030" +
+      "\350\007\030\272\027\030\001*\027Get a review queue item\022\317\001\n\024lis" +
+      "tReviewQueueItems\022*.mlflow.review_queues" +
+      ".ListReviewQueueItems\0323.mlflow.review_qu" +
+      "eues.ListReviewQueueItems.Response\"V\362\206\031R" +
+      "\n-\n\003GET\022 /mlflow/review-queues/items/lis" +
+      "t\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\027List review queue ite" +
+      "ms\022\347\001\n\030setReviewQueueItemStatus\022..mlflow" +
+      ".review_queues.SetReviewQueueItemStatus\032" +
+      "7.mlflow.review_queues.SetReviewQueueIte" +
+      "mStatus.Response\"b\362\206\031^\n4\n\004POST\022&/mlflow/" +
+      "review-queues/items/set-status\032\004\010\003\020\000\020\003\030\350" +
+      "\007\030\272\027\030\001*\034Set review queue item statusB\036\n\024" +
+      "org.mlflow.api.proto\220\001\001\342?\002\020\001"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,

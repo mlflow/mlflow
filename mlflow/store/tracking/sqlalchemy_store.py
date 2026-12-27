@@ -7336,6 +7336,28 @@ class SqlAlchemyStore(
                 self._hydrate_review_queue_items(session, sql_queue.queue_id, results), next_token
             )
 
+    def get_review_queue_item(self, queue_id, *, item_id):
+        from mlflow.genai.review_queues.validation import normalize_item_id
+
+        item_id = normalize_item_id(item_id)
+        with self.ManagedSessionMaker() as session:
+            sql_queue = self._get_sql_review_queue(session, queue_id)
+            row = (
+                session
+                .query(SqlReviewQueueItem)
+                .filter(
+                    SqlReviewQueueItem.queue_id == sql_queue.queue_id,
+                    SqlReviewQueueItem.item_id == item_id,
+                )
+                .one_or_none()
+            )
+            if row is None:
+                raise MlflowException(
+                    f"Item '{item_id}' is not attached to review queue '{queue_id}'.",
+                    error_code=RESOURCE_DOES_NOT_EXIST,
+                )
+            return self._hydrate_review_queue_items(session, sql_queue.queue_id, [row])[0]
+
     def set_review_queue_item_status(
         self, queue_id, *, item_id, status, completed_by=None, reviewer=None
     ):

@@ -236,6 +236,18 @@ message RemoveItemsFromReviewQueue {
   message Response {}
 }
 
+// Fetch one item attached to a queue by `(queue_id, item_id)`.
+message GetReviewQueueItem {
+  option (scalapb.message).extends = "com.databricks.rpc.RPC[$this.Response]";
+
+  optional string queue_id = 1 [(validate_required) = true];
+  optional string item_id = 2 [(validate_required) = true];
+
+  message Response {
+    optional ReviewQueueItem item = 1;
+  }
+}
+
 // List a queue's attached items, newest-attached first, optionally
 // filtered by status.
 message ListReviewQueueItems {

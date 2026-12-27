@@ -1852,6 +1852,16 @@ class AbstractStore(
         raise NotImplementedError(self.__class__.__name__)
 
     @requires_sql_backend
+    def get_review_queue_item(self, queue_id: str, *, item_id: str) -> "ReviewQueueItem":
+        """Fetch one item attached to a queue, with its shared-pool status.
+
+        Raises:
+            MlflowException(RESOURCE_DOES_NOT_EXIST): if the queue doesn't exist or the
+                item isn't attached to it.
+        """
+        raise NotImplementedError(self.__class__.__name__)
+
+    @requires_sql_backend
     def set_review_queue_item_status(
         self,
         queue_id: str,

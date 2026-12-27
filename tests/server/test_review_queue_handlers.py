@@ -26,6 +26,7 @@ from mlflow.protos.review_queues_pb2 import (
     GetOrCreateUserQueue,
     GetReviewQueue,
     GetReviewQueueByName,
+    GetReviewQueueItem,
     ListReviewQueueItems,
     ListReviewQueues,
     RemoveItemsFromReviewQueue,
@@ -40,6 +41,7 @@ from mlflow.server.handlers import (
     _get_or_create_user_queue,
     _get_review_queue,
     _get_review_queue_by_name,
+    _get_review_queue_item,
     _list_review_queue_items,
     _list_review_queues,
     _remove_items_from_review_queue,
@@ -430,6 +432,40 @@ def test_list_review_queue_items_no_status_filter():
             PagedList([], token=None),
         )
     assert store.list_review_queue_items.call_args[1]["status"] is None
+
+
+@pytest.mark.parametrize("include_assignees", [None, "false", "true"])
+def test_get_review_queue_item_returns_item(include_assignees):
+    entity = _item_entity("tr-1", ReviewStatus.COMPLETE, "bob")
+    entity.assignees = ["bob"]
+    query = {"include_assignees": include_assignees} if include_assignees is not None else {}
+    with Flask(__name__).test_request_context(query_string=query):
+        store, response = _run_handler(
+            _get_review_queue_item,
+            GetReviewQueueItem(queue_id="rq-1", item_id="tr-1"),
+            "get_review_queue_item",
+            entity,
+        )
+    store.get_review_queue_item.assert_called_once_with("rq-1", item_id="tr-1")
+    item = response.get_json()["item"]
+    assert item["item_id"] == "tr-1"
+    assert item["status"] == "COMPLETE"
+    assert item["completed_by"] == "bob"
+    if include_assignees == "true":
+        assert item["assignees"] == ["bob"]
+    else:
+        assert "assignees" not in item
+
+
+@pytest.mark.parametrize(
+    "query",
+    [{"queue_id": "rq-1"}, {"queue_id": "rq-1", "item_id": "tr-1", "include_assignees": "1"}],
+)
+def test_get_review_queue_item_rejects_invalid_request(query):
+    with Flask(__name__).test_request_context(query_string=query):
+        response = _get_review_queue_item()
+    assert response.status_code == 400
+    assert response.get_json()["error_code"] == "INVALID_PARAMETER_VALUE"
 
 
 def test_set_status_forwards_completed_by():

@@ -222,6 +222,7 @@ from mlflow.protos.review_queues_pb2 import (
     GetOrCreateUserQueue,
     GetReviewQueue,
     GetReviewQueueByName,
+    GetReviewQueueItem,
     ListReviewQueueItems,
     ListReviewQueues,
     RemoveItemsFromReviewQueue,
@@ -5839,6 +5840,33 @@ def _remove_items_from_review_queue():
 
 @catch_mlflow_exception
 @_disable_if_artifacts_only
+def _get_review_queue_item():
+    include_assignees = request.args.get("include_assignees", "false").lower()
+    if include_assignees not in {"true", "false"}:
+        raise MlflowException.invalid_parameter_value(
+            "`include_assignees` must be 'true' or 'false'."
+        )
+    request_message = _get_request_message(
+        GetReviewQueueItem(),
+        schema={
+            "queue_id": [_assert_required, _assert_string],
+            "item_id": [_assert_required, _assert_string],
+        },
+    )
+    item = _get_tracking_store().get_review_queue_item(
+        request_message.queue_id, item_id=request_message.item_id
+    )
+    result = _wrap_response(GetReviewQueueItem.Response(item=item.to_proto()))
+    # Same opt-in assignees extension as the list endpoint, so both return one shape.
+    if include_assignees == "true":
+        data = result.get_json()
+        data["item"]["assignees"] = item.assignees
+        result.set_data(json.dumps(data))
+    return result
+
+
+@catch_mlflow_exception
+@_disable_if_artifacts_only
 def _list_review_queue_items():
     include_assignees = request.args.get("include_assignees", "false").lower()
     if include_assignees not in {"true", "false"}:
@@ -9990,6 +10018,7 @@ HANDLERS = {
     DeleteReviewQueue: _delete_review_queue,
     AddItemsToReviewQueue: _add_items_to_review_queue,
     RemoveItemsFromReviewQueue: _remove_items_from_review_queue,
+    GetReviewQueueItem: _get_review_queue_item,
     ListReviewQueueItems: _list_review_queue_items,
     SetReviewQueueItemStatus: _set_review_queue_item_status,
     # Legacy MLflow Tracing V2 APIs. Kept for backward compatibility but do not use.

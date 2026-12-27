@@ -1347,6 +1347,9 @@ class TracingClient:
     def _remove_items_from_review_queue(self, queue_id: str, *, item_ids: list[str]) -> None:
         return self.store.remove_items_from_review_queue(queue_id, item_ids=item_ids)
 
+    def _get_review_queue_item(self, queue_id: str, *, item_id: str) -> "ReviewQueueItem":
+        return self.store.get_review_queue_item(queue_id, item_id=item_id)
+
     def _list_review_queue_items(
         self,
         queue_id: str,

@@ -3057,6 +3057,29 @@ service MlflowService {
     };
   }
 
+  // Get one attached item of a queue.
+  rpc getReviewQueueItem(mlflow.review_queues.GetReviewQueueItem) returns (mlflow.review_queues.GetReviewQueueItem.Response) {
+    option (rpc) = {
+      endpoints: [
+        {
+          method: "GET"
+          path: "/mlflow/review-queues/items/get"
+          since: {
+            major: 3
+            minor: 0
+          }
+        }
+      ]
+      error_codes: [
+        INVALID_PARAMETER_VALUE,
+        RESOURCE_DOES_NOT_EXIST,
+        INTERNAL_ERROR
+      ]
+      visibility: PUBLIC_UNDOCUMENTED
+      rpc_doc_title: "Get a review queue item"
+    };
+  }
+
   // List a queue's attached items.
   rpc listReviewQueueItems(mlflow.review_queues.ListReviewQueueItems) returns (mlflow.review_queues.ListReviewQueueItems.Response) {
     option (rpc) = {
