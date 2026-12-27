@@ -930,6 +930,14 @@ def _tool_call_delta(name=None, arguments="", **kwargs):
         ),
         pytest.param(
             [
+                _tool_call_delta("g", '{"x": 2}', index=1, id="b"),
+                _tool_call_delta("f", '{"x": 1}', index=0, id="a"),
+            ],
+            [("a", "f", '{"x": 1}'), ("b", "g", '{"x": 2}')],
+            id="out_of_order_index",
+        ),
+        pytest.param(
+            [
                 _tool_call_delta("f", index=0, id="a"),
                 _tool_call_delta(None, '{"x": ', index=0, id="b"),
                 _tool_call_delta(None, "1}", index=0, id="c"),

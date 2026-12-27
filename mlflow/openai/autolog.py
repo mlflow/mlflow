@@ -650,7 +650,7 @@ def _reconstruct_completion_from_stream(chunks: list[Any]) -> Any:
             return "".join(text_parts)
         return content
 
-    tool_calls: list[dict[str, Any]] = []
+    indexed_tool_calls: list[tuple[int, dict[str, Any]]] = []
     # The tool call that is currently being streamed for each `index`
     current_tool_calls: dict[int | None, dict[str, Any]] = {}
     finish_reason = "stop"
@@ -668,13 +668,17 @@ def _reconstruct_completion_from_stream(chunks: list[Any]) -> Any:
                     "type": "function",
                     "function": {"name": "", "arguments": ""},
                 }
-                tool_calls.append(tool_call)
+                indexed_tool_calls.append((tool_call_delta.index or 0, tool_call))
                 current_tool_calls[tool_call_delta.index] = tool_call
             if tool_call_delta.id:
                 tool_call["id"] = tool_call_delta.id
             if function := tool_call_delta.function:
                 tool_call["function"]["name"] += function.name or ""
                 tool_call["function"]["arguments"] += function.arguments or ""
+
+    # The sort is stable, so tool calls with a missing or repeated `index` stay in arrival order
+    indexed_tool_calls.sort(key=lambda indexed: indexed[0])
+    tool_calls = [tool_call for _, tool_call in indexed_tool_calls]
 
     content = "".join(map(_extract_content, chunks))
     message = ChatCompletionMessage(
