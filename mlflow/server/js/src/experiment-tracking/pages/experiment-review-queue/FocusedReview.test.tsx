@@ -9,6 +9,12 @@ import { FocusedReview } from './FocusedReview';
 import type { LabelSchema } from '../../components/label-schemas';
 import type { ReviewQueueItem } from './types';
 import Utils from '../../../common/utils/Utils';
+import { shouldEnableReviewQueueManagedParity } from '../../../common/utils/FeatureUtils';
+
+jest.mock('../../../common/utils/FeatureUtils', () => ({
+  ...jest.requireActual<typeof import('../../../common/utils/FeatureUtils')>('../../../common/utils/FeatureUtils'),
+  shouldEnableReviewQueueManagedParity: jest.fn(() => false),
+}));
 
 const FEEDBACK_SUBMITTED_COMPONENT_ID = 'mlflow.experiment-review-queue.focused-review.feedback-submitted';
 
@@ -57,6 +63,15 @@ const multiSelectSchema = (schemaId: string, name: string, options: string[]): L
   name,
   type: 'FEEDBACK',
   input: { categorical: { options, multi_select: true } },
+  enable_comment: false,
+});
+
+const questionSchema = (name: string, input: LabelSchema['input']): LabelSchema => ({
+  schema_id: `s-${name}`,
+  experiment_id: 'exp-1',
+  name,
+  type: 'FEEDBACK',
+  input,
   enable_comment: false,
 });
 
@@ -603,5 +618,93 @@ describe('FocusedReview blocks saving a cleared prior answer', () => {
 
     expect(saveButton()).toBeDisabled();
     expect(screen.getByTestId(hintTestId)).toBeInTheDocument();
+  });
+});
+
+describe('FocusedReview with review queue managed parity on', () => {
+  const onSetStatus = jest.fn((_status: string) => Promise.resolve());
+  const submitButton = () => screen.getByText('Submit').closest('button');
+  const scoreSchema = questionSchema('Score', { numeric: { min_value: 1, max_value: 5 } });
+
+  beforeEach(() => {
+    jest.mocked(shouldEnableReviewQueueManagedParity).mockReturnValue(true);
+    mockCreateAssessment.mockReset();
+    mockCreateAssessment.mockImplementation(() => Promise.resolve());
+  });
+  afterEach(() => {
+    jest.mocked(shouldEnableReviewQueueManagedParity).mockReturnValue(false);
+    mockPriorAnswersResult = { priorAnswers: [], isLoading: false, isFetching: false };
+  });
+
+  it('blocks Submit while a numeric answer is out of range, then submits the fixed answer', async () => {
+    renderFocused([scoreSchema], onSetStatus);
+
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '7' } });
+    expect(screen.getByText('Must be at most 5.')).toBeInTheDocument();
+    expect(submitButton()).toBeDisabled();
+
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '0' } });
+    expect(screen.getByText('Must be at least 1.')).toBeInTheDocument();
+    expect(submitButton()).toBeDisabled();
+
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '3' } });
+    expect(screen.queryByText(/^Must be at/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Submit'));
+    await waitFor(() => expect(onSetStatus).toHaveBeenCalledWith('COMPLETE'));
+    expect(mockCreateAssessment).toHaveBeenCalledTimes(1);
+    expect(mockCreateAssessment).toHaveBeenCalledWith(expect.objectContaining({ name: 'Score', value: 3 }));
+  });
+
+  it('flags a text answer longer than max_length and keeps Submit disabled', () => {
+    mockPriorAnswersResult = {
+      priorAnswers: [{ name: 'Summary', kind: 'feedback', value: 'x'.repeat(11), valid: true }],
+      isLoading: false,
+      isFetching: false,
+    };
+    renderFocused([questionSchema('Summary', { text: { max_length: 10 } })], onSetStatus);
+
+    expect(screen.getByText('Must be at most 10 characters.')).toBeInTheDocument();
+    expect(submitButton()).toBeDisabled();
+  });
+
+  it('flags a categorical answer that is not a listed option and keeps Submit disabled', () => {
+    mockPriorAnswersResult = {
+      priorAnswers: [{ name: 'Tone', kind: 'feedback', value: 'medium', valid: true }],
+      isLoading: false,
+      isFetching: false,
+    };
+    renderFocused([questionSchema('Tone', { categorical: { options: ['low', 'high'] } })], onSetStatus);
+
+    expect(screen.getByText('Select a valid option.')).toBeInTheDocument();
+    expect(submitButton()).toBeDisabled();
+  });
+
+  it('replaces Exit review with a Close review button that leaves the review', () => {
+    const onBack = jest.fn();
+    renderFocused([passFailSchema()], onSetStatus, { onBack });
+
+    expect(screen.queryByRole('button', { name: 'Exit review' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close review' }));
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the empty state when the queue has no questions', () => {
+    renderFocused([], onSetStatus);
+    expect(screen.getByText('No questions configured for this queue.')).toBeInTheDocument();
+  });
+});
+
+describe('FocusedReview with review queue managed parity off', () => {
+  it('neither validates answers nor shows Close review', () => {
+    renderFocused(
+      [questionSchema('Score', { numeric: { min_value: 1, max_value: 5 } })],
+      jest.fn((_status: string) => Promise.resolve()),
+    );
+
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '7' } });
+    expect(screen.queryByText('Must be at most 5.')).not.toBeInTheDocument();
+    expect(screen.getByText('Submit').closest('button')).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Exit review' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Close review' })).not.toBeInTheDocument();
   });
 });

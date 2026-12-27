@@ -1,6 +1,6 @@
 import { getSerializedExpectationValue } from '@databricks/web-shared/model-trace-explorer';
 
-import type { LabelSchema } from '../../components/label-schemas';
+import type { LabelSchema, LabelSchemaInput } from '../../components/label-schemas';
 import type { LabelSchemaValue } from '../../components/label-schemas';
 import { sameUser } from './queuePermissions';
 
@@ -21,6 +21,48 @@ export const schemaAssessmentKind = (schema: LabelSchema): AssessmentKind =>
  */
 export const isAnswered = (value: LabelSchemaValue): boolean =>
   value !== undefined && value !== null && value !== '' && !(Array.isArray(value) && value.length === 0);
+
+/** How an answer breaks its question's input constraints. */
+export type AnswerViolation =
+  | { kind: 'min'; min: number }
+  | { kind: 'max'; max: number }
+  | { kind: 'maxLength'; maxLength: number }
+  | { kind: 'invalidOption' };
+
+/**
+ * The first constraint `value` breaks for a question's `input`, or `undefined`
+ * when it is valid or unanswered. The widgets bound what can be picked, but a
+ * typed number, or a prior answer recorded before the question changed, can
+ * still fall outside them.
+ */
+export const validateAnswer = (input: LabelSchemaInput, value: LabelSchemaValue): AnswerViolation | undefined => {
+  if (!isAnswered(value)) {
+    return undefined;
+  }
+  if (input.numeric && typeof value === 'number') {
+    const { min_value: min, max_value: max } = input.numeric;
+    if (min != null && value < min) {
+      return { kind: 'min', min };
+    }
+    if (max != null && value > max) {
+      return { kind: 'max', max };
+    }
+  }
+  const maxLength = input.text?.max_length;
+  if (maxLength != null && typeof value === 'string' && value.length > maxLength) {
+    return { kind: 'maxLength', maxLength };
+  }
+  if (input.categorical) {
+    const { options, multi_select: multiSelect } = input.categorical;
+    const selected: LabelSchemaValue[] = Array.isArray(value) ? value : [value];
+    // A list is only valid for a multi-select question, matching what the widget renders.
+    const shapeMatches = Array.isArray(value) === (multiSelect === true);
+    if (!shapeMatches || !selected.every((option) => typeof option === 'string' && options.includes(option))) {
+      return { kind: 'invalidOption' };
+    }
+  }
+  return undefined;
+};
 
 /**
  * A prior answer already recorded on a trace, normalized from a trace

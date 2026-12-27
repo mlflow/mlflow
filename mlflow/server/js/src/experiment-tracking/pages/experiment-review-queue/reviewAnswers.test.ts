@@ -6,6 +6,7 @@ import {
   buildPrefilledRationales,
   buildPriorAssessmentIds,
   extractPriorAnswers,
+  validateAnswer,
   type RawTraceAssessment,
 } from './reviewAnswers';
 
@@ -362,5 +363,42 @@ describe('most-recent selection by timestamp (not array order)', () => {
       },
     ];
     expect(buildPriorAssessmentIds(extractPriorAnswers(both), schemas)).toEqual({ correctness: 'newer-update' });
+  });
+});
+
+describe('validateAnswer', () => {
+  it('checks a numeric answer against its bounds', () => {
+    const input = { numeric: { min_value: 1, max_value: 5 } };
+    expect(validateAnswer(input, 0)).toEqual({ kind: 'min', min: 1 });
+    expect(validateAnswer(input, 7)).toEqual({ kind: 'max', max: 5 });
+    expect(validateAnswer(input, 1)).toBeUndefined();
+    expect(validateAnswer(input, 5)).toBeUndefined();
+    expect(validateAnswer({ numeric: {} }, 1000)).toBeUndefined();
+  });
+
+  it('checks a text answer against max_length', () => {
+    const input = { text: { max_length: 10 } };
+    expect(validateAnswer(input, 'x'.repeat(11))).toEqual({ kind: 'maxLength', maxLength: 10 });
+    expect(validateAnswer(input, 'x'.repeat(10))).toBeUndefined();
+    expect(validateAnswer({ text: {} }, 'x'.repeat(11))).toBeUndefined();
+  });
+
+  it('requires categorical answers to be listed options of the right shape', () => {
+    const single = { categorical: { options: ['low', 'high'] } };
+    const multi = { categorical: { options: ['low', 'high'], multi_select: true } };
+    expect(validateAnswer(single, 'low')).toBeUndefined();
+    expect(validateAnswer(single, 'medium')).toEqual({ kind: 'invalidOption' });
+    expect(validateAnswer(single, ['low'])).toEqual({ kind: 'invalidOption' });
+    expect(validateAnswer(multi, ['low', 'high'])).toBeUndefined();
+    expect(validateAnswer(multi, ['low', 'medium'])).toEqual({ kind: 'invalidOption' });
+    expect(validateAnswer(multi, 'low')).toEqual({ kind: 'invalidOption' });
+  });
+
+  it('does not flag an unanswered question', () => {
+    const input = { numeric: { min_value: 1 }, categorical: { options: ['a'] } };
+    expect(validateAnswer(input, undefined)).toBeUndefined();
+    expect(validateAnswer(input, null)).toBeUndefined();
+    expect(validateAnswer(input, '')).toBeUndefined();
+    expect(validateAnswer(input, [])).toBeUndefined();
   });
 });
