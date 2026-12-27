@@ -12,16 +12,16 @@ describe('OpenCode V1 entry point', () => {
     expect(v1.default).toBe(v1.MLflowTracingPlugin);
   });
 
-  it('tells V1 users to pin 0.4 and registers no hooks', async () => {
+  it('tells V1 users to pin 0.5 and registers no hooks', async () => {
     const warning = jest.spyOn(console, 'error').mockImplementation(() => {});
     const showToast = jest.fn().mockResolvedValue(true);
     const hooks = await v1.MLflowTracingPlugin({ client: { tui: { showToast } } });
     expect(hooks).toEqual({});
-    expect(warning).toHaveBeenCalledWith(expect.stringContaining('@mlflow/opencode@0.4'));
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining('@mlflow/opencode@0.5'));
     expect(showToast).toHaveBeenCalledWith({
       body: expect.objectContaining({
         variant: 'warning',
-        message: expect.stringContaining('@mlflow/opencode@0.4'),
+        message: expect.stringContaining('@mlflow/opencode@0.5'),
       }),
     });
   });

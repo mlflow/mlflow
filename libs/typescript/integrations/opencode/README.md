@@ -9,9 +9,9 @@ This plugin automatically traces OpenCode conversations to MLflow, capturing:
 - Tool invocations and results
 - Session metadata
 
-Version 1.x requires OpenCode V2. For OpenCode V1, pin `@mlflow/opencode@0.4`.
+Version 1.x requires OpenCode V2. For OpenCode V1, pin `@mlflow/opencode@0.5`.
 When 1.x is loaded on OpenCode V1, it does not trace and prints a message that
-tells you to pin `0.4`.
+tells you to pin `0.5`.
 
 ## Installation
 

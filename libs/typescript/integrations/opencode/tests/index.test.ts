@@ -780,6 +780,68 @@ describe('MLflow OpenCode V2 plugin', () => {
     );
   });
 
+  it('includes earlier executions in the LLM input history without tracing them again', async () => {
+    harness.context.mockResolvedValue([
+      user('Turn 1', 1000),
+      assistant('Answer 1', 1100, 1500),
+      ended(1600),
+      user('Turn 2', 2000),
+      assistant('Answer 2', 2100, 2500),
+      ended(2600),
+    ]);
+    await harness.start(plugin);
+    await harness.send(idle());
+    expect(spans('llm_call')).toHaveLength(1);
+    expect(spans('llm_call')[0]?.inputs?.messages).toEqual([
+      { role: 'user', content: 'Turn 1' },
+      { role: 'assistant', content: 'Answer 1' },
+      { role: 'user', content: 'Turn 2' },
+    ]);
+  });
+
+  it('keeps earlier executions in the LLM input history across automatic compaction', async () => {
+    harness.context.mockResolvedValue([
+      user('Turn 1', 1000),
+      assistant('Answer 1', 1100, 1500),
+      ended(1600),
+      user('Turn 2', 2000),
+      assistant('Step one', 2100, 2500),
+    ]);
+    await harness.start(plugin);
+    await harness.send(compactionStarted());
+    harness.context.mockResolvedValue([
+      compaction(2600),
+      assistant('Step two', 2700, 3000),
+      ended(3100),
+    ]);
+    await harness.send(idle());
+    expect(spans('llm_call')).toHaveLength(2);
+    expect(spans('llm_call')[0]?.inputs?.messages).toEqual([
+      { role: 'user', content: 'Turn 1' },
+      { role: 'assistant', content: 'Answer 1' },
+      { role: 'user', content: 'Turn 2' },
+    ]);
+  });
+
+  it('traces both executions when the next prompt arrives before the first is read', async () => {
+    const first = [
+      user('Turn 1', 1000),
+      assistant('Answer 1', 1100, 1500),
+      ended(1600),
+      user('Turn 2', 1601),
+    ];
+    harness.context.mockResolvedValue(first);
+    await harness.start(plugin);
+    await harness.send({ ...idle(), id: 'evt_idle_1600' });
+    harness.context.mockResolvedValue([...first, assistant('Answer 2', 1700, 2000), ended(2100)]);
+    await harness.send({ ...idle(), id: 'evt_idle_2100' });
+    const prompts = (mlflow.withSpan as jest.Mock).mock.calls.map(
+      ([, options]) => (options as StubSpanOptions).inputs?.prompt,
+    );
+    expect(prompts).toEqual(['Turn 1', 'Turn 2']);
+    expect(spans('llm_call').map((options) => options.startTimeNs)).toEqual([1100e6, 1700e6]);
+  });
+
   it('traces every model call of an execution that received a steering prompt', async () => {
     harness.context.mockResolvedValue([
       user('Start', 1000),

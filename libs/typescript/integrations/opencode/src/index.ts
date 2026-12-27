@@ -85,6 +85,12 @@ interface LlmCost {
   total_cost: number;
 }
 
+interface Execution {
+  /** Session messages before the execution. */
+  history: SessionMessage[];
+  messages: SessionMessage[];
+}
+
 type Outcome =
   | { status: 'completed' }
   | { status: 'interrupted' }
@@ -262,6 +268,19 @@ function executionStart(
   return Math.max(start, captured + 1);
 }
 
+/**
+ * Index after the last message of the execution that `eventID` completed.
+ * OpenCode stores the idle message under the ID of the completion event, so
+ * messages of a prompt that was sent right after the run are left out.
+ */
+function executionEnd(messages: SessionMessage[], eventID: string | undefined): number {
+  const idleID = eventID?.replace(/^evt_/, 'msg_');
+  const index = messages.findIndex(
+    (message) => message.type === IDLE_MESSAGE && message.id === idleID,
+  );
+  return index === -1 ? messages.length : index + 1;
+}
+
 function mergeMessages(base: SessionMessage[], next: SessionMessage[]): SessionMessage[] {
   const seen = new Set(base.map((message) => message.id));
   return [...base, ...next.filter((message) => !seen.has(message.id))];
@@ -349,16 +368,18 @@ function sumCosts(costs: LlmCost[]): LlmCost | null {
 }
 
 /**
- * Create LLM and tool spans as children of the parent span.
+ * Create LLM and tool spans as children of the parent span, for the messages
+ * from `startIdx` on. Earlier messages are only part of the LLM input history.
  * Returns the total cost of the model calls, if OpenCode reported one.
  */
 function createLlmAndToolSpans(
   parentSpan: ReturnType<typeof startSpan>,
   messages: SessionMessage[],
+  startIdx: number,
 ): LlmCost | null {
   const costs: LlmCost[] = [];
 
-  for (let i = 0; i < messages.length; i++) {
+  for (let i = startIdx; i < messages.length; i++) {
     const msg = messages[i];
     if (!isAssistantMessage(msg)) {
       continue;
@@ -475,10 +496,12 @@ function createLlmAndToolSpans(
 }
 
 /**
- * Process a session and create MLflow traces
+ * Create an MLflow trace for one execution. `history` holds the session
+ * messages before it, which the model also received as input.
  */
 async function processSession(
   sessionId: string,
+  history: SessionMessage[],
   messages: SessionMessage[],
   outcome: Outcome,
 ): Promise<void> {
@@ -529,7 +552,11 @@ async function processSession(
   const traceId = await withSpan(
     (parentSpan) => {
       // Create child spans for LLM calls and tools
-      const totalCost = createLlmAndToolSpans(parentSpan, messages.slice(firstUserIdx));
+      const totalCost = createLlmAndToolSpans(
+        parentSpan,
+        [...history, ...messages],
+        history.length + firstUserIdx,
+      );
 
       // Attach session/user, cost, and request/response previews to the trace.
       updateCurrentTrace({
@@ -619,7 +646,7 @@ export const MLflowTracingPlugin: PluginDefinition & { server: typeof warnOpenCo
     // Last traced message ID per session. IDs survive context compaction,
     // unlike message counts.
     const cursors = new Map<string, string>();
-    const carried = new Map<string, SessionMessage[]>();
+    const carried = new Map<string, Execution>();
     const captures = new Map<string, Promise<void>>();
     const exports = new Map<string, Promise<void>>();
 
@@ -664,11 +691,16 @@ export const MLflowTracingPlugin: PluginDefinition & { server: typeof warnOpenCo
           return;
         }
         const messages = await readContext(sessionID);
+        const start = executionStart(messages, cursors.get(sessionID), false);
         const running = messages
-          .slice(executionStart(messages, cursors.get(sessionID), false))
+          .slice(start)
           .filter((message) => message.type !== COMPACTION_MESSAGE);
         if (running.length > 0) {
-          carried.set(sessionID, mergeMessages(carried.get(sessionID) ?? [], running));
+          const earlier = carried.get(sessionID);
+          carried.set(sessionID, {
+            history: earlier?.history ?? messages.slice(0, start),
+            messages: mergeMessages(earlier?.messages ?? [], running),
+          });
         }
       } catch {
         if (debug && !signal.aborted) {
@@ -679,11 +711,11 @@ export const MLflowTracingPlugin: PluginDefinition & { server: typeof warnOpenCo
 
     const exportExecution = async (
       sessionID: string,
-      messages: SessionMessage[],
+      { history, messages }: Execution,
       outcome: Outcome,
     ): Promise<void> => {
       try {
-        await processSession(sessionID, messages, outcome);
+        await processSession(sessionID, history, messages, outcome);
       } catch {
         if (debug) {
           console.error('[mlflow] Could not trace the completed session execution');
@@ -694,13 +726,15 @@ export const MLflowTracingPlugin: PluginDefinition & { server: typeof warnOpenCo
     const captureCompletion = async (
       sessionID: string,
       location: Location | undefined,
+      eventID: string | undefined,
       outcome: Outcome,
     ): Promise<void> => {
       try {
         if (signal.aborted || !(await owns(sessionID, location))) {
           return;
         }
-        const messages = await readContext(sessionID);
+        const context = await readContext(sessionID);
+        const messages = context.slice(0, executionEnd(context, eventID));
         if (signal.aborted || messages.length === 0) {
           return;
         }
@@ -715,10 +749,12 @@ export const MLflowTracingPlugin: PluginDefinition & { server: typeof warnOpenCo
           return;
         }
 
-        const execution = mergeMessages(
-          carried.get(sessionID) ?? [],
-          messages.slice(executionStart(messages, cursor, true)),
-        );
+        const start = executionStart(messages, cursor, true);
+        const earlier = carried.get(sessionID);
+        const execution: Execution = {
+          history: earlier?.history ?? messages.slice(0, start),
+          messages: mergeMessages(earlier?.messages ?? [], messages.slice(start)),
+        };
         carried.delete(sessionID);
         cursors.set(sessionID, lastID);
         while (cursors.size > MAX_TRACKED_SESSIONS) {
@@ -768,7 +804,7 @@ export const MLflowTracingPlugin: PluginDefinition & { server: typeof warnOpenCo
             } else {
               const outcome = outcomeOf(event);
               enqueue(captures, sessionID, () =>
-                captureCompletion(sessionID, event.location, outcome),
+                captureCompletion(sessionID, event.location, event.id, outcome),
               );
             }
           }

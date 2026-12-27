@@ -72,6 +72,7 @@ export interface AssistantMessage {
 export type SessionMessage = UserMessage | AssistantMessage | { id: string; type: string };
 
 export interface PluginEvent {
+  id?: string;
   type: string;
   location?: Location;
   data?: { sessionID?: string; error?: { message?: string } };

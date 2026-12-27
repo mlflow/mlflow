@@ -8,7 +8,7 @@
 
 const V1_UNSUPPORTED_MESSAGE =
   '[mlflow] @mlflow/opencode 1.x requires OpenCode V2 and does not trace on OpenCode V1. ' +
-  'To keep tracing on OpenCode V1, pin "@mlflow/opencode@0.4" in your opencode.json plugin list.';
+  'To keep tracing on OpenCode V1, pin "@mlflow/opencode@0.5" in your opencode.json plugin list.';
 
 interface V1PluginInput {
   client?: {
