@@ -638,6 +638,22 @@ def test_process_traces_drains_backlog_across_jobs(store, small_trace_cap, offse
     ]
 
 
+def test_process_traces_doubles_fetch_limit_past_processed_tied_traces(store, small_trace_cap):
+    backlog = _TraceBacklog(
+        store, [make_online_scorer(Completeness(name="broad"))], offsets_ms=[0] * 20
+    )
+    # The larger fetches return more unprocessed traces than one job may score
+    jobs = [backlog.run_job()["broad"] for _ in range(6)]
+    assert jobs == [backlog.trace_ids[i : i + 3] for i in range(0, 18, 3)]
+
+    loader = backlog.processor._trace_loader
+    with patch.object(
+        loader, "fetch_trace_infos_in_range", wraps=loader.fetch_trace_infos_in_range
+    ) as mock_fetch:
+        assert backlog.run_job() == {"broad": backlog.trace_ids[18:]}
+    assert [call.args[4] for call in mock_fetch.call_args_list] == [3, 6, 12, 24]
+
+
 @pytest.mark.parametrize(
     ("trace_infos_by_filter", "expected_trace_ids"),
     [

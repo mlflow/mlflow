@@ -278,7 +278,8 @@ class OnlineSessionScoringProcessor:
                         break
                     # Processed sessions that share the start position's timestamp filled the page.
                     # Fetch further, or the next job would start from the same position and stall.
-                    max_results += MAX_SESSIONS_PER_JOB
+                    # Each fetch starts over, so double the limit to keep the total reads linear.
+                    max_results *= 2
 
                 if capped:
                     batch.capped_at = list(unprocessed)[-1]

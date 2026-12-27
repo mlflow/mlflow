@@ -1011,6 +1011,25 @@ def test_process_sessions_drains_backlog_across_jobs(store, small_session_cap, o
     ]
 
 
+def test_process_sessions_doubles_fetch_limit_past_processed_tied_sessions(
+    store, small_session_cap
+):
+    backlog = _SessionBacklog(
+        store,
+        [make_online_scorer(ConversationCompleteness(name="broad"))],
+        offsets_ms=[0] * 20,
+    )
+    # The larger fetches return more unprocessed sessions than one job may score
+    jobs = [backlog.run_job()["broad"] for _ in range(6)]
+    assert jobs == [backlog.session_ids[i : i + 3] for i in range(0, 18, 3)]
+
+    with patch.object(
+        store, "find_completed_sessions", wraps=store.find_completed_sessions
+    ) as mock_find:
+        assert backlog.run_job() == {"broad": backlog.session_ids[18:]}
+    assert [call.kwargs["max_results"] for call in mock_find.call_args_list] == [3, 6, 12, 24]
+
+
 def _session_trace(trace_id: str, session_id: str = "s1"):
     trace = make_trace(trace_id)
     trace.info.trace_metadata = {TraceMetadataKey.TRACE_SESSION: session_id}

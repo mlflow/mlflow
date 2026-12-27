@@ -230,7 +230,8 @@ class OnlineTraceScoringProcessor:
                         break
                     # Processed traces that share the start position's timestamp filled the page.
                     # Fetch further, or the next job would start from the same position and stall.
-                    max_traces += MAX_TRACES_PER_JOB
+                    # Each fetch starts over, so double the limit to keep the total reads linear.
+                    max_traces *= 2
 
                 _logger.debug(f"Found {len(positions)} trace infos for filter: {filter_string}")
 
