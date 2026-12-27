@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import functools
+import json
 import logging
 import threading
 import time
@@ -15,6 +16,8 @@ from mlflow.environment_variables import _MLFLOW_PROVIDER_API_BASE_SSRF_PROTECTI
 from mlflow.gateway.config import EndpointType
 from mlflow.gateway.constants import GatewayCaller
 from mlflow.genai.judges.adapters.litellm_adapter import _is_litellm_available
+from mlflow.genai.judges.adapters.utils import is_response_format_error
+from mlflow.genai.judges.utils.parsing_utils import _strip_markdown_code_blocks
 from mlflow.genai.utils.gateway_utils import gateway_caller as gateway_caller_context
 from mlflow.genai.utils.message_utils import pydantic_to_response_format
 from mlflow.genai.utils.provider_requests import ProviderRequestRefusedError
@@ -25,6 +28,7 @@ from mlflow.tracking._tracking_service.utils import _get_store
 if TYPE_CHECKING:
     import litellm
 
+    from mlflow.gateway.providers.base import BaseProvider
     from mlflow.gateway.schemas.chat import ResponsePayload
 
 _logger = logging.getLogger(__name__)
@@ -235,6 +239,39 @@ def _call_llm_via_litellm(
     return response
 
 
+def _is_response_format_rejected(error: Exception) -> bool:
+    # Only the response body is checked: the error's message also holds the request payload, which
+    # names `response_format` whatever the error is.
+    response = getattr(error.__cause__, "response", None)
+    return (
+        response is not None
+        and response.status_code == 400
+        and is_response_format_error(response.text)
+    )
+
+
+def _send_chat_with_retries(
+    provider: BaseProvider, payload: dict[str, Any], num_retries: int
+) -> dict[str, Any]:
+    chat_payload = provider.adapter_class.chat_to_model(payload, provider.config)
+    for attempt in range(num_retries + 1):
+        try:
+            return _send_request(
+                endpoint=provider.get_endpoint_url(EndpointType.LLM_V1_CHAT),
+                headers=provider.headers,
+                payload=chat_payload,
+            )
+        except ProviderRequestRefusedError:
+            raise
+        except (
+            requests.exceptions.RequestException,
+            mlflow.exceptions.MlflowException,
+        ) as e:
+            if attempt >= num_retries or _is_response_format_rejected(e):
+                raise
+            time.sleep(2**attempt)
+
+
 def _call_llm_via_gateway(
     model: str,
     messages: list[dict[str, str]],
@@ -251,42 +288,40 @@ def _call_llm_via_gateway(
     # and the MLflow AI Gateway (gateway:/ URIs).
     # Known gaps vs the LiteLLM path: no drop_params
     # (https://docs.litellm.ai/docs/completion/drop_params) - LiteLLM silently
-    # strips unsupported params (e.g. response_format) per model before sending
-    # the request, while this path sends them as-is. Not an issue for OpenAI
-    # and Anthropic which both support structured outputs. Also missing:
-    # context window management.
+    # strips unsupported params per model before sending the request, while this
+    # path sends them as-is, except that a rejected response_format is replaced
+    # with the schema in the prompt. Also missing: context window management.
     provider_name, model_name = _parse_model_uri(model)
     provider = _get_provider_instance(provider_name, model_name)
 
-    payload = {"messages": messages, "max_completion_tokens": max_tokens}
-    if inference_params:
-        payload.update(inference_params)
+    params = {"max_completion_tokens": max_tokens, **(inference_params or {})}
+    payload = {"messages": messages, **params}
     if response_format is not None:
         payload["response_format"] = pydantic_to_response_format(response_format)
     elif json_mode:
         payload["response_format"] = {"type": "json_object"}
 
-    chat_payload = provider.adapter_class.chat_to_model(payload, provider.config)
-
-    for attempt in range(num_retries + 1):
-        try:
-            raw_response = _send_request(
-                endpoint=provider.get_endpoint_url(EndpointType.LLM_V1_CHAT),
-                headers=provider.headers,
-                payload=chat_payload,
-            )
-            break
-        except ProviderRequestRefusedError:
+    schema_in_prompt = False
+    try:
+        raw_response = _send_chat_with_retries(provider, payload, num_retries)
+    except mlflow.exceptions.MlflowException as e:
+        if response_format is None or not _is_response_format_rejected(e):
             raise
-        except (
-            requests.exceptions.RequestException,
-            mlflow.exceptions.MlflowException,
-        ):
-            if attempt >= num_retries:
-                raise
-            time.sleep(2**attempt)
+        # For example, Azure OpenAI accepts a JSON schema only from API version 2024-08-01-preview.
+        _logger.debug("%s rejected response_format; sending the schema in the prompt", model)
+        schema_in_prompt = True
+        schema = json.dumps(response_format.model_json_schema())
+        instruction = f"Return only a JSON object matching this schema:\n{schema}"
+        # Not built from `payload`, which some providers' adapters modify.
+        payload = {"messages": [*messages, {"role": "user", "content": instruction}], **params}
+        raw_response = _send_chat_with_retries(provider, payload, num_retries)
 
     response = provider.adapter_class.model_to_chat(raw_response, provider.config)
+    if schema_in_prompt:
+        # Without structured outputs, a model may wrap the JSON that callers parse in a code block.
+        for choice in response.choices:
+            if isinstance(choice.message.content, str):
+                choice.message.content = _strip_markdown_code_blocks(choice.message.content)
     if token_counter is not None:
         token_counter.track(response)
     return response
