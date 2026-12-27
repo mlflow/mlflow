@@ -90,7 +90,9 @@ garbageCollection:
 # With background jobs on (the default), an idle server with 4 workers uses about 3 GiB,
 # because MLflow starts a job consumer process for each job type.
 # To run in about 1 GiB, turn background jobs off. This disables features that run as
-# server jobs, such as online scoring, issue detection and evaluations started from the UI:
+# server jobs, such as online scoring, issue detection and evaluations started from the UI.
+# If you uncommented the `env` list above for S3 credentials, add this entry to that list
+# instead, because a second `env` key replaces the first:
 # env:
 #   - name: MLFLOW_SERVER_ENABLE_JOB_EXECUTION
 #     value: "false"
