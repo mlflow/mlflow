@@ -118,20 +118,25 @@ class _TokenCounter:
         with self._lock:
             self._cost_usd += cost
 
-    def track(self, response: litellm.ModelResponse | ResponsePayload) -> None:
+    def add_usage(self, input_tokens: int, output_tokens: int, cost: float | None) -> None:
         with self._lock:
-            cost = (getattr(response, "_hidden_params", None) or {}).get("response_cost")
-            if response.usage:
-                input_tokens = response.usage.prompt_tokens or 0
-                output_tokens = response.usage.completion_tokens or 0
-                self.input_tokens += input_tokens
-                self.output_tokens += output_tokens
-                # Only LiteLLM responses carry a cost. Price the others here, because `cost_usd`
-                # looks up a price only when nothing else has added a cost.
-                if cost is None and self._model:
-                    cost = _lookup_model_cost(self._model, input_tokens, output_tokens)
+            self.input_tokens += input_tokens
+            self.output_tokens += output_tokens
+            # Price usage that has no recorded cost here, because `cost_usd` looks up a price only
+            # when nothing else has added a cost.
+            if cost is None and self._model:
+                cost = _lookup_model_cost(self._model, input_tokens, output_tokens)
             if cost:
                 self.add_cost(cost)
+
+    def track(self, response: litellm.ModelResponse | ResponsePayload) -> None:
+        cost = (getattr(response, "_hidden_params", None) or {}).get("response_cost")
+        usage = response.usage
+        self.add_usage(
+            (usage.prompt_tokens or 0) if usage else 0,
+            (usage.completion_tokens or 0) if usage else 0,
+            cost,
+        )
 
     def to_dict(self) -> dict[str, int | float]:
         result = {}

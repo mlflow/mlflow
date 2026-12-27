@@ -1052,12 +1052,12 @@ def discover_issues(
                     meta = getattr(assessment, "metadata", None) or {}
                     if meta.get(AssessmentMetadataKey.SOURCE_RUN_ID) != triage_eval.run_id:
                         continue
-                    if cost := meta.get(AssessmentMetadataKey.JUDGE_COST):
-                        token_counter.add_cost(float(cost))
-                    if input_tok := meta.get(AssessmentMetadataKey.JUDGE_INPUT_TOKENS):
-                        token_counter.input_tokens += int(input_tok)
-                    if output_tok := meta.get(AssessmentMetadataKey.JUDGE_OUTPUT_TOKENS):
-                        token_counter.output_tokens += int(output_tok)
+                    cost = meta.get(AssessmentMetadataKey.JUDGE_COST)
+                    token_counter.add_usage(
+                        int(meta.get(AssessmentMetadataKey.JUDGE_INPUT_TOKENS) or 0),
+                        int(meta.get(AssessmentMetadataKey.JUDGE_OUTPUT_TOKENS) or 0),
+                        float(cost) if cost is not None else None,
+                    )
         except Exception:
             _logger.debug("Failed to fetch scored traces", exc_info=True)
 

@@ -33,8 +33,11 @@ from mlflow.genai.discovery.pipeline import (
 from mlflow.genai.discovery.utils import get_session_id, verify_scorer
 from mlflow.genai.evaluation.context import NoneContext, _set_context
 from mlflow.genai.evaluation.entities import EvaluationResult
+from mlflow.genai.utils.llm_utils import _ModelCost
 from mlflow.genai.utils.message_utils import pydantic_to_response_format
 from mlflow.protos.databricks_pb2 import PERMISSION_DENIED
+from mlflow.tracing.constant import AssessmentMetadataKey
+from mlflow.types.chat import ChatChoice, ChatCompletionResponse, ChatMessage, ChatUsage
 from mlflow.utils.mlflow_tags import MLFLOW_RUN_TYPE, MLFLOW_RUN_TYPE_ISSUE_DETECTION
 
 from tests.genai.discovery.conftest import _TestScorer
@@ -1441,6 +1444,77 @@ def test_discover_issues_returns_cost_when_all_pass(make_trace):
     assert result.total_cost_usd is not None
     assert isinstance(result.total_cost_usd, float)
     assert result.total_cost_usd > 0
+
+
+@pytest.mark.parametrize(
+    ("judge_cost", "expected_judge_cost"),
+    [
+        # The gateway adapter records no cost for a `gateway:/` judge, so its tokens are priced
+        # with the endpoint's model.
+        ({}, 0.002),
+        ({AssessmentMetadataKey.JUDGE_COST: 0.5}, 0.5),
+    ],
+)
+def test_discover_issues_adds_judge_cost_to_native_calls_on_gateway_endpoint(
+    make_trace, judge_cost, expected_judge_cost
+):
+    trace = make_trace()
+    trace.info.assessments = [
+        Feedback(
+            name=DEFAULT_SCORER_NAME,
+            value={"passed": "false"},
+            source=AssessmentSource(source_type=AssessmentSourceType.LLM_JUDGE),
+            trace_id=trace.info.trace_id,
+            rationale="bad",
+            metadata={
+                AssessmentMetadataKey.SOURCE_RUN_ID: "run-1",
+                AssessmentMetadataKey.JUDGE_INPUT_TOKENS: 100,
+                AssessmentMetadataKey.JUDGE_OUTPUT_TOKENS: 10,
+                **judge_cost,
+            },
+        )
+    ]
+    native_response = ChatCompletionResponse(
+        created=0,
+        model="gpt-5-mini",
+        choices=[ChatChoice(index=0, message=ChatMessage(role="assistant", content="hi"))],
+        usage=ChatUsage(prompt_tokens=200, completion_tokens=80, total_tokens=280),
+    )
+
+    def cluster_and_identify(*args, token_counter, **kwargs):
+        token_counter.track(native_response)
+        return []
+
+    with (
+        patch("mlflow.genai.discovery.pipeline.verify_scorer") as mock_verify,
+        patch(
+            "mlflow.genai.discovery.pipeline.mlflow.genai.evaluate", return_value=_triage_eval()
+        ) as mock_evaluate,
+        patch(
+            "mlflow.genai.discovery.pipeline.mlflow.get_trace", return_value=trace
+        ) as mock_get_trace,
+        patch(
+            "mlflow.genai.discovery.pipeline._cluster_and_identify",
+            side_effect=cluster_and_identify,
+        ) as mock_cluster,
+        patch(
+            "mlflow.genai.utils.llm_utils._resolve_model_for_gateway",
+            return_value="openai:/gpt-5-mini",
+        ) as mock_resolve,
+        patch(
+            "mlflow.genai.utils.llm_utils._fetch_model_cost",
+            return_value=_ModelCost(input_cost_per_token=1e-5, output_cost_per_token=1e-4),
+        ) as mock_fetch_cost,
+    ):
+        result = discover_issues(traces=[trace], model="gateway:/my-endpoint")
+
+    mock_verify.assert_called_once()
+    mock_evaluate.assert_called_once()
+    mock_get_trace.assert_called_once_with(trace.info.trace_id)
+    mock_cluster.assert_called_once()
+    mock_resolve.assert_called_once_with("my-endpoint")
+    mock_fetch_cost.assert_called_with("openai", "gpt-5-mini")
+    assert result.total_cost_usd == pytest.approx(expected_judge_cost + 0.01)
 
 
 def test_discover_issues_filters_invalid_categories(make_trace):
