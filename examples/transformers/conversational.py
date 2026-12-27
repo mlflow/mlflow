@@ -2,7 +2,11 @@ import transformers
 
 import mlflow
 
-conversational_pipeline = transformers.pipeline(model="microsoft/DialoGPT-medium")
+# This official Microsoft checkpoint uses PyTorch's legacy serialization format.
+conversational_pipeline = transformers.pipeline(
+    model="microsoft/DialoGPT-medium",
+    model_kwargs={"weights_only": False},
+)
 
 with mlflow.start_run():
     model_info = mlflow.transformers.log_model(
