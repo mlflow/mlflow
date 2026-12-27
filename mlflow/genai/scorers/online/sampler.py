@@ -20,6 +20,11 @@ if TYPE_CHECKING:
 
 _logger = logging.getLogger(__name__)
 
+_CUSTOM_ENSEMBLE_SKIP_REASON = (
+    "ensembles that include custom scorers are not supported when custom scorers run in a job "
+    "container."
+)
+
 
 class OnlineScorerSampler:
     """
@@ -44,10 +49,13 @@ class OnlineScorerSampler:
         self._online_scorers_by_name = {s.name: s for s in online_scorers}
         self._sample_rates: dict[str, float] = {}
         self._scorers: dict[str, Scorer] = {}
+        # Why each scorer that wasn't loaded was skipped, by name.
+        self.skip_reasons: dict[str, str] = {}
         for online_scorer in online_scorers:
             try:
                 scorer = self._load_scorer(online_scorer, run_custom_scorers_on_host)
                 if scorer is None:
+                    self.skip_reasons[online_scorer.name] = _CUSTOM_ENSEMBLE_SKIP_REASON
                     continue
                 scorer._set_registration_metadata(
                     backend=SCORER_BACKEND_TRACKING,
@@ -64,6 +72,7 @@ class OnlineScorerSampler:
                 _logger.info(
                     f"Failed to load scorer '{online_scorer.name}'; scorer will be skipped: {e}"
                 )
+                self.skip_reasons[online_scorer.name] = f"it could not be loaded: {e}"
 
     @staticmethod
     def _load_scorer(
@@ -78,8 +87,7 @@ class OnlineScorerSampler:
         )
         if not _is_decorator_scorer(serialized):
             _logger.warning(
-                f"Skipping scorer '{online_scorer.name}': ensembles that include custom scorers "
-                "are not supported when custom scorers run in a job container."
+                f"Skipping scorer '{online_scorer.name}': {_CUSTOM_ENSEMBLE_SKIP_REASON}"
             )
             return None
         # Never runs the scorer's code: it runs in a job container instead.
