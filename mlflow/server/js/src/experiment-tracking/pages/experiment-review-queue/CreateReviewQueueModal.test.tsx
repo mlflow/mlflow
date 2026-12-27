@@ -5,6 +5,7 @@ import React from 'react';
 import { DesignSystemEventProvider, DesignSystemProvider } from '@databricks/design-system';
 import { IntlProvider } from '@databricks/i18n';
 
+import Utils from '../../../common/utils/Utils';
 import { CreateReviewQueueModal } from './CreateReviewQueueModal';
 import { MAX_ASSIGNED_USERS } from './ReviewerChecklistCombobox';
 
@@ -87,11 +88,29 @@ describe('CreateReviewQueueModal', () => {
     reviewerProps = {};
     mockCreate.mockReset();
     mockCreate.mockImplementation(() => Promise.resolve({ review_queue: { queue_id: 'rq-new' } }));
+    jest
+      .spyOn(Utils, 'displayGlobalErrorNotification')
+      .mockReset()
+      .mockImplementation(() => {});
   });
 
   it('caps reviewers at one below the assigned-user limit (the creator takes a slot)', () => {
     renderModal();
+    expect(MAX_ASSIGNED_USERS).toBe(16);
     expect(reviewerProps.maxSelected).toBe(MAX_ASSIGNED_USERS - 1);
+  });
+
+  it('shows the server message in the error toast when the queue cap is reached', async () => {
+    const serverMessage = "Experiment 'exp-1' has reached the maximum of 25 custom review queues.";
+    mockCreate.mockImplementation(() => Promise.reject(new Error(serverMessage)));
+    const { onClose } = renderModal();
+    fillAndSubmit();
+    await waitFor(() =>
+      expect(Utils.displayGlobalErrorNotification).toHaveBeenCalledWith(
+        `Failed to create the review queue: ${serverMessage}`,
+      ),
+    );
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('always includes the creator in the queue users, deduped if also picked as a reviewer', async () => {

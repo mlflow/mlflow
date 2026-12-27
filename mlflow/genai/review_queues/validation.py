@@ -44,7 +44,14 @@ RESERVED_QUEUE_NAME = "default"
 # reviewer set. A user queue always stays well under this (exactly 1). Keep in
 # sync with `MAX_ASSIGNED_USERS` in the frontend (ReviewerChecklistCombobox.tsx),
 # which gates the picker so the cap isn't hit on submit.
-MAX_ASSIGNED_USERS = 10
+MAX_ASSIGNED_USERS = 16
+
+# Size caps enforced by the store; an over-cap write fails with RESOURCE_EXHAUSTED and
+# writes nothing. User queues are not counted: there is one per reviewer, and the
+# flag-for-review flow get-or-creates them.
+MAX_CUSTOM_QUEUES_PER_EXPERIMENT = 25
+MAX_ITEMS_PER_QUEUE = 1000
+MAX_ITEM_IDS_PER_ADD_REQUEST = 100
 
 
 def _invalid(message: str) -> MlflowException:

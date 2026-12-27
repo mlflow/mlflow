@@ -103,6 +103,7 @@ from mlflow.protos.databricks_pb2 import (
     PERMISSION_DENIED,
     RESOURCE_ALREADY_EXISTS,
     RESOURCE_DOES_NOT_EXIST,
+    RESOURCE_EXHAUSTED,
     TEMPORARILY_UNAVAILABLE,
     ErrorCode,
 )
@@ -6237,7 +6238,10 @@ class SqlAlchemyStore(
         enable_comment=False,
     ):
         from mlflow.genai.label_schemas.label_schemas import LabelSchema, LabelSchemaType
-        from mlflow.genai.label_schemas.validation import validate_schema_for_create
+        from mlflow.genai.label_schemas.validation import (
+            MAX_LABEL_SCHEMAS_PER_EXPERIMENT,
+            validate_schema_for_create,
+        )
 
         validate_schema_for_create(
             name=name,
@@ -6264,6 +6268,21 @@ class SqlAlchemyStore(
                     f"Label schema with name '{name}' already exists for experiment "
                     f"'{experiment_id}'.",
                     error_code=RESOURCE_ALREADY_EXISTS,
+                )
+            schema_count = (
+                self
+                ._label_schema_query(session)
+                .filter(
+                    SqlLabelSchema.experiment_id == int(experiment_id),
+                    SqlLabelSchema.is_default == sqlalchemy.false(),
+                )
+                .count()
+            )
+            if schema_count >= MAX_LABEL_SCHEMAS_PER_EXPERIMENT:
+                raise MlflowException(
+                    f"An experiment can have at most {MAX_LABEL_SCHEMAS_PER_EXPERIMENT} "
+                    "label schemas besides the default question. Delete one to add another.",
+                    error_code=RESOURCE_EXHAUSTED,
                 )
 
             schema_id = f"{SqlLabelSchema.LABEL_SCHEMA_ID_PREFIX}{uuid.uuid4().hex}"
@@ -6644,7 +6663,11 @@ class SqlAlchemyStore(
         users=None,
         schema_ids=None,
     ):
-        from mlflow.genai.review_queues.validation import validate_queue_for_create
+        from mlflow.genai.review_queues import ReviewQueueType
+        from mlflow.genai.review_queues.validation import (
+            MAX_CUSTOM_QUEUES_PER_EXPERIMENT,
+            validate_queue_for_create,
+        )
 
         validated = validate_queue_for_create(
             name=name,
@@ -6689,6 +6712,23 @@ class SqlAlchemyStore(
                     "(names are case-insensitive).",
                     error_code=RESOURCE_ALREADY_EXISTS,
                 )
+            if validated.queue_type == ReviewQueueType.CUSTOM:
+                custom_queue_count = (
+                    self
+                    ._review_queue_query(session)
+                    .filter(
+                        SqlReviewQueue.experiment_id == int(experiment_id),
+                        SqlReviewQueue.queue_type == ReviewQueueType.CUSTOM.value,
+                    )
+                    .count()
+                )
+                if custom_queue_count >= MAX_CUSTOM_QUEUES_PER_EXPERIMENT:
+                    raise MlflowException(
+                        f"Experiment '{experiment_id}' has reached the maximum of "
+                        f"{MAX_CUSTOM_QUEUES_PER_EXPERIMENT} custom review queues. "
+                        "Delete a queue to create another.",
+                        error_code=RESOURCE_EXHAUSTED,
+                    )
             try:
                 # SAVEPOINT around the add+flush so an IntegrityError rolls back
                 # just this insert (not the whole transaction) and leaves the
@@ -6983,12 +7023,20 @@ class SqlAlchemyStore(
     def add_items_to_review_queue(self, queue_id, *, item_ids, item_type="trace"):
         from mlflow.genai.review_queues import ReviewStatus
         from mlflow.genai.review_queues.validation import (
+            MAX_ITEM_IDS_PER_ADD_REQUEST,
+            MAX_ITEMS_PER_QUEUE,
             coerce_item_type,
             validate_item_ids_for_attach,
         )
 
         coerced_item_type = coerce_item_type(item_type)
         normalized_item_ids = validate_item_ids_for_attach(item_ids)
+        if len(normalized_item_ids) > MAX_ITEM_IDS_PER_ADD_REQUEST:
+            raise MlflowException(
+                f"A request can add at most {MAX_ITEM_IDS_PER_ADD_REQUEST} items to a review "
+                f"queue; got {len(normalized_item_ids)}. Send fewer items per request.",
+                error_code=RESOURCE_EXHAUSTED,
+            )
 
         with self.ManagedSessionMaker(read_only=False) as session:
             sql_queue = self._get_sql_review_queue(session, queue_id, for_update=True)
@@ -7003,6 +7051,20 @@ class SqlAlchemyStore(
                 )
                 .all()
             }
+            # Re-adding items already in the queue is idempotent, so only new ids count.
+            if new_count := len(normalized_item_ids) - len(existing_item_ids):
+                current_count = (
+                    session
+                    .query(func.count(SqlReviewQueueItem.item_id))
+                    .filter(SqlReviewQueueItem.queue_id == sql_queue.queue_id)
+                    .scalar()
+                )
+                if current_count + new_count > MAX_ITEMS_PER_QUEUE:
+                    raise MlflowException(
+                        f"Review queue '{sql_queue.queue_id}' has {current_count} of at most "
+                        f"{MAX_ITEMS_PER_QUEUE} items; cannot add {new_count} more.",
+                        error_code=RESOURCE_EXHAUSTED,
+                    )
 
             now_ms = get_current_time_millis()
             for item_id in normalized_item_ids:
