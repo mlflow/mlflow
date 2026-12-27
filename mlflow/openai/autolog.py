@@ -480,6 +480,11 @@ def _end_span_on_success(
     else:
         try:
             set_span_chat_attributes(span, inputs, result)
+        except Exception as e:
+            _logger.warning(f"Failed to set chat attributes on span: {e}", exc_info=True)
+
+        # End the span even if setting the attributes failed, otherwise the trace is never exported
+        try:
             span.end(outputs=result)
         except Exception as e:
             _logger.warning(f"Encountered unexpected error when ending trace: {e}", exc_info=True)

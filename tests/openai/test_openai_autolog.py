@@ -1023,6 +1023,47 @@ async def test_chat_completions_streaming_keeps_trace_when_reconstruction_fails(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [True, False])
+async def test_chat_completions_autolog_keeps_trace_when_usage_is_malformed(client, stream):
+    mlflow.openai.autolog()
+
+    message = {"role": "assistant", "content": "Hello"}
+    mock_response = {
+        "id": "chatcmpl-123",
+        "object": "chat.completion.chunk" if stream else "chat.completion",
+        "created": 1677652288,
+        "model": "gpt-4o-mini",
+        "choices": [
+            {"index": 0, "delta" if stream else "message": message, "finish_reason": "stop"}
+        ],
+        "usage": "unknown",
+    }
+    response_kwargs = (
+        {"content": f"data: {json.dumps(mock_response)}\n\ndata: [DONE]\n\n".encode()}
+        if stream
+        else {"json": mock_response}
+    )
+
+    with mock_openai_response(client, **response_kwargs):
+        response = client.chat.completions.create(
+            messages=[{"role": "user", "content": "test"}],
+            model="gpt-4o-mini",
+            stream=stream,
+        )
+        if client._is_async:
+            response = await response
+        if stream:
+            _ = [chunk async for chunk in response] if client._is_async else list(response)
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "OK"
+    span = traces[0].data.spans[0]
+    assert span.outputs["choices"][0]["message"]["content"] == "Hello"
+    assert span.model_name == "gpt-4o-mini"
+
+
+@pytest.mark.asyncio
 async def test_completions_autolog(client):
     mlflow.openai.autolog()
 
