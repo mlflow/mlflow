@@ -563,6 +563,16 @@ def test_fetch_session_traces_breaks_request_time_ties_by_root_span_start(
     traces = processor._fetch_session_traces(make_completed_session("sess-001", 1000, 1000))
 
     assert traces == [early, later]
+    mock_trace_loader.fetch_trace_infos_in_range.assert_called_once_with(
+        experiment_id="exp1",
+        start_time_ms=1000,
+        end_time_ms=1000,
+        filter_string=(
+            "metadata.mlflow.sourceRun IS NULL AND metadata.`mlflow.trace.session` = 'sess-001'"
+        ),
+        max_traces=None,
+    )
+    mock_trace_loader.fetch_traces.assert_called_once_with(["later", "early"])
 
 
 def test_create_factory_method(mock_tracking_store):
