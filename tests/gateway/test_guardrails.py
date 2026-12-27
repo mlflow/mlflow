@@ -7,6 +7,7 @@ from unittest import mock
 
 import aiohttp
 import pytest
+import requests
 from packaging.version import Version
 
 import mlflow
@@ -21,6 +22,7 @@ from mlflow.gateway.guardrails import (
     UnsupportedGuardrailScorerError,
 )
 from mlflow.genai.judges import ModelAPI, make_judge
+from mlflow.genai.scorers.llm_backend import ScorerLLMClient
 from mlflow.genai.utils.gateway_utils import _resolve_gateway_uri
 from mlflow.tracing.client import TracingClient
 from mlflow.tracing.constant import CostKey, SpanAttributeKey
@@ -862,6 +864,70 @@ def test_gateway_decisions_judge_sends_caller_credentials(
     http_request.assert_called_once()
     headers = http_request.call_args.kwargs["extra_headers"]
     assert {k: v for k, v in headers.items() if k in ("authorization", "cookie")} == expected
+
+
+def _chat_judge():
+    return make_judge(
+        name="safe",
+        instructions="Is {{ inputs }} safe?",
+        model="gateway:/chat-judge",
+        feedback_value_type=str,
+    )
+
+
+def _decisions_judge():
+    return make_judge(
+        name="jev",
+        instructions="Is {{ inputs }} safe?",
+        model="gateway:/jev",
+        model_api="decisions",
+        feedback_value_type=bool,
+    )
+
+
+def _third_party_scorer():
+    # Third-party scorers call the model through this client.
+    return lambda inputs: ScorerLLMClient("gateway:/chat-judge").complete_prompt(str(inputs))
+
+
+@pytest.mark.parametrize("make_scorer", [_chat_judge, _decisions_judge, _third_party_scorer])
+@pytest.mark.parametrize(
+    ("auth_headers", "expected"),
+    [
+        ({"authorization": "Bearer caller"}, "Bearer caller"),
+        ({"cookie": "session=caller"}, None),
+    ],
+)
+def test_gateway_judge_caller_credentials_take_precedence_over_netrc(
+    in_server_tracking_uri, monkeypatch, tmp_path, make_scorer, auth_headers, expected
+):
+    for name in ("USERNAME", "PASSWORD", "TOKEN", "AUTH"):
+        monkeypatch.delenv(f"MLFLOW_TRACKING_{name}", raising=False)
+    netrc = tmp_path / "netrc"
+    netrc.write_text("default login netrc-user password netrc-password\n")
+    netrc.chmod(0o600)
+    monkeypatch.setenv("NETRC", str(netrc))
+    guard = JudgeGuardrail(
+        scorer=make_scorer(),
+        stage=GuardrailStage.BEFORE,
+        action=GuardrailAction.VALIDATION,
+        name="safety-guard",
+        gateway_uri="http://127.0.0.1:5000",
+    )
+
+    with (
+        mock.patch.object(
+            requests.Session,
+            "send",
+            autospec=True,
+            side_effect=requests.ConnectionError("refused"),
+        ) as send,
+        mock.patch("time.sleep"),
+        pytest.raises((MlflowException, requests.ConnectionError), match="refused"),
+    ):
+        guard._invoke_judge(inputs=_make_request(), auth_headers=auth_headers)
+
+    assert send.call_args.args[1].headers.get("Authorization") == expected
 
 
 def test_from_entity_does_not_rewrite_non_gateway_model_uri():

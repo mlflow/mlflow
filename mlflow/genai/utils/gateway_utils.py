@@ -5,6 +5,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 
+import requests
+
 from mlflow.environment_variables import MLFLOW_GATEWAY_URI
 from mlflow.exceptions import MlflowException
 from mlflow.gateway.constants import MLFLOW_GATEWAY_CALLER_HEADER, GatewayCaller
@@ -26,6 +28,16 @@ _server_gateway_auth_headers: ContextVar[dict[str, str] | None] = ContextVar(
 # calls themselves rather than at their entry point, because they fan calls out to worker threads,
 # and a new thread does not inherit context variables.
 _gateway_caller: ContextVar[GatewayCaller | None] = ContextVar("_gateway_caller", default=None)
+
+
+class _PreserveAuthorizationHeaderAuth(requests.auth.AuthBase):
+    """Prevent Requests from replacing the selected Authorization header with .netrc auth."""
+
+    def __call__(self, request: requests.PreparedRequest) -> requests.PreparedRequest:
+        return request
+
+
+PRESERVE_AUTHORIZATION_HEADER_AUTH = _PreserveAuthorizationHeaderAuth()
 
 
 @dataclass
@@ -147,6 +159,14 @@ def get_server_gateway_auth_headers() -> dict[str, str]:
     # explicit Cookie header, even an empty one, stops one caller's cookies from being sent on
     # another caller's request.
     return {"cookie": "", **auth_headers}
+
+
+def get_server_gateway_request_auth() -> requests.auth.AuthBase | None:
+    """
+    The ``auth`` for a ``requests`` call to the gateway. Without it, a ``.netrc`` entry for the
+    server's own address replaces the ``Authorization`` set by ``server_gateway_uri``.
+    """
+    return PRESERVE_AUTHORIZATION_HEADER_AUTH if get_server_gateway_auth_headers() else None
 
 
 @contextmanager

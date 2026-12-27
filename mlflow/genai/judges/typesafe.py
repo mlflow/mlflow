@@ -22,6 +22,7 @@ from mlflow.gateway.constants import (
     GatewayCaller,
 )
 from mlflow.genai.utils.gateway_utils import (
+    PRESERVE_AUTHORIZATION_HEADER_AUTH,
     _resolve_gateway_uri,
     get_gateway_caller_headers,
     get_server_gateway_auth_headers,
@@ -65,16 +66,6 @@ _NON_TYPESAFE_GATEWAY_DETAILS = {
 _QUESTION_NAME = "evaluation"
 _STATE_REFERENCE_PATTERN = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
 _TRACE_REFERENCE_PATTERN = re.compile(r"\{\{\s*trace\s*\}\}")
-
-
-class _PreserveAuthorizationHeaderAuth(requests.auth.AuthBase):
-    """Prevent Requests from replacing the selected Authorization header with .netrc auth."""
-
-    def __call__(self, request: requests.PreparedRequest) -> requests.PreparedRequest:
-        return request
-
-
-_PRESERVE_AUTHORIZATION_HEADER_AUTH = _PreserveAuthorizationHeaderAuth()
 
 
 @dataclass
@@ -242,7 +233,7 @@ def _send_request(
             method="POST",
             url=endpoint,
             headers=headers,
-            auth=_PRESERVE_AUTHORIZATION_HEADER_AUTH,
+            auth=PRESERVE_AUTHORIZATION_HEADER_AUTH,
             json=payload,
             max_retries=num_retries,
             backoff_factor=1,
@@ -309,6 +300,7 @@ def _send_gateway_request(payload: dict[str, Any], num_retries: int):
             **get_gateway_caller_headers(default=GatewayCaller.JUDGE),
         },
         json=payload,
+        auth=PRESERVE_AUTHORIZATION_HEADER_AUTH if auth_headers else None,
     )
 
 

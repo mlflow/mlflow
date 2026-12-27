@@ -51,7 +51,10 @@ from mlflow.genai.judges.utils.tool_calling_utils import (
     _raise_iteration_limit_exceeded,
     _remove_oldest_tool_call_pair,
 )
-from mlflow.genai.utils.gateway_utils import get_gateway_caller_headers
+from mlflow.genai.utils.gateway_utils import (
+    get_gateway_caller_headers,
+    get_server_gateway_request_auth,
+)
 from mlflow.genai.utils.llm_utils import _adapt_chat_params, _lookup_model_cost
 from mlflow.genai.utils.message_utils import pydantic_to_response_format
 from mlflow.metrics.genai.model_utils import (
@@ -692,6 +695,7 @@ class GatewayAdapter(BaseJudgeAdapter):
                         is_chat_response=functools.partial(
                             _is_chat_response, provider=provider_instance
                         ),
+                        auth=get_server_gateway_request_auth() if provider == "gateway" else None,
                     )
                 except ChatCompletionError as e:
                     if e.is_context_window_error:
