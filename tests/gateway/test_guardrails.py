@@ -922,12 +922,15 @@ def test_gateway_judge_caller_credentials_take_precedence_over_netrc(
             autospec=True,
             side_effect=requests.ConnectionError("refused"),
         ) as send,
-        mock.patch("time.sleep"),
+        mock.patch("mlflow.genai.judges.adapters.utils._sleep_with_backoff") as mock_sleep,
         pytest.raises((MlflowException, requests.ConnectionError), match="refused"),
     ):
         guard._invoke_judge(inputs=_make_request(), auth_headers=auth_headers)
 
     assert send.call_args.args[1].headers.get("Authorization") == expected
+    # Skip unrelated requests, such as the model catalog fetch.
+    judge_calls = [c for c in send.call_args_list if c.args[1].url.startswith(guard.gateway_uri)]
+    assert mock_sleep.call_count == len(judge_calls) - 1
 
 
 def test_from_entity_does_not_rewrite_non_gateway_model_uri():
