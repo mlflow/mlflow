@@ -380,10 +380,6 @@ def _validate_numeric_cast(source, result):
         info = np.iinfo(result.dtype)
         if source.dtype.kind in ("b", "i", "u"):
             changed = (source < info.min) | (source > info.max)
-        elif source.dtype.kind == "f":
-            # `float(info.max)` rounds up to 2**63 for int64, so compare with the exclusive bound
-            upper = -float(info.min)
-            changed = (source != np.trunc(source)) | (source < -upper) | (source >= upper)
         else:
             # Python compares ints and floats exactly. Strings are parsed by `int`, which rejects
             # fractions.
@@ -401,7 +397,20 @@ def _validate_numeric_cast(source, result):
         raise ValueError(f"Can not safely convert {value!r} to {result.dtype}")
 
 
-def cast_df_types_according_to_schema(pdf, schema):
+def cast_df_types_according_to_schema(pdf, schema, build_object_df=None):
+    """
+    Cast the columns of `pdf` to the types in `schema`.
+
+    Args:
+        pdf: DataFrame to cast in place.
+        schema: MLflow schema.
+        build_object_df: Function that builds `pdf` with object columns holding the original JSON
+            values. pandas infers float64 for a column that mixes integers and floats, which rounds
+            large integers.
+
+    Returns:
+        pandas.DataFrame.
+    """
     import numpy as np
     import pandas as pd
 
@@ -417,6 +426,7 @@ def cast_df_types_according_to_schema(pdf, schema):
         n = min(len(schema.input_types()), len(pdf.columns))
         dtype_list = zip(pdf.columns[:n], schema.input_types()[:n])
     required_input_names = set(schema.required_input_names())
+    object_df = None
 
     for col_name, col_type_spec in dtype_list:
         if isinstance(col_type_spec, DataType):
@@ -485,9 +495,16 @@ def cast_df_types_according_to_schema(pdf, schema):
                         or (isinstance(col_type, np.dtype) and col_type.kind == "U")
                     ) and isinstance(pdf[col_name].dtype, pd.StringDtype):
                         continue
-                    casted = pdf[col_name].astype(col_type)
+                    source = pdf[col_name]
+                    if build_object_df and col_type_spec in (DataType.integer, DataType.long):
+                        values = source.to_numpy()
+                        if values.dtype == np.float64 and not np.isnan(values).any():
+                            if object_df is None:
+                                object_df = build_object_df()
+                            source = object_df[col_name]
+                    casted = source.astype(col_type)
                     if isinstance(col_type_spec, DataType):
-                        _validate_numeric_cast(pdf[col_name].to_numpy(), casted.to_numpy())
+                        _validate_numeric_cast(source.to_numpy(), casted.to_numpy())
                     pdf[col_name] = casted
             except Exception as ex:
                 raise MlflowFailedTypeConversion(col_name, col_type, ex)
@@ -517,8 +534,9 @@ def dataframe_from_parsed_json(decoded_input, pandas_orient, schema=None):
             raise MlflowInvalidInputException(
                 f"Dataframe records format must be a list of records. Got {typemessage}."
             )
+        build_df = partial(pd.DataFrame, data=decoded_input)
         try:
-            pdf = pd.DataFrame(data=decoded_input)
+            pdf = build_df()
         except Exception as ex:
             raise MlflowInvalidInputException(
                 f"Provided dataframe_records field is not a valid dataframe representation in "
@@ -541,19 +559,21 @@ def dataframe_from_parsed_json(decoded_input, pandas_orient, schema=None):
                 f"Dataframe split format must have 'data' field and optionally 'columns' "
                 f"and 'index' fields. Got {keys}.'"
             )
+        build_df = partial(
+            pd.DataFrame,
+            index=decoded_input.get("index"),
+            columns=decoded_input.get("columns"),
+            data=decoded_input["data"],
+        )
         try:
-            pdf = pd.DataFrame(
-                index=decoded_input.get("index"),
-                columns=decoded_input.get("columns"),
-                data=decoded_input["data"],
-            )
+            pdf = build_df()
         except Exception as ex:
             raise MlflowInvalidInputException(
                 f"Provided dataframe_split field is not a valid dataframe representation in "
                 f"'split' format. Error: '{ex}'"
             )
     if schema is not None:
-        pdf = cast_df_types_according_to_schema(pdf, schema)
+        pdf = cast_df_types_according_to_schema(pdf, schema, partial(build_df, dtype=object))
     return pdf
 
 
@@ -638,8 +658,9 @@ def convert_data_type(data, spec):
                 values = data if isinstance(data, (list, np.ndarray)) else [data]
                 result = np.array(values, spec.type.to_numpy())
                 source = np.asarray(values)
-                if source.dtype.kind not in ("b", "i", "u", "f"):
-                    # numpy turns mixed values such as `[1.5, "2"]` into strings
+                if source.dtype.kind not in ("b", "i", "u", result.dtype.kind):
+                    # numpy turns mixed values such as `[1.5, "2"]` into strings, and rounds large
+                    # integers in lists such as `[2**63 - 1, 1.0]` to floats
                     source = np.array(values, dtype=object)
                 if spec.type == DataType.boolean and source.dtype != bool:
                     parsed = [_parse_boolean(x) for x in source.ravel().tolist()]
