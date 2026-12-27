@@ -8,6 +8,7 @@ from fastapi import Request
 from pydantic import BaseModel
 
 from mlflow.entities.gateway_guardrail import GuardrailStage
+from mlflow.gateway.constants import MLFLOW_GATEWAY_AUTH_HEADER
 from mlflow.gateway.guardrails import JudgeGuardrail, UnsupportedGuardrailScorerError
 from mlflow.gateway.schemas import chat
 from mlflow.server.asgi_utils import get_server_self_url
@@ -18,6 +19,10 @@ if TYPE_CHECKING:
     from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 
 _logger = logging.getLogger(__name__)
+
+# Request headers that carry the caller's credentials: MLflow's own auth reads the first two on
+# gateway routes, and a third-party auth app may use a session cookie.
+_CALLER_CREDENTIAL_HEADERS = (MLFLOW_GATEWAY_AUTH_HEADER.lower(), "authorization", "cookie")
 
 
 def load_guardrails(
@@ -64,9 +69,10 @@ def load_guardrails(
 
 
 def extract_auth_headers(headers: dict[str, str]) -> dict[str, str]:
-    """Return only the Authorization header for internal guardrail calls."""
-    auth = next((v for k, v in headers.items() if k.lower() == "authorization"), None)
-    return {"authorization": auth} if auth else {}
+    """Return only the caller's credential headers, for internal guardrail calls."""
+    return {
+        k.lower(): v for k, v in headers.items() if v and k.lower() in _CALLER_CREDENTIAL_HEADERS
+    }
 
 
 async def run_pre_llm_guardrails(

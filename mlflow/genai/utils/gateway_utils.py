@@ -16,6 +16,12 @@ from mlflow.utils.uri import append_to_uri_path, is_http_uri
 # tracking URI is the backend store (e.g. sqlite://) and cannot be used to reach the gateway.
 _server_gateway_uri: ContextVar[str | None] = ContextVar("_server_gateway_uri", default=None)
 
+# Credential headers of the request the server is handling, presented on calls to
+# ``_server_gateway_uri`` so that they run as that request's caller.
+_server_gateway_auth_headers: ContextVar[dict[str, str] | None] = ContextVar(
+    "_server_gateway_auth_headers", default=None
+)
+
 # The built-in feature that owns the LLM calls made in this context. Features set it around the
 # calls themselves rather than at their entry point, because they fan calls out to worker threads,
 # and a new thread does not inherit context variables.
@@ -58,7 +64,8 @@ def get_gateway_config(endpoint_name: str) -> GatewayConfig:
         MlflowException: If the gateway URI is not a valid HTTP(S) URL.
     """
     gateway_uri = _resolve_gateway_uri()
-    extra_headers = {**(_build_auth_headers() or {}), **get_gateway_caller_headers()}
+    auth_headers = _build_auth_headers() or get_server_gateway_auth_headers()
+    extra_headers = {**auth_headers, **get_gateway_caller_headers()}
 
     return GatewayConfig(
         api_base=append_to_uri_path(gateway_uri, "gateway/mlflow/v1/"),
@@ -127,14 +134,38 @@ def _build_auth_headers() -> dict[str, str] | None:
     return None
 
 
+def get_server_gateway_auth_headers() -> dict[str, str]:
+    """
+    The credential headers set by ``server_gateway_uri``, or an empty dict when the gateway call
+    does not go to that server.
+    """
+    auth_headers = _server_gateway_auth_headers.get()
+    # MLFLOW_GATEWAY_URI overrides the server's own address, and may name another host.
+    if not auth_headers or MLFLOW_GATEWAY_URI.get() or not _server_gateway_uri.get():
+        return {}
+    # HTTP sessions are shared between callers and keep the cookies that an auth app sets. An
+    # explicit Cookie header, even an empty one, stops one caller's cookies from being sent on
+    # another caller's request.
+    return {"cookie": "", **auth_headers}
+
+
 @contextmanager
-def server_gateway_uri(uri: str | None):
-    """Route ``gateway:/`` model calls made in this context to the MLflow server at ``uri``."""
-    token = _server_gateway_uri.set(uri)
+def server_gateway_uri(uri: str | None, auth_headers: dict[str, str] | None = None):
+    """
+    Route ``gateway:/`` model calls made in this context to the MLflow server at ``uri``.
+
+    Args:
+        uri: URL at which the server reaches itself.
+        auth_headers: Credential headers (lowercase names) of the request being handled. Calls to
+            ``uri`` present them unless the server has MLflow credentials of its own.
+    """
+    uri_token = _server_gateway_uri.set(uri)
+    headers_token = _server_gateway_auth_headers.set(auth_headers)
     try:
         yield
     finally:
-        _server_gateway_uri.reset(token)
+        _server_gateway_auth_headers.reset(headers_token)
+        _server_gateway_uri.reset(uri_token)
 
 
 @contextmanager

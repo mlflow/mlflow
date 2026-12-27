@@ -21,7 +21,11 @@ from mlflow.gateway.constants import (
     TYPESAFE_SYSTEM_ONE_PATH,
     GatewayCaller,
 )
-from mlflow.genai.utils.gateway_utils import _resolve_gateway_uri, get_gateway_caller_headers
+from mlflow.genai.utils.gateway_utils import (
+    _resolve_gateway_uri,
+    get_gateway_caller_headers,
+    get_server_gateway_auth_headers,
+)
 from mlflow.protos.databricks_pb2 import (
     BAD_REQUEST,
     INTERNAL_ERROR,
@@ -282,9 +286,16 @@ def _send_databricks_request(payload: dict[str, Any], num_retries: int):
 
 
 def _send_gateway_request(payload: dict[str, Any], num_retries: int):
-    gateway_uri = _resolve_gateway_uri()
+    host_creds = get_default_host_creds(_resolve_gateway_uri())
+    has_own_credentials = (
+        (host_creds.username and host_creds.password)
+        or host_creds.token
+        or host_creds.auth
+        or host_creds.aws_sigv4
+    )
+    auth_headers = {} if has_own_credentials else get_server_gateway_auth_headers()
     return http_request(
-        host_creds=get_default_host_creds(gateway_uri),
+        host_creds=host_creds,
         endpoint="/gateway/typesafe/v1/systemone",
         method="POST",
         max_retries=num_retries,
@@ -293,7 +304,10 @@ def _send_gateway_request(payload: dict[str, Any], num_retries: int):
         retry_codes=_RETRY_CODES,
         timeout=MLFLOW_GATEWAY_ROUTE_TIMEOUT_SECONDS.get(),
         raise_on_status=False,
-        extra_headers=get_gateway_caller_headers(default=GatewayCaller.JUDGE),
+        extra_headers={
+            **auth_headers,
+            **get_gateway_caller_headers(default=GatewayCaller.JUDGE),
+        },
         json=payload,
     )
 

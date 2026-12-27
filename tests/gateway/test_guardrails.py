@@ -777,6 +777,93 @@ def test_gateway_chat_judge_resolves_server_on_server(in_server_tracking_uri):
         _resolve_gateway_uri()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("usage_tracking", [True, False])
+@pytest.mark.parametrize("stage", [GuardrailStage.BEFORE, GuardrailStage.AFTER])
+async def test_gateway_chat_judge_sends_caller_credentials(
+    in_server_tracking_uri, monkeypatch, stage, usage_tracking
+):
+    monkeypatch.delenv("MLFLOW_TRACKING_USERNAME", raising=False)
+    monkeypatch.delenv("MLFLOW_TRACKING_PASSWORD", raising=False)
+    judge = make_judge(
+        name="safe",
+        instructions="Is {{ inputs }} safe?",
+        model="gateway:/chat-judge",
+        feedback_value_type=str,
+    )
+    entity = _judge_entity(judge)
+    entity.stage = stage
+    guard = JudgeGuardrail.from_entity(entity, gateway_uri="http://127.0.0.1:5000")
+    auth_headers = {"x-mlflow-authorization": "Basic caller", "authorization": "Bearer agent-key"}
+    response = mock.Mock(status_code=200)
+    response.json.return_value = {
+        "id": "1",
+        "object": "chat.completion",
+        "created": 1,
+        "model": "chat-judge",
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": '{"result": "yes", "rationale": "ok"}'},
+                "finish_reason": "stop",
+            }
+        ],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+    }
+
+    with mock.patch(
+        "mlflow.genai.judges.adapters.utils.requests.post", return_value=response
+    ) as mock_post:
+        kwargs = {"auth_headers": auth_headers, "usage_tracking": usage_tracking}
+        if stage == GuardrailStage.BEFORE:
+            await guard.process_request(_make_request(), **kwargs)
+        else:
+            await guard.process_response(_make_request(), _make_response(), **kwargs)
+
+    mock_post.assert_called_once()
+    assert mock_post.call_args.kwargs["url"].startswith("http://127.0.0.1:5000/gateway/")
+    assert auth_headers.items() <= mock_post.call_args.kwargs["headers"].items()
+
+
+@pytest.mark.parametrize(
+    ("server_env", "expected"),
+    [
+        ({}, {"authorization": "Bearer caller", "cookie": ""}),
+        ({"MLFLOW_TRACKING_USERNAME": "u", "MLFLOW_TRACKING_PASSWORD": "p"}, {}),
+        ({"MLFLOW_TRACKING_TOKEN": "server-token"}, {}),
+    ],
+)
+def test_gateway_decisions_judge_sends_caller_credentials(
+    in_server_tracking_uri, monkeypatch, server_env, expected
+):
+    for name in ("USERNAME", "PASSWORD", "TOKEN", "AUTH"):
+        monkeypatch.delenv(f"MLFLOW_TRACKING_{name}", raising=False)
+    for name, value in server_env.items():
+        monkeypatch.setenv(name, value)
+    judge = make_judge(
+        name="jev",
+        instructions="Is {{ inputs }} safe?",
+        model="gateway:/jev",
+        model_api="decisions",
+        feedback_value_type=bool,
+    )
+    guard = JudgeGuardrail.from_entity(_judge_entity(judge), gateway_uri="http://127.0.0.1:5000")
+    response = mock.Mock(status_code=200)
+    response.json.return_value = {
+        "model": "jev-1.14.0",
+        "answers": {"evaluation": {"type": "noul", "noul": 0.9}},
+    }
+
+    with mock.patch(
+        "mlflow.genai.judges.typesafe.http_request", return_value=response
+    ) as http_request:
+        guard._invoke_judge(inputs=_make_request(), auth_headers={"authorization": "Bearer caller"})
+
+    http_request.assert_called_once()
+    headers = http_request.call_args.kwargs["extra_headers"]
+    assert {k: v for k, v in headers.items() if k in ("authorization", "cookie")} == expected
+
+
 def test_from_entity_does_not_rewrite_non_gateway_model_uri():
     from mlflow.genai.judges.instructions_judge import InstructionsJudge
 

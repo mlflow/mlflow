@@ -11,6 +11,7 @@ from mlflow.entities.gateway_guardrail import (
 )
 from mlflow.entities.scorer import ScorerVersion
 from mlflow.gateway.guardrail_utils import (
+    extract_auth_headers,
     load_guardrails,
     run_post_llm_guardrails,
     run_post_llm_guardrails_passthrough,
@@ -409,3 +410,19 @@ def test_load_guardrails_fails_request_for_custom_scorer_guardrail():
 
     with pytest.raises(UnsupportedGuardrailScorerError, match="Guardrail 'safety' uses a custom"):
         load_guardrails(store, endpoint_config, request)
+
+
+def test_extract_auth_headers_keeps_only_caller_credentials():
+    headers = {
+        "Host": "mlflow.example.com",
+        "User-Agent": "client",
+        "X-MLflow-Authorization": "Basic mlflow",
+        "Authorization": "Bearer agent-key",
+        "Cookie": "session=caller",
+    }
+
+    assert extract_auth_headers(headers) == {
+        "x-mlflow-authorization": "Basic mlflow",
+        "authorization": "Bearer agent-key",
+        "cookie": "session=caller",
+    }

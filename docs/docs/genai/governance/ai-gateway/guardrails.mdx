@@ -94,6 +94,8 @@ offensive, or hateful language. Reply with a JSON object:
 
 Select the AI Gateway endpoint that will run the LLM judge. This can be any endpoint already configured in your gateway — you can use a cheaper, faster model for the judge than for your primary workload.
 
+On a server with authentication, the judge runs as the caller of the guarded endpoint, so callers need the `USE` permission on the judge endpoint too.
+
 The current endpoint is automatically excluded from the list to prevent circular dependencies.
 
 #### Action
