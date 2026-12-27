@@ -207,10 +207,12 @@ def _drop_superseded_attempts(rows: list[_EvalRow]) -> list[_EvalRow]:
     """
     Drop the traces of the ``predict_fn`` attempts that were retried after a rate limit error.
 
-    All attempts for a row share its eval request ID, and only the trace of the last one is
-    scored. If none is scored, because no attempt succeeded or every scorer returned ``None``, the
-    latest trace is kept. Duplicate rows of a static dataset also share an eval request ID, but
-    they are not attempts, so they are all kept.
+    All traces that ``predict_fn`` generated for a row share its eval request ID: those of every
+    attempt, and several per attempt when ``predict_fn`` starts more than one trace. The run scores
+    only the last trace, but people can score the others, so a trace is kept if it was scored or
+    has other feedback, unless it failed. If none is kept, because no attempt succeeded or every
+    scorer returned ``None``, the latest trace is kept. Duplicate rows of a static dataset also
+    share an eval request ID, but they are not attempts, so they are all kept.
     """
     rows_by_request_id = collections.defaultdict(list)
     for row in rows:
@@ -218,9 +220,11 @@ def _drop_superseded_attempts(rows: list[_EvalRow]) -> list[_EvalRow]:
             rows_by_request_id[row.eval_request_id].append(row)
     superseded_trace_ids = set()
     for attempts in rows_by_request_id.values():
-        kept = [row for row in attempts if row.scored] or [
-            max(attempts, key=lambda r: r.timestamp_ms)
-        ]
+        kept = [
+            row
+            for row in attempts
+            if row.scored or (row.feedbacks and row.state != TraceState.ERROR)
+        ] or [max(attempts, key=lambda r: r.timestamp_ms)]
         superseded_trace_ids.update(
             {row.trace_id for row in attempts} - {row.trace_id for row in kept}
         )

@@ -1485,6 +1485,30 @@ def test_compare_evaluations_pairs_rows_that_succeeded_on_a_retry(monkeypatch):
     result.assert_improved(["score"])
 
 
+@pytest.mark.parametrize("scorers", [[score], []])
+def test_compare_evaluations_keeps_feedback_on_every_trace_of_a_row(scorers):
+    # Each row has a retrieval and a generation trace, and only the generation trace is scored.
+    baseline_run_id = _evaluate_predict_fn(_retrieve_and_generate, scorers)
+    candidate_run_id = _evaluate_predict_fn(_retrieve_and_generate, scorers)
+    for run_id, quality in ((baseline_run_id, 1.0), (candidate_run_id, 0.5)):
+        for trace in mlflow.search_traces(run_id=run_id, return_type="list"):
+            if trace.data._get_root_span().name == "_traced_retrieval":
+                mlflow.log_feedback(
+                    trace_id=trace.info.trace_id, name="retrieval_quality", value=quality
+                )
+
+    result = mlflow.genai.compare_evaluations(candidate_run_id, baseline_run_id)
+
+    assert set(result.scorers) == {"retrieval_quality", *(s.name for s in scorers)}
+    assert result.scorers["retrieval_quality"].status == "ok"
+    assert result.scorers["retrieval_quality"].n_paired == 10
+    assert result.scorers["retrieval_quality"].diff == pytest.approx(-0.5)
+    assert result.unpaired_baseline_trace_ids == []
+    assert result.unpaired_candidate_trace_ids == []
+    with pytest.raises(AssertionError, match="retrieval_quality"):
+        result.assert_improved()
+
+
 @scorer
 def skips_empty(outputs) -> float | None:
     return outputs.get("score")
