@@ -184,11 +184,6 @@ def approved_reviews(number: int) -> dict[str, Review]:
             login = (review["user"] or {}).get("login")
             if login in REVIEWERS:
                 approves = review["state"] == "APPROVED"
-                if login == COPILOT and review["state"] == "COMMENTED":
-                    # Copilot puts its assessment at the top of the review overview.
-                    body = (review["body"] or "").strip().removeprefix("<!-- ccr-overview-v2 -->")
-                    heading = body.lstrip().partition("\n")[0].rstrip()
-                    approves = heading == "### 🟢 Approval recommended"
                 if approves:
                     approvals[login] = {
                         "author": login,
