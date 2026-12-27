@@ -1,4 +1,5 @@
 import inspect
+import itertools
 import uuid
 from types import SimpleNamespace
 from typing import Any
@@ -374,10 +375,55 @@ def test_zero_deltas_are_dropped_by_the_signed_rank_test_and_reported():
     assert comparison.ties == 3
     assert comparison.n_nonzero == 7
     # Zero differences are dropped by the test (zero_method="wilcox") but not by the mean.
-    assert comparison.p_value == pytest.approx(
-        stats.wilcoxon(deltas[deltas != 0], method="exact").pvalue
-    )
+    # 4 of the 2**7 sign assignments are at least as extreme in each direction.
+    assert comparison.p_value == pytest.approx(8 / 2**7)
     assert comparison.diff == pytest.approx(deltas.mean())
+
+
+def test_exact_signed_rank_p_value_accounts_for_tied_magnitudes():
+    baseline = np.array([3.0] * 10)
+    candidate = np.array([4.0] * 5 + [2.0] * 2 + [5.0] * 3)
+
+    comparison = _compare_paired_values("score", baseline, candidate, value_type="numeric")
+
+    assert comparison.method == "wilcoxon_exact"
+    # The magnitudes have ranks 4 (x7) and 9 (x3) and the negative ranks sum to 8, so a tail is
+    # the sign assignments with at most two negative rank-4 values: 1 + 7 + 21 = 29. The untied
+    # ranks 1..10 would give 25 / 2**9 = 0.049.
+    assert comparison.p_value == pytest.approx(2 * 29 / 2**10)
+    result = ComparisonResult("candidate", "baseline", {"score": comparison})
+    with pytest.raises(AssertionError, match="did not significantly improve"):
+        result.assert_improved(["score"], alpha=0.05)
+
+
+@pytest.mark.parametrize("n", [6, 9, 12])
+@pytest.mark.parametrize("max_magnitude", [1, 2, 4])
+def test_exact_signed_rank_p_value_matches_enumeration(n: int, max_magnitude: int):
+    rng = np.random.default_rng(n)
+    deltas = rng.integers(1, max_magnitude + 1, size=n) * rng.choice([-1.0, 1.0], size=n)
+    baseline = np.full(n, 10.0)
+
+    comparison = _compare_paired_values("score", baseline, baseline + deltas, value_type="numeric")
+
+    signs = np.array(list(itertools.product([-1, 1], repeat=n)))
+    ranks = stats.rankdata(np.abs(deltas))
+    null = np.abs(signs @ ranks)
+    observed = abs(np.sign(deltas) @ ranks)
+    assert comparison.p_value == pytest.approx(np.mean(null >= observed))
+
+
+@pytest.mark.parametrize("n", [9, 10])
+def test_exact_signed_rank_p_value_is_nan_for_nan_scores(n: int):
+    baseline = np.full(n, 3.0)
+    candidate = np.array([np.nan] + [4.0] * (n - 1))
+
+    comparison = _compare_paired_values("score", baseline, candidate, value_type="numeric")
+
+    assert comparison.method == "wilcoxon_exact"
+    assert np.isnan(comparison.p_value)
+    result = ComparisonResult("candidate", "baseline", {"score": comparison})
+    with pytest.raises(AssertionError, match="did not significantly improve"):
+        result.assert_improved(["score"])
 
 
 @pytest.mark.parametrize("scale", [1.0, 1e-20, 1e20])
