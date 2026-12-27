@@ -12,6 +12,9 @@ from mlflow.gateway.constants import MLFLOW_GATEWAY_AUTH_HEADER
 from mlflow.gateway.guardrails import JudgeGuardrail, UnsupportedGuardrailScorerError
 from mlflow.gateway.schemas import chat
 from mlflow.server.asgi_utils import get_server_self_url
+from mlflow.tracking.request_auth.assistant_delegation_request_auth_provider import (
+    ASSISTANT_DELEGATION_HEADER,
+)
 from mlflow.types.chat import ChatCompletionResponse
 
 if TYPE_CHECKING:
@@ -20,9 +23,14 @@ if TYPE_CHECKING:
 
 _logger = logging.getLogger(__name__)
 
-# Request headers that carry the caller's credentials: MLflow's own auth reads the first two on
+# Request headers that carry the caller's credentials: MLflow's own auth reads the first three on
 # gateway routes, and a third-party auth app may use a session cookie.
-_CALLER_CREDENTIAL_HEADERS = (MLFLOW_GATEWAY_AUTH_HEADER.lower(), "authorization", "cookie")
+_CALLER_CREDENTIAL_HEADERS = (
+    MLFLOW_GATEWAY_AUTH_HEADER.lower(),
+    ASSISTANT_DELEGATION_HEADER.lower(),
+    "authorization",
+    "cookie",
+)
 
 
 def load_guardrails(

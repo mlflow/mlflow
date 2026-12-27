@@ -205,7 +205,7 @@ def test_get_gateway_caller_headers_falls_back_to_default():
         # The empty Cookie keeps a shared HTTP session from adding another caller's cookies.
         ({"authorization": "Bearer caller"}, {"authorization": "Bearer caller", "cookie": ""}),
         ({"cookie": "session=caller"}, {"cookie": "session=caller"}),
-        ({}, None),
+        ({}, {"cookie": ""}),
     ],
 )
 def test_server_gateway_uri_sends_auth_headers(monkeypatch, auth_headers, expected):

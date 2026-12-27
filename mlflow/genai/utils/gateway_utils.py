@@ -141,7 +141,7 @@ def get_server_gateway_auth_headers() -> dict[str, str]:
     """
     auth_headers = _server_gateway_auth_headers.get()
     # MLFLOW_GATEWAY_URI overrides the server's own address, and may name another host.
-    if not auth_headers or MLFLOW_GATEWAY_URI.get() or not _server_gateway_uri.get():
+    if auth_headers is None or MLFLOW_GATEWAY_URI.get() or not _server_gateway_uri.get():
         return {}
     # HTTP sessions are shared between callers and keep the cookies that an auth app sets. An
     # explicit Cookie header, even an empty one, stops one caller's cookies from being sent on

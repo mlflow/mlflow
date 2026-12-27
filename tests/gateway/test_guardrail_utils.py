@@ -417,12 +417,14 @@ def test_extract_auth_headers_keeps_only_caller_credentials():
         "Host": "mlflow.example.com",
         "User-Agent": "client",
         "X-MLflow-Authorization": "Basic mlflow",
+        "X-MLflow-Assistant-Delegation": "v1:alice:1:sig",
         "Authorization": "Bearer agent-key",
         "Cookie": "session=caller",
     }
 
     assert extract_auth_headers(headers) == {
         "x-mlflow-authorization": "Basic mlflow",
+        "x-mlflow-assistant-delegation": "v1:alice:1:sig",
         "authorization": "Bearer agent-key",
         "cookie": "session=caller",
     }
