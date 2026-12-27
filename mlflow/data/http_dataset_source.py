@@ -1,5 +1,6 @@
 import os
-import re
+from email.message import Message
+from email.utils import collapse_rfc2231_value
 from typing import Any
 from urllib.parse import urlparse
 
@@ -16,6 +17,21 @@ def _is_path(filename: str) -> bool:
     "foo/bar" is a path, but "bar" is not.
     """
     return os.path.basename(filename) != filename
+
+
+def _parse_content_disposition_filename(content_disposition: str) -> str | None:
+    message = Message()
+    message["Content-Disposition"] = content_disposition
+    filenames = [
+        value
+        for name, value in message.get_params(header="Content-Disposition")
+        if name == "filename"
+    ]
+    # RFC 6266 gives `filename*` precedence over `filename`, regardless of their order.
+    # `get_params` returns the value of `filename*` as a (charset, language, value) tuple.
+    if extended := next((value for value in filenames if isinstance(value, tuple)), None):
+        return collapse_rfc2231_value(extended)
+    return filenames[0].strip("'\"") if filenames else None
 
 
 class HTTPDatasetSource(DatasetSource):
@@ -46,8 +62,7 @@ class HTTPDatasetSource(DatasetSource):
         Extracts a filename from the Content-Disposition header or the URL's path.
         """
         if content_disposition := response.headers.get("Content-Disposition"):
-            for match in re.finditer(r"filename=(.+)", content_disposition):
-                filename = match[1].strip("'\"")
+            if filename := _parse_content_disposition_filename(content_disposition):
                 if _is_path(filename):
                     raise MlflowException.invalid_parameter_value(
                         f"Invalid filename in Content-Disposition header: {filename}. "
