@@ -1,3 +1,4 @@
+import contextvars
 import gc
 import os
 import re
@@ -6,7 +7,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Iterator
 from unittest import mock
@@ -16,6 +17,7 @@ import requests
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
 import mlflow
+from mlflow.entities.trace_location import MlflowExperimentLocation
 from mlflow.tracing.attachments import Attachment
 from mlflow.tracing.client import TracingClient
 from mlflow.tracing.distributed import (
@@ -241,6 +243,66 @@ def test_remote_spans_are_exported_in_one_batch_after_context_exits(monkeypatch)
     spans = log_spans.call_args.args[2]
     assert {s.name for s in spans} == {"server-handler", "child-0", "child-1", "child-2"}
     assert len(manager._ended_remote_spans) == 0
+
+
+@skip_when_testing_trace_sdk
+@pytest.mark.parametrize("select_experiment", ["run", "destination"])
+def test_remote_span_uses_experiment_active_in_request(select_experiment):
+    caller_experiment_id = mlflow.set_experiment("caller").experiment_id
+    with mlflow.start_span("client-root") as client_span:
+        headers = get_tracing_context_headers_for_http_request()
+    mlflow.flush_trace_async_logging()
+
+    def handle_request():
+        if select_experiment == "run":
+            select_context = mlflow.start_run(experiment_id=caller_experiment_id)
+        else:
+            select_context = nullcontext()
+            mlflow.tracing.set_destination(
+                MlflowExperimentLocation(caller_experiment_id), context_local=True
+            )
+        with set_tracing_context_from_http_request_headers(headers), select_context:
+            with mlflow.start_span("server-handler"):
+                pass
+
+    # The service's own experiment differs. The request selects the caller's, but only until the
+    # request ends, which is before the span is exported.
+    mlflow.set_experiment("service")
+    contextvars.copy_context().run(handle_request)
+    mlflow.flush_trace_async_logging()
+
+    trace = mlflow.get_trace(client_span.trace_id)
+    assert {s.name for s in trace.data.spans} == {"client-root", "server-handler"}
+
+
+@skip_when_testing_trace_sdk
+def test_remote_spans_resolve_experiment_from_env_once_per_batch_in_export_worker(monkeypatch):
+    # Keep the spans in the batch processor's queue until the explicit flush.
+    monkeypatch.setenv("MLFLOW_ASYNC_TRACE_LOGGING_MAX_INTERVAL_MILLIS", "600000")
+    mlflow.create_experiment("from-env")
+    monkeypatch.setenv("MLFLOW_EXPERIMENT_NAME", "from-env")
+    with mlflow.start_span("client-root") as client_span:
+        headers = get_tracing_context_headers_for_http_request()
+    mlflow.flush_trace_async_logging()
+
+    lookup_threads = []
+    get_experiment_by_name = mlflow.MlflowClient.get_experiment_by_name
+
+    def record_thread(self, name):
+        lookup_threads.append(threading.current_thread().name)
+        return get_experiment_by_name(self, name)
+
+    with mock.patch("mlflow.MlflowClient.get_experiment_by_name", record_thread):
+        with set_tracing_context_from_http_request_headers(headers):
+            with mlflow.start_span("server-handler"):
+                for i in range(3):
+                    with mlflow.start_span(f"child-{i}"):
+                        pass
+        mlflow.flush_trace_async_logging()
+
+    assert len(lookup_threads) == 1
+    assert lookup_threads[0].startswith("MlflowTraceLoggingWorker")
+    assert len(mlflow.get_trace(client_span.trace_id).data.spans) == 5
 
 
 def test_ended_remote_span_dropped_before_export_is_freed():

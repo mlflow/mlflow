@@ -29,6 +29,7 @@ from mlflow.tracing.utils import (
     get_experiment_id_for_trace,
     maybe_get_request_id,
 )
+from mlflow.tracking.fluent import _get_experiment_id
 from mlflow.utils.databricks_utils import is_in_databricks_notebook
 from mlflow.utils.uri import get_db_info_from_uri, is_databricks_uri
 from mlflow.utils.workspace_context import ServerWorkspaceContext
@@ -155,7 +156,7 @@ class MlflowV3SpanExporter(SpanExporter):
 
     def _collect_mlflow_spans_for_export(
         self, spans: Sequence[ReadableSpan]
-    ) -> tuple[dict[tuple[str, str | None], list[Span]], set[str]]:
+    ) -> tuple[dict[tuple[str | None, str | None], list[Span]], set[str]]:
         """
         Collect MLflow spans from ReadableSpans for export, grouped by (experiment_id, workspace).
 
@@ -168,7 +169,8 @@ class MlflowV3SpanExporter(SpanExporter):
 
         Returns:
             A tuple of a dictionary mapping (experiment_id, workspace) to list of MLflow Span
-            objects, and the set of MLflow trace IDs that are remote (distributed) traces.
+            objects, and the set of MLflow trace IDs that are remote (distributed) traces. The
+            experiment_id is None if it has to be resolved from the environment variables.
         """
         manager = InMemoryTraceManager.get_instance()
         spans_by_experiment_and_workspace = defaultdict(list)
@@ -177,7 +179,7 @@ class MlflowV3SpanExporter(SpanExporter):
         for span in spans:
             if remote_span := manager.pop_ended_remote_span(span):
                 remote_trace_ids.add(remote_span.span.trace_id)
-                key = (get_experiment_id_for_trace(span), remote_span.workspace)
+                key = (remote_span.experiment_id, remote_span.workspace)
                 spans_by_experiment_and_workspace[key].append(remote_span.span)
                 continue
             mlflow_trace_id = manager.get_mlflow_trace_id_from_otel_id(span.context.trace_id)
@@ -290,7 +292,7 @@ class MlflowV3SpanExporter(SpanExporter):
 
     def _log_spans(
         self,
-        experiment_id: str,
+        experiment_id: str | None,
         spans: list[Span],
         workspace: str | None = None,
         remote_trace_ids: set[str] | None = None,
@@ -299,7 +301,9 @@ class MlflowV3SpanExporter(SpanExporter):
         Helper method to log spans with error handling.
 
         Args:
-            experiment_id: The experiment ID to log spans to.
+            experiment_id: The experiment ID to log spans to. If None, it is resolved here from the
+                environment variables. This can take a request to the tracking server, which would
+                hold up the batch processor's only thread if it ran there.
             spans: List of spans to log.
             workspace: Optional workspace name captured on the originating thread.
                 When provided, a ServerWorkspaceContext is applied so that HTTP calls
@@ -310,7 +314,7 @@ class MlflowV3SpanExporter(SpanExporter):
         """
         with ServerWorkspaceContext(workspace) if workspace else nullcontext():
             try:
-                self._client.log_spans(experiment_id, spans)
+                self._client.log_spans(experiment_id or _get_experiment_id(), spans)
             except (NotImplementedError, MlflowNotImplementedException):
                 # Silently skip if the store doesn't support log_spans. This is expected for stores
                 # that don't implement span-level logging, and we don't want to spam warnings for
@@ -339,7 +343,7 @@ class MlflowV3SpanExporter(SpanExporter):
     def _handle_log_spans_failure(
         self,
         error: Exception,
-        experiment_id: str,
+        experiment_id: str | None,
         spans: list[Span],
         workspace: str | None,
         remote_trace_ids: set[str] | None,

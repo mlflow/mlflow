@@ -12,7 +12,7 @@ from mlflow.entities.model_registry import PromptVersion
 from mlflow.environment_variables import MLFLOW_TRACE_TIMEOUT_SECONDS
 from mlflow.tracing.constant import TraceTagKey
 from mlflow.tracing.provider import get_context_api
-from mlflow.tracing.utils import encode_span_id
+from mlflow.tracing.utils import encode_span_id, get_in_memory_experiment_id_for_trace
 from mlflow.tracing.utils.prompt import update_linked_prompts_tag
 from mlflow.tracing.utils.timeout import get_trace_cache_with_timeout
 from mlflow.tracing.utils.truncation import set_request_response_preview
@@ -73,6 +73,8 @@ class RemoteSpan(NamedTuple):
     """
 
     span: LiveSpan
+    # None if the experiment has to be resolved from the environment variables.
+    experiment_id: str | None
     workspace: str | None
 
 
@@ -166,12 +168,14 @@ class InMemoryTraceManager:
     def retain_ended_remote_span(self, otel_span: ReadableSpan, trace: _Trace) -> None:
         """
         Keep an ended span of a remote trace available to the exporter. A remote trace is removed
-        when its request returns, which is usually before the batch processor exports the span.
+        when its request returns, which is usually before the batch processor exports the span. The
+        active run and destination that select the experiment can be gone by then too.
         """
         span_id = encode_span_id(otel_span.context.span_id)
         if span := trace.span_dict.get(span_id):
             workspace = trace.remote_span_workspaces.get(span_id, trace.workspace)
-            self._ended_remote_spans[otel_span] = RemoteSpan(span, workspace)
+            experiment_id = get_in_memory_experiment_id_for_trace(otel_span)
+            self._ended_remote_spans[otel_span] = RemoteSpan(span, experiment_id, workspace)
 
     def pop_ended_remote_span(self, otel_span: ReadableSpan) -> RemoteSpan | None:
         return self._ended_remote_spans.pop(otel_span, None)
