@@ -26,6 +26,7 @@ from mlflow.genai.scorers.online.session_checkpointer import (
     OnlineSessionScoringTimeWindow,
 )
 from mlflow.genai.scorers.online.trace_loader import OnlineTraceLoader
+from mlflow.genai.utils.trace_utils import get_trace_start_sort_key
 from mlflow.store.tracking.abstract_store import AbstractStore
 from mlflow.tracing.constant import (
     AssessmentMetadataKey,
@@ -479,7 +480,7 @@ class OnlineSessionScoringProcessor:
                 f"loaded {len(full_traces)} of {len(trace_ids)} traces"
             )
             return None
-        full_traces.sort(key=lambda t: t.info.timestamp_ms)
+        full_traces.sort(key=get_trace_start_sort_key)
         return full_traces
 
     def _log_session_assessments(

@@ -8,6 +8,7 @@ import mlflow
 from mlflow.entities import TraceData, TraceInfo, TraceLocation, TraceState
 from mlflow.entities.assessment import Feedback
 from mlflow.entities.assessment_source import AssessmentSource, AssessmentSourceType
+from mlflow.entities.span import create_mlflow_span
 from mlflow.entities.trace import Trace
 from mlflow.entities.trace_location import TraceLocationType, UCSchemaLocation
 from mlflow.exceptions import MlflowException
@@ -26,6 +27,8 @@ from mlflow.genai.utils.trace_utils import _session_level_group, validate_sessio
 from mlflow.tracing.constant import TraceMetadataKey
 from mlflow.tracking.client import MlflowClient
 from mlflow.utils.mlflow_tags import MLFLOW_EXPERIMENT_SESSION_HIERARCHY
+
+from tests.tracing.helper import create_mock_otel_span
 
 
 class _MultiTurnTestScorer(Scorer):
@@ -234,6 +237,34 @@ def test_group_traces_by_session_sorts_traces_chronologically():
         "trace-2",
         "trace-3",
     ]
+
+
+def test_session_order_breaks_request_time_ties_by_root_span_start():
+    received = []
+
+    @scorer
+    def record_order(session):
+        received.extend(trace.info.trace_id for trace in session)
+        return True
+
+    later = _session_eval_item("later", "session-1", request_time=1000)
+    early = _session_eval_item("early", "session-1", request_time=1000)
+    for item, start_time_ns in [(later, 1_000_600_000), (early, 1_000_000_000)]:
+        otel_span = create_mock_otel_span(trace_id=1, span_id=1, start_time=start_time_ns)
+        item.trace.data.spans = [create_mlflow_span(otel_span, item.trace.info.trace_id)]
+
+    session_items = group_traces_by_session([later, early])["session-1"]
+    result = evaluate_session_level_scorers("session-1", session_items, [record_order])
+
+    assert received == ["early", "later"]
+    assert result.eval_item is early
+    assert get_first_trace_in_session([later, early]) is early
+
+
+def test_group_traces_by_session_keeps_input_order_for_ties_without_spans():
+    items = [_session_eval_item(name, "session-1", request_time=1000) for name in ("b", "c", "a")]
+
+    assert group_traces_by_session(items)["session-1"] == items
 
 
 def test_group_traces_by_session_empty_list():

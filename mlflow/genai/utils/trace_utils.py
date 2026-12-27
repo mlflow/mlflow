@@ -387,6 +387,18 @@ def parse_tool_call_messages_from_trace(trace: Trace) -> list[dict[str, str]]:
     return tool_messages
 
 
+def get_trace_start_sort_key(trace: Trace) -> tuple[int, int]:
+    """
+    Sort key that orders the traces of a session chronologically.
+
+    ``request_time`` only has millisecond precision, so the root span's start time breaks ties.
+    Traces without a root span compare equal within a millisecond, which lets stable sorts keep
+    their input order.
+    """
+    root_span = trace.data._get_root_span()
+    return trace.info.request_time, root_span.start_time_ns if root_span else 0
+
+
 @contextmanager
 def _session_level_group(group_key: str):
     """
