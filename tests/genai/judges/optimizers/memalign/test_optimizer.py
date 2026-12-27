@@ -1135,7 +1135,9 @@ def test_failed_embedding_during_lazy_init_is_raised_and_retried(
 
         with (
             patch("mlflow.get_trace", side_effect=sample_traces[:2]) as mock_get_trace,
-            patch("dspy.retrievers.Embeddings", side_effect=[error, mocks["search"]]),
+            patch(
+                "dspy.retrievers.Embeddings", side_effect=[error, mocks["search"]]
+            ) as mock_embeddings,
             patch.object(
                 InstructionsJudge, "__call__", return_value=MagicMock(metadata={})
             ) as mock_score,
@@ -1147,6 +1149,7 @@ def test_failed_embedding_during_lazy_init_is_raised_and_retried(
             result = restored(inputs="q", outputs="a")
 
     assert result.metadata["retrieved_example_trace_ids"] == [sample_traces[0].info.trace_id]
+    assert mock_embeddings.call_count == 2
     # The retry reuses the traces fetched by the failed attempt.
     assert mock_get_trace.call_count == 2
 
