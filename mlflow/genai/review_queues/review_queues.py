@@ -184,6 +184,9 @@ class ReviewQueue:
     it is the chosen subset for a ``CUSTOM`` queue and **empty** for a
     ``USER`` queue (which resolves to all of the experiment's schemas live
     at read time, a concern of the read/handler layer, not storage).
+
+    ``total_item_count`` and ``pending_item_count`` are filled on get and list
+    reads only, and are ``None`` elsewhere.
     """
 
     queue_id: str
@@ -195,6 +198,8 @@ class ReviewQueue:
     last_update_time_ms: int
     users: list[str] = field(default_factory=list)
     schema_ids: list[str] = field(default_factory=list)
+    total_item_count: int | None = None
+    pending_item_count: int | None = None
 
     def to_proto(self) -> "_rq_pb.ReviewQueue":
         proto = _rq_pb.ReviewQueue(
@@ -209,6 +214,10 @@ class ReviewQueue:
         )
         if self.created_by is not None:
             proto.created_by = self.created_by
+        if self.total_item_count is not None:
+            proto.total_item_count = self.total_item_count
+        if self.pending_item_count is not None:
+            proto.pending_item_count = self.pending_item_count
         return proto
 
     @classmethod
@@ -223,4 +232,10 @@ class ReviewQueue:
             last_update_time_ms=proto.last_update_time_ms,
             users=list(proto.users),
             schema_ids=list(proto.schema_ids),
+            total_item_count=(
+                proto.total_item_count if proto.HasField("total_item_count") else None
+            ),
+            pending_item_count=(
+                proto.pending_item_count if proto.HasField("pending_item_count") else None
+            ),
         )
