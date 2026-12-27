@@ -11,7 +11,17 @@ from mlflow.gateway.providers.base import BaseProvider, PassthroughAction, Provi
 from mlflow.gateway.schemas import chat, embeddings
 from mlflow.gateway.utils import parse_sse_lines
 from mlflow.tracing.constant import TokenUsageKey
-from mlflow.utils.validation import GATEWAY_DESTINATION_KEYS, GATEWAY_REGION_KEYS
+from mlflow.utils.validation import (
+    GATEWAY_DESTINATION_KEYS,
+    GATEWAY_REGION_KEYS,
+    GATEWAY_SNOWFLAKE_ACCOUNT_KEYS,
+)
+
+# Request payloads must not set these: LiteLLM sends the request where they say, or builds the
+# request host from them.
+_CALLER_DESTINATION_KEYS = (
+    GATEWAY_DESTINATION_KEYS | GATEWAY_REGION_KEYS | GATEWAY_SNOWFLAKE_ACCOUNT_KEYS
+)
 
 # Credential selectors can take precedence over configured keys or select credentials from
 # the server's filesystem. They belong to endpoint configuration, never inference payloads.
@@ -153,8 +163,8 @@ class LiteLLMProvider(BaseProvider):
 
         - The request payload never chooses the destination. Request models allow extra
           fields and LiteLLM would honor ``api_base``, its ``base_url`` alias, the other
-          ``GATEWAY_DESTINATION_KEYS`` and the region keys it builds hosts from
-          (``GATEWAY_REGION_KEYS``), so those are rejected whatever the secret holds.
+          ``GATEWAY_DESTINATION_KEYS`` and the region and Snowflake account keys it builds
+          hosts from, so those are rejected whatever the secret holds.
         - When upstream protection is on, the stored configuration may choose the upstream
           only through ``api_base`` (``base_url`` is folded in, since litellm prefers it),
           which is resolved and checked. The remaining destination keys are refused because
@@ -168,7 +178,7 @@ class LiteLLMProvider(BaseProvider):
             upstream_protection_enabled,
         )
 
-        if caller_keys := sorted((GATEWAY_DESTINATION_KEYS | GATEWAY_REGION_KEYS) & set(payload)):
+        if caller_keys := sorted(_CALLER_DESTINATION_KEYS & set(payload)):
             raise HTTPException(
                 status_code=400,
                 detail=f"The request must not set {', '.join(map(repr, caller_keys))}: the "

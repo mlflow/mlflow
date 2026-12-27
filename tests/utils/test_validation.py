@@ -1111,14 +1111,14 @@ def test_validate_gateway_secret_value_rejects_api_base():
     assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
 
 
-@pytest.mark.parametrize("key", ["aws_region_name", "vertex_location", "vertex_ai_location"])
+@pytest.mark.parametrize("key", sorted(GATEWAY_REGION_KEYS))
 @pytest.mark.parametrize("value", ["", "us-east-1", "europe-west4", "us-isob-east-1"])
 def test_validate_gateway_secret_region_keys_accept_region_names(key, value):
     assert _validate_gateway_secret_auth_config({key: value}) == {key: value}
     _validate_gateway_secret_value({key: value})
 
 
-@pytest.mark.parametrize("key", ["aws_region_name", "vertex_location", "vertex_ai_location"])
+@pytest.mark.parametrize("key", sorted(GATEWAY_REGION_KEYS))
 @pytest.mark.parametrize(
     "value", ["evil.example", "evil.example/#", "US-EAST-1", "us-east-1\n", 1, 0, False, [], {}]
 )
@@ -1128,6 +1128,26 @@ def test_validate_gateway_secret_region_keys_reject_non_region_names(key, value)
     assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
     with pytest.raises(MlflowException, match=f"secret_value '{key}' must contain only"):
         _validate_gateway_secret_value({key: value})
+
+
+@pytest.mark.parametrize("value", ["", "myorg-myaccount", "MYORG_MY_ACCOUNT", "xy12345.us-east-1"])
+def test_validate_gateway_secret_accepts_snowflake_account_ids(value):
+    config = {"account_id": value}
+    assert _validate_gateway_secret_auth_config(config) == config
+    _validate_gateway_secret_value(config)
+
+
+@pytest.mark.parametrize("value", ["127.0.0.1:8443/x#", "user@example.com", "xy12345\n", 1, []])
+def test_validate_gateway_secret_rejects_invalid_snowflake_account_ids(value):
+    with pytest.raises(MlflowException, match="auth_config 'account_id' must contain only") as exc:
+        _validate_gateway_secret_auth_config({"account_id": value})
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    # The rejected value isn't echoed, since it sits next to secrets.
+    with pytest.raises(
+        MlflowException, match="secret_value 'account_id' must contain only .* periods$"
+    ) as exc:
+        _validate_gateway_secret_value({"account_id": value})
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
 
 
 @pytest.mark.parametrize(
@@ -1461,6 +1481,7 @@ def test_validate_third_party_scorer_data_rejects_nested_non_region_names(serial
         _trulens_scorer({"aws_region_name": "us-east-1"}),
         _trulens_scorer({"vertex_location": "europe-west4", "vertex_ai_location": ""}),
         _trulens_scorer({"completion_kwargs": {"aws_region_name": "us-isob-east-1"}}),
+        _trulens_scorer({"oci_region": "us-ashburn-1"}),
         _trulens_scorer({"completion_kwargs": [["vertex_location", "us-central1"]]}),
         _trulens_scorer({"completion_kwargs": [[["aws_region_name"], "x"]]}),
         _trulens_scorer({"account_id": "myorg-myaccount"}),
@@ -1662,6 +1683,7 @@ def test_validate_judge_inference_params_hides_rejected_account_id_when_asked():
         _builtin_judge({"temperature": 0.0}),
         _instructions_judge({"aws_region_name": "us-east-1"}),
         _builtin_judge({"vertex_location": "europe-west4", "vertex_ai_location": ""}),
+        _instructions_judge({"oci_region": "us-ashburn-1"}),
         _instructions_judge({"account_id": "myorg-myaccount", "api_key": "k"}),
         _instructions_judge({"account_id": "MYORG_MY_ACCOUNT"}),
         _builtin_judge({"account_id": "xy12345.us-east-1.aws"}),

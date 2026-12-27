@@ -1270,7 +1270,12 @@ _GATEWAY_SECRET_VALUE_RESERVED_KEYS = GATEWAY_DESTINATION_KEYS
 # ``bedrock-runtime.{aws_region_name}.amazonaws.com``. The native providers and LiteLLM both build
 # hosts this way, so each value must be a bare region name.
 # ``vertex_ai_location`` is litellm's alias for ``vertex_location``.
-GATEWAY_REGION_KEYS = frozenset({"aws_region_name", "vertex_location", "vertex_ai_location"})
+GATEWAY_REGION_KEYS = frozenset({
+    "aws_region_name",
+    "vertex_location",
+    "vertex_ai_location",
+    "oci_region",
+})
 
 
 def _validate_region_name(value: Any, field_name: str, *, show_value: bool = True) -> Any:
@@ -1299,18 +1304,30 @@ def _validate_gateway_region_keys(
 # releases before 1.83.13 insert ``account_id`` unchecked, so a value such as ``host:443/path#``
 # would choose the host. Snowflake account identifiers (``myorg-myaccount``, or a legacy locator
 # such as ``xy12345.us-east-1``) only use these characters.
-_SNOWFLAKE_ACCOUNT_ID_KEYS = frozenset({"account_id"})
+GATEWAY_SNOWFLAKE_ACCOUNT_KEYS = frozenset({"account_id"})
 
 
-def _validate_snowflake_account_id(value: Any, field_name: str, *, show_value: bool = True) -> None:
+def _validate_snowflake_account_id(value: Any, field_name: str, *, show_value: bool = True) -> Any:
+    """Raise ``ValueError`` unless ``value`` is unset or a bare Snowflake account identifier."""
     if value is None or value == "":
-        return
+        return value
     if not (isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.-]+", value)):
         got = f"; got {value!r}" if show_value else ""
-        raise MlflowException.invalid_parameter_value(
+        raise ValueError(
             f"{field_name} must contain only letters, digits, underscores, hyphens, and "
             f"periods{got}"
         )
+    return value
+
+
+def _validate_gateway_snowflake_account_keys(
+    config: dict[str, Any] | None, source: str, *, show_value: bool = True
+) -> None:
+    for key in sorted(GATEWAY_SNOWFLAKE_ACCOUNT_KEYS & set(config or {})):
+        try:
+            _validate_snowflake_account_id(config[key], f"{source} {key!r}", show_value=show_value)
+        except ValueError as e:
+            raise MlflowException.invalid_parameter_value(str(e)) from None
 
 
 # Keys holding a Google Cloud service account key: the native Vertex AI provider reads
@@ -1471,6 +1488,7 @@ def _validate_gateway_secret_auth_config(
             "key in secret_value."
         )
     _validate_gateway_region_keys(normalized, "auth_config")
+    _validate_gateway_snowflake_account_keys(normalized, "auth_config")
     if auth_url := normalized.get("auth_url"):
         _validate_gateway_api_base(auth_url)
     api_base = normalized.get("api_base")
@@ -1497,6 +1515,7 @@ def _validate_gateway_secret_value(secret_value: dict[str, Any] | None) -> None:
     # The LiteLLM provider merges secret_value into its kwargs too. Values aren't echoed, since
     # they sit next to secrets.
     _validate_gateway_region_keys(secret_value, "secret_value", show_value=False)
+    _validate_gateway_snowflake_account_keys(secret_value, "secret_value", show_value=False)
     _validate_gateway_vertex_credentials(secret_value, "secret_value")
 
 
@@ -1596,10 +1615,13 @@ def _validate_third_party_scorer_data(
                 )
             except ValueError as e:
                 raise MlflowException.invalid_parameter_value(str(e)) from None
-        for key, value in _iter_key_values(kwargs, _SNOWFLAKE_ACCOUNT_ID_KEYS):
-            _validate_snowflake_account_id(
-                value, f"third_party_scorer_data.kwargs {key!r}", show_value=show_value
-            )
+        for key, value in _iter_key_values(kwargs, GATEWAY_SNOWFLAKE_ACCOUNT_KEYS):
+            try:
+                _validate_snowflake_account_id(
+                    value, f"third_party_scorer_data.kwargs {key!r}", show_value=show_value
+                )
+            except ValueError as e:
+                raise MlflowException.invalid_parameter_value(str(e)) from None
         # The kwargs reach the scorer's LLM client as stored, so a path is never accepted here.
         for key, value in _iter_key_values(kwargs, GATEWAY_VERTEX_CREDENTIAL_KEYS):
             if value:
@@ -1660,10 +1682,9 @@ def _validate_judge_inference_params(
                 "endpoint ('gateway:/<name>') or the provider's environment variables."
             )
         _validate_gateway_region_keys(params, f"{field}.inference_params", show_value=show_value)
-        for key in sorted(_SNOWFLAKE_ACCOUNT_ID_KEYS & set(params or {})):
-            _validate_snowflake_account_id(
-                params[key], f"{field}.inference_params {key!r}", show_value=show_value
-            )
+        _validate_gateway_snowflake_account_keys(
+            params, f"{field}.inference_params", show_value=show_value
+        )
         # Like third-party scorer kwargs, these are used as stored, so a path is never accepted.
         _validate_gateway_vertex_credentials(params, f"{field}.inference_params", allow_file=False)
 

@@ -12,6 +12,7 @@ from mlflow.gateway.providers.litellm import LiteLLMAdapter, LiteLLMProvider
 from mlflow.gateway.schemas import chat, embeddings
 from mlflow.gateway.ssrf import upstream_ssrf_protection
 from mlflow.utils.validation import (
+    GATEWAY_REGION_KEYS,
     GATEWAY_VERTEX_CREDENTIAL_KEYS,
     _validate_gateway_secret_auth_config,
     _validate_gateway_secret_value,
@@ -124,13 +125,13 @@ def mock_litellm_embeddings_response():
     return response
 
 
-@pytest.mark.parametrize("key", ["aws_region_name", "vertex_location", "vertex_ai_location"])
+@pytest.mark.parametrize("key", sorted(GATEWAY_REGION_KEYS))
 def test_litellm_config_accepts_region_names(key):
     config = LiteLLMConfig(litellm_provider="sagemaker", litellm_auth_config={key: "us-east-1"})
     assert config.litellm_auth_config[key] == "us-east-1"
 
 
-@pytest.mark.parametrize("key", ["aws_region_name", "vertex_location", "vertex_ai_location"])
+@pytest.mark.parametrize("key", sorted(GATEWAY_REGION_KEYS))
 @pytest.mark.parametrize("value", ["evil.example", "evil.example/#", "US-EAST-1", 1, 0, False, []])
 def test_litellm_config_rejects_non_region_names(key, value):
     with pytest.raises(ValidationError, match=f"{key} must contain only") as exc:
@@ -143,7 +144,7 @@ def test_litellm_config_rejects_non_region_names(key, value):
         assert value not in str(exc.value)
 
 
-@pytest.mark.parametrize("key", ["aws_region_name", "vertex_location", "vertex_ai_location"])
+@pytest.mark.parametrize("key", sorted(GATEWAY_REGION_KEYS))
 def test_endpoint_config_hides_litellm_secrets_in_region_errors(key):
     config = {
         "name": "chat",
@@ -163,6 +164,26 @@ def test_endpoint_config_hides_litellm_secrets_in_region_errors(key):
     with pytest.raises(ValidationError, match=f"{key} must contain only") as exc:
         EndpointConfig(**config)
     assert "TOPSECRET" not in str(exc.value)
+
+
+@pytest.mark.parametrize("value", ["myorg-myaccount", "xy12345.us-east-1.aws"])
+def test_litellm_config_accepts_snowflake_account_ids(value):
+    config = LiteLLMConfig(
+        litellm_provider="snowflake", litellm_auth_config={"account_id": value, "api_key": "k"}
+    )
+    assert config.litellm_auth_config["account_id"] == value
+
+
+@pytest.mark.parametrize("value", ["127.0.0.1:8443/x#", "user@example.com", "xy12345\n", 1])
+def test_litellm_config_rejects_invalid_snowflake_account_ids(value):
+    with pytest.raises(ValidationError, match="account_id must contain only") as exc:
+        LiteLLMConfig(
+            litellm_provider="snowflake",
+            litellm_auth_config={"account_id": value, "api_key": "TOPSECRET"},
+        )
+    assert "TOPSECRET" not in str(exc.value)
+    if isinstance(value, str):
+        assert value not in str(exc.value)
 
 
 def test_litellm_not_installed():
@@ -1205,6 +1226,9 @@ def chat_config_with_base_url_alias():
         ("vertex_location", "evil.example/#"),
         ("vertex_ai_location", "evil.example/#"),
         ("aws_region_name", "us-east-1"),
+        ("oci_region", "x@127.0.0.1:8443/y#"),
+        ("account_id", "127.0.0.1:8443/x#"),
+        ("account_id", "myorg-myaccount"),
     ],
 )
 @pytest.mark.asyncio
