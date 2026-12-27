@@ -6,7 +6,16 @@ from unittest import mock
 import pytest
 from sqlalchemy import create_engine, text
 
-from mlflow.entities import Expectation, Experiment, Feedback, Metric, Run, ViewType
+from mlflow.entities import (
+    AssessmentSource,
+    Expectation,
+    Experiment,
+    Feedback,
+    IssueReference,
+    Metric,
+    Run,
+    ViewType,
+)
 from mlflow.store.fs2db import migrate
 from mlflow.store.fs2db._tracking import (
     _migrate_assessments_for_experiment,
@@ -418,7 +427,51 @@ def test_migrate_assessments_restores_run_id_from_metadata(
     assert migrated.metadata == metadata
 
 
-def test_migrate_assessments_skips_malformed_expectation_and_timestamps(
+def test_migrate_assessments_preserves_issue_references(tmp_path: Path, db_uri: str) -> None:
+    exp_dir = tmp_path / "1"
+    trace_dir = exp_dir / FileStore.TRACES_FOLDER_NAME / "tr-1"
+    trace_dir.mkdir(parents=True)
+    (trace_dir / FileStore.TRACE_INFO_FILE_NAME).write_text(
+        "trace_id: tr-1\ntimestamp_ms: 1\nstatus: OK\n"
+    )
+    assessments_dir = trace_dir / FileStore.ASSESSMENTS_FOLDER_NAME
+    assessments_dir.mkdir()
+    issue = IssueReference(
+        issue_id="iss-1234",
+        issue_name="Slow responses",
+        source=AssessmentSource(source_type="LLM_JUDGE", source_id="judge"),
+        trace_id="tr-1",
+        rationale="p99 latency exceeds threshold",
+        metadata={"severity": "high"},
+        span_id="span-1",
+        create_time_ms=1_700_000_000_123,
+        last_update_time_ms=1_700_000_000_456,
+    )
+    issue.assessment_id = "a-issue"
+    issue.overrides = "a-previous"
+    issue.valid = False
+    write_yaml(assessments_dir, "a-issue.yaml", issue.to_dictionary())
+
+    artifact_root = tmp_path / "artifacts"
+    artifact_root.mkdir()
+    store = SqlAlchemyStore(db_uri, artifact_root.as_uri())
+    experiment_id = int(store.create_experiment("fs2db-issue-references"))
+    stats = MigrationStats()
+    with store.ManagedSessionMaker(read_only=False) as session:
+        _migrate_traces_for_experiment(session, exp_dir, experiment_id, MigrationStats())
+        _migrate_assessments_for_experiment(session, exp_dir, experiment_id, stats)
+
+    with store.ManagedSessionMaker() as session:
+        row = session.get(SqlAssessments, "a-issue")
+        assert row.assessment_type == "issue"
+        assert json.loads(row.value) == {"issue_name": "Slow responses"}
+        migrated = row.to_mlflow_entity()
+
+    assert stats.assessments == 1
+    assert migrated == issue
+
+
+def test_migrate_assessments_skips_malformed_values_and_timestamps(
     tmp_path: Path, db_uri: str
 ) -> None:
     exp_dir = tmp_path / "1"
@@ -442,6 +495,11 @@ def test_migrate_assessments_skips_malformed_expectation_and_timestamps(
             "assessment_name": "y",
             "expectation": {"serialized_value": {"value": "not json"}},
         },
+    )
+    write_yaml(
+        assessments_dir,
+        "a-no-issue-name.yaml",
+        {"assessment_id": "a-no-issue-name", "assessment_name": "iss-1", "issue": {}},
     )
     write_yaml(
         assessments_dir,
