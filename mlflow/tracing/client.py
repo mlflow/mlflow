@@ -54,6 +54,7 @@ from mlflow.protos.databricks_pb2 import (
     BAD_REQUEST,
     INVALID_PARAMETER_VALUE,
     NOT_FOUND,
+    PERMISSION_DENIED,
     RESOURCE_DOES_NOT_EXIST,
     ErrorCode,
 )
@@ -780,10 +781,13 @@ class TracingClient:
             if e.error_code not in (
                 ErrorCode.Name(RESOURCE_DOES_NOT_EXIST),
                 ErrorCode.Name(NOT_FOUND),
+                ErrorCode.Name(PERMISSION_DENIED),
             ) or (assessment.overrides and assessment.overrides in e.message):
                 raise
         # A trace that just ended in this process may not have been exported yet when async
-        # trace logging is enabled, so flush pending trace writes and retry once.
+        # trace logging is enabled, so flush pending trace writes and retry once. A basic-auth
+        # server hides missing traces from non-admins by returning PERMISSION_DENIED, so that
+        # error is retried too; a genuine denial is raised again by the retry.
         mlflow.flush_trace_async_logging()
         return self.store.create_assessment(assessment)
 
