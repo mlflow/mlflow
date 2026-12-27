@@ -40,6 +40,7 @@ from mlflow.genai.scorers.ragas.models import (
 from mlflow.genai.scorers.ragas.registry import (
     get_metric_class,
     is_agentic_or_multiturn_metric,
+    is_lower_better,
     requires_args_from_placeholders,
     requires_embeddings,
     requires_llm_at_score_time,
@@ -182,7 +183,13 @@ class RagasScorer(Scorer):
             if score is not None and self._threshold is not None:
                 metadata["threshold"] = self._threshold
                 metadata["score"] = score
-                value = CategoricalRating.YES if score >= self._threshold else CategoricalRating.NO
+                # `self.name` can be changed on registration, so look up by the RAGAS metric name.
+                passed = (
+                    score <= self._threshold
+                    if is_lower_better(self._metric_name)
+                    else score >= self._threshold
+                )
+                value = CategoricalRating.YES if passed else CategoricalRating.NO
             else:
                 value = score if score is not None else raw_value
 
