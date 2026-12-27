@@ -220,6 +220,22 @@ def test_group_traces_by_session_excludes_none_traces():
     assert len(session_groups["session-1"]) == 1
 
 
+def test_group_traces_by_session_sorts_traces_chronologically():
+    eval_items = [
+        _create_mock_eval_item(_create_mock_trace("trace-3", "session-1", 3000)),
+        _create_mock_eval_item(_create_mock_trace("trace-1", "session-1", 1000)),
+        _create_mock_eval_item(_create_mock_trace("trace-2", "session-1", 2000)),
+    ]
+
+    session_groups = group_traces_by_session(eval_items)
+
+    assert [item.trace.info.trace_id for item in session_groups["session-1"]] == [
+        "trace-1",
+        "trace-2",
+        "trace-3",
+    ]
+
+
 def test_group_traces_by_session_empty_list():
     session_groups = group_traces_by_session([])
 
@@ -560,26 +576,6 @@ def test_evaluate_session_level_scorers_first_trace_selection():
         assert len(result.assessments) == 1
         assert result.assessments[0].name == "first_trace_scorer"
         assert result.assessments[0].value == 1.0
-
-
-def test_evaluate_session_level_scorers_passes_traces_in_chronological_order():
-    received = []
-
-    @scorer
-    def record_order(session):
-        received.extend(trace.info.trace_id for trace in session)
-        return True
-
-    session_items = [
-        _create_eval_item("trace3", request_time=300),
-        _create_eval_item("trace1", request_time=100),
-        _create_eval_item("trace2", request_time=200),
-    ]
-
-    result = evaluate_session_level_scorers("session1", session_items, [record_order])
-
-    assert received == ["trace1", "trace2", "trace3"]
-    assert result.eval_item.trace.info.trace_id == "trace1"
 
 
 def test_evaluate_session_level_scorers_multiple_scorers():
