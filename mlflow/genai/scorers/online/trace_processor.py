@@ -123,16 +123,18 @@ class OnlineTraceScoringProcessor:
             _logger.debug("Buffered trace scoring window has not advanced, skipping")
             return
 
-        tasks = self._build_scoring_tasks(time_window, checkpoint)
+        tasks, bound = self._build_scoring_tasks(time_window, checkpoint)
+        # Where to resume when no scored trace sets the checkpoint: the end of the time window,
+        # unless there are traces after the bound that this job did not consider.
+        fallback_checkpoint = bound or OnlineTraceScoringCheckpoint(
+            timestamp_ms=time_window.max_trace_timestamp_ms,
+            trace_id=None,
+        )
 
         if not tasks:
             _logger.debug("No traces selected after sampling, skipping")
-            # Still need to advance checkpoint to avoid reprocessing the same time window
-            checkpoint = OnlineTraceScoringCheckpoint(
-                timestamp_ms=time_window.max_trace_timestamp_ms,
-                trace_id=None,
-            )
-            self._checkpoint_manager.persist_checkpoint(checkpoint)
+            # Still need to advance checkpoint to avoid reprocessing the same traces
+            self._checkpoint_manager.persist_checkpoint(fallback_checkpoint)
             return
 
         _logger.debug(f"Running scoring: {len(tasks)} trace tasks")
@@ -157,11 +159,7 @@ class OnlineTraceScoringProcessor:
                 trace_id=latest_trace.info.trace_id,
             )
         else:
-            # If no traces were fetched, use the end of the time window as checkpoint
-            checkpoint = OnlineTraceScoringCheckpoint(
-                timestamp_ms=time_window.max_trace_timestamp_ms,
-                trace_id=None,
-            )
+            checkpoint = fallback_checkpoint
         self._checkpoint_manager.persist_checkpoint(checkpoint)
 
         _logger.debug(f"Online trace scoring completed for experiment {self._experiment_id}")
@@ -170,7 +168,7 @@ class OnlineTraceScoringProcessor:
         self,
         time_window,
         checkpoint,
-    ) -> dict[str, TraceScoringTask]:
+    ) -> tuple[dict[str, TraceScoringTask], OnlineTraceScoringCheckpoint | None]:
         """
         Build scoring tasks by fetching trace infos and applying sampling.
 
@@ -179,9 +177,12 @@ class OnlineTraceScoringProcessor:
             checkpoint: OnlineTraceScoringCheckpoint with last processed trace info.
 
         Returns:
-            Dictionary mapping trace_id to TraceScoringTask.
+            Dictionary mapping trace_id to TraceScoringTask, and the position the next checkpoint
+            must not pass because later traces were left for the next job (None if there are none).
         """
         tasks: dict[str, TraceScoringTask] = {}
+        # (timestamp_ms, trace_id) of the last trace fetched for each filter that hit the limit
+        capped_keys: list[tuple[int, str]] = []
 
         # Group scorers by filter string to fetch matching traces in a single query per filter
         for filter_string, scorers in self._sampler.group_scorers_by_filter(
@@ -192,30 +193,39 @@ class OnlineTraceScoringProcessor:
                 if filter_string
                 else EXCLUDE_EVAL_RUN_TRACES_FILTER
             )
-            trace_infos = self._trace_loader.fetch_trace_infos_in_range(
-                self._experiment_id,
-                time_window.min_trace_timestamp_ms,
-                time_window.max_trace_timestamp_ms,
-                combined_filter,
-                MAX_TRACES_PER_JOB,
-            )
+            max_traces = MAX_TRACES_PER_JOB
+            while True:
+                fetched = self._trace_loader.fetch_trace_infos_in_range(
+                    self._experiment_id,
+                    time_window.min_trace_timestamp_ms,
+                    time_window.max_trace_timestamp_ms,
+                    combined_filter,
+                    max_traces,
+                )
+                # Filter out traces at checkpoint boundary that have already been processed.
+                # Traces are ordered by (timestamp_ms ASC, trace_id ASC), so we filter out
+                # any traces with the checkpoint timestamp and trace_id <= checkpoint.trace_id.
+                trace_infos = [
+                    t
+                    for t in fetched
+                    if checkpoint is None
+                    or checkpoint.trace_id is None
+                    or t.timestamp_ms != checkpoint.timestamp_ms
+                    or t.trace_id > checkpoint.trace_id
+                ]
+                capped = len(fetched) >= max_traces
+                if trace_infos or not capped:
+                    break
+                # Processed traces that share the checkpoint's timestamp filled the page. Fetch
+                # further, or the bound would equal the checkpoint and scoring would stall.
+                max_traces += MAX_TRACES_PER_JOB
 
             if not trace_infos:
                 _logger.debug(f"No trace infos found for filter: {filter_string}")
                 continue
 
-            # Filter out traces at checkpoint boundary that have already been processed.
-            # Traces are ordered by (timestamp_ms ASC, trace_id ASC), so we filter out
-            # any traces with the checkpoint timestamp and trace_id <= checkpoint.trace_id.
-            if checkpoint is not None and checkpoint.trace_id is not None:
-                trace_infos = [
-                    t
-                    for t in trace_infos
-                    if not (
-                        t.timestamp_ms == checkpoint.timestamp_ms
-                        and t.trace_id <= checkpoint.trace_id
-                    )
-                ]
+            if capped:
+                capped_keys.append((trace_infos[-1].timestamp_ms, trace_infos[-1].trace_id))
 
             _logger.debug(f"Found {len(trace_infos)} trace infos for filter: {filter_string}")
 
@@ -233,10 +243,21 @@ class OnlineTraceScoringProcessor:
                         s for s in selected if s.name not in existing_scorer_names
                     )
 
-        # Sort tasks by timestamp (ascending) to ensure chronological processing
-        # and truncate to MAX_TRACES_PER_JOB (list slicing handles len < MAX).
-        sorted_trace_ids = sorted(tasks.keys(), key=lambda tid: (tasks[tid].timestamp_ms, tid))
-        return {tid: tasks[tid] for tid in sorted_trace_ids[:MAX_TRACES_PER_JOB]}
+        # Sort tasks by timestamp (ascending) to ensure chronological processing. A capped filter
+        # may match more traces after its last fetched one, so leave tasks past the earliest such
+        # position for the next job, which fetches them again.
+        bound = min(capped_keys, default=None)
+        sorted_keys = sorted((task.timestamp_ms, tid) for tid, task in tasks.items())
+        if bound is not None:
+            sorted_keys = [key for key in sorted_keys if key <= bound]
+        if len(sorted_keys) > MAX_TRACES_PER_JOB:
+            sorted_keys = sorted_keys[:MAX_TRACES_PER_JOB]
+            bound = sorted_keys[-1]
+
+        return (
+            {tid: tasks[tid] for _, tid in sorted_keys},
+            OnlineTraceScoringCheckpoint(*bound) if bound is not None else None,
+        )
 
     def _log_error_assessments(
         self,
