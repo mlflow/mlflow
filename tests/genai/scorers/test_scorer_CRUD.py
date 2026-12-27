@@ -41,6 +41,7 @@ from mlflow.protos.databricks_pb2 import (
     RESOURCE_DOES_NOT_EXIST,
     ErrorCode,
 )
+from mlflow.store.tracking.dbmodels.models import SqlOnlineScoringConfig
 from mlflow.tracking._tracking_service.utils import _get_store
 
 
@@ -1079,6 +1080,18 @@ def test_mlflow_backend_stop_keeps_filter(filtered_scorer):
     [online_scorer] = _get_store().get_active_online_scorers()
     assert online_scorer.online_config.sample_rate == 0.7
     assert online_scorer.online_config.filter_string == "tags.env = 'prod'"
+
+
+def test_mlflow_backend_stop_works_when_stored_filter_no_longer_parses(filtered_scorer):
+    # MLflow 3.18 accepted this filter, so an upgraded database can contain it
+    legacy_filter = "span.attributes.model != 'gpt-4o'"
+    with _get_store().ManagedSessionMaker(read_only=False) as session:
+        session.query(SqlOnlineScoringConfig).update({"filter_string": legacy_filter})
+
+    stopped = filtered_scorer.stop()
+    assert (stopped.sample_rate, stopped.filter_string) == (0.0, legacy_filter)
+    assert stopped.status == ScorerStatus.STOPPED
+    assert _get_store().get_active_online_scorers() == []
 
 
 def test_mlflow_backend_update_reads_stored_config_not_stale_scorer(filtered_scorer):
