@@ -412,6 +412,20 @@ def test_exact_signed_rank_p_value_matches_enumeration(n: int, max_magnitude: in
     assert comparison.p_value == pytest.approx(np.mean(null >= observed))
 
 
+@pytest.mark.parametrize("n", [9, 10])
+def test_exact_signed_rank_p_value_is_nan_for_nan_scores(n: int):
+    baseline = np.full(n, 3.0)
+    candidate = np.array([np.nan] + [4.0] * (n - 1))
+
+    comparison = _compare_paired_values("score", baseline, candidate, value_type="numeric")
+
+    assert comparison.method == "wilcoxon_exact"
+    assert np.isnan(comparison.p_value)
+    result = ComparisonResult("candidate", "baseline", {"score": comparison})
+    with pytest.raises(AssertionError, match="did not significantly improve"):
+        result.assert_improved(["score"])
+
+
 @pytest.mark.parametrize("scale", [1.0, 1e-20, 1e20])
 def test_deltas_of_floating_point_noise_are_ties(scale: float):
     # mean(0.1, 0.2) is 0.15000000000000002, not 0.15.

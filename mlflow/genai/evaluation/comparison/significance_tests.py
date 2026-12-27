@@ -98,6 +98,9 @@ def _exact_signed_rank_p_value(nonzero_deltas: "np.ndarray") -> float:
     import numpy as np
     from scipy import stats
 
+    # `mlflow.log_feedback` accepts NaN scores, which cannot be ranked.
+    if np.isnan(nonzero_deltas).any():
+        return math.nan
     # Tied values share an average rank, which is a multiple of 0.5, so doubled ranks are integers.
     ranks = np.rint(2 * stats.rankdata(np.abs(nonzero_deltas))).astype(np.int64)
     total = int(ranks.sum())
