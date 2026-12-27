@@ -84,6 +84,20 @@ def test_rejected_span_batch_is_logged_again_per_trace(error, is_retried):
     assert log_spans.call_args_list == expected_calls
 
 
+def test_failed_experiment_lookup_is_not_swallowed():
+    exporter = MlflowV3SpanExporter()
+    with (
+        mock.patch(
+            "mlflow.tracing.export.mlflow_v3._get_experiment_id",
+            side_effect=MlflowException("MLFLOW_EXPERIMENT_ID does not exist"),
+        ),
+        mock.patch.object(exporter._client, "log_spans") as log_spans,
+        pytest.raises(MlflowException, match="MLFLOW_EXPERIMENT_ID does not exist"),
+    ):
+        exporter._log_spans(None, [mock.Mock(trace_id="tr-1")])
+    log_spans.assert_not_called()
+
+
 def join_thread_by_name_prefix(prefix: str, timeout: float = 5.0):
     """Join thread by name prefix to avoid time.sleep in tests."""
     for thread in threading.enumerate():

@@ -313,8 +313,10 @@ class MlflowV3SpanExporter(SpanExporter):
                 spans in these traces are uploaded after the spans are logged.
         """
         with ServerWorkspaceContext(workspace) if workspace else nullcontext():
+            # Outside the `try`, so that a failed lookup is reported as a warning.
+            experiment_id = experiment_id or _get_experiment_id()
             try:
-                self._client.log_spans(experiment_id or _get_experiment_id(), spans)
+                self._client.log_spans(experiment_id, spans)
             except (NotImplementedError, MlflowNotImplementedException):
                 # Silently skip if the store doesn't support log_spans. This is expected for stores
                 # that don't implement span-level logging, and we don't want to spam warnings for

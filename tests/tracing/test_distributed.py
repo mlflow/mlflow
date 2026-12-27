@@ -305,6 +305,28 @@ def test_remote_spans_resolve_experiment_from_env_once_per_batch_in_export_worke
     assert len(mlflow.get_trace(client_span.trace_id).data.spans) == 5
 
 
+@skip_when_testing_trace_sdk
+def test_remote_spans_are_stored_when_export_workers_create_missing_experiment(monkeypatch):
+    headers = {"traceparent": f"00-{'ab' * 16}-{'cd' * 8}-01"}
+    monkeypatch.setenv("MLFLOW_EXPERIMENT_NAME", "missing")
+    create_experiment = mlflow.MlflowClient.create_experiment
+
+    def create_slowly(self, name):
+        # Give the other export workers time to find no experiment too.
+        time.sleep(0.5)
+        return create_experiment(self, name)
+
+    with mock.patch("mlflow.MlflowClient.create_experiment", create_slowly):
+        with set_tracing_context_from_http_request_headers(headers):
+            with mlflow.start_span("server-handler") as span:
+                for i in range(24):
+                    with mlflow.start_span(f"child-{i}"):
+                        pass
+        mlflow.flush_trace_async_logging()
+
+    assert len(mlflow.get_trace(span.trace_id).data.spans) == 25
+
+
 def test_ended_remote_span_dropped_before_export_is_freed():
     manager = InMemoryTraceManager.get_instance()
     with mlflow.start_span("client-root"):
