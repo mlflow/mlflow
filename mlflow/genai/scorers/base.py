@@ -1480,9 +1480,11 @@ class Scorer(BaseModel):
                 If None, uses the currently active experiment.
             sampling_config: Configuration object containing:
 
-                - sample_rate: New fraction of traces to evaluate (0.0 to 1.0). Optional.
+                - sample_rate: New fraction of traces to evaluate (0.0 to 1.0). Optional. If
+                  omitted, the current sample rate is kept.
                 - filter_string: New MLflow search_traces compatible filter string, such as
-                  ``"trace.status = 'ERROR'"``. Optional. See
+                  ``"trace.status = 'ERROR'"``. Optional. If omitted, the current filter is kept.
+                  On an MLflow tracking server, pass an empty string to remove the filter. See
                   :py:class:`~mlflow.genai.scorers.ScorerSamplingConfig` for more examples.
 
         Returns:
@@ -1549,6 +1551,7 @@ class Scorer(BaseModel):
             experiment_id=exp_id,
             sample_rate=sample_rate,
             filter_string=sampling_config.filter_string,
+            keep_unset=True,
         )
 
     def stop(self, *, name: str | None = None, experiment_id: str | None = None) -> "Scorer":
@@ -1556,7 +1559,9 @@ class Scorer(BaseModel):
         Stop registered scoring by setting sample rate to 0.
 
         This method deactivates automatic trace evaluation for the scorer while keeping
-        the scorer registered. The scorer can be restarted later using the start() method.
+        the scorer registered. The current filter is kept, so calling update() with a new sample
+        rate resumes evaluation with the same filter. The scorer can also be restarted later using
+        the start() method.
 
         Args:
             name: Optional scorer name. If not provided, uses the scorer's registered name

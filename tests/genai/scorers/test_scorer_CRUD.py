@@ -1028,6 +1028,86 @@ def test_mlflow_backend_online_scoring_config_chained_update():
         assert retrieved_after_restart.status == ScorerStatus.STARTED
 
 
+@pytest.fixture
+def filtered_scorer():
+    """A scorer started on the MLflow backend with a sample rate of 0.5 and a filter."""
+    with patch(
+        "mlflow.store.tracking.sqlalchemy_store.SqlAlchemyStore.get_gateway_endpoint",
+        return_value=_mock_gateway_endpoint(),
+    ):
+        mlflow.set_experiment("test_partial_update_experiment")
+        yield (
+            Guidelines(
+                name="partial_update_scorer",
+                guidelines=["Be helpful"],
+                model="gateway:/test-endpoint",
+            )
+            .register()
+            .start(
+                sampling_config=ScorerSamplingConfig(
+                    sample_rate=0.5, filter_string="tags.env = 'prod'"
+                )
+            )
+        )
+
+
+@pytest.mark.parametrize(
+    ("sampling_config", "expected"),
+    [
+        (ScorerSamplingConfig(sample_rate=0.3), (0.3, "tags.env = 'prod'")),
+        (ScorerSamplingConfig(sample_rate=0.0), (0.0, "tags.env = 'prod'")),
+        (ScorerSamplingConfig(filter_string="status = 'OK'"), (0.5, "status = 'OK'")),
+        (ScorerSamplingConfig(filter_string=""), (0.5, "")),
+        (ScorerSamplingConfig(), (0.5, "tags.env = 'prod'")),
+    ],
+)
+def test_mlflow_backend_update_keeps_omitted_fields(filtered_scorer, sampling_config, expected):
+    updated = filtered_scorer.update(sampling_config=sampling_config)
+    assert (updated.sample_rate, updated.filter_string) == expected
+
+    [stored] = list_scorers()
+    assert (stored.sample_rate, stored.filter_string) == expected
+
+
+def test_mlflow_backend_stop_keeps_filter(filtered_scorer):
+    stopped = filtered_scorer.stop()
+    assert (stopped.sample_rate, stopped.filter_string) == (0.0, "tags.env = 'prod'")
+
+    resumed = stopped.update(sampling_config=ScorerSamplingConfig(sample_rate=0.7))
+    assert (resumed.sample_rate, resumed.filter_string) == (0.7, "tags.env = 'prod'")
+
+    [online_scorer] = _get_store().get_active_online_scorers()
+    assert online_scorer.online_config.sample_rate == 0.7
+    assert online_scorer.online_config.filter_string == "tags.env = 'prod'"
+
+
+def test_mlflow_backend_update_reads_stored_config_not_stale_scorer(filtered_scorer):
+    filtered_scorer.update(
+        sampling_config=ScorerSamplingConfig(sample_rate=0.8, filter_string="status = 'OK'")
+    )
+
+    # `filtered_scorer` still carries the config from before the update above
+    updated = filtered_scorer.update(sampling_config=ScorerSamplingConfig(sample_rate=0.2))
+    assert (updated.sample_rate, updated.filter_string) == (0.2, "status = 'OK'")
+
+
+def test_mlflow_backend_filter_only_update_leaves_never_started_scorer_stopped():
+    mlflow.set_experiment("test_never_started_experiment")
+    with patch(
+        "mlflow.store.tracking.sqlalchemy_store.SqlAlchemyStore.get_gateway_endpoint",
+        return_value=_mock_gateway_endpoint(),
+    ):
+        registered = Guidelines(
+            name="never_started", guidelines=["Be helpful"], model="gateway:/test-endpoint"
+        ).register()
+        updated = registered.update(
+            sampling_config=ScorerSamplingConfig(filter_string="status = 'OK'")
+        )
+
+    assert (updated.sample_rate, updated.filter_string) == (0.0, "status = 'OK'")
+    assert updated.status == ScorerStatus.STOPPED
+
+
 def _setup_gateway_endpoint(store):
     secret = store.create_gateway_secret(
         secret_name="test-binding-secret",
