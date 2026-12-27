@@ -3861,6 +3861,12 @@ class SqlLabelSchema(Base):
     undeletable, and uneditable. At most one row per experiment is ``True``.
     """
 
+    position = Column(Integer, nullable=True)
+    """
+    Display order within the experiment: ``Integer``, 0-based. NULL (unset) sorts
+    after every positioned schema, in the pre-existing creation-time order.
+    """
+
     __table_args__ = (
         PrimaryKeyConstraint("schema_id", name="label_schemas_pk"),
         UniqueConstraint("experiment_id", "name", name="uq_label_schemas_exp_name"),
@@ -3890,6 +3896,7 @@ class SqlLabelSchema(Base):
             created_at=self.created_time,
             updated_at=self.last_update_time,
             is_default=self.is_default,
+            position=self.position,
         )
 
     @classmethod
@@ -3917,6 +3924,7 @@ class SqlLabelSchema(Base):
             created_time=schema.created_at or now,
             last_update_time=schema.updated_at or now,
             is_default=schema.is_default,
+            position=schema.position,
         )
 
 

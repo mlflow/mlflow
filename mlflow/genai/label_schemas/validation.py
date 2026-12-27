@@ -50,6 +50,8 @@ CATEGORICAL_OPTION_MAX_LENGTH = 64
 
 TEXT_MAX_LENGTH_MIN = 1
 
+BATCH_UPDATE_MAX_ENTRIES = 100
+
 _SUPPORTED_INPUT_TYPE_NAMES = ("InputPassFail", "InputCategorical", "InputNumeric", "InputText")
 
 # The experiment's protected default question, seeded lazily by the store's list
@@ -317,3 +319,31 @@ def validate_schema_for_update(
     if input is not None:
         _validate_input(input)
         _validate_input_immutable(existing.input, input)
+
+
+def validate_batch_position_updates(updates: list[tuple[str, int]]) -> None:
+    """Validate the ``(name, position)`` entries of ``batch_update_label_schemas``.
+
+    Raises:
+        MlflowException(INVALID_PARAMETER_VALUE): if the batch is too large, repeats a name,
+            or has an entry with an invalid name or position.
+    """
+    if len(updates) > BATCH_UPDATE_MAX_ENTRIES:
+        raise MlflowException.invalid_parameter_value(
+            f"A batch may update at most {BATCH_UPDATE_MAX_ENTRIES} label schemas; "
+            f"got {len(updates)}."
+        )
+    seen: set[str] = set()
+    for name, position in updates:
+        _validate_name(name)
+        if name in seen:
+            raise MlflowException.invalid_parameter_value(
+                f"Label schema name {name!r} appears more than once in the batch."
+            )
+        seen.add(name)
+        # `bool` is a subclass of `int`; reject it so True/False can't pass as 1/0.
+        if not isinstance(position, int) or isinstance(position, bool) or position < 0:
+            raise MlflowException.invalid_parameter_value(
+                "Label schema `position` must be a non-negative integer; "
+                f"got {position!r} for {name!r}."
+            )

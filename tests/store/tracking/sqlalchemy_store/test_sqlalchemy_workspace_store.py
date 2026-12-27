@@ -53,6 +53,7 @@ from mlflow.environment_variables import (
 )
 from mlflow.exceptions import MlflowException
 from mlflow.genai import scorer as scorer_decorator
+from mlflow.genai.label_schemas.label_schemas import InputText
 from mlflow.store.db.trace_rollups import run_sql_trace_rollups
 from mlflow.store.tracing.sqlalchemy_store import SqlAlchemyTraceStore
 from mlflow.store.tracking.dbmodels.models import (
@@ -107,6 +108,21 @@ from tests.store.tracking.sqlalchemy_store.test_sqlalchemy_store_scorers import 
 
 def _now_ms() -> int:
     return int(time.time() * 1000)
+
+
+def test_batch_update_label_schema_position_is_workspace_scoped(workspace_tracking_store):
+    store = workspace_tracking_store
+    with WorkspaceContext("position-a"):
+        exp_a = store.create_experiment("positions")
+        store.create_label_schema(exp_a, name="q", type="feedback", input=InputText())
+
+    with WorkspaceContext("position-b"):
+        with pytest.raises(MlflowException, match="Experiment with id"):
+            store.batch_update_label_schemas(exp_a, [("q", 0)])
+
+    with WorkspaceContext("position-a"):
+        assert store.get_label_schema_by_name(exp_a, "q").position is None
+        assert store.batch_update_label_schemas(exp_a, [("q", 0)])[0].position == 0
 
 
 def test_scorer_scope_direct_workspace_isolation(workspace_tracking_store):

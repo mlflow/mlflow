@@ -4791,6 +4791,27 @@ public final class LabelSchemas {
      * @return The isDefault.
      */
     boolean getIsDefault();
+
+    /**
+     * <pre>
+     * Shared 0-based display order within the experiment. Unset sorts after
+     * positioned schemas, by creation time.
+     * </pre>
+     *
+     * <code>optional int32 position = 13;</code>
+     * @return Whether the position field is set.
+     */
+    boolean hasPosition();
+    /**
+     * <pre>
+     * Shared 0-based display order within the experiment. Unset sorts after
+     * positioned schemas, by creation time.
+     * </pre>
+     *
+     * <code>optional int32 position = 13;</code>
+     * @return The position.
+     */
+    int getPosition();
   }
   /**
    * <pre>
@@ -4921,6 +4942,11 @@ public final class LabelSchemas {
             case 96: {
               bitField0_ |= 0x00000400;
               isDefault_ = input.readBool();
+              break;
+            }
+            case 104: {
+              bitField0_ |= 0x00000800;
+              position_ = input.readInt32();
               break;
             }
             default: {
@@ -5414,6 +5440,35 @@ public final class LabelSchemas {
       return isDefault_;
     }
 
+    public static final int POSITION_FIELD_NUMBER = 13;
+    private int position_;
+    /**
+     * <pre>
+     * Shared 0-based display order within the experiment. Unset sorts after
+     * positioned schemas, by creation time.
+     * </pre>
+     *
+     * <code>optional int32 position = 13;</code>
+     * @return Whether the position field is set.
+     */
+    @java.lang.Override
+    public boolean hasPosition() {
+      return ((bitField0_ & 0x00000800) != 0);
+    }
+    /**
+     * <pre>
+     * Shared 0-based display order within the experiment. Unset sorts after
+     * positioned schemas, by creation time.
+     * </pre>
+     *
+     * <code>optional int32 position = 13;</code>
+     * @return The position.
+     */
+    @java.lang.Override
+    public int getPosition() {
+      return position_;
+    }
+
     private byte memoizedIsInitialized = -1;
     @java.lang.Override
     public final boolean isInitialized() {
@@ -5460,6 +5515,9 @@ public final class LabelSchemas {
       }
       if (((bitField0_ & 0x00000400) != 0)) {
         output.writeBool(12, isDefault_);
+      }
+      if (((bitField0_ & 0x00000800) != 0)) {
+        output.writeInt32(13, position_);
       }
       unknownFields.writeTo(output);
     }
@@ -5508,6 +5566,10 @@ public final class LabelSchemas {
       if (((bitField0_ & 0x00000400) != 0)) {
         size += com.google.protobuf.CodedOutputStream
           .computeBoolSize(12, isDefault_);
+      }
+      if (((bitField0_ & 0x00000800) != 0)) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeInt32Size(13, position_);
       }
       size += unknownFields.getSerializedSize();
       memoizedSize = size;
@@ -5578,6 +5640,11 @@ public final class LabelSchemas {
         if (getIsDefault()
             != other.getIsDefault()) return false;
       }
+      if (hasPosition() != other.hasPosition()) return false;
+      if (hasPosition()) {
+        if (getPosition()
+            != other.getPosition()) return false;
+      }
       if (!unknownFields.equals(other.unknownFields)) return false;
       return true;
     }
@@ -5636,6 +5703,10 @@ public final class LabelSchemas {
         hash = (37 * hash) + IS_DEFAULT_FIELD_NUMBER;
         hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
             getIsDefault());
+      }
+      if (hasPosition()) {
+        hash = (37 * hash) + POSITION_FIELD_NUMBER;
+        hash = (53 * hash) + getPosition();
       }
       hash = (29 * hash) + unknownFields.hashCode();
       memoizedHashCode = hash;
@@ -5801,6 +5872,8 @@ public final class LabelSchemas {
         bitField0_ = (bitField0_ & ~0x00000200);
         isDefault_ = false;
         bitField0_ = (bitField0_ & ~0x00000400);
+        position_ = 0;
+        bitField0_ = (bitField0_ & ~0x00000800);
         return this;
       }
 
@@ -5876,6 +5949,10 @@ public final class LabelSchemas {
         if (((from_bitField0_ & 0x00000400) != 0)) {
           result.isDefault_ = isDefault_;
           to_bitField0_ |= 0x00000400;
+        }
+        if (((from_bitField0_ & 0x00000800) != 0)) {
+          result.position_ = position_;
+          to_bitField0_ |= 0x00000800;
         }
         result.bitField0_ = to_bitField0_;
         onBuilt();
@@ -5968,6 +6045,9 @@ public final class LabelSchemas {
         }
         if (other.hasIsDefault()) {
           setIsDefault(other.getIsDefault());
+        }
+        if (other.hasPosition()) {
+          setPosition(other.getPosition());
         }
         this.mergeUnknownFields(other.unknownFields);
         onChanged();
@@ -6928,6 +7008,65 @@ public final class LabelSchemas {
       public Builder clearIsDefault() {
         bitField0_ = (bitField0_ & ~0x00000400);
         isDefault_ = false;
+        onChanged();
+        return this;
+      }
+
+      private int position_ ;
+      /**
+       * <pre>
+       * Shared 0-based display order within the experiment. Unset sorts after
+       * positioned schemas, by creation time.
+       * </pre>
+       *
+       * <code>optional int32 position = 13;</code>
+       * @return Whether the position field is set.
+       */
+      @java.lang.Override
+      public boolean hasPosition() {
+        return ((bitField0_ & 0x00000800) != 0);
+      }
+      /**
+       * <pre>
+       * Shared 0-based display order within the experiment. Unset sorts after
+       * positioned schemas, by creation time.
+       * </pre>
+       *
+       * <code>optional int32 position = 13;</code>
+       * @return The position.
+       */
+      @java.lang.Override
+      public int getPosition() {
+        return position_;
+      }
+      /**
+       * <pre>
+       * Shared 0-based display order within the experiment. Unset sorts after
+       * positioned schemas, by creation time.
+       * </pre>
+       *
+       * <code>optional int32 position = 13;</code>
+       * @param value The position to set.
+       * @return This builder for chaining.
+       */
+      public Builder setPosition(int value) {
+        bitField0_ |= 0x00000800;
+        position_ = value;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * Shared 0-based display order within the experiment. Unset sorts after
+       * positioned schemas, by creation time.
+       * </pre>
+       *
+       * <code>optional int32 position = 13;</code>
+       * @return This builder for chaining.
+       */
+      public Builder clearPosition() {
+        bitField0_ = (bitField0_ & ~0x00000800);
+        position_ = 0;
         onChanged();
         return this;
       }
@@ -15545,6 +15684,2502 @@ public final class LabelSchemas {
 
   }
 
+  public interface LabelSchemaUpdateOrBuilder extends
+      // @@protoc_insertion_point(interface_extends:mlflow.label_schemas.LabelSchemaUpdate)
+      com.google.protobuf.MessageOrBuilder {
+
+    /**
+     * <code>optional string name = 1 [(.mlflow.validate_required) = true];</code>
+     * @return Whether the name field is set.
+     */
+    boolean hasName();
+    /**
+     * <code>optional string name = 1 [(.mlflow.validate_required) = true];</code>
+     * @return The name.
+     */
+    java.lang.String getName();
+    /**
+     * <code>optional string name = 1 [(.mlflow.validate_required) = true];</code>
+     * @return The bytes for name.
+     */
+    com.google.protobuf.ByteString
+        getNameBytes();
+
+    /**
+     * <code>optional int32 position = 2 [(.mlflow.validate_required) = true];</code>
+     * @return Whether the position field is set.
+     */
+    boolean hasPosition();
+    /**
+     * <code>optional int32 position = 2 [(.mlflow.validate_required) = true];</code>
+     * @return The position.
+     */
+    int getPosition();
+  }
+  /**
+   * <pre>
+   * One entry of BatchUpdateLabelSchemas: the new position of the schema with this name.
+   * </pre>
+   *
+   * Protobuf type {@code mlflow.label_schemas.LabelSchemaUpdate}
+   */
+  public static final class LabelSchemaUpdate extends
+      com.google.protobuf.GeneratedMessageV3 implements
+      // @@protoc_insertion_point(message_implements:mlflow.label_schemas.LabelSchemaUpdate)
+      LabelSchemaUpdateOrBuilder {
+  private static final long serialVersionUID = 0L;
+    // Use LabelSchemaUpdate.newBuilder() to construct.
+    private LabelSchemaUpdate(com.google.protobuf.GeneratedMessageV3.Builder<?> builder) {
+      super(builder);
+    }
+    private LabelSchemaUpdate() {
+      name_ = "";
+    }
+
+    @java.lang.Override
+    @SuppressWarnings({"unused"})
+    protected java.lang.Object newInstance(
+        UnusedPrivateParameter unused) {
+      return new LabelSchemaUpdate();
+    }
+
+    @java.lang.Override
+    public final com.google.protobuf.UnknownFieldSet
+    getUnknownFields() {
+      return this.unknownFields;
+    }
+    private LabelSchemaUpdate(
+        com.google.protobuf.CodedInputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      this();
+      if (extensionRegistry == null) {
+        throw new java.lang.NullPointerException();
+      }
+      int mutable_bitField0_ = 0;
+      com.google.protobuf.UnknownFieldSet.Builder unknownFields =
+          com.google.protobuf.UnknownFieldSet.newBuilder();
+      try {
+        boolean done = false;
+        while (!done) {
+          int tag = input.readTag();
+          switch (tag) {
+            case 0:
+              done = true;
+              break;
+            case 10: {
+              com.google.protobuf.ByteString bs = input.readBytes();
+              bitField0_ |= 0x00000001;
+              name_ = bs;
+              break;
+            }
+            case 16: {
+              bitField0_ |= 0x00000002;
+              position_ = input.readInt32();
+              break;
+            }
+            default: {
+              if (!parseUnknownField(
+                  input, unknownFields, extensionRegistry, tag)) {
+                done = true;
+              }
+              break;
+            }
+          }
+        }
+      } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+        throw e.setUnfinishedMessage(this);
+      } catch (java.io.IOException e) {
+        throw new com.google.protobuf.InvalidProtocolBufferException(
+            e).setUnfinishedMessage(this);
+      } finally {
+        this.unknownFields = unknownFields.build();
+        makeExtensionsImmutable();
+      }
+    }
+    public static final com.google.protobuf.Descriptors.Descriptor
+        getDescriptor() {
+      return org.mlflow.api.proto.LabelSchemas.internal_static_mlflow_label_schemas_LabelSchemaUpdate_descriptor;
+    }
+
+    @java.lang.Override
+    protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+        internalGetFieldAccessorTable() {
+      return org.mlflow.api.proto.LabelSchemas.internal_static_mlflow_label_schemas_LabelSchemaUpdate_fieldAccessorTable
+          .ensureFieldAccessorsInitialized(
+              org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate.class, org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate.Builder.class);
+    }
+
+    private int bitField0_;
+    public static final int NAME_FIELD_NUMBER = 1;
+    private volatile java.lang.Object name_;
+    /**
+     * <code>optional string name = 1 [(.mlflow.validate_required) = true];</code>
+     * @return Whether the name field is set.
+     */
+    @java.lang.Override
+    public boolean hasName() {
+      return ((bitField0_ & 0x00000001) != 0);
+    }
+    /**
+     * <code>optional string name = 1 [(.mlflow.validate_required) = true];</code>
+     * @return The name.
+     */
+    @java.lang.Override
+    public java.lang.String getName() {
+      java.lang.Object ref = name_;
+      if (ref instanceof java.lang.String) {
+        return (java.lang.String) ref;
+      } else {
+        com.google.protobuf.ByteString bs = 
+            (com.google.protobuf.ByteString) ref;
+        java.lang.String s = bs.toStringUtf8();
+        if (bs.isValidUtf8()) {
+          name_ = s;
+        }
+        return s;
+      }
+    }
+    /**
+     * <code>optional string name = 1 [(.mlflow.validate_required) = true];</code>
+     * @return The bytes for name.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getNameBytes() {
+      java.lang.Object ref = name_;
+      if (ref instanceof java.lang.String) {
+        com.google.protobuf.ByteString b = 
+            com.google.protobuf.ByteString.copyFromUtf8(
+                (java.lang.String) ref);
+        name_ = b;
+        return b;
+      } else {
+        return (com.google.protobuf.ByteString) ref;
+      }
+    }
+
+    public static final int POSITION_FIELD_NUMBER = 2;
+    private int position_;
+    /**
+     * <code>optional int32 position = 2 [(.mlflow.validate_required) = true];</code>
+     * @return Whether the position field is set.
+     */
+    @java.lang.Override
+    public boolean hasPosition() {
+      return ((bitField0_ & 0x00000002) != 0);
+    }
+    /**
+     * <code>optional int32 position = 2 [(.mlflow.validate_required) = true];</code>
+     * @return The position.
+     */
+    @java.lang.Override
+    public int getPosition() {
+      return position_;
+    }
+
+    private byte memoizedIsInitialized = -1;
+    @java.lang.Override
+    public final boolean isInitialized() {
+      byte isInitialized = memoizedIsInitialized;
+      if (isInitialized == 1) return true;
+      if (isInitialized == 0) return false;
+
+      memoizedIsInitialized = 1;
+      return true;
+    }
+
+    @java.lang.Override
+    public void writeTo(com.google.protobuf.CodedOutputStream output)
+                        throws java.io.IOException {
+      if (((bitField0_ & 0x00000001) != 0)) {
+        com.google.protobuf.GeneratedMessageV3.writeString(output, 1, name_);
+      }
+      if (((bitField0_ & 0x00000002) != 0)) {
+        output.writeInt32(2, position_);
+      }
+      unknownFields.writeTo(output);
+    }
+
+    @java.lang.Override
+    public int getSerializedSize() {
+      int size = memoizedSize;
+      if (size != -1) return size;
+
+      size = 0;
+      if (((bitField0_ & 0x00000001) != 0)) {
+        size += com.google.protobuf.GeneratedMessageV3.computeStringSize(1, name_);
+      }
+      if (((bitField0_ & 0x00000002) != 0)) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeInt32Size(2, position_);
+      }
+      size += unknownFields.getSerializedSize();
+      memoizedSize = size;
+      return size;
+    }
+
+    @java.lang.Override
+    public boolean equals(final java.lang.Object obj) {
+      if (obj == this) {
+       return true;
+      }
+      if (!(obj instanceof org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate)) {
+        return super.equals(obj);
+      }
+      org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate other = (org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate) obj;
+
+      if (hasName() != other.hasName()) return false;
+      if (hasName()) {
+        if (!getName()
+            .equals(other.getName())) return false;
+      }
+      if (hasPosition() != other.hasPosition()) return false;
+      if (hasPosition()) {
+        if (getPosition()
+            != other.getPosition()) return false;
+      }
+      if (!unknownFields.equals(other.unknownFields)) return false;
+      return true;
+    }
+
+    @java.lang.Override
+    public int hashCode() {
+      if (memoizedHashCode != 0) {
+        return memoizedHashCode;
+      }
+      int hash = 41;
+      hash = (19 * hash) + getDescriptor().hashCode();
+      if (hasName()) {
+        hash = (37 * hash) + NAME_FIELD_NUMBER;
+        hash = (53 * hash) + getName().hashCode();
+      }
+      if (hasPosition()) {
+        hash = (37 * hash) + POSITION_FIELD_NUMBER;
+        hash = (53 * hash) + getPosition();
+      }
+      hash = (29 * hash) + unknownFields.hashCode();
+      memoizedHashCode = hash;
+      return hash;
+    }
+
+    public static org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate parseFrom(
+        java.nio.ByteBuffer data)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data);
+    }
+    public static org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate parseFrom(
+        java.nio.ByteBuffer data,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data, extensionRegistry);
+    }
+    public static org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate parseFrom(
+        com.google.protobuf.ByteString data)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data);
+    }
+    public static org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate parseFrom(
+        com.google.protobuf.ByteString data,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data, extensionRegistry);
+    }
+    public static org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate parseFrom(byte[] data)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data);
+    }
+    public static org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate parseFrom(
+        byte[] data,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data, extensionRegistry);
+    }
+    public static org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate parseFrom(java.io.InputStream input)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input);
+    }
+    public static org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate parseFrom(
+        java.io.InputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input, extensionRegistry);
+    }
+    public static org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate parseDelimitedFrom(java.io.InputStream input)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseDelimitedWithIOException(PARSER, input);
+    }
+    public static org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate parseDelimitedFrom(
+        java.io.InputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseDelimitedWithIOException(PARSER, input, extensionRegistry);
+    }
+    public static org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate parseFrom(
+        com.google.protobuf.CodedInputStream input)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input);
+    }
+    public static org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate parseFrom(
+        com.google.protobuf.CodedInputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input, extensionRegistry);
+    }
+
+    @java.lang.Override
+    public Builder newBuilderForType() { return newBuilder(); }
+    public static Builder newBuilder() {
+      return DEFAULT_INSTANCE.toBuilder();
+    }
+    public static Builder newBuilder(org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate prototype) {
+      return DEFAULT_INSTANCE.toBuilder().mergeFrom(prototype);
+    }
+    @java.lang.Override
+    public Builder toBuilder() {
+      return this == DEFAULT_INSTANCE
+          ? new Builder() : new Builder().mergeFrom(this);
+    }
+
+    @java.lang.Override
+    protected Builder newBuilderForType(
+        com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
+      Builder builder = new Builder(parent);
+      return builder;
+    }
+    /**
+     * <pre>
+     * One entry of BatchUpdateLabelSchemas: the new position of the schema with this name.
+     * </pre>
+     *
+     * Protobuf type {@code mlflow.label_schemas.LabelSchemaUpdate}
+     */
+    public static final class Builder extends
+        com.google.protobuf.GeneratedMessageV3.Builder<Builder> implements
+        // @@protoc_insertion_point(builder_implements:mlflow.label_schemas.LabelSchemaUpdate)
+        org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdateOrBuilder {
+      public static final com.google.protobuf.Descriptors.Descriptor
+          getDescriptor() {
+        return org.mlflow.api.proto.LabelSchemas.internal_static_mlflow_label_schemas_LabelSchemaUpdate_descriptor;
+      }
+
+      @java.lang.Override
+      protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+          internalGetFieldAccessorTable() {
+        return org.mlflow.api.proto.LabelSchemas.internal_static_mlflow_label_schemas_LabelSchemaUpdate_fieldAccessorTable
+            .ensureFieldAccessorsInitialized(
+                org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate.class, org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate.Builder.class);
+      }
+
+      // Construct using org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate.newBuilder()
+      private Builder() {
+        maybeForceBuilderInitialization();
+      }
+
+      private Builder(
+          com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
+        super(parent);
+        maybeForceBuilderInitialization();
+      }
+      private void maybeForceBuilderInitialization() {
+        if (com.google.protobuf.GeneratedMessageV3
+                .alwaysUseFieldBuilders) {
+        }
+      }
+      @java.lang.Override
+      public Builder clear() {
+        super.clear();
+        name_ = "";
+        bitField0_ = (bitField0_ & ~0x00000001);
+        position_ = 0;
+        bitField0_ = (bitField0_ & ~0x00000002);
+        return this;
+      }
+
+      @java.lang.Override
+      public com.google.protobuf.Descriptors.Descriptor
+          getDescriptorForType() {
+        return org.mlflow.api.proto.LabelSchemas.internal_static_mlflow_label_schemas_LabelSchemaUpdate_descriptor;
+      }
+
+      @java.lang.Override
+      public org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate getDefaultInstanceForType() {
+        return org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate.getDefaultInstance();
+      }
+
+      @java.lang.Override
+      public org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate build() {
+        org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate result = buildPartial();
+        if (!result.isInitialized()) {
+          throw newUninitializedMessageException(result);
+        }
+        return result;
+      }
+
+      @java.lang.Override
+      public org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate buildPartial() {
+        org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate result = new org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate(this);
+        int from_bitField0_ = bitField0_;
+        int to_bitField0_ = 0;
+        if (((from_bitField0_ & 0x00000001) != 0)) {
+          to_bitField0_ |= 0x00000001;
+        }
+        result.name_ = name_;
+        if (((from_bitField0_ & 0x00000002) != 0)) {
+          result.position_ = position_;
+          to_bitField0_ |= 0x00000002;
+        }
+        result.bitField0_ = to_bitField0_;
+        onBuilt();
+        return result;
+      }
+
+      @java.lang.Override
+      public Builder clone() {
+        return super.clone();
+      }
+      @java.lang.Override
+      public Builder setField(
+          com.google.protobuf.Descriptors.FieldDescriptor field,
+          java.lang.Object value) {
+        return super.setField(field, value);
+      }
+      @java.lang.Override
+      public Builder clearField(
+          com.google.protobuf.Descriptors.FieldDescriptor field) {
+        return super.clearField(field);
+      }
+      @java.lang.Override
+      public Builder clearOneof(
+          com.google.protobuf.Descriptors.OneofDescriptor oneof) {
+        return super.clearOneof(oneof);
+      }
+      @java.lang.Override
+      public Builder setRepeatedField(
+          com.google.protobuf.Descriptors.FieldDescriptor field,
+          int index, java.lang.Object value) {
+        return super.setRepeatedField(field, index, value);
+      }
+      @java.lang.Override
+      public Builder addRepeatedField(
+          com.google.protobuf.Descriptors.FieldDescriptor field,
+          java.lang.Object value) {
+        return super.addRepeatedField(field, value);
+      }
+      @java.lang.Override
+      public Builder mergeFrom(com.google.protobuf.Message other) {
+        if (other instanceof org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate) {
+          return mergeFrom((org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate)other);
+        } else {
+          super.mergeFrom(other);
+          return this;
+        }
+      }
+
+      public Builder mergeFrom(org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate other) {
+        if (other == org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate.getDefaultInstance()) return this;
+        if (other.hasName()) {
+          bitField0_ |= 0x00000001;
+          name_ = other.name_;
+          onChanged();
+        }
+        if (other.hasPosition()) {
+          setPosition(other.getPosition());
+        }
+        this.mergeUnknownFields(other.unknownFields);
+        onChanged();
+        return this;
+      }
+
+      @java.lang.Override
+      public final boolean isInitialized() {
+        return true;
+      }
+
+      @java.lang.Override
+      public Builder mergeFrom(
+          com.google.protobuf.CodedInputStream input,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws java.io.IOException {
+        org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate parsedMessage = null;
+        try {
+          parsedMessage = PARSER.parsePartialFrom(input, extensionRegistry);
+        } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+          parsedMessage = (org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate) e.getUnfinishedMessage();
+          throw e.unwrapIOException();
+        } finally {
+          if (parsedMessage != null) {
+            mergeFrom(parsedMessage);
+          }
+        }
+        return this;
+      }
+      private int bitField0_;
+
+      private java.lang.Object name_ = "";
+      /**
+       * <code>optional string name = 1 [(.mlflow.validate_required) = true];</code>
+       * @return Whether the name field is set.
+       */
+      public boolean hasName() {
+        return ((bitField0_ & 0x00000001) != 0);
+      }
+      /**
+       * <code>optional string name = 1 [(.mlflow.validate_required) = true];</code>
+       * @return The name.
+       */
+      public java.lang.String getName() {
+        java.lang.Object ref = name_;
+        if (!(ref instanceof java.lang.String)) {
+          com.google.protobuf.ByteString bs =
+              (com.google.protobuf.ByteString) ref;
+          java.lang.String s = bs.toStringUtf8();
+          if (bs.isValidUtf8()) {
+            name_ = s;
+          }
+          return s;
+        } else {
+          return (java.lang.String) ref;
+        }
+      }
+      /**
+       * <code>optional string name = 1 [(.mlflow.validate_required) = true];</code>
+       * @return The bytes for name.
+       */
+      public com.google.protobuf.ByteString
+          getNameBytes() {
+        java.lang.Object ref = name_;
+        if (ref instanceof String) {
+          com.google.protobuf.ByteString b = 
+              com.google.protobuf.ByteString.copyFromUtf8(
+                  (java.lang.String) ref);
+          name_ = b;
+          return b;
+        } else {
+          return (com.google.protobuf.ByteString) ref;
+        }
+      }
+      /**
+       * <code>optional string name = 1 [(.mlflow.validate_required) = true];</code>
+       * @param value The name to set.
+       * @return This builder for chaining.
+       */
+      public Builder setName(
+          java.lang.String value) {
+        if (value == null) {
+    throw new NullPointerException();
+  }
+  bitField0_ |= 0x00000001;
+        name_ = value;
+        onChanged();
+        return this;
+      }
+      /**
+       * <code>optional string name = 1 [(.mlflow.validate_required) = true];</code>
+       * @return This builder for chaining.
+       */
+      public Builder clearName() {
+        bitField0_ = (bitField0_ & ~0x00000001);
+        name_ = getDefaultInstance().getName();
+        onChanged();
+        return this;
+      }
+      /**
+       * <code>optional string name = 1 [(.mlflow.validate_required) = true];</code>
+       * @param value The bytes for name to set.
+       * @return This builder for chaining.
+       */
+      public Builder setNameBytes(
+          com.google.protobuf.ByteString value) {
+        if (value == null) {
+    throw new NullPointerException();
+  }
+  bitField0_ |= 0x00000001;
+        name_ = value;
+        onChanged();
+        return this;
+      }
+
+      private int position_ ;
+      /**
+       * <code>optional int32 position = 2 [(.mlflow.validate_required) = true];</code>
+       * @return Whether the position field is set.
+       */
+      @java.lang.Override
+      public boolean hasPosition() {
+        return ((bitField0_ & 0x00000002) != 0);
+      }
+      /**
+       * <code>optional int32 position = 2 [(.mlflow.validate_required) = true];</code>
+       * @return The position.
+       */
+      @java.lang.Override
+      public int getPosition() {
+        return position_;
+      }
+      /**
+       * <code>optional int32 position = 2 [(.mlflow.validate_required) = true];</code>
+       * @param value The position to set.
+       * @return This builder for chaining.
+       */
+      public Builder setPosition(int value) {
+        bitField0_ |= 0x00000002;
+        position_ = value;
+        onChanged();
+        return this;
+      }
+      /**
+       * <code>optional int32 position = 2 [(.mlflow.validate_required) = true];</code>
+       * @return This builder for chaining.
+       */
+      public Builder clearPosition() {
+        bitField0_ = (bitField0_ & ~0x00000002);
+        position_ = 0;
+        onChanged();
+        return this;
+      }
+      @java.lang.Override
+      public final Builder setUnknownFields(
+          final com.google.protobuf.UnknownFieldSet unknownFields) {
+        return super.setUnknownFields(unknownFields);
+      }
+
+      @java.lang.Override
+      public final Builder mergeUnknownFields(
+          final com.google.protobuf.UnknownFieldSet unknownFields) {
+        return super.mergeUnknownFields(unknownFields);
+      }
+
+
+      // @@protoc_insertion_point(builder_scope:mlflow.label_schemas.LabelSchemaUpdate)
+    }
+
+    // @@protoc_insertion_point(class_scope:mlflow.label_schemas.LabelSchemaUpdate)
+    private static final org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate DEFAULT_INSTANCE;
+    static {
+      DEFAULT_INSTANCE = new org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate();
+    }
+
+    public static org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate getDefaultInstance() {
+      return DEFAULT_INSTANCE;
+    }
+
+    @java.lang.Deprecated public static final com.google.protobuf.Parser<LabelSchemaUpdate>
+        PARSER = new com.google.protobuf.AbstractParser<LabelSchemaUpdate>() {
+      @java.lang.Override
+      public LabelSchemaUpdate parsePartialFrom(
+          com.google.protobuf.CodedInputStream input,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws com.google.protobuf.InvalidProtocolBufferException {
+        return new LabelSchemaUpdate(input, extensionRegistry);
+      }
+    };
+
+    public static com.google.protobuf.Parser<LabelSchemaUpdate> parser() {
+      return PARSER;
+    }
+
+    @java.lang.Override
+    public com.google.protobuf.Parser<LabelSchemaUpdate> getParserForType() {
+      return PARSER;
+    }
+
+    @java.lang.Override
+    public org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate getDefaultInstanceForType() {
+      return DEFAULT_INSTANCE;
+    }
+
+  }
+
+  public interface BatchUpdateLabelSchemasOrBuilder extends
+      // @@protoc_insertion_point(interface_extends:mlflow.label_schemas.BatchUpdateLabelSchemas)
+      com.google.protobuf.MessageOrBuilder {
+
+    /**
+     * <code>optional string experiment_id = 1 [(.mlflow.validate_required) = true];</code>
+     * @return Whether the experimentId field is set.
+     */
+    boolean hasExperimentId();
+    /**
+     * <code>optional string experiment_id = 1 [(.mlflow.validate_required) = true];</code>
+     * @return The experimentId.
+     */
+    java.lang.String getExperimentId();
+    /**
+     * <code>optional string experiment_id = 1 [(.mlflow.validate_required) = true];</code>
+     * @return The bytes for experimentId.
+     */
+    com.google.protobuf.ByteString
+        getExperimentIdBytes();
+
+    /**
+     * <code>repeated .mlflow.label_schemas.LabelSchemaUpdate updates = 2;</code>
+     */
+    java.util.List<org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate> 
+        getUpdatesList();
+    /**
+     * <code>repeated .mlflow.label_schemas.LabelSchemaUpdate updates = 2;</code>
+     */
+    org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate getUpdates(int index);
+    /**
+     * <code>repeated .mlflow.label_schemas.LabelSchemaUpdate updates = 2;</code>
+     */
+    int getUpdatesCount();
+    /**
+     * <code>repeated .mlflow.label_schemas.LabelSchemaUpdate updates = 2;</code>
+     */
+    java.util.List<? extends org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdateOrBuilder> 
+        getUpdatesOrBuilderList();
+    /**
+     * <code>repeated .mlflow.label_schemas.LabelSchemaUpdate updates = 2;</code>
+     */
+    org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdateOrBuilder getUpdatesOrBuilder(
+        int index);
+  }
+  /**
+   * <pre>
+   * Request to set the position of several label schemas of one experiment. Applies all entries
+   * atomically; at most 100 entries; names must be unique within the batch; position must be
+   * &gt;= 0; ABORTED if a target schema changes concurrently, in which case nothing is applied.
+   * </pre>
+   *
+   * Protobuf type {@code mlflow.label_schemas.BatchUpdateLabelSchemas}
+   */
+  public static final class BatchUpdateLabelSchemas extends
+      com.google.protobuf.GeneratedMessageV3 implements
+      // @@protoc_insertion_point(message_implements:mlflow.label_schemas.BatchUpdateLabelSchemas)
+      BatchUpdateLabelSchemasOrBuilder {
+  private static final long serialVersionUID = 0L;
+    // Use BatchUpdateLabelSchemas.newBuilder() to construct.
+    private BatchUpdateLabelSchemas(com.google.protobuf.GeneratedMessageV3.Builder<?> builder) {
+      super(builder);
+    }
+    private BatchUpdateLabelSchemas() {
+      experimentId_ = "";
+      updates_ = java.util.Collections.emptyList();
+    }
+
+    @java.lang.Override
+    @SuppressWarnings({"unused"})
+    protected java.lang.Object newInstance(
+        UnusedPrivateParameter unused) {
+      return new BatchUpdateLabelSchemas();
+    }
+
+    @java.lang.Override
+    public final com.google.protobuf.UnknownFieldSet
+    getUnknownFields() {
+      return this.unknownFields;
+    }
+    private BatchUpdateLabelSchemas(
+        com.google.protobuf.CodedInputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      this();
+      if (extensionRegistry == null) {
+        throw new java.lang.NullPointerException();
+      }
+      int mutable_bitField0_ = 0;
+      com.google.protobuf.UnknownFieldSet.Builder unknownFields =
+          com.google.protobuf.UnknownFieldSet.newBuilder();
+      try {
+        boolean done = false;
+        while (!done) {
+          int tag = input.readTag();
+          switch (tag) {
+            case 0:
+              done = true;
+              break;
+            case 10: {
+              com.google.protobuf.ByteString bs = input.readBytes();
+              bitField0_ |= 0x00000001;
+              experimentId_ = bs;
+              break;
+            }
+            case 18: {
+              if (!((mutable_bitField0_ & 0x00000002) != 0)) {
+                updates_ = new java.util.ArrayList<org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate>();
+                mutable_bitField0_ |= 0x00000002;
+              }
+              updates_.add(
+                  input.readMessage(org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate.PARSER, extensionRegistry));
+              break;
+            }
+            default: {
+              if (!parseUnknownField(
+                  input, unknownFields, extensionRegistry, tag)) {
+                done = true;
+              }
+              break;
+            }
+          }
+        }
+      } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+        throw e.setUnfinishedMessage(this);
+      } catch (java.io.IOException e) {
+        throw new com.google.protobuf.InvalidProtocolBufferException(
+            e).setUnfinishedMessage(this);
+      } finally {
+        if (((mutable_bitField0_ & 0x00000002) != 0)) {
+          updates_ = java.util.Collections.unmodifiableList(updates_);
+        }
+        this.unknownFields = unknownFields.build();
+        makeExtensionsImmutable();
+      }
+    }
+    public static final com.google.protobuf.Descriptors.Descriptor
+        getDescriptor() {
+      return org.mlflow.api.proto.LabelSchemas.internal_static_mlflow_label_schemas_BatchUpdateLabelSchemas_descriptor;
+    }
+
+    @java.lang.Override
+    protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+        internalGetFieldAccessorTable() {
+      return org.mlflow.api.proto.LabelSchemas.internal_static_mlflow_label_schemas_BatchUpdateLabelSchemas_fieldAccessorTable
+          .ensureFieldAccessorsInitialized(
+              org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.class, org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Builder.class);
+    }
+
+    public interface ResponseOrBuilder extends
+        // @@protoc_insertion_point(interface_extends:mlflow.label_schemas.BatchUpdateLabelSchemas.Response)
+        com.google.protobuf.MessageOrBuilder {
+
+      /**
+       * <code>repeated .mlflow.label_schemas.LabelSchema label_schemas = 1;</code>
+       */
+      java.util.List<org.mlflow.api.proto.LabelSchemas.LabelSchema> 
+          getLabelSchemasList();
+      /**
+       * <code>repeated .mlflow.label_schemas.LabelSchema label_schemas = 1;</code>
+       */
+      org.mlflow.api.proto.LabelSchemas.LabelSchema getLabelSchemas(int index);
+      /**
+       * <code>repeated .mlflow.label_schemas.LabelSchema label_schemas = 1;</code>
+       */
+      int getLabelSchemasCount();
+      /**
+       * <code>repeated .mlflow.label_schemas.LabelSchema label_schemas = 1;</code>
+       */
+      java.util.List<? extends org.mlflow.api.proto.LabelSchemas.LabelSchemaOrBuilder> 
+          getLabelSchemasOrBuilderList();
+      /**
+       * <code>repeated .mlflow.label_schemas.LabelSchema label_schemas = 1;</code>
+       */
+      org.mlflow.api.proto.LabelSchemas.LabelSchemaOrBuilder getLabelSchemasOrBuilder(
+          int index);
+    }
+    /**
+     * Protobuf type {@code mlflow.label_schemas.BatchUpdateLabelSchemas.Response}
+     */
+    public static final class Response extends
+        com.google.protobuf.GeneratedMessageV3 implements
+        // @@protoc_insertion_point(message_implements:mlflow.label_schemas.BatchUpdateLabelSchemas.Response)
+        ResponseOrBuilder {
+    private static final long serialVersionUID = 0L;
+      // Use Response.newBuilder() to construct.
+      private Response(com.google.protobuf.GeneratedMessageV3.Builder<?> builder) {
+        super(builder);
+      }
+      private Response() {
+        labelSchemas_ = java.util.Collections.emptyList();
+      }
+
+      @java.lang.Override
+      @SuppressWarnings({"unused"})
+      protected java.lang.Object newInstance(
+          UnusedPrivateParameter unused) {
+        return new Response();
+      }
+
+      @java.lang.Override
+      public final com.google.protobuf.UnknownFieldSet
+      getUnknownFields() {
+        return this.unknownFields;
+      }
+      private Response(
+          com.google.protobuf.CodedInputStream input,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws com.google.protobuf.InvalidProtocolBufferException {
+        this();
+        if (extensionRegistry == null) {
+          throw new java.lang.NullPointerException();
+        }
+        int mutable_bitField0_ = 0;
+        com.google.protobuf.UnknownFieldSet.Builder unknownFields =
+            com.google.protobuf.UnknownFieldSet.newBuilder();
+        try {
+          boolean done = false;
+          while (!done) {
+            int tag = input.readTag();
+            switch (tag) {
+              case 0:
+                done = true;
+                break;
+              case 10: {
+                if (!((mutable_bitField0_ & 0x00000001) != 0)) {
+                  labelSchemas_ = new java.util.ArrayList<org.mlflow.api.proto.LabelSchemas.LabelSchema>();
+                  mutable_bitField0_ |= 0x00000001;
+                }
+                labelSchemas_.add(
+                    input.readMessage(org.mlflow.api.proto.LabelSchemas.LabelSchema.PARSER, extensionRegistry));
+                break;
+              }
+              default: {
+                if (!parseUnknownField(
+                    input, unknownFields, extensionRegistry, tag)) {
+                  done = true;
+                }
+                break;
+              }
+            }
+          }
+        } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+          throw e.setUnfinishedMessage(this);
+        } catch (java.io.IOException e) {
+          throw new com.google.protobuf.InvalidProtocolBufferException(
+              e).setUnfinishedMessage(this);
+        } finally {
+          if (((mutable_bitField0_ & 0x00000001) != 0)) {
+            labelSchemas_ = java.util.Collections.unmodifiableList(labelSchemas_);
+          }
+          this.unknownFields = unknownFields.build();
+          makeExtensionsImmutable();
+        }
+      }
+      public static final com.google.protobuf.Descriptors.Descriptor
+          getDescriptor() {
+        return org.mlflow.api.proto.LabelSchemas.internal_static_mlflow_label_schemas_BatchUpdateLabelSchemas_Response_descriptor;
+      }
+
+      @java.lang.Override
+      protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+          internalGetFieldAccessorTable() {
+        return org.mlflow.api.proto.LabelSchemas.internal_static_mlflow_label_schemas_BatchUpdateLabelSchemas_Response_fieldAccessorTable
+            .ensureFieldAccessorsInitialized(
+                org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response.class, org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response.Builder.class);
+      }
+
+      public static final int LABEL_SCHEMAS_FIELD_NUMBER = 1;
+      private java.util.List<org.mlflow.api.proto.LabelSchemas.LabelSchema> labelSchemas_;
+      /**
+       * <code>repeated .mlflow.label_schemas.LabelSchema label_schemas = 1;</code>
+       */
+      @java.lang.Override
+      public java.util.List<org.mlflow.api.proto.LabelSchemas.LabelSchema> getLabelSchemasList() {
+        return labelSchemas_;
+      }
+      /**
+       * <code>repeated .mlflow.label_schemas.LabelSchema label_schemas = 1;</code>
+       */
+      @java.lang.Override
+      public java.util.List<? extends org.mlflow.api.proto.LabelSchemas.LabelSchemaOrBuilder> 
+          getLabelSchemasOrBuilderList() {
+        return labelSchemas_;
+      }
+      /**
+       * <code>repeated .mlflow.label_schemas.LabelSchema label_schemas = 1;</code>
+       */
+      @java.lang.Override
+      public int getLabelSchemasCount() {
+        return labelSchemas_.size();
+      }
+      /**
+       * <code>repeated .mlflow.label_schemas.LabelSchema label_schemas = 1;</code>
+       */
+      @java.lang.Override
+      public org.mlflow.api.proto.LabelSchemas.LabelSchema getLabelSchemas(int index) {
+        return labelSchemas_.get(index);
+      }
+      /**
+       * <code>repeated .mlflow.label_schemas.LabelSchema label_schemas = 1;</code>
+       */
+      @java.lang.Override
+      public org.mlflow.api.proto.LabelSchemas.LabelSchemaOrBuilder getLabelSchemasOrBuilder(
+          int index) {
+        return labelSchemas_.get(index);
+      }
+
+      private byte memoizedIsInitialized = -1;
+      @java.lang.Override
+      public final boolean isInitialized() {
+        byte isInitialized = memoizedIsInitialized;
+        if (isInitialized == 1) return true;
+        if (isInitialized == 0) return false;
+
+        memoizedIsInitialized = 1;
+        return true;
+      }
+
+      @java.lang.Override
+      public void writeTo(com.google.protobuf.CodedOutputStream output)
+                          throws java.io.IOException {
+        for (int i = 0; i < labelSchemas_.size(); i++) {
+          output.writeMessage(1, labelSchemas_.get(i));
+        }
+        unknownFields.writeTo(output);
+      }
+
+      @java.lang.Override
+      public int getSerializedSize() {
+        int size = memoizedSize;
+        if (size != -1) return size;
+
+        size = 0;
+        for (int i = 0; i < labelSchemas_.size(); i++) {
+          size += com.google.protobuf.CodedOutputStream
+            .computeMessageSize(1, labelSchemas_.get(i));
+        }
+        size += unknownFields.getSerializedSize();
+        memoizedSize = size;
+        return size;
+      }
+
+      @java.lang.Override
+      public boolean equals(final java.lang.Object obj) {
+        if (obj == this) {
+         return true;
+        }
+        if (!(obj instanceof org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response)) {
+          return super.equals(obj);
+        }
+        org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response other = (org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response) obj;
+
+        if (!getLabelSchemasList()
+            .equals(other.getLabelSchemasList())) return false;
+        if (!unknownFields.equals(other.unknownFields)) return false;
+        return true;
+      }
+
+      @java.lang.Override
+      public int hashCode() {
+        if (memoizedHashCode != 0) {
+          return memoizedHashCode;
+        }
+        int hash = 41;
+        hash = (19 * hash) + getDescriptor().hashCode();
+        if (getLabelSchemasCount() > 0) {
+          hash = (37 * hash) + LABEL_SCHEMAS_FIELD_NUMBER;
+          hash = (53 * hash) + getLabelSchemasList().hashCode();
+        }
+        hash = (29 * hash) + unknownFields.hashCode();
+        memoizedHashCode = hash;
+        return hash;
+      }
+
+      public static org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response parseFrom(
+          java.nio.ByteBuffer data)
+          throws com.google.protobuf.InvalidProtocolBufferException {
+        return PARSER.parseFrom(data);
+      }
+      public static org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response parseFrom(
+          java.nio.ByteBuffer data,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws com.google.protobuf.InvalidProtocolBufferException {
+        return PARSER.parseFrom(data, extensionRegistry);
+      }
+      public static org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response parseFrom(
+          com.google.protobuf.ByteString data)
+          throws com.google.protobuf.InvalidProtocolBufferException {
+        return PARSER.parseFrom(data);
+      }
+      public static org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response parseFrom(
+          com.google.protobuf.ByteString data,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws com.google.protobuf.InvalidProtocolBufferException {
+        return PARSER.parseFrom(data, extensionRegistry);
+      }
+      public static org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response parseFrom(byte[] data)
+          throws com.google.protobuf.InvalidProtocolBufferException {
+        return PARSER.parseFrom(data);
+      }
+      public static org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response parseFrom(
+          byte[] data,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws com.google.protobuf.InvalidProtocolBufferException {
+        return PARSER.parseFrom(data, extensionRegistry);
+      }
+      public static org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response parseFrom(java.io.InputStream input)
+          throws java.io.IOException {
+        return com.google.protobuf.GeneratedMessageV3
+            .parseWithIOException(PARSER, input);
+      }
+      public static org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response parseFrom(
+          java.io.InputStream input,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws java.io.IOException {
+        return com.google.protobuf.GeneratedMessageV3
+            .parseWithIOException(PARSER, input, extensionRegistry);
+      }
+      public static org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response parseDelimitedFrom(java.io.InputStream input)
+          throws java.io.IOException {
+        return com.google.protobuf.GeneratedMessageV3
+            .parseDelimitedWithIOException(PARSER, input);
+      }
+      public static org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response parseDelimitedFrom(
+          java.io.InputStream input,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws java.io.IOException {
+        return com.google.protobuf.GeneratedMessageV3
+            .parseDelimitedWithIOException(PARSER, input, extensionRegistry);
+      }
+      public static org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response parseFrom(
+          com.google.protobuf.CodedInputStream input)
+          throws java.io.IOException {
+        return com.google.protobuf.GeneratedMessageV3
+            .parseWithIOException(PARSER, input);
+      }
+      public static org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response parseFrom(
+          com.google.protobuf.CodedInputStream input,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws java.io.IOException {
+        return com.google.protobuf.GeneratedMessageV3
+            .parseWithIOException(PARSER, input, extensionRegistry);
+      }
+
+      @java.lang.Override
+      public Builder newBuilderForType() { return newBuilder(); }
+      public static Builder newBuilder() {
+        return DEFAULT_INSTANCE.toBuilder();
+      }
+      public static Builder newBuilder(org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response prototype) {
+        return DEFAULT_INSTANCE.toBuilder().mergeFrom(prototype);
+      }
+      @java.lang.Override
+      public Builder toBuilder() {
+        return this == DEFAULT_INSTANCE
+            ? new Builder() : new Builder().mergeFrom(this);
+      }
+
+      @java.lang.Override
+      protected Builder newBuilderForType(
+          com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
+        Builder builder = new Builder(parent);
+        return builder;
+      }
+      /**
+       * Protobuf type {@code mlflow.label_schemas.BatchUpdateLabelSchemas.Response}
+       */
+      public static final class Builder extends
+          com.google.protobuf.GeneratedMessageV3.Builder<Builder> implements
+          // @@protoc_insertion_point(builder_implements:mlflow.label_schemas.BatchUpdateLabelSchemas.Response)
+          org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.ResponseOrBuilder {
+        public static final com.google.protobuf.Descriptors.Descriptor
+            getDescriptor() {
+          return org.mlflow.api.proto.LabelSchemas.internal_static_mlflow_label_schemas_BatchUpdateLabelSchemas_Response_descriptor;
+        }
+
+        @java.lang.Override
+        protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+            internalGetFieldAccessorTable() {
+          return org.mlflow.api.proto.LabelSchemas.internal_static_mlflow_label_schemas_BatchUpdateLabelSchemas_Response_fieldAccessorTable
+              .ensureFieldAccessorsInitialized(
+                  org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response.class, org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response.Builder.class);
+        }
+
+        // Construct using org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response.newBuilder()
+        private Builder() {
+          maybeForceBuilderInitialization();
+        }
+
+        private Builder(
+            com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
+          super(parent);
+          maybeForceBuilderInitialization();
+        }
+        private void maybeForceBuilderInitialization() {
+          if (com.google.protobuf.GeneratedMessageV3
+                  .alwaysUseFieldBuilders) {
+            getLabelSchemasFieldBuilder();
+          }
+        }
+        @java.lang.Override
+        public Builder clear() {
+          super.clear();
+          if (labelSchemasBuilder_ == null) {
+            labelSchemas_ = java.util.Collections.emptyList();
+            bitField0_ = (bitField0_ & ~0x00000001);
+          } else {
+            labelSchemasBuilder_.clear();
+          }
+          return this;
+        }
+
+        @java.lang.Override
+        public com.google.protobuf.Descriptors.Descriptor
+            getDescriptorForType() {
+          return org.mlflow.api.proto.LabelSchemas.internal_static_mlflow_label_schemas_BatchUpdateLabelSchemas_Response_descriptor;
+        }
+
+        @java.lang.Override
+        public org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response getDefaultInstanceForType() {
+          return org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response.getDefaultInstance();
+        }
+
+        @java.lang.Override
+        public org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response build() {
+          org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response result = buildPartial();
+          if (!result.isInitialized()) {
+            throw newUninitializedMessageException(result);
+          }
+          return result;
+        }
+
+        @java.lang.Override
+        public org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response buildPartial() {
+          org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response result = new org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response(this);
+          int from_bitField0_ = bitField0_;
+          if (labelSchemasBuilder_ == null) {
+            if (((bitField0_ & 0x00000001) != 0)) {
+              labelSchemas_ = java.util.Collections.unmodifiableList(labelSchemas_);
+              bitField0_ = (bitField0_ & ~0x00000001);
+            }
+            result.labelSchemas_ = labelSchemas_;
+          } else {
+            result.labelSchemas_ = labelSchemasBuilder_.build();
+          }
+          onBuilt();
+          return result;
+        }
+
+        @java.lang.Override
+        public Builder clone() {
+          return super.clone();
+        }
+        @java.lang.Override
+        public Builder setField(
+            com.google.protobuf.Descriptors.FieldDescriptor field,
+            java.lang.Object value) {
+          return super.setField(field, value);
+        }
+        @java.lang.Override
+        public Builder clearField(
+            com.google.protobuf.Descriptors.FieldDescriptor field) {
+          return super.clearField(field);
+        }
+        @java.lang.Override
+        public Builder clearOneof(
+            com.google.protobuf.Descriptors.OneofDescriptor oneof) {
+          return super.clearOneof(oneof);
+        }
+        @java.lang.Override
+        public Builder setRepeatedField(
+            com.google.protobuf.Descriptors.FieldDescriptor field,
+            int index, java.lang.Object value) {
+          return super.setRepeatedField(field, index, value);
+        }
+        @java.lang.Override
+        public Builder addRepeatedField(
+            com.google.protobuf.Descriptors.FieldDescriptor field,
+            java.lang.Object value) {
+          return super.addRepeatedField(field, value);
+        }
+        @java.lang.Override
+        public Builder mergeFrom(com.google.protobuf.Message other) {
+          if (other instanceof org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response) {
+            return mergeFrom((org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response)other);
+          } else {
+            super.mergeFrom(other);
+            return this;
+          }
+        }
+
+        public Builder mergeFrom(org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response other) {
+          if (other == org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response.getDefaultInstance()) return this;
+          if (labelSchemasBuilder_ == null) {
+            if (!other.labelSchemas_.isEmpty()) {
+              if (labelSchemas_.isEmpty()) {
+                labelSchemas_ = other.labelSchemas_;
+                bitField0_ = (bitField0_ & ~0x00000001);
+              } else {
+                ensureLabelSchemasIsMutable();
+                labelSchemas_.addAll(other.labelSchemas_);
+              }
+              onChanged();
+            }
+          } else {
+            if (!other.labelSchemas_.isEmpty()) {
+              if (labelSchemasBuilder_.isEmpty()) {
+                labelSchemasBuilder_.dispose();
+                labelSchemasBuilder_ = null;
+                labelSchemas_ = other.labelSchemas_;
+                bitField0_ = (bitField0_ & ~0x00000001);
+                labelSchemasBuilder_ = 
+                  com.google.protobuf.GeneratedMessageV3.alwaysUseFieldBuilders ?
+                     getLabelSchemasFieldBuilder() : null;
+              } else {
+                labelSchemasBuilder_.addAllMessages(other.labelSchemas_);
+              }
+            }
+          }
+          this.mergeUnknownFields(other.unknownFields);
+          onChanged();
+          return this;
+        }
+
+        @java.lang.Override
+        public final boolean isInitialized() {
+          return true;
+        }
+
+        @java.lang.Override
+        public Builder mergeFrom(
+            com.google.protobuf.CodedInputStream input,
+            com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+            throws java.io.IOException {
+          org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response parsedMessage = null;
+          try {
+            parsedMessage = PARSER.parsePartialFrom(input, extensionRegistry);
+          } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+            parsedMessage = (org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response) e.getUnfinishedMessage();
+            throw e.unwrapIOException();
+          } finally {
+            if (parsedMessage != null) {
+              mergeFrom(parsedMessage);
+            }
+          }
+          return this;
+        }
+        private int bitField0_;
+
+        private java.util.List<org.mlflow.api.proto.LabelSchemas.LabelSchema> labelSchemas_ =
+          java.util.Collections.emptyList();
+        private void ensureLabelSchemasIsMutable() {
+          if (!((bitField0_ & 0x00000001) != 0)) {
+            labelSchemas_ = new java.util.ArrayList<org.mlflow.api.proto.LabelSchemas.LabelSchema>(labelSchemas_);
+            bitField0_ |= 0x00000001;
+           }
+        }
+
+        private com.google.protobuf.RepeatedFieldBuilderV3<
+            org.mlflow.api.proto.LabelSchemas.LabelSchema, org.mlflow.api.proto.LabelSchemas.LabelSchema.Builder, org.mlflow.api.proto.LabelSchemas.LabelSchemaOrBuilder> labelSchemasBuilder_;
+
+        /**
+         * <code>repeated .mlflow.label_schemas.LabelSchema label_schemas = 1;</code>
+         */
+        public java.util.List<org.mlflow.api.proto.LabelSchemas.LabelSchema> getLabelSchemasList() {
+          if (labelSchemasBuilder_ == null) {
+            return java.util.Collections.unmodifiableList(labelSchemas_);
+          } else {
+            return labelSchemasBuilder_.getMessageList();
+          }
+        }
+        /**
+         * <code>repeated .mlflow.label_schemas.LabelSchema label_schemas = 1;</code>
+         */
+        public int getLabelSchemasCount() {
+          if (labelSchemasBuilder_ == null) {
+            return labelSchemas_.size();
+          } else {
+            return labelSchemasBuilder_.getCount();
+          }
+        }
+        /**
+         * <code>repeated .mlflow.label_schemas.LabelSchema label_schemas = 1;</code>
+         */
+        public org.mlflow.api.proto.LabelSchemas.LabelSchema getLabelSchemas(int index) {
+          if (labelSchemasBuilder_ == null) {
+            return labelSchemas_.get(index);
+          } else {
+            return labelSchemasBuilder_.getMessage(index);
+          }
+        }
+        /**
+         * <code>repeated .mlflow.label_schemas.LabelSchema label_schemas = 1;</code>
+         */
+        public Builder setLabelSchemas(
+            int index, org.mlflow.api.proto.LabelSchemas.LabelSchema value) {
+          if (labelSchemasBuilder_ == null) {
+            if (value == null) {
+              throw new NullPointerException();
+            }
+            ensureLabelSchemasIsMutable();
+            labelSchemas_.set(index, value);
+            onChanged();
+          } else {
+            labelSchemasBuilder_.setMessage(index, value);
+          }
+          return this;
+        }
+        /**
+         * <code>repeated .mlflow.label_schemas.LabelSchema label_schemas = 1;</code>
+         */
+        public Builder setLabelSchemas(
+            int index, org.mlflow.api.proto.LabelSchemas.LabelSchema.Builder builderForValue) {
+          if (labelSchemasBuilder_ == null) {
+            ensureLabelSchemasIsMutable();
+            labelSchemas_.set(index, builderForValue.build());
+            onChanged();
+          } else {
+            labelSchemasBuilder_.setMessage(index, builderForValue.build());
+          }
+          return this;
+        }
+        /**
+         * <code>repeated .mlflow.label_schemas.LabelSchema label_schemas = 1;</code>
+         */
+        public Builder addLabelSchemas(org.mlflow.api.proto.LabelSchemas.LabelSchema value) {
+          if (labelSchemasBuilder_ == null) {
+            if (value == null) {
+              throw new NullPointerException();
+            }
+            ensureLabelSchemasIsMutable();
+            labelSchemas_.add(value);
+            onChanged();
+          } else {
+            labelSchemasBuilder_.addMessage(value);
+          }
+          return this;
+        }
+        /**
+         * <code>repeated .mlflow.label_schemas.LabelSchema label_schemas = 1;</code>
+         */
+        public Builder addLabelSchemas(
+            int index, org.mlflow.api.proto.LabelSchemas.LabelSchema value) {
+          if (labelSchemasBuilder_ == null) {
+            if (value == null) {
+              throw new NullPointerException();
+            }
+            ensureLabelSchemasIsMutable();
+            labelSchemas_.add(index, value);
+            onChanged();
+          } else {
+            labelSchemasBuilder_.addMessage(index, value);
+          }
+          return this;
+        }
+        /**
+         * <code>repeated .mlflow.label_schemas.LabelSchema label_schemas = 1;</code>
+         */
+        public Builder addLabelSchemas(
+            org.mlflow.api.proto.LabelSchemas.LabelSchema.Builder builderForValue) {
+          if (labelSchemasBuilder_ == null) {
+            ensureLabelSchemasIsMutable();
+            labelSchemas_.add(builderForValue.build());
+            onChanged();
+          } else {
+            labelSchemasBuilder_.addMessage(builderForValue.build());
+          }
+          return this;
+        }
+        /**
+         * <code>repeated .mlflow.label_schemas.LabelSchema label_schemas = 1;</code>
+         */
+        public Builder addLabelSchemas(
+            int index, org.mlflow.api.proto.LabelSchemas.LabelSchema.Builder builderForValue) {
+          if (labelSchemasBuilder_ == null) {
+            ensureLabelSchemasIsMutable();
+            labelSchemas_.add(index, builderForValue.build());
+            onChanged();
+          } else {
+            labelSchemasBuilder_.addMessage(index, builderForValue.build());
+          }
+          return this;
+        }
+        /**
+         * <code>repeated .mlflow.label_schemas.LabelSchema label_schemas = 1;</code>
+         */
+        public Builder addAllLabelSchemas(
+            java.lang.Iterable<? extends org.mlflow.api.proto.LabelSchemas.LabelSchema> values) {
+          if (labelSchemasBuilder_ == null) {
+            ensureLabelSchemasIsMutable();
+            com.google.protobuf.AbstractMessageLite.Builder.addAll(
+                values, labelSchemas_);
+            onChanged();
+          } else {
+            labelSchemasBuilder_.addAllMessages(values);
+          }
+          return this;
+        }
+        /**
+         * <code>repeated .mlflow.label_schemas.LabelSchema label_schemas = 1;</code>
+         */
+        public Builder clearLabelSchemas() {
+          if (labelSchemasBuilder_ == null) {
+            labelSchemas_ = java.util.Collections.emptyList();
+            bitField0_ = (bitField0_ & ~0x00000001);
+            onChanged();
+          } else {
+            labelSchemasBuilder_.clear();
+          }
+          return this;
+        }
+        /**
+         * <code>repeated .mlflow.label_schemas.LabelSchema label_schemas = 1;</code>
+         */
+        public Builder removeLabelSchemas(int index) {
+          if (labelSchemasBuilder_ == null) {
+            ensureLabelSchemasIsMutable();
+            labelSchemas_.remove(index);
+            onChanged();
+          } else {
+            labelSchemasBuilder_.remove(index);
+          }
+          return this;
+        }
+        /**
+         * <code>repeated .mlflow.label_schemas.LabelSchema label_schemas = 1;</code>
+         */
+        public org.mlflow.api.proto.LabelSchemas.LabelSchema.Builder getLabelSchemasBuilder(
+            int index) {
+          return getLabelSchemasFieldBuilder().getBuilder(index);
+        }
+        /**
+         * <code>repeated .mlflow.label_schemas.LabelSchema label_schemas = 1;</code>
+         */
+        public org.mlflow.api.proto.LabelSchemas.LabelSchemaOrBuilder getLabelSchemasOrBuilder(
+            int index) {
+          if (labelSchemasBuilder_ == null) {
+            return labelSchemas_.get(index);  } else {
+            return labelSchemasBuilder_.getMessageOrBuilder(index);
+          }
+        }
+        /**
+         * <code>repeated .mlflow.label_schemas.LabelSchema label_schemas = 1;</code>
+         */
+        public java.util.List<? extends org.mlflow.api.proto.LabelSchemas.LabelSchemaOrBuilder> 
+             getLabelSchemasOrBuilderList() {
+          if (labelSchemasBuilder_ != null) {
+            return labelSchemasBuilder_.getMessageOrBuilderList();
+          } else {
+            return java.util.Collections.unmodifiableList(labelSchemas_);
+          }
+        }
+        /**
+         * <code>repeated .mlflow.label_schemas.LabelSchema label_schemas = 1;</code>
+         */
+        public org.mlflow.api.proto.LabelSchemas.LabelSchema.Builder addLabelSchemasBuilder() {
+          return getLabelSchemasFieldBuilder().addBuilder(
+              org.mlflow.api.proto.LabelSchemas.LabelSchema.getDefaultInstance());
+        }
+        /**
+         * <code>repeated .mlflow.label_schemas.LabelSchema label_schemas = 1;</code>
+         */
+        public org.mlflow.api.proto.LabelSchemas.LabelSchema.Builder addLabelSchemasBuilder(
+            int index) {
+          return getLabelSchemasFieldBuilder().addBuilder(
+              index, org.mlflow.api.proto.LabelSchemas.LabelSchema.getDefaultInstance());
+        }
+        /**
+         * <code>repeated .mlflow.label_schemas.LabelSchema label_schemas = 1;</code>
+         */
+        public java.util.List<org.mlflow.api.proto.LabelSchemas.LabelSchema.Builder> 
+             getLabelSchemasBuilderList() {
+          return getLabelSchemasFieldBuilder().getBuilderList();
+        }
+        private com.google.protobuf.RepeatedFieldBuilderV3<
+            org.mlflow.api.proto.LabelSchemas.LabelSchema, org.mlflow.api.proto.LabelSchemas.LabelSchema.Builder, org.mlflow.api.proto.LabelSchemas.LabelSchemaOrBuilder> 
+            getLabelSchemasFieldBuilder() {
+          if (labelSchemasBuilder_ == null) {
+            labelSchemasBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
+                org.mlflow.api.proto.LabelSchemas.LabelSchema, org.mlflow.api.proto.LabelSchemas.LabelSchema.Builder, org.mlflow.api.proto.LabelSchemas.LabelSchemaOrBuilder>(
+                    labelSchemas_,
+                    ((bitField0_ & 0x00000001) != 0),
+                    getParentForChildren(),
+                    isClean());
+            labelSchemas_ = null;
+          }
+          return labelSchemasBuilder_;
+        }
+        @java.lang.Override
+        public final Builder setUnknownFields(
+            final com.google.protobuf.UnknownFieldSet unknownFields) {
+          return super.setUnknownFields(unknownFields);
+        }
+
+        @java.lang.Override
+        public final Builder mergeUnknownFields(
+            final com.google.protobuf.UnknownFieldSet unknownFields) {
+          return super.mergeUnknownFields(unknownFields);
+        }
+
+
+        // @@protoc_insertion_point(builder_scope:mlflow.label_schemas.BatchUpdateLabelSchemas.Response)
+      }
+
+      // @@protoc_insertion_point(class_scope:mlflow.label_schemas.BatchUpdateLabelSchemas.Response)
+      private static final org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response DEFAULT_INSTANCE;
+      static {
+        DEFAULT_INSTANCE = new org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response();
+      }
+
+      public static org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response getDefaultInstance() {
+        return DEFAULT_INSTANCE;
+      }
+
+      @java.lang.Deprecated public static final com.google.protobuf.Parser<Response>
+          PARSER = new com.google.protobuf.AbstractParser<Response>() {
+        @java.lang.Override
+        public Response parsePartialFrom(
+            com.google.protobuf.CodedInputStream input,
+            com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+            throws com.google.protobuf.InvalidProtocolBufferException {
+          return new Response(input, extensionRegistry);
+        }
+      };
+
+      public static com.google.protobuf.Parser<Response> parser() {
+        return PARSER;
+      }
+
+      @java.lang.Override
+      public com.google.protobuf.Parser<Response> getParserForType() {
+        return PARSER;
+      }
+
+      @java.lang.Override
+      public org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Response getDefaultInstanceForType() {
+        return DEFAULT_INSTANCE;
+      }
+
+    }
+
+    private int bitField0_;
+    public static final int EXPERIMENT_ID_FIELD_NUMBER = 1;
+    private volatile java.lang.Object experimentId_;
+    /**
+     * <code>optional string experiment_id = 1 [(.mlflow.validate_required) = true];</code>
+     * @return Whether the experimentId field is set.
+     */
+    @java.lang.Override
+    public boolean hasExperimentId() {
+      return ((bitField0_ & 0x00000001) != 0);
+    }
+    /**
+     * <code>optional string experiment_id = 1 [(.mlflow.validate_required) = true];</code>
+     * @return The experimentId.
+     */
+    @java.lang.Override
+    public java.lang.String getExperimentId() {
+      java.lang.Object ref = experimentId_;
+      if (ref instanceof java.lang.String) {
+        return (java.lang.String) ref;
+      } else {
+        com.google.protobuf.ByteString bs = 
+            (com.google.protobuf.ByteString) ref;
+        java.lang.String s = bs.toStringUtf8();
+        if (bs.isValidUtf8()) {
+          experimentId_ = s;
+        }
+        return s;
+      }
+    }
+    /**
+     * <code>optional string experiment_id = 1 [(.mlflow.validate_required) = true];</code>
+     * @return The bytes for experimentId.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getExperimentIdBytes() {
+      java.lang.Object ref = experimentId_;
+      if (ref instanceof java.lang.String) {
+        com.google.protobuf.ByteString b = 
+            com.google.protobuf.ByteString.copyFromUtf8(
+                (java.lang.String) ref);
+        experimentId_ = b;
+        return b;
+      } else {
+        return (com.google.protobuf.ByteString) ref;
+      }
+    }
+
+    public static final int UPDATES_FIELD_NUMBER = 2;
+    private java.util.List<org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate> updates_;
+    /**
+     * <code>repeated .mlflow.label_schemas.LabelSchemaUpdate updates = 2;</code>
+     */
+    @java.lang.Override
+    public java.util.List<org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate> getUpdatesList() {
+      return updates_;
+    }
+    /**
+     * <code>repeated .mlflow.label_schemas.LabelSchemaUpdate updates = 2;</code>
+     */
+    @java.lang.Override
+    public java.util.List<? extends org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdateOrBuilder> 
+        getUpdatesOrBuilderList() {
+      return updates_;
+    }
+    /**
+     * <code>repeated .mlflow.label_schemas.LabelSchemaUpdate updates = 2;</code>
+     */
+    @java.lang.Override
+    public int getUpdatesCount() {
+      return updates_.size();
+    }
+    /**
+     * <code>repeated .mlflow.label_schemas.LabelSchemaUpdate updates = 2;</code>
+     */
+    @java.lang.Override
+    public org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate getUpdates(int index) {
+      return updates_.get(index);
+    }
+    /**
+     * <code>repeated .mlflow.label_schemas.LabelSchemaUpdate updates = 2;</code>
+     */
+    @java.lang.Override
+    public org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdateOrBuilder getUpdatesOrBuilder(
+        int index) {
+      return updates_.get(index);
+    }
+
+    private byte memoizedIsInitialized = -1;
+    @java.lang.Override
+    public final boolean isInitialized() {
+      byte isInitialized = memoizedIsInitialized;
+      if (isInitialized == 1) return true;
+      if (isInitialized == 0) return false;
+
+      memoizedIsInitialized = 1;
+      return true;
+    }
+
+    @java.lang.Override
+    public void writeTo(com.google.protobuf.CodedOutputStream output)
+                        throws java.io.IOException {
+      if (((bitField0_ & 0x00000001) != 0)) {
+        com.google.protobuf.GeneratedMessageV3.writeString(output, 1, experimentId_);
+      }
+      for (int i = 0; i < updates_.size(); i++) {
+        output.writeMessage(2, updates_.get(i));
+      }
+      unknownFields.writeTo(output);
+    }
+
+    @java.lang.Override
+    public int getSerializedSize() {
+      int size = memoizedSize;
+      if (size != -1) return size;
+
+      size = 0;
+      if (((bitField0_ & 0x00000001) != 0)) {
+        size += com.google.protobuf.GeneratedMessageV3.computeStringSize(1, experimentId_);
+      }
+      for (int i = 0; i < updates_.size(); i++) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeMessageSize(2, updates_.get(i));
+      }
+      size += unknownFields.getSerializedSize();
+      memoizedSize = size;
+      return size;
+    }
+
+    @java.lang.Override
+    public boolean equals(final java.lang.Object obj) {
+      if (obj == this) {
+       return true;
+      }
+      if (!(obj instanceof org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas)) {
+        return super.equals(obj);
+      }
+      org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas other = (org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas) obj;
+
+      if (hasExperimentId() != other.hasExperimentId()) return false;
+      if (hasExperimentId()) {
+        if (!getExperimentId()
+            .equals(other.getExperimentId())) return false;
+      }
+      if (!getUpdatesList()
+          .equals(other.getUpdatesList())) return false;
+      if (!unknownFields.equals(other.unknownFields)) return false;
+      return true;
+    }
+
+    @java.lang.Override
+    public int hashCode() {
+      if (memoizedHashCode != 0) {
+        return memoizedHashCode;
+      }
+      int hash = 41;
+      hash = (19 * hash) + getDescriptor().hashCode();
+      if (hasExperimentId()) {
+        hash = (37 * hash) + EXPERIMENT_ID_FIELD_NUMBER;
+        hash = (53 * hash) + getExperimentId().hashCode();
+      }
+      if (getUpdatesCount() > 0) {
+        hash = (37 * hash) + UPDATES_FIELD_NUMBER;
+        hash = (53 * hash) + getUpdatesList().hashCode();
+      }
+      hash = (29 * hash) + unknownFields.hashCode();
+      memoizedHashCode = hash;
+      return hash;
+    }
+
+    public static org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas parseFrom(
+        java.nio.ByteBuffer data)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data);
+    }
+    public static org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas parseFrom(
+        java.nio.ByteBuffer data,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data, extensionRegistry);
+    }
+    public static org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas parseFrom(
+        com.google.protobuf.ByteString data)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data);
+    }
+    public static org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas parseFrom(
+        com.google.protobuf.ByteString data,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data, extensionRegistry);
+    }
+    public static org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas parseFrom(byte[] data)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data);
+    }
+    public static org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas parseFrom(
+        byte[] data,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data, extensionRegistry);
+    }
+    public static org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas parseFrom(java.io.InputStream input)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input);
+    }
+    public static org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas parseFrom(
+        java.io.InputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input, extensionRegistry);
+    }
+    public static org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas parseDelimitedFrom(java.io.InputStream input)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseDelimitedWithIOException(PARSER, input);
+    }
+    public static org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas parseDelimitedFrom(
+        java.io.InputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseDelimitedWithIOException(PARSER, input, extensionRegistry);
+    }
+    public static org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas parseFrom(
+        com.google.protobuf.CodedInputStream input)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input);
+    }
+    public static org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas parseFrom(
+        com.google.protobuf.CodedInputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input, extensionRegistry);
+    }
+
+    @java.lang.Override
+    public Builder newBuilderForType() { return newBuilder(); }
+    public static Builder newBuilder() {
+      return DEFAULT_INSTANCE.toBuilder();
+    }
+    public static Builder newBuilder(org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas prototype) {
+      return DEFAULT_INSTANCE.toBuilder().mergeFrom(prototype);
+    }
+    @java.lang.Override
+    public Builder toBuilder() {
+      return this == DEFAULT_INSTANCE
+          ? new Builder() : new Builder().mergeFrom(this);
+    }
+
+    @java.lang.Override
+    protected Builder newBuilderForType(
+        com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
+      Builder builder = new Builder(parent);
+      return builder;
+    }
+    /**
+     * <pre>
+     * Request to set the position of several label schemas of one experiment. Applies all entries
+     * atomically; at most 100 entries; names must be unique within the batch; position must be
+     * &gt;= 0; ABORTED if a target schema changes concurrently, in which case nothing is applied.
+     * </pre>
+     *
+     * Protobuf type {@code mlflow.label_schemas.BatchUpdateLabelSchemas}
+     */
+    public static final class Builder extends
+        com.google.protobuf.GeneratedMessageV3.Builder<Builder> implements
+        // @@protoc_insertion_point(builder_implements:mlflow.label_schemas.BatchUpdateLabelSchemas)
+        org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemasOrBuilder {
+      public static final com.google.protobuf.Descriptors.Descriptor
+          getDescriptor() {
+        return org.mlflow.api.proto.LabelSchemas.internal_static_mlflow_label_schemas_BatchUpdateLabelSchemas_descriptor;
+      }
+
+      @java.lang.Override
+      protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+          internalGetFieldAccessorTable() {
+        return org.mlflow.api.proto.LabelSchemas.internal_static_mlflow_label_schemas_BatchUpdateLabelSchemas_fieldAccessorTable
+            .ensureFieldAccessorsInitialized(
+                org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.class, org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.Builder.class);
+      }
+
+      // Construct using org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.newBuilder()
+      private Builder() {
+        maybeForceBuilderInitialization();
+      }
+
+      private Builder(
+          com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
+        super(parent);
+        maybeForceBuilderInitialization();
+      }
+      private void maybeForceBuilderInitialization() {
+        if (com.google.protobuf.GeneratedMessageV3
+                .alwaysUseFieldBuilders) {
+          getUpdatesFieldBuilder();
+        }
+      }
+      @java.lang.Override
+      public Builder clear() {
+        super.clear();
+        experimentId_ = "";
+        bitField0_ = (bitField0_ & ~0x00000001);
+        if (updatesBuilder_ == null) {
+          updates_ = java.util.Collections.emptyList();
+          bitField0_ = (bitField0_ & ~0x00000002);
+        } else {
+          updatesBuilder_.clear();
+        }
+        return this;
+      }
+
+      @java.lang.Override
+      public com.google.protobuf.Descriptors.Descriptor
+          getDescriptorForType() {
+        return org.mlflow.api.proto.LabelSchemas.internal_static_mlflow_label_schemas_BatchUpdateLabelSchemas_descriptor;
+      }
+
+      @java.lang.Override
+      public org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas getDefaultInstanceForType() {
+        return org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.getDefaultInstance();
+      }
+
+      @java.lang.Override
+      public org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas build() {
+        org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas result = buildPartial();
+        if (!result.isInitialized()) {
+          throw newUninitializedMessageException(result);
+        }
+        return result;
+      }
+
+      @java.lang.Override
+      public org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas buildPartial() {
+        org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas result = new org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas(this);
+        int from_bitField0_ = bitField0_;
+        int to_bitField0_ = 0;
+        if (((from_bitField0_ & 0x00000001) != 0)) {
+          to_bitField0_ |= 0x00000001;
+        }
+        result.experimentId_ = experimentId_;
+        if (updatesBuilder_ == null) {
+          if (((bitField0_ & 0x00000002) != 0)) {
+            updates_ = java.util.Collections.unmodifiableList(updates_);
+            bitField0_ = (bitField0_ & ~0x00000002);
+          }
+          result.updates_ = updates_;
+        } else {
+          result.updates_ = updatesBuilder_.build();
+        }
+        result.bitField0_ = to_bitField0_;
+        onBuilt();
+        return result;
+      }
+
+      @java.lang.Override
+      public Builder clone() {
+        return super.clone();
+      }
+      @java.lang.Override
+      public Builder setField(
+          com.google.protobuf.Descriptors.FieldDescriptor field,
+          java.lang.Object value) {
+        return super.setField(field, value);
+      }
+      @java.lang.Override
+      public Builder clearField(
+          com.google.protobuf.Descriptors.FieldDescriptor field) {
+        return super.clearField(field);
+      }
+      @java.lang.Override
+      public Builder clearOneof(
+          com.google.protobuf.Descriptors.OneofDescriptor oneof) {
+        return super.clearOneof(oneof);
+      }
+      @java.lang.Override
+      public Builder setRepeatedField(
+          com.google.protobuf.Descriptors.FieldDescriptor field,
+          int index, java.lang.Object value) {
+        return super.setRepeatedField(field, index, value);
+      }
+      @java.lang.Override
+      public Builder addRepeatedField(
+          com.google.protobuf.Descriptors.FieldDescriptor field,
+          java.lang.Object value) {
+        return super.addRepeatedField(field, value);
+      }
+      @java.lang.Override
+      public Builder mergeFrom(com.google.protobuf.Message other) {
+        if (other instanceof org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas) {
+          return mergeFrom((org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas)other);
+        } else {
+          super.mergeFrom(other);
+          return this;
+        }
+      }
+
+      public Builder mergeFrom(org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas other) {
+        if (other == org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas.getDefaultInstance()) return this;
+        if (other.hasExperimentId()) {
+          bitField0_ |= 0x00000001;
+          experimentId_ = other.experimentId_;
+          onChanged();
+        }
+        if (updatesBuilder_ == null) {
+          if (!other.updates_.isEmpty()) {
+            if (updates_.isEmpty()) {
+              updates_ = other.updates_;
+              bitField0_ = (bitField0_ & ~0x00000002);
+            } else {
+              ensureUpdatesIsMutable();
+              updates_.addAll(other.updates_);
+            }
+            onChanged();
+          }
+        } else {
+          if (!other.updates_.isEmpty()) {
+            if (updatesBuilder_.isEmpty()) {
+              updatesBuilder_.dispose();
+              updatesBuilder_ = null;
+              updates_ = other.updates_;
+              bitField0_ = (bitField0_ & ~0x00000002);
+              updatesBuilder_ = 
+                com.google.protobuf.GeneratedMessageV3.alwaysUseFieldBuilders ?
+                   getUpdatesFieldBuilder() : null;
+            } else {
+              updatesBuilder_.addAllMessages(other.updates_);
+            }
+          }
+        }
+        this.mergeUnknownFields(other.unknownFields);
+        onChanged();
+        return this;
+      }
+
+      @java.lang.Override
+      public final boolean isInitialized() {
+        return true;
+      }
+
+      @java.lang.Override
+      public Builder mergeFrom(
+          com.google.protobuf.CodedInputStream input,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws java.io.IOException {
+        org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas parsedMessage = null;
+        try {
+          parsedMessage = PARSER.parsePartialFrom(input, extensionRegistry);
+        } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+          parsedMessage = (org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas) e.getUnfinishedMessage();
+          throw e.unwrapIOException();
+        } finally {
+          if (parsedMessage != null) {
+            mergeFrom(parsedMessage);
+          }
+        }
+        return this;
+      }
+      private int bitField0_;
+
+      private java.lang.Object experimentId_ = "";
+      /**
+       * <code>optional string experiment_id = 1 [(.mlflow.validate_required) = true];</code>
+       * @return Whether the experimentId field is set.
+       */
+      public boolean hasExperimentId() {
+        return ((bitField0_ & 0x00000001) != 0);
+      }
+      /**
+       * <code>optional string experiment_id = 1 [(.mlflow.validate_required) = true];</code>
+       * @return The experimentId.
+       */
+      public java.lang.String getExperimentId() {
+        java.lang.Object ref = experimentId_;
+        if (!(ref instanceof java.lang.String)) {
+          com.google.protobuf.ByteString bs =
+              (com.google.protobuf.ByteString) ref;
+          java.lang.String s = bs.toStringUtf8();
+          if (bs.isValidUtf8()) {
+            experimentId_ = s;
+          }
+          return s;
+        } else {
+          return (java.lang.String) ref;
+        }
+      }
+      /**
+       * <code>optional string experiment_id = 1 [(.mlflow.validate_required) = true];</code>
+       * @return The bytes for experimentId.
+       */
+      public com.google.protobuf.ByteString
+          getExperimentIdBytes() {
+        java.lang.Object ref = experimentId_;
+        if (ref instanceof String) {
+          com.google.protobuf.ByteString b = 
+              com.google.protobuf.ByteString.copyFromUtf8(
+                  (java.lang.String) ref);
+          experimentId_ = b;
+          return b;
+        } else {
+          return (com.google.protobuf.ByteString) ref;
+        }
+      }
+      /**
+       * <code>optional string experiment_id = 1 [(.mlflow.validate_required) = true];</code>
+       * @param value The experimentId to set.
+       * @return This builder for chaining.
+       */
+      public Builder setExperimentId(
+          java.lang.String value) {
+        if (value == null) {
+    throw new NullPointerException();
+  }
+  bitField0_ |= 0x00000001;
+        experimentId_ = value;
+        onChanged();
+        return this;
+      }
+      /**
+       * <code>optional string experiment_id = 1 [(.mlflow.validate_required) = true];</code>
+       * @return This builder for chaining.
+       */
+      public Builder clearExperimentId() {
+        bitField0_ = (bitField0_ & ~0x00000001);
+        experimentId_ = getDefaultInstance().getExperimentId();
+        onChanged();
+        return this;
+      }
+      /**
+       * <code>optional string experiment_id = 1 [(.mlflow.validate_required) = true];</code>
+       * @param value The bytes for experimentId to set.
+       * @return This builder for chaining.
+       */
+      public Builder setExperimentIdBytes(
+          com.google.protobuf.ByteString value) {
+        if (value == null) {
+    throw new NullPointerException();
+  }
+  bitField0_ |= 0x00000001;
+        experimentId_ = value;
+        onChanged();
+        return this;
+      }
+
+      private java.util.List<org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate> updates_ =
+        java.util.Collections.emptyList();
+      private void ensureUpdatesIsMutable() {
+        if (!((bitField0_ & 0x00000002) != 0)) {
+          updates_ = new java.util.ArrayList<org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate>(updates_);
+          bitField0_ |= 0x00000002;
+         }
+      }
+
+      private com.google.protobuf.RepeatedFieldBuilderV3<
+          org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate, org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate.Builder, org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdateOrBuilder> updatesBuilder_;
+
+      /**
+       * <code>repeated .mlflow.label_schemas.LabelSchemaUpdate updates = 2;</code>
+       */
+      public java.util.List<org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate> getUpdatesList() {
+        if (updatesBuilder_ == null) {
+          return java.util.Collections.unmodifiableList(updates_);
+        } else {
+          return updatesBuilder_.getMessageList();
+        }
+      }
+      /**
+       * <code>repeated .mlflow.label_schemas.LabelSchemaUpdate updates = 2;</code>
+       */
+      public int getUpdatesCount() {
+        if (updatesBuilder_ == null) {
+          return updates_.size();
+        } else {
+          return updatesBuilder_.getCount();
+        }
+      }
+      /**
+       * <code>repeated .mlflow.label_schemas.LabelSchemaUpdate updates = 2;</code>
+       */
+      public org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate getUpdates(int index) {
+        if (updatesBuilder_ == null) {
+          return updates_.get(index);
+        } else {
+          return updatesBuilder_.getMessage(index);
+        }
+      }
+      /**
+       * <code>repeated .mlflow.label_schemas.LabelSchemaUpdate updates = 2;</code>
+       */
+      public Builder setUpdates(
+          int index, org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate value) {
+        if (updatesBuilder_ == null) {
+          if (value == null) {
+            throw new NullPointerException();
+          }
+          ensureUpdatesIsMutable();
+          updates_.set(index, value);
+          onChanged();
+        } else {
+          updatesBuilder_.setMessage(index, value);
+        }
+        return this;
+      }
+      /**
+       * <code>repeated .mlflow.label_schemas.LabelSchemaUpdate updates = 2;</code>
+       */
+      public Builder setUpdates(
+          int index, org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate.Builder builderForValue) {
+        if (updatesBuilder_ == null) {
+          ensureUpdatesIsMutable();
+          updates_.set(index, builderForValue.build());
+          onChanged();
+        } else {
+          updatesBuilder_.setMessage(index, builderForValue.build());
+        }
+        return this;
+      }
+      /**
+       * <code>repeated .mlflow.label_schemas.LabelSchemaUpdate updates = 2;</code>
+       */
+      public Builder addUpdates(org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate value) {
+        if (updatesBuilder_ == null) {
+          if (value == null) {
+            throw new NullPointerException();
+          }
+          ensureUpdatesIsMutable();
+          updates_.add(value);
+          onChanged();
+        } else {
+          updatesBuilder_.addMessage(value);
+        }
+        return this;
+      }
+      /**
+       * <code>repeated .mlflow.label_schemas.LabelSchemaUpdate updates = 2;</code>
+       */
+      public Builder addUpdates(
+          int index, org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate value) {
+        if (updatesBuilder_ == null) {
+          if (value == null) {
+            throw new NullPointerException();
+          }
+          ensureUpdatesIsMutable();
+          updates_.add(index, value);
+          onChanged();
+        } else {
+          updatesBuilder_.addMessage(index, value);
+        }
+        return this;
+      }
+      /**
+       * <code>repeated .mlflow.label_schemas.LabelSchemaUpdate updates = 2;</code>
+       */
+      public Builder addUpdates(
+          org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate.Builder builderForValue) {
+        if (updatesBuilder_ == null) {
+          ensureUpdatesIsMutable();
+          updates_.add(builderForValue.build());
+          onChanged();
+        } else {
+          updatesBuilder_.addMessage(builderForValue.build());
+        }
+        return this;
+      }
+      /**
+       * <code>repeated .mlflow.label_schemas.LabelSchemaUpdate updates = 2;</code>
+       */
+      public Builder addUpdates(
+          int index, org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate.Builder builderForValue) {
+        if (updatesBuilder_ == null) {
+          ensureUpdatesIsMutable();
+          updates_.add(index, builderForValue.build());
+          onChanged();
+        } else {
+          updatesBuilder_.addMessage(index, builderForValue.build());
+        }
+        return this;
+      }
+      /**
+       * <code>repeated .mlflow.label_schemas.LabelSchemaUpdate updates = 2;</code>
+       */
+      public Builder addAllUpdates(
+          java.lang.Iterable<? extends org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate> values) {
+        if (updatesBuilder_ == null) {
+          ensureUpdatesIsMutable();
+          com.google.protobuf.AbstractMessageLite.Builder.addAll(
+              values, updates_);
+          onChanged();
+        } else {
+          updatesBuilder_.addAllMessages(values);
+        }
+        return this;
+      }
+      /**
+       * <code>repeated .mlflow.label_schemas.LabelSchemaUpdate updates = 2;</code>
+       */
+      public Builder clearUpdates() {
+        if (updatesBuilder_ == null) {
+          updates_ = java.util.Collections.emptyList();
+          bitField0_ = (bitField0_ & ~0x00000002);
+          onChanged();
+        } else {
+          updatesBuilder_.clear();
+        }
+        return this;
+      }
+      /**
+       * <code>repeated .mlflow.label_schemas.LabelSchemaUpdate updates = 2;</code>
+       */
+      public Builder removeUpdates(int index) {
+        if (updatesBuilder_ == null) {
+          ensureUpdatesIsMutable();
+          updates_.remove(index);
+          onChanged();
+        } else {
+          updatesBuilder_.remove(index);
+        }
+        return this;
+      }
+      /**
+       * <code>repeated .mlflow.label_schemas.LabelSchemaUpdate updates = 2;</code>
+       */
+      public org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate.Builder getUpdatesBuilder(
+          int index) {
+        return getUpdatesFieldBuilder().getBuilder(index);
+      }
+      /**
+       * <code>repeated .mlflow.label_schemas.LabelSchemaUpdate updates = 2;</code>
+       */
+      public org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdateOrBuilder getUpdatesOrBuilder(
+          int index) {
+        if (updatesBuilder_ == null) {
+          return updates_.get(index);  } else {
+          return updatesBuilder_.getMessageOrBuilder(index);
+        }
+      }
+      /**
+       * <code>repeated .mlflow.label_schemas.LabelSchemaUpdate updates = 2;</code>
+       */
+      public java.util.List<? extends org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdateOrBuilder> 
+           getUpdatesOrBuilderList() {
+        if (updatesBuilder_ != null) {
+          return updatesBuilder_.getMessageOrBuilderList();
+        } else {
+          return java.util.Collections.unmodifiableList(updates_);
+        }
+      }
+      /**
+       * <code>repeated .mlflow.label_schemas.LabelSchemaUpdate updates = 2;</code>
+       */
+      public org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate.Builder addUpdatesBuilder() {
+        return getUpdatesFieldBuilder().addBuilder(
+            org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate.getDefaultInstance());
+      }
+      /**
+       * <code>repeated .mlflow.label_schemas.LabelSchemaUpdate updates = 2;</code>
+       */
+      public org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate.Builder addUpdatesBuilder(
+          int index) {
+        return getUpdatesFieldBuilder().addBuilder(
+            index, org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate.getDefaultInstance());
+      }
+      /**
+       * <code>repeated .mlflow.label_schemas.LabelSchemaUpdate updates = 2;</code>
+       */
+      public java.util.List<org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate.Builder> 
+           getUpdatesBuilderList() {
+        return getUpdatesFieldBuilder().getBuilderList();
+      }
+      private com.google.protobuf.RepeatedFieldBuilderV3<
+          org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate, org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate.Builder, org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdateOrBuilder> 
+          getUpdatesFieldBuilder() {
+        if (updatesBuilder_ == null) {
+          updatesBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
+              org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate, org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdate.Builder, org.mlflow.api.proto.LabelSchemas.LabelSchemaUpdateOrBuilder>(
+                  updates_,
+                  ((bitField0_ & 0x00000002) != 0),
+                  getParentForChildren(),
+                  isClean());
+          updates_ = null;
+        }
+        return updatesBuilder_;
+      }
+      @java.lang.Override
+      public final Builder setUnknownFields(
+          final com.google.protobuf.UnknownFieldSet unknownFields) {
+        return super.setUnknownFields(unknownFields);
+      }
+
+      @java.lang.Override
+      public final Builder mergeUnknownFields(
+          final com.google.protobuf.UnknownFieldSet unknownFields) {
+        return super.mergeUnknownFields(unknownFields);
+      }
+
+
+      // @@protoc_insertion_point(builder_scope:mlflow.label_schemas.BatchUpdateLabelSchemas)
+    }
+
+    // @@protoc_insertion_point(class_scope:mlflow.label_schemas.BatchUpdateLabelSchemas)
+    private static final org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas DEFAULT_INSTANCE;
+    static {
+      DEFAULT_INSTANCE = new org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas();
+    }
+
+    public static org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas getDefaultInstance() {
+      return DEFAULT_INSTANCE;
+    }
+
+    @java.lang.Deprecated public static final com.google.protobuf.Parser<BatchUpdateLabelSchemas>
+        PARSER = new com.google.protobuf.AbstractParser<BatchUpdateLabelSchemas>() {
+      @java.lang.Override
+      public BatchUpdateLabelSchemas parsePartialFrom(
+          com.google.protobuf.CodedInputStream input,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws com.google.protobuf.InvalidProtocolBufferException {
+        return new BatchUpdateLabelSchemas(input, extensionRegistry);
+      }
+    };
+
+    public static com.google.protobuf.Parser<BatchUpdateLabelSchemas> parser() {
+      return PARSER;
+    }
+
+    @java.lang.Override
+    public com.google.protobuf.Parser<BatchUpdateLabelSchemas> getParserForType() {
+      return PARSER;
+    }
+
+    @java.lang.Override
+    public org.mlflow.api.proto.LabelSchemas.BatchUpdateLabelSchemas getDefaultInstanceForType() {
+      return DEFAULT_INSTANCE;
+    }
+
+  }
+
   public interface DeleteLabelSchemaOrBuilder extends
       // @@protoc_insertion_point(interface_extends:mlflow.label_schemas.DeleteLabelSchema)
       com.google.protobuf.MessageOrBuilder {
@@ -16658,6 +19293,21 @@ public final class LabelSchemas {
     com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
       internal_static_mlflow_label_schemas_UpdateLabelSchema_Response_fieldAccessorTable;
   private static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_mlflow_label_schemas_LabelSchemaUpdate_descriptor;
+  private static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_mlflow_label_schemas_LabelSchemaUpdate_fieldAccessorTable;
+  private static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_mlflow_label_schemas_BatchUpdateLabelSchemas_descriptor;
+  private static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_mlflow_label_schemas_BatchUpdateLabelSchemas_fieldAccessorTable;
+  private static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_mlflow_label_schemas_BatchUpdateLabelSchemas_Response_descriptor;
+  private static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_mlflow_label_schemas_BatchUpdateLabelSchemas_Response_fieldAccessorTable;
+  private static final com.google.protobuf.Descriptors.Descriptor
     internal_static_mlflow_label_schemas_DeleteLabelSchema_descriptor;
   private static final 
     com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
@@ -16691,7 +19341,7 @@ public final class LabelSchemas {
       "\".mlflow.label_schemas.InputNumericH\000\022/\n" +
       "\004text\030\005 \001(\0132\037.mlflow.label_schemas.Input" +
       "TextH\000B\007\n\005inputJ\004\010\004\020\005J\004\010\006\020\007R\020categorical" +
-      "_listR\ttext_list\"\300\002\n\013LabelSchema\022\021\n\tsche" +
+      "_listR\ttext_list\"\322\002\n\013LabelSchema\022\021\n\tsche" +
       "ma_id\030\001 \001(\t\022\025\n\rexperiment_id\030\002 \001(\t\022\014\n\004na" +
       "me\030\003 \001(\t\0223\n\004type\030\004 \001(\0162%.mlflow.label_sc" +
       "hemas.LabelSchemaType\022\023\n\013instruction\030\006 \001" +
@@ -16699,43 +19349,51 @@ public final class LabelSchemas {
       "\0132&.mlflow.label_schemas.LabelSchemaInpu" +
       "t\022\022\n\ncreated_by\030\t \001(\t\022\022\n\ncreated_at\030\n \001(" +
       "\003\022\027\n\017last_updated_at\030\013 \001(\003\022\022\n\nis_default" +
-      "\030\014 \001(\010J\004\010\005\020\006R\005title\"\350\002\n\021CreateLabelSchem" +
-      "a\022\033\n\rexperiment_id\030\001 \001(\tB\004\370\206\031\001\022\022\n\004name\030\002" +
-      " \001(\tB\004\370\206\031\001\0229\n\004type\030\003 \001(\0162%.mlflow.label_" +
-      "schemas.LabelSchemaTypeB\004\370\206\031\001\022;\n\005input\030\005" +
-      " \001(\0132&.mlflow.label_schemas.LabelSchemaI" +
-      "nputB\004\370\206\031\001\022\023\n\013instruction\030\006 \001(\t\022\026\n\016enabl" +
-      "e_comment\030\007 \001(\010\032C\n\010Response\0227\n\014label_sch" +
-      "ema\030\001 \001(\0132!.mlflow.label_schemas.LabelSc" +
-      "hema:+\342?(\n&com.databricks.rpc.RPC[$this." +
-      "Response]J\004\010\004\020\005R\005title\"\233\001\n\016GetLabelSchem" +
-      "a\022\027\n\tschema_id\030\001 \001(\tB\004\370\206\031\001\032C\n\010Response\0227" +
-      "\n\014label_schema\030\001 \001(\0132!.mlflow.label_sche" +
-      "mas.LabelSchema:+\342?(\n&com.databricks.rpc" +
-      ".RPC[$this.Response]\"\271\001\n\024GetLabelSchemaB" +
-      "yName\022\033\n\rexperiment_id\030\001 \001(\tB\004\370\206\031\001\022\022\n\004na" +
-      "me\030\002 \001(\tB\004\370\206\031\001\032C\n\010Response\0227\n\014label_sche" +
-      "ma\030\001 \001(\0132!.mlflow.label_schemas.LabelSch" +
-      "ema:+\342?(\n&com.databricks.rpc.RPC[$this.R" +
-      "esponse]\"\344\001\n\020ListLabelSchemas\022\033\n\rexperim" +
-      "ent_id\030\001 \001(\tB\004\370\206\031\001\022\023\n\013max_results\030\002 \001(\005\022" +
-      "\022\n\npage_token\030\003 \001(\t\032]\n\010Response\0228\n\rlabel" +
-      "_schemas\030\001 \003(\0132!.mlflow.label_schemas.La" +
-      "belSchema\022\027\n\017next_page_token\030\002 \001(\t:+\342?(\n" +
-      "&com.databricks.rpc.RPC[$this.Response]\"" +
-      "\235\002\n\021UpdateLabelSchema\022\027\n\tschema_id\030\001 \001(\t" +
-      "B\004\370\206\031\001\022\014\n\004name\030\002 \001(\t\022\023\n\013instruction\030\004 \001(" +
-      "\t\022\026\n\016enable_comment\030\005 \001(\010\0225\n\005input\030\006 \001(\013" +
-      "2&.mlflow.label_schemas.LabelSchemaInput" +
-      "\032C\n\010Response\0227\n\014label_schema\030\001 \001(\0132!.mlf" +
-      "low.label_schemas.LabelSchema:+\342?(\n&com." +
-      "databricks.rpc.RPC[$this.Response]J\004\010\003\020\004" +
-      "R\005title\"e\n\021DeleteLabelSchema\022\027\n\tschema_i" +
-      "d\030\001 \001(\tB\004\370\206\031\001\032\n\n\010Response:+\342?(\n&com.data" +
-      "bricks.rpc.RPC[$this.Response]*S\n\017LabelS" +
-      "chemaType\022!\n\035LABEL_SCHEMA_TYPE_UNSPECIFI" +
-      "ED\020\000\022\014\n\010FEEDBACK\020\001\022\017\n\013EXPECTATION\020\002B\031\n\024o" +
-      "rg.mlflow.api.proto\220\001\001"
+      "\030\014 \001(\010\022\020\n\010position\030\r \001(\005J\004\010\005\020\006R\005title\"\350\002" +
+      "\n\021CreateLabelSchema\022\033\n\rexperiment_id\030\001 \001" +
+      "(\tB\004\370\206\031\001\022\022\n\004name\030\002 \001(\tB\004\370\206\031\001\0229\n\004type\030\003 \001" +
+      "(\0162%.mlflow.label_schemas.LabelSchemaTyp" +
+      "eB\004\370\206\031\001\022;\n\005input\030\005 \001(\0132&.mlflow.label_sc" +
+      "hemas.LabelSchemaInputB\004\370\206\031\001\022\023\n\013instruct" +
+      "ion\030\006 \001(\t\022\026\n\016enable_comment\030\007 \001(\010\032C\n\010Res" +
+      "ponse\0227\n\014label_schema\030\001 \001(\0132!.mlflow.lab" +
+      "el_schemas.LabelSchema:+\342?(\n&com.databri" +
+      "cks.rpc.RPC[$this.Response]J\004\010\004\020\005R\005title" +
+      "\"\233\001\n\016GetLabelSchema\022\027\n\tschema_id\030\001 \001(\tB\004" +
+      "\370\206\031\001\032C\n\010Response\0227\n\014label_schema\030\001 \001(\0132!" +
+      ".mlflow.label_schemas.LabelSchema:+\342?(\n&" +
+      "com.databricks.rpc.RPC[$this.Response]\"\271" +
+      "\001\n\024GetLabelSchemaByName\022\033\n\rexperiment_id" +
+      "\030\001 \001(\tB\004\370\206\031\001\022\022\n\004name\030\002 \001(\tB\004\370\206\031\001\032C\n\010Resp" +
+      "onse\0227\n\014label_schema\030\001 \001(\0132!.mlflow.labe" +
+      "l_schemas.LabelSchema:+\342?(\n&com.databric" +
+      "ks.rpc.RPC[$this.Response]\"\344\001\n\020ListLabel" +
+      "Schemas\022\033\n\rexperiment_id\030\001 \001(\tB\004\370\206\031\001\022\023\n\013" +
+      "max_results\030\002 \001(\005\022\022\n\npage_token\030\003 \001(\t\032]\n" +
+      "\010Response\0228\n\rlabel_schemas\030\001 \003(\0132!.mlflo" +
+      "w.label_schemas.LabelSchema\022\027\n\017next_page" +
+      "_token\030\002 \001(\t:+\342?(\n&com.databricks.rpc.RP" +
+      "C[$this.Response]\"\235\002\n\021UpdateLabelSchema\022" +
+      "\027\n\tschema_id\030\001 \001(\tB\004\370\206\031\001\022\014\n\004name\030\002 \001(\t\022\023" +
+      "\n\013instruction\030\004 \001(\t\022\026\n\016enable_comment\030\005 " +
+      "\001(\010\0225\n\005input\030\006 \001(\0132&.mlflow.label_schema" +
+      "s.LabelSchemaInput\032C\n\010Response\0227\n\014label_" +
+      "schema\030\001 \001(\0132!.mlflow.label_schemas.Labe" +
+      "lSchema:+\342?(\n&com.databricks.rpc.RPC[$th" +
+      "is.Response]J\004\010\003\020\004R\005title\"?\n\021LabelSchema" +
+      "Update\022\022\n\004name\030\001 \001(\tB\004\370\206\031\001\022\026\n\010position\030\002" +
+      " \001(\005B\004\370\206\031\001\"\343\001\n\027BatchUpdateLabelSchemas\022\033" +
+      "\n\rexperiment_id\030\001 \001(\tB\004\370\206\031\001\0228\n\007updates\030\002" +
+      " \003(\0132\'.mlflow.label_schemas.LabelSchemaU" +
+      "pdate\032D\n\010Response\0228\n\rlabel_schemas\030\001 \003(\013" +
+      "2!.mlflow.label_schemas.LabelSchema:+\342?(" +
+      "\n&com.databricks.rpc.RPC[$this.Response]" +
+      "\"e\n\021DeleteLabelSchema\022\027\n\tschema_id\030\001 \001(\t" +
+      "B\004\370\206\031\001\032\n\n\010Response:+\342?(\n&com.databricks." +
+      "rpc.RPC[$this.Response]*S\n\017LabelSchemaTy" +
+      "pe\022!\n\035LABEL_SCHEMA_TYPE_UNSPECIFIED\020\000\022\014\n" +
+      "\010FEEDBACK\020\001\022\017\n\013EXPECTATION\020\002B\031\n\024org.mlfl" +
+      "ow.api.proto\220\001\001"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,
@@ -16778,7 +19436,7 @@ public final class LabelSchemas {
     internal_static_mlflow_label_schemas_LabelSchema_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_label_schemas_LabelSchema_descriptor,
-        new java.lang.String[] { "SchemaId", "ExperimentId", "Name", "Type", "Instruction", "EnableComment", "Input", "CreatedBy", "CreatedAt", "LastUpdatedAt", "IsDefault", });
+        new java.lang.String[] { "SchemaId", "ExperimentId", "Name", "Type", "Instruction", "EnableComment", "Input", "CreatedBy", "CreatedAt", "LastUpdatedAt", "IsDefault", "Position", });
     internal_static_mlflow_label_schemas_CreateLabelSchema_descriptor =
       getDescriptor().getMessageTypes().get(6);
     internal_static_mlflow_label_schemas_CreateLabelSchema_fieldAccessorTable = new
@@ -16839,8 +19497,26 @@ public final class LabelSchemas {
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_label_schemas_UpdateLabelSchema_Response_descriptor,
         new java.lang.String[] { "LabelSchema", });
-    internal_static_mlflow_label_schemas_DeleteLabelSchema_descriptor =
+    internal_static_mlflow_label_schemas_LabelSchemaUpdate_descriptor =
       getDescriptor().getMessageTypes().get(11);
+    internal_static_mlflow_label_schemas_LabelSchemaUpdate_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_mlflow_label_schemas_LabelSchemaUpdate_descriptor,
+        new java.lang.String[] { "Name", "Position", });
+    internal_static_mlflow_label_schemas_BatchUpdateLabelSchemas_descriptor =
+      getDescriptor().getMessageTypes().get(12);
+    internal_static_mlflow_label_schemas_BatchUpdateLabelSchemas_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_mlflow_label_schemas_BatchUpdateLabelSchemas_descriptor,
+        new java.lang.String[] { "ExperimentId", "Updates", });
+    internal_static_mlflow_label_schemas_BatchUpdateLabelSchemas_Response_descriptor =
+      internal_static_mlflow_label_schemas_BatchUpdateLabelSchemas_descriptor.getNestedTypes().get(0);
+    internal_static_mlflow_label_schemas_BatchUpdateLabelSchemas_Response_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_mlflow_label_schemas_BatchUpdateLabelSchemas_Response_descriptor,
+        new java.lang.String[] { "LabelSchemas", });
+    internal_static_mlflow_label_schemas_DeleteLabelSchema_descriptor =
+      getDescriptor().getMessageTypes().get(13);
     internal_static_mlflow_label_schemas_DeleteLabelSchema_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_label_schemas_DeleteLabelSchema_descriptor,

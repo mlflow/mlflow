@@ -101,6 +101,7 @@ from mlflow.protos.issues_pb2 import (
     UpdateIssue,
 )
 from mlflow.protos.label_schemas_pb2 import (
+    BatchUpdateLabelSchemas,
     CreateLabelSchema,
     DeleteLabelSchema,
     GetLabelSchema,
@@ -6049,6 +6050,8 @@ BEFORE_REQUEST_HANDLERS = {
     GetLabelSchemaByName: validate_can_read_experiment,
     ListLabelSchemas: validate_can_read_experiment,
     UpdateLabelSchema: validate_can_manage_label_schema,
+    # MANAGE on the request's experiment, the same level as updating a single schema.
+    BatchUpdateLabelSchemas: validate_can_create_label_schema,
     DeleteLabelSchema: validate_can_manage_label_schema,
     # Workspace routes
     ListWorkspaces: None,

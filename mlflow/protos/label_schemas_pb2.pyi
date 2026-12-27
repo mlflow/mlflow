@@ -227,6 +227,7 @@ class LabelSchema(_message.Message):
     CREATED_AT_FIELD_NUMBER: _builtins.int
     LAST_UPDATED_AT_FIELD_NUMBER: _builtins.int
     IS_DEFAULT_FIELD_NUMBER: _builtins.int
+    POSITION_FIELD_NUMBER: _builtins.int
     schema_id: _builtins.str
     """Server-generated identifier."""
     experiment_id: _builtins.str
@@ -250,6 +251,10 @@ class LabelSchema(_message.Message):
     """Whether this is the experiment's protected default question: server-seeded,
     undeletable, and uneditable. Read-only to clients.
     """
+    position: _builtins.int
+    """Shared 0-based display order within the experiment. Unset sorts after
+    positioned schemas, by creation time.
+    """
     @_builtins.property
     def input(self) -> Global___LabelSchemaInput: ...
     def __init__(
@@ -266,10 +271,11 @@ class LabelSchema(_message.Message):
         created_at: _builtins.int | None = ...,
         last_updated_at: _builtins.int | None = ...,
         is_default: _builtins.bool | None = ...,
+        position: _builtins.int | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _typing.Literal["created_at", b"created_at", "created_by", b"created_by", "enable_comment", b"enable_comment", "experiment_id", b"experiment_id", "input", b"input", "instruction", b"instruction", "is_default", b"is_default", "last_updated_at", b"last_updated_at", "name", b"name", "schema_id", b"schema_id", "type", b"type"]  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["created_at", b"created_at", "created_by", b"created_by", "enable_comment", b"enable_comment", "experiment_id", b"experiment_id", "input", b"input", "instruction", b"instruction", "is_default", b"is_default", "last_updated_at", b"last_updated_at", "name", b"name", "position", b"position", "schema_id", b"schema_id", "type", b"type"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["created_at", b"created_at", "created_by", b"created_by", "enable_comment", b"enable_comment", "experiment_id", b"experiment_id", "input", b"input", "instruction", b"instruction", "is_default", b"is_default", "last_updated_at", b"last_updated_at", "name", b"name", "schema_id", b"schema_id", "type", b"type"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["created_at", b"created_at", "created_by", b"created_by", "enable_comment", b"enable_comment", "experiment_id", b"experiment_id", "input", b"input", "instruction", b"instruction", "is_default", b"is_default", "last_updated_at", b"last_updated_at", "name", b"name", "position", b"position", "schema_id", b"schema_id", "type", b"type"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
@@ -527,6 +533,76 @@ class UpdateLabelSchema(_message.Message):
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
 Global___UpdateLabelSchema: _TypeAlias = UpdateLabelSchema  # noqa: Y015
+
+@_typing.final
+class LabelSchemaUpdate(_message.Message):
+    """One entry of BatchUpdateLabelSchemas: the new position of the schema with this name."""
+
+    DESCRIPTOR: _descriptor.Descriptor
+
+    NAME_FIELD_NUMBER: _builtins.int
+    POSITION_FIELD_NUMBER: _builtins.int
+    name: _builtins.str
+    position: _builtins.int
+    def __init__(
+        self,
+        *,
+        name: _builtins.str | None = ...,
+        position: _builtins.int | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["name", b"name", "position", b"position"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["name", b"name", "position", b"position"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___LabelSchemaUpdate: _TypeAlias = LabelSchemaUpdate  # noqa: Y015
+
+@_typing.final
+class BatchUpdateLabelSchemas(_message.Message):
+    """Request to set the position of several label schemas of one experiment. Applies all entries
+    atomically; at most 100 entries; names must be unique within the batch; position must be
+    >= 0; ABORTED if a target schema changes concurrently, in which case nothing is applied.
+    """
+
+    DESCRIPTOR: _descriptor.Descriptor
+
+    @_typing.final
+    class Response(_message.Message):
+        DESCRIPTOR: _descriptor.Descriptor
+
+        LABEL_SCHEMAS_FIELD_NUMBER: _builtins.int
+        @_builtins.property
+        def label_schemas(self) -> _containers.RepeatedCompositeFieldContainer[Global___LabelSchema]: ...
+        def __init__(
+            self,
+            *,
+            label_schemas: _abc.Iterable[Global___LabelSchema] | None = ...,
+        ) -> None: ...
+        _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+        def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+        _ClearFieldArgType: _TypeAlias = _typing.Literal["label_schemas", b"label_schemas"]  # noqa: Y015
+        def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+        def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+    EXPERIMENT_ID_FIELD_NUMBER: _builtins.int
+    UPDATES_FIELD_NUMBER: _builtins.int
+    experiment_id: _builtins.str
+    @_builtins.property
+    def updates(self) -> _containers.RepeatedCompositeFieldContainer[Global___LabelSchemaUpdate]: ...
+    def __init__(
+        self,
+        *,
+        experiment_id: _builtins.str | None = ...,
+        updates: _abc.Iterable[Global___LabelSchemaUpdate] | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["experiment_id", b"experiment_id"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["experiment_id", b"experiment_id", "updates", b"updates"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___BatchUpdateLabelSchemas: _TypeAlias = BatchUpdateLabelSchemas  # noqa: Y015
 
 @_typing.final
 class DeleteLabelSchema(_message.Message):
