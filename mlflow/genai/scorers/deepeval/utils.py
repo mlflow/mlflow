@@ -164,7 +164,14 @@ def map_scorer_inputs_to_deepeval_test_case(
     tools_called = _extract_tool_calls_from_trace(trace) if trace else None
 
     span_id_to_context = extract_retrieval_context_from_trace(trace) if trace else {}
-    retrieval_context = [str(context) for context in span_id_to_context.values()]
+    # DeepEval scores each entry as one retrieval node, so rank-aware metrics like
+    # ContextualPrecision need one entry per document, in rank order.
+    retrieval_context = [
+        str(doc["content"])
+        for docs in span_id_to_context.values()
+        for doc in docs
+        if doc["content"] is not None
+    ]
 
     return LLMTestCase(
         input=parse_inputs_to_str(inputs),
