@@ -562,6 +562,26 @@ def test_evaluate_session_level_scorers_first_trace_selection():
         assert result.assessments[0].value == 1.0
 
 
+def test_evaluate_session_level_scorers_passes_traces_in_chronological_order():
+    received = []
+
+    @scorer
+    def record_order(session):
+        received.extend(trace.info.trace_id for trace in session)
+        return True
+
+    session_items = [
+        _create_eval_item("trace3", request_time=300),
+        _create_eval_item("trace1", request_time=100),
+        _create_eval_item("trace2", request_time=200),
+    ]
+
+    result = evaluate_session_level_scorers("session1", session_items, [record_order])
+
+    assert received == ["trace1", "trace2", "trace3"]
+    assert result.eval_item.trace.info.trace_id == "trace1"
+
+
 def test_evaluate_session_level_scorers_multiple_scorers():
     mock_scorer1 = Mock(spec=mlflow.genai.Scorer, session_level=None)
     mock_scorer1.name = "scorer1"

@@ -265,7 +265,10 @@ def evaluate_session_level_scorers(
     from mlflow.genai.evaluation.entities import EvalResult, ScorerStat
 
     first_item = get_first_trace_in_session(session_items)
-    session_traces = [item.trace for item in session_items]
+    # `mlflow.search_traces()` returns newest first, but scorers read the session as a conversation
+    session_traces = sorted(
+        (item.trace for item in session_items), key=lambda trace: trace.info.request_time
+    )
 
     def run_scorer(scorer: Scorer) -> list[Feedback]:
         try:
