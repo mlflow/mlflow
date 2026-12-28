@@ -294,7 +294,8 @@ def _extract_expectations_from_trace(df: "pd.DataFrame") -> "pd.DataFrame":
         return {
             assessment.name: assessment.expectation.value
             for assessment in trace.info.assessments or []
-            if assessment.expectation is not None
+            # valid=False means another assessment overrode this one.
+            if assessment.expectation is not None and assessment.valid is not False
         }
 
     expectations_column = _fill_missing_from_trace(df, "expectations", _extract_expectations)

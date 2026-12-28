@@ -8,10 +8,11 @@ import pandas as pd
 import pytest
 
 import mlflow
-from mlflow.entities.assessment import Feedback
+from mlflow.entities.assessment import Expectation, Feedback
 from mlflow.entities.assessment_source import AssessmentSource
 from mlflow.entities.span import SpanType
 from mlflow.entities.trace import Trace
+from mlflow.entities.trace_data import TraceData
 from mlflow.exceptions import MlflowException
 from mlflow.genai import scorer
 from mlflow.genai.datasets import EvaluationDataset, create_dataset
@@ -19,6 +20,7 @@ from mlflow.genai.evaluation.utils import (
     _convert_scorer_to_legacy_metric,
     _convert_to_eval_set,
     _deserialize_trace_column_if_needed,
+    _extract_expectations_from_trace,
     add_scorer_metadata,
     standardize_scorer_value,
     validate_tags,
@@ -30,6 +32,7 @@ from mlflow.tracing.constant import AssessmentMetadataKey
 from mlflow.utils.spark_utils import is_spark_connect_mode
 
 from tests.genai.conftest import databricks_only
+from tests.tracing.helper import create_test_trace_info
 
 
 @pytest.fixture(scope="module")
@@ -804,3 +807,54 @@ def test_standardize_scorer_value_keeps_existing_error_and_numbers():
     [feedback] = standardize_scorer_value("my_scorer", 0.0)
     assert feedback.value == 0.0
     assert feedback.error is None
+
+
+@pytest.mark.parametrize("superseded_last", [True, False])
+def test_extract_expectations_skips_overridden_expectation(superseded_last):
+    # Stores return assessments in no guaranteed order, so the superseded value must be ignored
+    # wherever it appears, not only when it happens to come first.
+    old = Expectation(name="expected_response", value="old answer", valid=False)
+    new = Expectation(name="expected_response", value="new answer", overrides="a-old")
+    trace = Trace(info=create_test_trace_info("tr-1"), data=TraceData(spans=[]))
+    trace.info.assessments = [new, old] if superseded_last else [old, new]
+
+    df = _extract_expectations_from_trace(pd.DataFrame({"trace": [trace]}))
+
+    assert df["expectations"][0] == {"expected_response": "new answer"}
+
+
+def test_extract_expectations_treats_missing_valid_as_valid():
+    expectation = Expectation(name="expected_response", value="answer")
+    expectation.valid = None
+    trace = Trace(info=create_test_trace_info("tr-1"), data=TraceData(spans=[]))
+    trace.info.assessments = [expectation]
+
+    df = _extract_expectations_from_trace(pd.DataFrame({"trace": [trace]}))
+
+    assert df["expectations"][0] == {"expected_response": "answer"}
+
+
+def test_convert_to_eval_set_uses_override_and_restores_original_on_delete():
+    with mlflow.start_span(name="predict") as span:
+        span.set_inputs({"question": "What is MLflow?"})
+        span.set_outputs("An ML platform.")
+    trace_id = span.trace_id
+    original = mlflow.log_expectation(
+        trace_id=trace_id, name="expected_response", value="old answer"
+    )
+    override = mlflow.log_assessment(
+        trace_id=trace_id,
+        assessment=Expectation(
+            name="expected_response", value="new answer", overrides=original.assessment_id
+        ),
+    )
+
+    def expectations():
+        traces = mlflow.search_traces(return_type="list")
+        return _convert_to_eval_set([{"trace": t} for t in traces])["expectations"][0]
+
+    assert expectations() == {"expected_response": "new answer"}
+
+    mlflow.delete_assessment(trace_id=trace_id, assessment_id=override.assessment_id)
+
+    assert expectations() == {"expected_response": "old answer"}
