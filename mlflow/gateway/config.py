@@ -61,6 +61,7 @@ class Provider(str, Enum):
     TOGETHERAI = "togetherai"
     LITELLM = "litellm"
     AZURE = "azure"
+    GREENPT = "greenpt"
     GROQ = "groq"
     DEEPSEEK = "deepseek"
     XAI = "xai"

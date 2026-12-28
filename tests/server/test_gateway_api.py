@@ -147,6 +147,15 @@ def _make_model_config(provider="openai", model_name="gpt-4o"):
     )
 
 
+def test_build_endpoint_config_greenpt():
+    model = _make_model_config("greenpt", "green-embedding")
+    model.auth_config = {"api_base": "https://regional.example.com/v1"}
+    config = _build_endpoint_config("test-ep", model, EndpointType.LLM_V1_EMBEDDINGS)
+
+    assert config.model.config.api_key == "sk-test"
+    assert config.model.config.api_base == "https://regional.example.com/v1"
+
+
 def test_build_endpoint_config_rejects_provider_not_in_allowed_list(monkeypatch):
     monkeypatch.setenv("MLFLOW_GATEWAY_ALLOWED_PROVIDERS", "anthropic")
     with pytest.raises(MlflowException, match="not allowed"):

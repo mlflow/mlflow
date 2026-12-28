@@ -525,6 +525,7 @@ def _build_endpoint_config(
             gemini_config["gemini_api_base"] = model_config.auth_config[_AuthConfigKey.API_BASE]
         provider_config = GeminiConfig(**gemini_config)
     elif model_config.provider in {
+        Provider.GREENPT,
         Provider.GROQ,
         Provider.DEEPSEEK,
         Provider.XAI,
