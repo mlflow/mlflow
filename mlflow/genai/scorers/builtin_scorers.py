@@ -687,7 +687,7 @@ class RetrievalSufficiency(BuiltInScorer):
         expected_facts = expectations.get("expected_facts")
         expected_response = expectations.get("expected_response")
         if expected_facts is None or expected_response is None:
-            for assessment in trace.info.assessments:
+            for assessment in trace.search_assessments(type="expectation"):
                 if assessment.name == "expected_facts" and expected_facts is None:
                     expected_facts = assessment.value
                 if assessment.name == "expected_response" and expected_response is None:
