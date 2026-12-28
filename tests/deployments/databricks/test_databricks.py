@@ -1,3 +1,4 @@
+import json
 import os
 import warnings
 from unittest import mock
@@ -45,6 +46,7 @@ def test_create_endpoint():
             },
         )
         mock_request.assert_called_once()
+        assert json.loads(mock_request.call_args.kwargs["data"])["route_optimized"] is False
         assert resp == {"name": "test"}
 
 
@@ -161,7 +163,35 @@ def test_create_endpoint_name_mismatch():
         mock_request.assert_not_called()
 
 
-def test_create_endpoint_route_optimized_match():
+@pytest.mark.parametrize("route_optimized", [True, False])
+def test_create_endpoint_route_optimized_config_only(route_optimized):
+    client = get_deploy_client("databricks")
+    payload = {
+        "name": "synthetic-endpoint",
+        "config": {
+            "served_entities": [
+                {
+                    "name": "synthetic-model",
+                    "entity_name": "synthetic-model",
+                    "entity_version": "1",
+                    "workload_size": "Small",
+                    "scale_to_zero_enabled": True,
+                }
+            ]
+        },
+        "route_optimized": route_optimized,
+    }
+    response = {"name": "synthetic-endpoint"}
+    with mock.patch.object(client, "_call_endpoint", return_value=response) as mock_call:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            assert client.create_endpoint(config=payload) == response
+        mock_call.assert_called_once_with(method="POST", json_body=payload)
+    assert not caught
+
+
+@pytest.mark.parametrize("route_optimized", [True, False])
+def test_create_endpoint_route_optimized_match(route_optimized):
     """Test when route_optimized is provided both in config and as named arg with matching values.
     Should emit a deprecation warning.
     """
@@ -179,10 +209,10 @@ def test_create_endpoint_route_optimized_match():
         ):
             resp = client.create_endpoint(
                 name="test",
-                route_optimized=True,
+                route_optimized=route_optimized,
                 config={
                     "name": "test",
-                    "route_optimized": True,
+                    "route_optimized": route_optimized,
                     "config": {
                         "served_entities": [
                             {
@@ -204,7 +234,8 @@ def test_create_endpoint_route_optimized_match():
         assert resp == {"name": "test"}
 
 
-def test_create_endpoint_route_optimized_mismatch():
+@pytest.mark.parametrize("route_optimized", [True, False])
+def test_create_endpoint_route_optimized_mismatch(route_optimized):
     """Test when route_optimized is provided both in config and as named arg with different values.
     Should raise an MlflowException.
     """
@@ -223,10 +254,10 @@ def test_create_endpoint_route_optimized_mismatch():
         ):
             client.create_endpoint(
                 name="test",
-                route_optimized=True,
+                route_optimized=route_optimized,
                 config={
                     "name": "test",
-                    "route_optimized": False,
+                    "route_optimized": not route_optimized,
                     "config": {
                         "served_entities": [
                             {
