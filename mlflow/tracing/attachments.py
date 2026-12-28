@@ -1,7 +1,7 @@
 import mimetypes
 import re
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePath
 from urllib.parse import parse_qs, urlencode, urlparse
 
 from mlflow.exceptions import MlflowException
@@ -65,7 +65,7 @@ class Attachment:
 
     @classmethod
     @experimental(version="3.20.0")
-    def from_uc_volume(cls, path: str, content_type: str | None = None) -> "Attachment":
+    def from_uc_volume(cls, path: str | Path, content_type: str | None = None) -> "Attachment":
         """
         Reference a file that's already in a Unity Catalog Volume, without reading or uploading
         it.
@@ -95,6 +95,10 @@ class Attachment:
                 photo = Attachment.from_uc_volume("/Volumes/main/claims/photos/claim_123.png")
                 span.set_inputs({"photo": photo})
         """
+        # Strings are checked as passed: converting them to a path first would hide an empty or `.`
+        # segment from the check.
+        if isinstance(path, PurePath):
+            path = path.as_posix()
         _check_volume_file_path(path, "path")
         if content_type is None:
             guessed, _ = mimetypes.guess_type(path)
@@ -137,7 +141,8 @@ class Attachment:
         # A referenced Volume file isn't read, so its size isn't known.
         if self._volume_path is None:
             params["size"] = str(len(self._content_bytes))
-        volume_path = volume_path or self._volume_path
+        if volume_path is None:
+            volume_path = self._volume_path
         if volume_path is not None:
             _check_volume_file_path(volume_path, "volume_path")
             params["volume_path"] = volume_path

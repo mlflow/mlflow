@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 from mlflow.exceptions import MlflowException
@@ -103,6 +105,7 @@ def test_ref_with_volume_path_round_trips():
 @pytest.mark.parametrize(
     "volume_path",
     [
+        "",
         "/tmp/photo.png",
         "/Volumes/main/agents/media",
         "/Volumes/main//media/photo.png",
@@ -200,6 +203,15 @@ def test_from_uc_volume_guesses_content_type(path, expected_content_type):
     assert att.content_bytes == b""
 
 
+def test_from_uc_volume_accepts_a_path_object():
+    path = "/Volumes/main/claims/photos/claim_1.png"
+    att = Attachment.from_uc_volume(Path(path))
+
+    assert att.volume_path == path
+    assert att.content_type == "image/png"
+    assert Attachment.parse_ref(att.ref("tr-abc123"))["volume_path"] == path
+
+
 def test_from_uc_volume_with_content_type():
     att = Attachment.from_uc_volume("/Volumes/main/claims/raw/blob", content_type="audio/wav")
     assert att.content_type == "audio/wav"
@@ -210,6 +222,7 @@ def test_from_uc_volume_with_content_type():
     [
         "/tmp/claim_1.png",
         "/Volumes/main/claims/photos",
+        "/Volumes/main//photos/claim_1.png",
         "dbfs:/Volumes/main/claims/photos/claim_1.png",
     ],
 )
