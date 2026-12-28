@@ -2,6 +2,7 @@
 
 import collections
 import logging
+from typing import Collection
 
 import numpy as np
 
@@ -26,6 +27,16 @@ _AGGREGATE_FUNCTIONS = {
     "variance": np.var,
     "p90": lambda x: np.percentile(x, 90) if x else None,
 }
+
+
+def is_named_after_other_scorer(
+    feedback: Feedback, producer: str, scorer_names: Collection[str]
+) -> bool:
+    """
+    Whether the scorer ``producer`` named ``feedback`` after another scorer of the evaluation.
+    ``<scorer>/<aggregation>`` belongs to the scorer with that name, so such feedback is left out.
+    """
+    return feedback.name != producer and feedback.name in scorer_names
 
 
 def compute_aggregated_metrics(
@@ -58,10 +69,8 @@ def compute_aggregated_metrics(
         }
         for assessment in eval_result.assessments:
             if isinstance(assessment, Feedback):
-                # `<scorer>/<aggregation>` belongs to the scorer with that name, so don't mix in
-                # same-name feedback from other scorers.
                 producer = producers.get(id(assessment), assessment.name)
-                if assessment.name in scorer_names and producer != assessment.name:
+                if is_named_after_other_scorer(assessment, producer, scorer_names):
                     excluded_feedback.add((assessment.name, producer))
                     continue
                 value = _cast_assessment_value_to_float(assessment)

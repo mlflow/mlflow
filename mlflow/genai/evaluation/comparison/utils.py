@@ -135,6 +135,7 @@ def _load_eval_rows(run_id: str) -> tuple[list[_EvalRow], int]:
                 and assessment.name != "mlflow.trace_analysis"
                 # A trace can be evaluated by several runs. Exclude feedback from other runs.
                 and _feedback_run_id(assessment) in (None, run_id)
+                and AssessmentMetadataKey.EXCLUDED_FROM_METRICS not in (assessment.metadata or {})
             ):
                 if assessment.error is None:
                     feedbacks[assessment.name].append(assessment)
@@ -319,9 +320,10 @@ def _scorer_names(rows: list[_EvalRow]) -> set[str]:
 def _mean_feedback_value(feedbacks: list[Feedback]) -> float | None:
     """
     Average the values of the same-name feedbacks of one trace into the row's value for the
-    scorer. :py:func:`mlflow.genai.evaluate` pools all of a run's same-name feedback values
-    into its ``<scorer>/mean`` metric, so the per-trace mean is the value that metric is made
-    of. Returns ``None`` when no feedback has a value that can be cast to a float.
+    scorer. :py:func:`mlflow.genai.evaluate` pools the same values into its ``<scorer>/mean``
+    metric, so the per-trace mean is the value that metric is made of. ``_load_eval_rows`` has
+    already dropped the feedback that the metric excludes because another scorer produced it.
+    Returns ``None`` when no feedback has a value that can be cast to a float.
     """
     # `mlflow.genai.scorers.aggregation` imports numpy at module level, which `mlflow-skinny`
     # does not have.
