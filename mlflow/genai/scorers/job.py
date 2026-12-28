@@ -16,6 +16,7 @@ from mlflow.entities.assessment import FeedbackValue
 from mlflow.environment_variables import (
     _MLFLOW_INTERNAL_GATEWAY_AUTH_TOKEN,
     MLFLOW_ENABLE_WORKSPACES,
+    MLFLOW_GENAI_EVAL_MAX_RETRIES,
     MLFLOW_GENAI_EVAL_MAX_WORKERS,
     MLFLOW_SERVER_JUDGE_INVOKE_MAX_WORKERS,
     MLFLOW_SERVER_ONLINE_SCORING_MAX_WORKERS,
@@ -620,6 +621,7 @@ def _score_session_traces(
             session_id=session_id,
             session_items=session_items,
             multi_turn_scorers=[scorer],
+            max_retries=MLFLOW_GENAI_EVAL_MAX_RETRIES.get(),
         )
 
         feedbacks = eval_result.assessments

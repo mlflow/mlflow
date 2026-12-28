@@ -9,7 +9,11 @@ import re
 import threading
 import time
 from concurrent.futures import CancelledError
+from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable, Iterator
+
+from mlflow.exceptions import MlflowException
 
 if TYPE_CHECKING:
     from mlflow.genai.scorers.base import Scorer
@@ -55,32 +59,30 @@ def eval_retry_context():
 
 def is_rate_limit_error(exc: BaseException) -> bool:
     seen = set()
-    while exc is not None and id(exc) not in seen:
-        seen.add(id(exc))
+    cause = exc
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
         # 1. Known exception types from popular LLM libraries
-        type_name = type(exc).__name__
+        type_name = type(cause).__name__
         if type_name == "RateLimitError":
             return True
 
         # 2. Check .response.status_code or .status_code (httpx / requests style)
-        status = getattr(exc, "status_code", None)
+        status = getattr(cause, "status_code", None)
         if status is None:
-            resp = getattr(exc, "response", None)
+            resp = getattr(cause, "response", None)
             if resp is not None:
                 status = getattr(resp, "status_code", None)
         if status == 429:
             return True
 
-        # 3. Fallback: string matching
-        exc_str = str(exc).lower()
-        if _HTTP_429_PATTERN.search(exc_str) or "rate limit" in exc_str:
-            return True
-
         # Adapters wrap HTTP errors with explicit causes; unrelated handled errors
         # in __context__ must not turn a non-retryable failure into a retry.
-        exc = exc.__cause__
+        cause = cause.__cause__
 
-    return False
+    # Preserve the legacy fallback without matching unrelated text in nested causes.
+    exc_str = str(exc).lower()
+    return bool(_HTTP_429_PATTERN.search(exc_str)) or "rate limit" in exc_str
 
 
 class RateLimiter(abc.ABC):
@@ -245,35 +247,83 @@ def scorer_rate_limit_context(scorer: Scorer, rate_limiter: RateLimiter) -> Iter
             yield rate_limiter
 
 
+class _NonRetryableEvaluationError(MlflowException):
+    """An aggregate failure must not replay members that already used their retry budgets."""
+
+
+@dataclass
+class _RetryState:
+    rate_limiter: RateLimiter
+    max_retries: int
+    sleep: Callable[[float], None]
+    admission_delegated: bool = False
+
+
+_RETRY_STATE: ContextVar[_RetryState | None] = ContextVar("evaluation_retry_state", default=None)
+
+
+def _call_with_retry_in_current_context(fn: Callable[[], object]) -> object:
+    state = _RETRY_STATE.get()
+    if state is None:
+        return fn()
+
+    # The enclosing invocation already acquired admission. Transfer it to the first
+    # member, and let each member own its retries so a reducer cannot restart them all.
+    initially_admitted = not state.admission_delegated
+    state.admission_delegated = True
+    return _call_with_retry(
+        fn, state.rate_limiter, state.max_retries, state.sleep, initially_admitted
+    )
+
+
 def call_with_retry(
     fn: Callable[[], object],
     rate_limiter: RateLimiter,
     max_retries: int,
     sleep: Callable[[float], None] = time.sleep,
 ) -> object:
+    return _call_with_retry(fn, rate_limiter, max_retries, sleep, initially_admitted=False)
+
+
+def _call_with_retry(
+    fn: Callable[[], object],
+    rate_limiter: RateLimiter,
+    max_retries: int,
+    sleep: Callable[[float], None],
+    initially_admitted: bool,
+) -> object:
     # Lazy import avoids the evaluation -> judges import cycle.
     from mlflow.genai.judges.adapters.utils import _get_gateway_rate_limit_error
 
-    last_exc = None
-    for attempt in range(max_retries + 1):
-        rate_limiter.acquire()
-        try:
-            result = fn()
-        except Exception as e:
-            if not is_rate_limit_error(e):
-                raise
-            last_exc = e
-            rate_limiter.report_throttle()
-            gateway_error = _get_gateway_rate_limit_error(e)
-            if gateway_error is not None and gateway_error.rate_limit_retries_exhausted:
-                raise
-            if attempt < max_retries:
-                delay = min(2**attempt, 60)
-                _logger.info(
-                    f"Rate-limited (attempt {attempt + 1}/{max_retries + 1}), retrying in {delay}s"
-                )
-                sleep(delay)
-        else:
-            rate_limiter.report_success()
-            return result
-    raise last_exc
+    state = _RetryState(rate_limiter, max_retries, sleep)
+    token = _RETRY_STATE.set(state)
+    try:
+        last_exc = None
+        for attempt in range(max_retries + 1):
+            if attempt > 0 or not initially_admitted:
+                rate_limiter.acquire()
+            state.admission_delegated = False
+            try:
+                result = fn()
+            except Exception as e:
+                if isinstance(e, _NonRetryableEvaluationError) or not is_rate_limit_error(e):
+                    raise
+                last_exc = e
+                rate_limiter.report_throttle()
+                gateway_error = _get_gateway_rate_limit_error(e)
+                if gateway_error is not None and gateway_error.rate_limit_retries_exhausted:
+                    raise
+                if attempt < max_retries:
+                    delay = min(2**attempt, 60)
+                    _logger.info(
+                        f"Rate-limited (attempt {attempt + 1}/{max_retries + 1}), "
+                        f"retrying in {delay}s"
+                    )
+                    sleep(delay)
+            else:
+                if not state.admission_delegated:
+                    rate_limiter.report_success()
+                return result
+        raise last_exc
+    finally:
+        _RETRY_STATE.reset(token)

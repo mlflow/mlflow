@@ -28,7 +28,7 @@ from mlflow.genai.judges.adapters.litellm_adapter import (
     is_litellm_rate_limit_retries_disabled,
 )
 from mlflow.genai.judges.adapters.rate_limit_retry_adapters import RateLimitRetryAdapter
-from mlflow.genai.scorers.base import scorer
+from mlflow.genai.scorers.base import make_scorer_ensemble, scorer
 from mlflow.utils.rest_utils import (
     _retry_databricks_sdk_call_with_exponential_backoff,
     disable_429_retry,
@@ -249,6 +249,25 @@ def test_is_rate_limit_error_explicit_causes(status, expected, depth):
     assert is_rate_limit_error(exc) is expected
 
 
+@pytest.mark.parametrize("message", ["Unknown product 429", "Invalid rate limit setting"])
+@pytest.mark.parametrize("depth", [1, 3])
+def test_is_rate_limit_error_ignores_unstructured_cause_text(message, depth):
+    exc = ValueError(message)
+    for _ in range(depth):
+        wrapped = RuntimeError("Invocation failed")
+        wrapped.__cause__ = exc
+        exc = wrapped
+
+    assert not is_rate_limit_error(exc)
+
+
+def test_is_rate_limit_error_keeps_outer_text_fallback_with_cause():
+    exc = RuntimeError("HTTP 429")
+    exc.__cause__ = ValueError("Invocation failed")
+
+    assert is_rate_limit_error(exc)
+
+
 @pytest.mark.parametrize("rate_limited", [False, True])
 def test_is_rate_limit_error_cyclic_causes(rate_limited):
     outer = RuntimeError("Invocation failed")
@@ -262,6 +281,30 @@ def test_is_rate_limit_error_ignores_incidental_context():
     exc = ValueError("Invalid input")
     exc.__context__ = _FakeStatusCodeError(429)
     assert not is_rate_limit_error(exc)
+
+
+def test_retry_after_ensemble_does_not_disable_unrelated_retries():
+    @scorer
+    def healthy(outputs) -> bool:
+        return True
+
+    ensemble = make_scorer_ensemble(name="ensemble", scorers=[healthy], ensemble_fn="majority_vote")
+    attempts = []
+
+    def composite():
+        result = ensemble.run(outputs="answer")
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise _FakeStatusCodeError(429)
+        return result
+
+    sleeps = []
+    with eval_retry_context():
+        result = call_with_retry(composite, NoOpRateLimiter(), 2, sleep=sleeps.append)
+
+    assert result.value is True
+    assert len(attempts) == 2
+    assert sleeps == [1]
 
 
 # ── AIMD tests ──
