@@ -131,6 +131,8 @@ def mock_invoke_judge_model(monkeypatch):
         inference_params=None,
         base_url=None,
         extra_headers=None,
+        max_iterations=None,
+        tools=None,
     ):
         # Store call details in list format (for backward compatibility)
         calls.append((model_uri, prompt, assessment_name))
@@ -667,6 +669,8 @@ def test_call_with_trace_supported(mock_trace, monkeypatch):
         inference_params=None,
         base_url=None,
         extra_headers=None,
+        max_iterations=None,
+        tools=None,
     ):
         captured_args.update({
             "model_uri": model_uri,
@@ -1599,6 +1603,8 @@ def test_trace_prompt_augmentation(mock_trace, monkeypatch):
         inference_params=None,
         base_url=None,
         extra_headers=None,
+        max_iterations=None,
+        tools=None,
     ):
         nonlocal captured_prompt
         captured_prompt = prompt

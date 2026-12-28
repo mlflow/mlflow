@@ -871,7 +871,7 @@ def test_tool_calling_loop_preserves_gemini_thought_signatures(
     tool_rounds = 1 if parallel else len(signatures)
     assert mock_send.call_count == tool_rounds + 1 + int(prune)
     assert mock_process.call_args_list == [
-        mock.call(tool_calls=mock.ANY, trace=mock_trace) for _ in range(tool_rounds)
+        mock.call(tool_calls=mock.ANY, trace=mock_trace, tools=None) for _ in range(tool_rounds)
     ]
     assert json.loads(output.response) == {"result": "yes", "rationale": "ok"}
     final_payload = mock_send.call_args_list[-1].kwargs["payload"]
