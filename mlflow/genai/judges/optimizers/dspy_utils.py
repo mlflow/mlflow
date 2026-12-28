@@ -438,6 +438,8 @@ def trace_to_dspy_example(trace: Trace, judge: Judge) -> list["dspy.Example"]:
                 for a in trace.info.assessments
                 if _sanitize_assessment_name(a.name) == sanitized_judge_name
                 and a.source.source_type == AssessmentSourceType.HUMAN
+                # valid=False means another assessment overrode this one, so it must not vote.
+                and a.valid is not False
             ]
 
         if not matching_assessments:
