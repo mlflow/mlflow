@@ -3119,20 +3119,17 @@ def test_make_judge_validates_feedback_value_type():
         feedback_value_type=list[str],
     )
 
-    # Unsupported types should be rejected
     class CustomModel(pydantic.BaseModel):
         score: int
 
-    with pytest.raises(
-        MlflowException,
-        match=r"Unsupported feedback_value_type: .+CustomModel",
-    ):
-        make_judge(
-            name="invalid_judge",
-            instructions="Rate {{ outputs }}",
-            model="openai:/gpt-4",
-            feedback_value_type=CustomModel,
-        )
+    make_judge(
+        name="model_judge",
+        instructions="Rate {{ outputs }}",
+        model="openai:/gpt-4",
+        feedback_value_type=CustomModel,
+    )
+
+    # Containers of models are still rejected
 
     with pytest.raises(
         MlflowException,
@@ -4678,3 +4675,80 @@ def test_user_judge_stays_a_judge_inside_another_features_attribution(monkeypatc
         assert get_gateway_caller_headers() == {MLFLOW_GATEWAY_CALLER_HEADER: "simulator"}
 
     assert attribution_during_call == [{MLFLOW_GATEWAY_CALLER_HEADER: "judge"}]
+
+
+class _UnitAnswer(pydantic.BaseModel):
+    unit_number: int
+    verdict: Literal["yes", "no", "not_applicable"]
+    reason: str
+    note: str | None = None
+
+
+class _UnitsOutput(pydantic.BaseModel):
+    units: list[_UnitAnswer]
+
+
+def _make_units_judge():
+    return make_judge(
+        name="units_judge",
+        instructions="Answer every unit in {{ inputs }}",
+        feedback_value_type=_UnitsOutput,
+        model="together_ai:/some-model",
+    )
+
+
+def _litellm_response(content):
+    from litellm.types.utils import ModelResponse
+
+    return ModelResponse(choices=[{"message": {"content": content}}])
+
+
+def test_make_judge_pydantic_feedback_value_type_round_trips_through_litellm():
+    answer = {
+        "units": [
+            {"unit_number": 1, "verdict": "yes", "reason": "ok", "note": None},
+            {"unit_number": 2, "verdict": "not_applicable", "reason": "n/a", "note": "skip"},
+        ]
+    }
+    content = json.dumps({"result": answer, "rationale": "done"})
+    with mock.patch("litellm.completion", return_value=_litellm_response(content)) as completion:
+        feedback = _make_units_judge()(inputs={"units": [1, 2]})
+
+    assert feedback.value == answer
+    assert type(feedback.value) is dict
+    assert feedback.rationale == "done"
+    result_model = completion.call_args.kwargs["response_format"]
+    assert result_model.model_fields["result"].annotation is _UnitsOutput
+    system_prompt = completion.call_args.kwargs["messages"][0].content
+    assert "unit_number" in system_prompt
+
+
+def test_make_judge_pydantic_feedback_value_type_rejects_invalid_answer():
+    content = json.dumps({
+        "result": {"units": [{"unit_number": 1, "verdict": "maybe", "reason": "?"}]},
+        "rationale": "unsure",
+    })
+    with (
+        mock.patch("litellm.completion", return_value=_litellm_response(content)),
+        pytest.raises(MlflowException, match="Judge answer does not match _UnitsOutput"),
+    ):
+        _make_units_judge()(inputs={"units": [1]})
+
+
+def test_make_judge_pydantic_feedback_value_type_cannot_be_serialized():
+    judge = _make_units_judge()
+    with pytest.raises(MlflowException, match="cannot be serialized or registered"):
+        judge.model_dump()
+
+
+def test_make_judge_pydantic_feedback_value_type_strict_response_format():
+    from mlflow.genai.utils.message_utils import pydantic_to_response_format
+
+    schema = pydantic_to_response_format(_make_units_judge()._create_response_format_model())[
+        "json_schema"
+    ]["schema"]
+    unit_schema = schema["$defs"]["_UnitAnswer"]
+    assert unit_schema["additionalProperties"] is False
+    assert unit_schema["required"] == ["unit_number", "verdict", "reason", "note"]
+    assert "default" not in unit_schema["properties"]["note"]
+    assert schema["$defs"]["_UnitsOutput"]["additionalProperties"] is False
