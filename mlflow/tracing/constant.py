@@ -31,6 +31,10 @@ class TraceMetadataKey:
     # span's inline media budget.
     INLINE_MEDIA_COUNT = "mlflow.trace.inlineMediaCount"
     INLINE_MEDIA_DROPPED_COUNT = "mlflow.trace.inlineMediaDroppedCount"
+    # One key per Unity Catalog Volume that the trace's `mlflow-attachment://` references point
+    # to, `<prefix><catalog>.<schema>.<volume>` with the value "1", so readers of the trace can be
+    # granted access to it. One key per Volume keeps each entry within the metadata length limit.
+    REFERENCED_VOLUME_PREFIX = "mlflow.trace.referencedVolume."
 
     # Gateway-specific metadata keys
     GATEWAY_ENDPOINT_ID = "mlflow.gateway.endpointId"
