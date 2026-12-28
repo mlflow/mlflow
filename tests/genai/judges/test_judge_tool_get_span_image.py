@@ -275,6 +275,22 @@ def test_get_span_image_reads_volume_file_through_files_api():
     files.download.assert_called_once_with(_VOLUME_PATH)
 
 
+def test_get_span_image_reads_volume_file_referenced_in_markdown():
+    ref = Attachment.from_uc_volume(_VOLUME_PATH).ref("tr-123")
+    trace, span_id = _make_trace_with_attachments(
+        {"question": "What does the claim photo show?"},
+        outputs={"answer": f"Here it is: ![claim photo]({ref}). It shows a dented door."},
+    )
+    files = _mock_volume_files()
+
+    with mock.patch.object(TracingClient, "_volume_files", files):
+        result = GetSpanImageTool().invoke(trace, span_id)
+
+    assert isinstance(result, SpanImageResult)
+    assert base64.b64decode(result.data_url.split(",", 1)[1]) == _IMAGE_BYTES
+    files.download.assert_called_once_with(_VOLUME_PATH)
+
+
 def test_get_span_image_skips_size_lookup_when_volume_ref_has_a_size():
     ref = Attachment(content_type="image/png", content_bytes=_IMAGE_BYTES).ref(
         "tr-123", volume_path=_VOLUME_PATH

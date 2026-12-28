@@ -8,8 +8,10 @@ from mlflow.exceptions import MlflowException
 from mlflow.utils.annotations import experimental
 
 _VOLUMES_PATH_PREFIX = "/Volumes/"
-# Finds `mlflow-attachment://` references anywhere in text, such as a serialized span.
-_ATTACHMENT_REF_RE = re.compile(r"mlflow-attachment://[^\s\"'\\]+")
+# Finds `mlflow-attachment://` references anywhere in text, such as a serialized span. A reference
+# only holds characters its query can carry unescaped, so it ends at others, such as the `)` closing
+# a markdown link. A trailing `.`, `:` or `?` is left out too, since it ends the sentence around it.
+_ATTACHMENT_REF_RE = re.compile(r"mlflow-attachment://[\w\-.~%+=&?/:]*[\w\-~%+=&/]", re.ASCII)
 
 
 def _volume_full_name(volume_path: str) -> str | None:

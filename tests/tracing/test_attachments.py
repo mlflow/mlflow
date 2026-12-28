@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from mlflow.exceptions import MlflowException
-from mlflow.tracing.attachments import Attachment, _volume_full_name
+from mlflow.tracing.attachments import _ATTACHMENT_REF_RE, Attachment, _volume_full_name
 
 
 def test_attachment_init():
@@ -146,6 +146,40 @@ def test_parse_ref_rejects_volume_path_outside_a_volume(query):
 )
 def test_volume_full_name(volume_path, expected):
     assert _volume_full_name(volume_path) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{ref}",
+        '{{"photo": "{ref}"}}',
+        "![claim photo]({ref})",
+        "See {ref}.",
+        "See {ref}, then reply.",
+        "Is this the photo: {ref}?",
+        "Photo: {ref}: a dented door",
+        "[{ref}]",
+        "<{ref}>",
+        "Photo:\n{ref}\nNext line",
+    ],
+)
+@pytest.mark.parametrize(
+    "ref",
+    [
+        Attachment(content_type="image/png", content_bytes=b"png").ref("tr-123"),
+        Attachment.from_uc_volume("/Volumes/main/claims/photos/claim 1.png").ref("tr-123"),
+    ],
+)
+def test_attachment_ref_regex_finds_exactly_the_ref_in_text(text, ref):
+    assert _ATTACHMENT_REF_RE.findall(text.format(ref=ref)) == [ref]
+
+
+def test_attachment_ref_regex_keeps_unescaped_slashes():
+    ref = (
+        "mlflow-attachment://abc?content_type=image/png&trace_id=tr-123"
+        "&volume_path=/Volumes/main/claims/photos/claim_1.png"
+    )
+    assert _ATTACHMENT_REF_RE.findall(f"![claim photo]({ref})") == [ref]
 
 
 def test_from_file_nonexistent_path():
