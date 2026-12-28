@@ -355,6 +355,39 @@ def test_float_numeric_attribute_is_not_truncated_for_logged_models(
 
 
 @pytest.mark.parametrize(
+    ("filter_string", "expected_model_ids"),
+    [
+        ("creation_time = 2", ["model-2"]),
+        ("creation_time != 2", ["model-1", "model-3"]),
+        ("creation_time > 2", ["model-3"]),
+        ("creation_time >= 2", ["model-2", "model-3"]),
+        ("creation_time < 2", ["model-1"]),
+        ("creation_time <= 2", ["model-1", "model-2"]),
+        ("attributes.creation_time > 2", ["model-3"]),
+        # The alias applies only to attributes, not to params with the same name
+        ("params.creation_time = '1'", ["model-1"]),
+    ],
+)
+def test_creation_time_alias_filter_for_logged_models(filter_string, expected_model_ids):
+    models = [
+        LoggedModel(
+            experiment_id="0",
+            model_id=f"model-{timestamp}",
+            name=f"model-{timestamp}",
+            artifact_location=f"file:///tmp/model-{timestamp}",
+            creation_timestamp=timestamp,
+            last_updated_timestamp=timestamp + 10,
+            params={"creation_time": str(timestamp)},
+        )
+        for timestamp in (1, 2, 3)
+    ]
+
+    filtered = SearchLoggedModelsUtils.filter_logged_models(models, filter_string)
+
+    assert [model.model_id for model in filtered] == expected_model_ids
+
+
+@pytest.mark.parametrize(
     ("filter_string", "parsed_filter"),
     [
         ("params.m = 'LR'", [{"type": "parameter", "comparator": "=", "key": "m", "value": "LR"}]),

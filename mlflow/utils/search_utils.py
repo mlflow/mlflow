@@ -2740,6 +2740,9 @@ class SearchLoggedModelsUtils(SearchUtils):
     VALID_TAG_COMPARATORS = {"!=", "=", "LIKE", "ILIKE"}
     VALID_PARAM_COMPARATORS = {"!=", "=", "LIKE", "ILIKE"}
     VALID_ORDER_BY_ATTRIBUTE_KEYS = VALID_SEARCH_ATTRIBUTE_KEYS
+    ATTRIBUTE_ALIASES = {
+        "creation_time": "creation_timestamp",
+    }
 
     @classmethod
     def _does_logged_model_match_clause(
@@ -2770,7 +2773,7 @@ class SearchLoggedModelsUtils(SearchUtils):
         elif cls.is_tag(key_type, comparator):
             lhs = model.tags.get(key, None)
         elif cls.is_numeric_attribute(key_type, key, comparator):
-            lhs = getattr(model, key)
+            lhs = getattr(model, cls.ATTRIBUTE_ALIASES.get(key, key))
             if isinstance(value, str):
                 value = int(value)
         elif hasattr(model, key):
@@ -2861,11 +2864,11 @@ class SearchLoggedModelsUtils(SearchUtils):
                 "`dataset_digest` can only be specified if `dataset_name` is also specified."
             )
 
-        aliases = {
-            "creation_time": "creation_timestamp",
-        }
         return cls.OrderBy(
-            aliases.get(field_name, field_name), ascending, dataset_name, dataset_digest
+            cls.ATTRIBUTE_ALIASES.get(field_name, field_name),
+            ascending,
+            dataset_name,
+            dataset_digest,
         )
 
     @classmethod
