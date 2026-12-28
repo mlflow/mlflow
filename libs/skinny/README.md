@@ -7,8 +7,8 @@
 | File               | Description                                                                     |
 | ------------------ | ------------------------------------------------------------------------------- |
 | `mlflow`           | A symlink that points to the `mlflow` directory in the root of the repository.  |
-| `pyproject.toml`   | The package metadata. Autogenerate by [`dev/pyproject.py`](../dev/pyproject.py) |
-| `README_SKINNY.md` | The package description. Autogenerate by [`dev/skinny.py`](../dev/pyproject.py) |
+| `pyproject.toml`   | The package metadata. Autogenerate by [`dev/pyproject.py`](../../dev/pyproject.py) |
+| `README_SKINNY.md` | The package description. Autogenerate by [`dev/skinny.py`](../../dev/pyproject.py) |
 
 ## Installation
 
