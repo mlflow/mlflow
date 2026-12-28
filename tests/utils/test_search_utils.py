@@ -354,6 +354,133 @@ def test_float_numeric_attribute_is_not_truncated_for_logged_models(
     assert [model.model_id for model in filtered] == expected_model_ids
 
 
+@pytest.mark.parametrize("reverse_metrics", [False, True])
+@pytest.mark.parametrize(
+    ("datasets", "filter_string", "expected_names"),
+    [
+        (None, None, ["train_step_2", "train_only", "same_step"]),
+        (None, "metrics.loss < 0.5", ["train_step_2", "train_only"]),
+        ([{"dataset_name": "test"}], None, ["same_step", "train_step_2"]),
+        ([{"dataset_name": "test"}], "metrics.loss < 0.5", ["same_step"]),
+        (
+            [{"dataset_name": "test", "dataset_digest": "digest"}],
+            "metrics.loss > 0.5",
+            ["train_step_2"],
+        ),
+        ([{"dataset_name": "train"}], "metrics.loss > 0.5", ["same_step"]),
+    ],
+)
+def test_logged_models_filter_and_sort_use_latest_metric_across_datasets(
+    datasets, filter_string, expected_names, reverse_metrics
+):
+    # Same rows and expectations as the SQLAlchemy store test
+    # `test_search_logged_models_datasets_narrow_metric_filter_and_order_by`.
+    rows = {
+        "train_step_2": [("train", 0.1, 1000, 2), ("test", 0.9, 2000, 1)],
+        "same_step": [("test", 0.4, 1000, 0), ("train", 0.6, 1001, 0)],
+        "train_only": [("train", 0.3, 1000, 0)],
+    }
+    models = [
+        LoggedModel(
+            experiment_id="0",
+            model_id=name,
+            name=name,
+            artifact_location=f"file:///tmp/{name}",
+            creation_timestamp=0,
+            last_updated_timestamp=0,
+            metrics=[
+                Metric(
+                    "loss",
+                    value,
+                    timestamp,
+                    step,
+                    model_id=name,
+                    dataset_name=dataset_name,
+                    dataset_digest="digest",
+                )
+                for dataset_name, value, timestamp, step in (
+                    reversed(metrics) if reverse_metrics else metrics
+                )
+            ],
+        )
+        for name, metrics in rows.items()
+    ]
+
+    filtered = SearchLoggedModelsUtils.filter_logged_models(models, filter_string, datasets)
+    ordered = SearchLoggedModelsUtils.sort(filtered, [{"field_name": "metrics.loss"}], datasets)
+
+    assert [model.name for model in ordered] == expected_names
+
+
+@pytest.mark.parametrize("reverse_metrics", [False, True])
+@pytest.mark.parametrize(
+    ("value", "filter_string", "expected_match"),
+    [
+        (0.6, "metrics.loss > 0.5", True),
+        # NaN ranks as 0, so it is the latest value here and doesn't match.
+        (-0.6, "metrics.loss < 0", False),
+    ],
+)
+def test_logged_models_filter_ranks_nan_metric_as_zero(
+    value, filter_string, expected_match, reverse_metrics
+):
+    metrics = [
+        Metric("loss", float("nan"), 1000, 0, dataset_name="train", dataset_digest="digest"),
+        Metric("loss", value, 1000, 0, dataset_name="test", dataset_digest="digest"),
+    ]
+    model = LoggedModel(
+        experiment_id="0",
+        model_id="model",
+        name="model",
+        artifact_location="file:///tmp/model",
+        creation_timestamp=0,
+        last_updated_timestamp=0,
+        metrics=metrics[::-1] if reverse_metrics else metrics,
+    )
+
+    filtered = SearchLoggedModelsUtils.filter_logged_models([model], filter_string)
+
+    assert filtered == ([model] if expected_match else [])
+
+
+@pytest.mark.parametrize("reverse_models", [False, True])
+@pytest.mark.parametrize(
+    ("ascending", "expected_names"),
+    [
+        (True, ["low", "high", "nan_new", "missing", "nan_old"]),
+        (False, ["high", "low", "nan_new", "missing", "nan_old"]),
+    ],
+)
+def test_logged_models_sort_places_nan_metric_last(ascending, expected_names, reverse_models):
+    # NaN and missing metrics tie, so the newest model comes first among them.
+    rows = [
+        ("high", 0.5, 0),
+        ("nan_old", float("nan"), 1),
+        ("missing", None, 2),
+        ("low", 0.1, 0),
+        ("nan_new", float("nan"), 3),
+    ]
+    models = [
+        LoggedModel(
+            experiment_id="0",
+            model_id=name,
+            name=name,
+            artifact_location=f"file:///tmp/{name}",
+            creation_timestamp=creation_timestamp,
+            last_updated_timestamp=creation_timestamp,
+            metrics=[] if value is None else [Metric("loss", value, 1000, 0)],
+        )
+        for name, value, creation_timestamp in rows
+    ]
+
+    ordered = SearchLoggedModelsUtils.sort(
+        models[::-1] if reverse_models else models,
+        [{"field_name": "metrics.loss", "ascending": ascending}],
+    )
+
+    assert [model.name for model in ordered] == expected_names
+
+
 @pytest.mark.parametrize(
     ("filter_string", "parsed_filter"),
     [

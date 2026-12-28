@@ -2744,7 +2744,7 @@ class FileStore(AbstractStore):
             models = self._list_models(experiment_id)
             all_models.extend(models)
         filtered = SearchLoggedModelsUtils.filter_logged_models(all_models, filter_string, datasets)
-        sorted_logged_models = SearchLoggedModelsUtils.sort(filtered, order_by)
+        sorted_logged_models = SearchLoggedModelsUtils.sort(filtered, order_by, datasets)
         logged_models, next_page_token = SearchLoggedModelsUtils.paginate(
             sorted_logged_models, page_token, max_results
         )
