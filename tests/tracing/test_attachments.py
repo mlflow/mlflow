@@ -163,14 +163,15 @@ def test_volume_full_name(volume_path, expected):
         "Photo:\n{ref}\nNext line",
     ],
 )
-@pytest.mark.parametrize(
-    "ref",
-    [
-        Attachment(content_type="image/png", content_bytes=b"png").ref("tr-123"),
-        Attachment.from_uc_volume("/Volumes/main/claims/photos/claim 1.png").ref("tr-123"),
-    ],
-)
-def test_attachment_ref_regex_finds_exactly_the_ref_in_text(text, ref):
+@pytest.mark.parametrize("volume_path", [None, "/Volumes/main/claims/photos/claim 1.png"])
+def test_attachment_ref_regex_finds_exactly_the_ref_in_text(text, volume_path):
+    # Built here rather than in the parameters: each ref has a random ID, and pytest-xdist workers
+    # must collect the same test IDs.
+    if volume_path is None:
+        attachment = Attachment(content_type="image/png", content_bytes=b"png")
+    else:
+        attachment = Attachment.from_uc_volume(volume_path)
+    ref = attachment.ref("tr-123")
     assert _ATTACHMENT_REF_RE.findall(text.format(ref=ref)) == [ref]
 
 

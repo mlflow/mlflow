@@ -961,7 +961,7 @@ def test_issue_client_forwards_extended_options():
     ("tracking_uri", "expected_server_uri"),
     [
         ("databricks://my-profile", "databricks://my-profile"),
-        ("sqlite:///mlruns.db", "databricks"),
+        ("http://localhost:5000", "databricks"),
     ],
 )
 def test_volume_files_uses_databricks_credentials_for_the_tracking_uri(
