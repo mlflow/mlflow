@@ -2335,6 +2335,17 @@ def test_evaluate_with_trace_column_preserves_traces():
             ],
             {"a/value": "last"},
         ),
+        (
+            [
+                {"assessment_name": "a", "expectation": {"value": "new"}},
+                {"assessment_name": "a", "expectation": {"value": "old"}, "valid": False},
+            ],
+            {"a/value": "new"},
+        ),
+        (
+            [{"assessment_name": "a", "expectation": {"value": "old"}, "valid": False}],
+            {},
+        ),
     ],
 )
 def test_get_assessment_values_same_name_precedence(assessments, expected):
@@ -2359,3 +2370,10 @@ def test_get_assessment_values_reads_expectation_value(value):
     assert _get_assessment_values([expectation.to_dictionary()], run_id="run") == {
         "expected/value": value
     }
+
+
+def test_get_assessment_values_skips_overridden_expectation_dictionary():
+    new = Expectation(name="expected", value="new", overrides="a-old")
+    old = Expectation(name="expected", value="old", valid=False)
+    assessments = [new.to_dictionary(), old.to_dictionary()]
+    assert _get_assessment_values(assessments, run_id="run") == {"expected/value": "new"}
