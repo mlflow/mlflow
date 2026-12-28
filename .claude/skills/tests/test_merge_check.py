@@ -45,26 +45,30 @@ def test_rationale_length(cli: ModuleType, length: int) -> None:
             cli.verdict(json.dumps(payload))
 
 
-@pytest.mark.parametrize("revoked", [False, True])
+@pytest.mark.parametrize(
+    ("state", "body", "approved"),
+    [
+        ("APPROVED", "", True),
+        ("COMMENTED", "### 🟢 Approval recommended", False),
+        ("CHANGES_REQUESTED", "", False),
+    ],
+)
 def test_approvals_count_across_commits(
-    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, revoked: bool
+    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, state: str, body: str, approved: bool
 ) -> None:
     base = {"submitted_at": SUBMITTED_AT, "commit_id": "current"}
     copilot = base | {"user": {"login": cli.COPILOT}}
-    recommended = "### 🟢 Approval recommended"
     reviews = [
-        copilot | {"commit_id": "old", "state": "COMMENTED", "body": recommended},
+        copilot | {"commit_id": "old", "state": state, "body": body},
         base | {"user": {"login": "mlflow-review[bot]"}, "state": "APPROVED"},
     ]
-    if revoked:
-        reviews.append(copilot | {"state": "CHANGES_REQUESTED"})
     gh = Mock(return_value=json.dumps([reviews]))
     monkeypatch.setattr(cli, "gh", gh)
 
     approvals = cli.approved_reviews(123)
-    assert (cli.COPILOT in approvals) == (not revoked)
-    if not revoked:
-        assert approvals[cli.COPILOT] == review(cli.COPILOT, "old", recommended)
+    assert (cli.COPILOT in approvals) == approved
+    if approved:
+        assert approvals[cli.COPILOT] == review(cli.COPILOT, "old", body)
     assert approvals[cli.MLFLOW_REVIEW] == review(cli.MLFLOW_REVIEW, "current", "")
     gh.assert_called_once_with(
         "api", "--paginate", "--slurp", "repos/mlflow/mlflow/pulls/123/reviews?per_page=100"
@@ -172,6 +176,7 @@ def test_candidate_changes_with_run_settings(
 TRIAGE_PR = {
     "number": 123,
     "state": "OPEN",
+    "reviewDecision": "APPROVED",
     "isDraft": False,
     "author": {"login": "app/mlflow-app"},
     "isCrossRepository": False,
@@ -210,6 +215,17 @@ def test_candidate_excludes_internal_issue_fixes(
     else:
         approvals.assert_not_called()
         gh.assert_not_called()
+
+
+def test_candidate_skips_requested_changes(
+    cli: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BASE_BRANCH", "master")
+    gh = Mock()
+    monkeypatch.setattr(cli, "gh", gh)
+
+    assert cli.candidate(TRIAGE_PR | {"reviewDecision": "CHANGES_REQUESTED"}) is None
+    gh.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -521,6 +537,7 @@ def test_auto_merge_summarizes_all_verdicts_and_only_submits_positives(
     [
         ({}, [], "Enabled auto-merge"),
         ({"mergeStateStatus": "BLOCKED"}, [], "Enabled auto-merge"),
+        ({"reviewDecision": "CHANGES_REQUESTED"}, [], "ineligible"),
         ({"mergeStateStatus": "BLOCKED"}, ["mlflow-review[bot]"], "ineligible"),
         ({"mergeStateStatus": "DIRTY"}, [], "Waiting"),
         ({"mergeStateStatus": "UNKNOWN"}, [], "Waiting"),
@@ -553,6 +570,7 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
         "number": 123,
         "id": "PR_123",
         "mergeStateStatus": "CLEAN",
+        "reviewDecision": "APPROVED",
         "state": "OPEN",
         "isDraft": False,
         "isCrossRepository": False,
@@ -599,7 +617,7 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
     cli.auto_merge()
 
     pulls.assert_called_once_with(["123"])
-    if change.keys() & {"isCrossRepository", "isDraft", "state"}:
+    if change.keys() & {"isCrossRepository", "isDraft", "state", "reviewDecision"}:
         approvals.assert_not_called()
     else:
         approvals.assert_called_once_with(123)

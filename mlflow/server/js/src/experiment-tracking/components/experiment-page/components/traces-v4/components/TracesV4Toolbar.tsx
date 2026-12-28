@@ -13,10 +13,12 @@ import {
 import type { ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
 import { DetectIssuesButton, shouldEnableSessionGrouping } from '@databricks/web-shared/genai-traces-table';
 import {
+  isClauseComplete,
   TraceFilterButton,
   type TraceFilterButtonProps,
   type ColumnSelectorOption,
   type FilterFieldDef,
+  type GenericColumnOption,
   type SortDirection,
   type ReorderableTraceColumnOption,
   type TraceColumnId,
@@ -32,7 +34,7 @@ import { TracesV4DateSelector, TracesV4RefreshButton } from './TracesV4DateSelec
 import { TracesV4DisplayButton, type TracesV4ColumnGroup } from './TracesV4DisplayButton';
 import { TracesV4ActionsButton } from './TracesV4ActionsButton';
 import { type TracesV4TraceActions } from '../hooks/useTracesV4TraceActions';
-import { useMlflowTraceFilterFields } from '../utils/filterModel';
+import { isAssessmentRangeOperator, parseAssessmentNumber, useMlflowTraceFilterFields } from '../utils/filterModel';
 
 export interface TracesV4ToolbarParams {
   filterModel: TraceFilterModel;
@@ -47,6 +49,8 @@ export interface TracesV4ToolbarParams {
   columnOrder: string[];
   /** Reorders a column (drag or Ctrl+Arrow) in the column selector; moves `active` to `target`. */
   onReorderColumn: (activeColumn: string, targetColumn: string) => void;
+  /** Always-visible columns pinned before the reorderable Display options. */
+  fixedColumns?: GenericColumnOption[];
   /** Assessment column selection (dynamic, per-page) rendered as a group in the column selector. */
   assessmentColumns: TracesV4AssessmentColumns;
   /** Custom (tag + metadata) column selection (dynamic, per-page). Omit to offer no custom columns. */
@@ -62,7 +66,9 @@ export interface TracesV4ToolbarParams {
   isGroupedBySession: boolean;
   /** Toggle session grouping on/off. */
   onToggleSessionGrouping: (next: boolean) => void;
+  sessionLevelControl?: React.ReactNode;
   selectionCount: number;
+  showSelectionDropdown?: boolean;
   onBulkDelete: () => void;
   /** True while any trace-search query is fetching — drives the refresh button's spin state. */
   isRefreshing: boolean;
@@ -74,9 +80,8 @@ export interface TracesV4ToolbarParams {
   /** Opens the AI issue-detection modal (seeded with the current selection). Omit to hide the button. */
   onDetectIssues?: () => void;
   /**
-   * A detection already in flight, which the button offers to cancel rather than starting a
-   * second one. Omit when none is running. `isStarting` covers the gap before the run exists:
-   * the button spins, since there is nothing to cancel yet.
+   * The latest detection in flight, which the primary control offers to cancel. A selected-trace
+   * action can start a concurrent run. `isStarting` covers the gap before the run exists.
    */
   inProgressIssueDetection?: { isStarting: boolean; onCancel?: () => Promise<void> };
   /** The "Views" saved-views dropdown, rendered far left (before the date selector). Omit to hide it. */
@@ -90,6 +95,7 @@ export interface TracesV4ToolbarParams {
   traces?: ModelTraceInfoV3[];
   /** Replaces the Filters button's fields (default: the trace filter fields for these traces). */
   filterFields?: FilterFieldDef[];
+  filterButtonRef?: TraceFilterButtonProps['filterButtonRef'];
   /** Explains the Filters button's matching semantics (default: none). */
   filterDescription?: TraceFilterButtonProps['description'];
   /** Rejects an Apply in the Filters button while keeping the draft editable (default: none). */
@@ -191,6 +197,7 @@ export const useTracesV4ToolbarSlots = ({
   density,
   onDensityChange,
   selectionCount,
+  showSelectionDropdown = true,
   onBulkDelete,
   isRefreshing,
   experimentId,
@@ -202,6 +209,7 @@ export const useTracesV4ToolbarSlots = ({
   hideFilterButton = false,
   traces,
   filterFields: filterFieldsOverride,
+  filterButtonRef,
   filterDescription,
   validateFilters,
   showSessionGrouping = true,
@@ -209,12 +217,13 @@ export const useTracesV4ToolbarSlots = ({
   showSessionViewSwitch = false,
   isGroupedBySession,
   onToggleSessionGrouping,
+  sessionLevelControl,
   columnOrder,
   onReorderColumn,
+  fixedColumns = [],
 }: TracesV4ToolbarParams): TracesV4ToolbarSlots => {
   const intl = useIntl();
   const { theme } = useDesignSystemTheme();
-  const hasSelection = selectionCount > 0;
   const tracesViewLabel = intl.formatMessage({
     defaultMessage: 'Traces',
     description: 'Trace table view switcher option',
@@ -225,6 +234,22 @@ export const useTracesV4ToolbarSlots = ({
   });
   const defaultFilterFields = useMlflowTraceFilterFields(assessmentColumns.candidateNames, traces);
   const filterFields = filterFieldsOverride ?? defaultFilterFields;
+  const effectiveValidateFilters = (next: TraceFilterModel): string | undefined => {
+    const hasInvalidAssessmentRange = next.some(
+      (clause) =>
+        (clause.field === 'assessment' || clause.field === 'expectation') &&
+        isClauseComplete(clause) &&
+        isAssessmentRangeOperator(clause.operator) &&
+        parseAssessmentNumber(clause.value) === undefined,
+    );
+    if (hasInvalidAssessmentRange) {
+      return intl.formatMessage({
+        defaultMessage: 'Enter a valid number for numeric comparison operators.',
+        description: 'Validation error when a non-numeric value is used with a numeric assessment filter operator',
+      });
+    }
+    return validateFilters?.(next);
+  };
 
   // While grouped by session the table force-shows the Session column, so lock its column-selector
   // toggle (checked + disabled) rather than letting an unchecking click silently no-op.
@@ -281,21 +306,34 @@ export const useTracesV4ToolbarSlots = ({
         },
         { column: name },
       );
-    return columnOrder.flatMap((id) => {
-      const standard = standardById.get(id as TraceColumnId);
-      if (standard) {
-        return [{ ...standard, reorderLabel: reorderLabelFor(columnDisplayText[id as TraceColumnId]) }];
-      }
-      const assessment = assessmentById.get(id);
-      if (assessment) {
-        return [{ ...assessment, reorderLabel: reorderLabelFor(String(assessment.label)) }];
-      }
-      return [];
-    });
+    const fixedColumnIds = new Set(fixedColumns.map(({ id }) => id));
+    return [
+      ...fixedColumns.map((option) => ({
+        ...option,
+        disabled: true,
+        reorderDisabled: true,
+        reorderLabel: reorderLabelFor(typeof option.label === 'string' ? option.label : option.id),
+      })),
+      ...columnOrder.flatMap((id) => {
+        if (fixedColumnIds.has(id)) {
+          return [];
+        }
+        const standard = standardById.get(id as TraceColumnId);
+        if (standard) {
+          return [{ ...standard, reorderLabel: reorderLabelFor(columnDisplayText[id as TraceColumnId]) }];
+        }
+        const assessment = assessmentById.get(id);
+        if (assessment) {
+          return [{ ...assessment, reorderLabel: reorderLabelFor(String(assessment.label)) }];
+        }
+        return [];
+      }),
+    ];
   }, [
     columnOrder,
     assessmentColumns.selectorOptions,
     columnDisplayText,
+    fixedColumns,
     intl,
     isGroupedBySession,
     groupedLockedColumns,
@@ -415,6 +453,7 @@ export const useTracesV4ToolbarSlots = ({
       <>
         {savedViewsButton}
         {sessionViewSwitch}
+        {sessionLevelControl}
         <TracesV4DateSelector experimentId={experimentId} />
       </>
     ),
@@ -427,8 +466,9 @@ export const useTracesV4ToolbarSlots = ({
         onClearAll={onClearFilters}
         activeCount={activeFilterCount}
         renderTrigger={renderTrigger}
+        filterButtonRef={hideFilterButton ? filterButtonRef : undefined}
         description={filterDescription}
-        validateFilters={validateFilters}
+        validateFilters={effectiveValidateFilters}
       />
     ),
     rightControls: (
@@ -436,12 +476,13 @@ export const useTracesV4ToolbarSlots = ({
         {!hideFilterButton && (
           <TraceFilterButton
             fields={filterFields}
+            filterButtonRef={filterButtonRef}
             filterModel={filterModel}
             onChange={onFilterChange}
             onClearAll={onClearFilters}
             activeCount={activeFilterCount}
             description={filterDescription}
-            validateFilters={validateFilters}
+            validateFilters={effectiveValidateFilters}
           />
         )}
         {showSessionGrouping && shouldEnableSessionGrouping() && !showSessionViewSwitch && (
@@ -486,7 +527,14 @@ export const useTracesV4ToolbarSlots = ({
           }}
           columnGroups={columnGroups}
         />
-        {hasSelection && (
+        {selectionCount > 0 &&
+          shouldEnableIssueDetection() &&
+          onDetectIssues &&
+          inProgressIssueDetection &&
+          !inProgressIssueDetection.isStarting && (
+            <DetectIssuesButton componentId="mlflow.traces-v4.detect-selected-issues-button" onClick={onDetectIssues} />
+          )}
+        {showSelectionDropdown && selectionCount > 0 && (
           <TracesV4ActionsButton
             selectionCount={selectionCount}
             onDelete={onBulkDelete}

@@ -98,6 +98,17 @@ describe('ExperimentEvaluationRunsDisplayButton', () => {
     });
   });
 
+  test('sorts by Quality when the column is visible', async () => {
+    const user = userEvent.setup();
+    const { setSorting } = renderDisplay({ selectedColumns: { quality: true } });
+
+    await user.click(await screen.findByRole('button', { name: 'Display' }));
+    await user.click(screen.getByRole('menuitem', { name: /^Sort/ }));
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Quality (ascending)' }));
+
+    expect(setSorting).toHaveBeenCalledWith([{ id: 'quality', desc: false }]);
+  });
+
   test('offers lineage group-by options only for runs that have lineage tags', async () => {
     const user = userEvent.setup();
     const { setGroupByConfig } = renderDisplay({

@@ -15,7 +15,11 @@ from mlflow.entities.span import Span, create_mlflow_span
 from mlflow.entities.trace_info import TraceInfo
 from mlflow.entities.trace_state import TraceState
 from mlflow.entities.workspace import Workspace
-from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES, MLFLOW_TRACKING_URI
+from mlflow.environment_variables import (
+    MLFLOW_ALLOW_UNSAFE_SQLITE_RLIKE,
+    MLFLOW_ENABLE_WORKSPACES,
+    MLFLOW_TRACKING_URI,
+)
 from mlflow.store.db.db_types import MSSQL, MYSQL, POSTGRES, SQLITE
 from mlflow.store.tracking import SEARCH_MAX_RESULTS_DEFAULT
 from mlflow.store.tracking.dbmodels.models import (
@@ -44,6 +48,7 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlParam,
     SqlRun,
     SqlScorer,
+    SqlScorerTag,
     SqlScorerVersion,
     SqlSkill,
     SqlSkillAlias,
@@ -69,6 +74,11 @@ ARTIFACT_URI = "artifact_folder"
 pytestmark = pytest.mark.notrackingurimock
 
 IS_MSSQL = MLFLOW_TRACKING_URI.get() and MLFLOW_TRACKING_URI.get().startswith("mssql+pyodbc")
+
+
+@pytest.fixture
+def enable_sqlite_rlike(monkeypatch):
+    monkeypatch.setenv(MLFLOW_ALLOW_UNSAFE_SQLITE_RLIKE.name, "true")
 
 
 @pytest.fixture(params=[False, True], ids=["workspace-disabled", "workspace-enabled"])
@@ -165,6 +175,7 @@ def _cleanup_database(store: SqlAlchemyStore):
             SqlExperimentTag,
             SqlOnlineScoringConfig,
             SqlScorerVersion,
+            SqlScorerTag,
             SqlScorer,
             SqlGatewaySecret,
             SqlMCPAccessEndpoint,

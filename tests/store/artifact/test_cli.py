@@ -157,6 +157,49 @@ def test_list_artifacts_with_run_id(run_with_artifact, extra_args, expected):
     assert _run_list_artifacts_command(["--run-id", run.info.run_id, *extra_args]) == expected
 
 
+@pytest.mark.parametrize(
+    ("option", "path", "expected"),
+    [
+        ("-u", "", ["test"]),
+        ("--artifact-uri", "test", ["test/file.txt"]),
+        ("-u", "test/", ["file.txt"]),
+    ],
+)
+def test_list_artifacts_with_artifact_uri(run_with_artifact, option, path, expected):
+    run, _, _ = run_with_artifact
+    uri = f"runs:/{run.info.run_id}/{path}"
+    assert _run_list_artifacts_command([option, uri]) == expected
+
+
+def test_list_artifacts_with_storage_artifact_uri(run_with_artifact):
+    run, _, _ = run_with_artifact
+    uri = f"{run.info.artifact_uri}/test"
+    assert _run_list_artifacts_command(["-u", uri]) == ["test/file.txt"]
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        ([], "Specify exactly one of --run-id or --artifact-uri"),
+        (
+            ["-r", "run-id", "-u", "runs:/run-id/"],
+            "Specify exactly one of --run-id or --artifact-uri",
+        ),
+        (["--run-id", ""], "--run-id cannot be empty"),
+        (["--artifact-uri", ""], "--artifact-uri cannot be empty"),
+        (
+            ["-u", "runs:/run-id/", "-a", "test"],
+            "--artifact-path cannot be used with --artifact-uri",
+        ),
+        (["-u", "runs:/run-id/", "-a", ""], "--artifact-path cannot be used with --artifact-uri"),
+    ],
+)
+def test_list_artifacts_invalid_options(args, message):
+    resp = CliRunner().invoke(list_artifacts, args=args)
+    assert resp.exit_code == 2
+    assert message in resp.output
+
+
 def test_list_artifacts_includes_logged_model_artifacts():
     class Echo(mlflow.pyfunc.PythonModel):
         def predict(self, context, model_input):

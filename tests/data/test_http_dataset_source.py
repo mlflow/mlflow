@@ -1,9 +1,11 @@
+import io
 import json
 import os
 from unittest import mock
 
 import pandas as pd
 import pytest
+from requests import Response
 
 from mlflow.data.dataset_source_registry import get_dataset_source_from_json, resolve_dataset_source
 from mlflow.data.http_dataset_source import HTTPDatasetSource
@@ -172,6 +174,54 @@ def test_source_load_with_content_disposition_header_invalid_filename(filename):
 
         with pytest.raises(MlflowException, match="Invalid filename in Content-Disposition header"):
             source.load()
+
+
+@pytest.mark.parametrize(
+    ("content_disposition", "expected_filename"),
+    [
+        ("attachment; filename=data.csv; size=8", "data.csv"),
+        ('attachment; filename="a;b.csv"; size=8', "a;b.csv"),
+        ("attachment; filename=my data.csv", "my data.csv"),
+        ("attachment; filename=data_e.csv; filename*=UTF-8''data_%C3%A9.csv", "data_é.csv"),
+        ("attachment; filename*=UTF-8''data_%C3%A9.csv; filename=data_e.csv", "data_é.csv"),
+        ("attachment; filename*=UTF-8''data_%C3%A9.csv", "data_é.csv"),
+        ("attachment; size=8", "url.csv"),
+    ],
+)
+def test_source_load_with_content_disposition_parameters(
+    tmp_path, content_disposition, expected_filename
+):
+    response = Response()
+    response.status_code = 200
+    response.headers["Content-Disposition"] = content_disposition
+    response.raw = io.BytesIO(b"a,b\n1,2\n")
+
+    with mock.patch(
+        "mlflow.data.http_dataset_source.cloud_storage_http_request", return_value=response
+    ) as mock_request:
+        loaded = HTTPDatasetSource("http://mywebsite.com/url.csv").load(dst_path=tmp_path)
+
+    mock_request.assert_called_once()
+    assert loaded == str(tmp_path / expected_filename)
+    assert (tmp_path / expected_filename).read_bytes() == b"a,b\n1,2\n"
+
+
+def test_source_load_with_content_disposition_encoded_path_is_rejected(tmp_path):
+    response = Response()
+    response.status_code = 200
+    response.headers["Content-Disposition"] = (
+        "attachment; filename=data.csv; filename*=UTF-8''..%2Fdata.csv"
+    )
+
+    with (
+        mock.patch(
+            "mlflow.data.http_dataset_source.cloud_storage_http_request", return_value=response
+        ) as mock_request,
+        pytest.raises(MlflowException, match="Invalid filename in Content-Disposition header"),
+    ):
+        HTTPDatasetSource("http://mywebsite.com/url.csv").load(dst_path=tmp_path)
+
+    mock_request.assert_called_once()
 
 
 @pytest.mark.skipif(not is_windows(), reason="This test only passes on Windows")

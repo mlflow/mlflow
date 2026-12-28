@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING, Any, Literal
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import Response
 from pydantic import (
@@ -24,7 +25,12 @@ from mlflow.entities.mcp_server import (
 )
 from mlflow.entities.mcp_server_version import ConnectOptionSettings, MCPServerVersion
 from mlflow.exceptions import MlflowException
-from mlflow.protos.databricks_pb2 import PERMISSION_DENIED, RESOURCE_ALREADY_EXISTS, ErrorCode
+from mlflow.protos.databricks_pb2 import (
+    PERMISSION_DENIED,
+    RESOURCE_ALREADY_EXISTS,
+    TEMPORARILY_UNAVAILABLE,
+    ErrorCode,
+)
 from mlflow.server._request_keys import (
     MCP_SERVER_ALLOWED_ACTIONS,
     MCP_SERVER_DESCRIPTION_SOURCES,
@@ -32,6 +38,7 @@ from mlflow.server._request_keys import (
     SCOPED_MCP_SERVER_FILTER,
 )
 from mlflow.server._search_limits import scoped_search_limit_error
+from mlflow.server.constants import ARTIFACTS_ONLY_ENV_VAR
 from mlflow.server.mlflow_response import mlflow_exception_response
 from mlflow.utils.validation import (
     _MAX_MCP_TOOLS_PER_LIST,
@@ -598,7 +605,20 @@ def _update_mcp_access_endpoint_kwargs(
     return kwargs
 
 
-mcp_server_router = APIRouter(tags=["MCP Server Registry"])
+def _ensure_tracking_server_enabled() -> None:
+    if os.environ.get(ARTIFACTS_ONLY_ENV_VAR):
+        raise MlflowException(
+            "MCP Server Registry endpoints are disabled when the MLflow server is running in "
+            "`--artifacts-only` mode. To enable tracking server functionality, run "
+            "`mlflow server` without `--artifacts-only`.",
+            error_code=TEMPORARILY_UNAVAILABLE,
+        )
+
+
+mcp_server_router = APIRouter(
+    tags=["MCP Server Registry"],
+    dependencies=[Depends(_ensure_tracking_server_enabled)],
+)
 
 
 @mcp_server_router.post("", response_model=MCPServerResponse)

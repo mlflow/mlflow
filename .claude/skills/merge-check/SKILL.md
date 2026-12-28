@@ -28,6 +28,8 @@ Use `title` and `body` to identify the intended outcome. Compare it with the
 `diff` and the reviewers' observations. `reviews` holds the latest approval
 from each bot reviewer, and can be empty. Each entry records the `author`,
 the `commit` examined, when it was `submitted_at`, and the review `body`.
+Count a Copilot review only when GitHub reports its state as `APPROVED`; a
+recommendation in a `COMMENTED` review body is not an approval.
 For each review whose `commit` differs from `head`, rely on its `body` only
 for behavior the later commits leave unchanged.
 

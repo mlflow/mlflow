@@ -19,7 +19,7 @@ from opentelemetry import trace as trace_api
 from opentelemetry.proto.trace.v1.trace_pb2 import Span as OTelProtoSpan
 from opentelemetry.sdk.resources import Resource as _OTelResource
 from opentelemetry.sdk.trace import ReadableSpan as OTelReadableSpan
-from sqlalchemy.dialects import mssql, mysql, postgresql
+from sqlalchemy.dialects import mssql, mysql, postgresql, sqlite
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm.attributes import set_committed_value
 
@@ -43,6 +43,7 @@ from mlflow.entities.trace_state import TraceState
 from mlflow.entities.trace_status import TraceStatus
 from mlflow.entities.workspace import TraceArchivalConfig, Workspace
 from mlflow.environment_variables import (
+    MLFLOW_ALLOW_UNSAFE_SQLITE_RLIKE,
     MLFLOW_SQL_TRACE_ROLLUPS_ENABLED,
     MLFLOW_SQLALCHEMYSTORE_SEARCH_TRACES_TIMEOUT_SECONDS,
     MLFLOW_TRACE_ARCHIVAL_CONFIG,
@@ -66,7 +67,7 @@ from mlflow.protos.databricks_pb2 import (
 from mlflow.store.artifact.artifact_repo import ArtifactRepository
 from mlflow.store.db.db_types import MSSQL, MYSQL, POSTGRES, SQLITE
 from mlflow.store.db.utils import _get_managed_session_maker
-from mlflow.store.tracing.sqlalchemy_store import SqlAlchemyTraceStore
+from mlflow.store.tracing.sqlalchemy_store import SqlAlchemyTraceStore, _batch_span_ids_by_size
 from mlflow.store.tracking.dbmodels.models import (
     SqlSpan,
     SqlSpanMetrics,
@@ -765,6 +766,8 @@ def test_search_traces_order_by_nullable_attribute(store, direction):
         # Search by name
         ("name = 'aaa'", ["tr-1"]),
         ("name != 'aaa'", ["tr-4", "tr-3", "tr-2", "tr-0"]),
+        ("name IN ('aaa', 'bbb')", ["tr-2", "tr-1"]),
+        ("trace.name NOT IN ('aaa')", ["tr-4", "tr-3", "tr-2", "tr-0"]),
         # Search by status
         ("status = 'OK'", ["tr-4", "tr-3", "tr-0"]),
         ("status != 'OK'", ["tr-2", "tr-1"]),
@@ -858,7 +861,7 @@ def test_search_traces_uses_narrow_child_projections(store: SqlAlchemyStore):
         ("invalid = 'foo'", r"Invalid attribute key 'invalid'"),
         ("trace.tags.foo = 'bar'", r"Invalid attribute key 'tags\.foo'"),
         ("trace.status < 'OK'", r"Invalid comparator '<'"),
-        ("name IN ('foo', 'bar')", r"Invalid comparator 'IN'"),
+        ("tag.fruit IN ('apple')", r"Invalid comparator 'IN' for tag 'fruit'"),
     ],
 )
 def test_search_traces_with_invalid_filter(store_with_traces, filter_string, error):
@@ -2296,6 +2299,7 @@ def test_search_traces_assessment_equality_filters_compare_numbers_numerically(
     assert {trace.request_id for trace in traces} == expected_trace_ids
 
 
+@pytest.mark.usefixtures("enable_sqlite_rlike")
 @pytest.mark.parametrize(
     ("filter_string", "expected_trace_ids"),
     [
@@ -2333,8 +2337,8 @@ def test_search_traces_assessment_equality_filters_compare_numbers_numerically(
 def test_search_traces_assessment_pattern_filters_match_decoded_strings(
     store: SqlAlchemyStore, filter_string: str, expected_trace_ids: set[str]
 ):
-    if store.db_type in (SQLITE, MSSQL) and "RLIKE" in filter_string:
-        pytest.skip("RLIKE is not supported on SQLite or MSSQL.")
+    if IS_MSSQL and "RLIKE" in filter_string:
+        pytest.skip("RLIKE is not supported for MSSQL database dialect.")
 
     exp_id = store.create_experiment("test_assessment_pattern_filters")
     source = AssessmentSource(source_type="HUMAN", source_id="user@example.com")
@@ -3092,28 +3096,98 @@ def test_search_traces_with_span_name_like_filters(store: SqlAlchemyStore):
         "span.attributes.model RLIKE '^gpt'",
         "feedback.rating RLIKE '^good$'",
         "expectation.label RLIKE '^success$'",
+        "request RLIKE '^Order'",
+        "trace.response RLIKE 'complete$'",
     ],
 )
-def test_search_traces_rejects_unsupported_rlike(store: SqlAlchemyStore, filter_string: str):
-    if store.db_type not in (SQLITE, MSSQL):
-        pytest.skip("This backend supports RLIKE.")
-
-    exp_id = store.create_experiment("unsupported_rlike")
-    dialect = "SQLite" if store.db_type == SQLITE else "MSSQL"
-    with pytest.raises(
-        MlflowException, match=f"RLIKE operator is not supported for {dialect}.*LIKE or ILIKE"
-    ) as exc:
+def test_search_traces_sqlite_rlike_disabled_by_default(store, monkeypatch, filter_string):
+    if store.db_type != SQLITE:
+        pytest.skip("Only SQLite requires an opt-in for RLIKE.")
+    monkeypatch.delenv(MLFLOW_ALLOW_UNSAFE_SQLITE_RLIKE.name, raising=False)
+    exp_id = store.create_experiment("sqlite_rlike_disabled")
+    with pytest.raises(MlflowException, match="RLIKE is disabled by default on SQLite") as exc:
         store.search_traces([exp_id], filter_string=filter_string)
     assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
+    assert MLFLOW_ALLOW_UNSAFE_SQLITE_RLIKE.name in str(exc.value)
 
 
-@pytest.fixture
-def require_rlike(store: SqlAlchemyStore):
-    if store.db_type in (SQLITE, MSSQL):
-        pytest.skip("RLIKE is not supported on SQLite or MSSQL.")
+@pytest.mark.usefixtures("enable_sqlite_rlike")
+@pytest.mark.parametrize(
+    ("field", "expected_id"),
+    [("request", "request-match"), ("trace.response", "response-match")],
+)
+def test_search_traces_with_preview_filters(store: SqlAlchemyStore, field, expected_id):
+    experiment_id = store.create_experiment("trace_preview_filters")
+    previews = [
+        ("request-match", "Order 42", "Pending"),
+        ("response-match", "Pending", "Order 42"),
+        ("quoted", '"Order 72"', '"Order 72"'),
+        ("lowercase", "order 42", "order 42"),
+        ("trailing-text", "Order 42 pending", "Order 42 pending"),
+        ("missing", None, None),
+    ]
+    for trace_id, request, response in previews:
+        store.start_trace(
+            TraceInfo(
+                trace_id=trace_id,
+                trace_location=trace_location.TraceLocation.from_experiment_id(experiment_id),
+                request_time=0,
+                state=TraceState.OK,
+                request_preview=request,
+                response_preview=response,
+            )
+        )
+
+    traces, _ = store.search_traces([experiment_id], filter_string=f"{field} = 'Order 42'")
+    assert {trace.request_id for trace in traces} == {expected_id}
+
+    regex_filter = f"""{field} RLIKE '^"?Order [0-9]+"?$'"""
+    if store._get_dialect() == MSSQL:
+        with pytest.raises(
+            MlflowException, match="RLIKE operator is not supported for MSSQL"
+        ) as exc:
+            store.search_traces([experiment_id], filter_string=regex_filter)
+        assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    else:
+        traces, _ = store.search_traces([experiment_id], filter_string=regex_filter)
+        assert {trace.request_id for trace in traces} == {expected_id, "quoted"}
+
+        traces, _ = store.search_traces([experiment_id], filter_string=f"{field} RLIKE '.*'")
+        assert {trace.request_id for trace in traces} == {case[0] for case in previews[:-1]}
 
 
-@pytest.mark.usefixtures("require_rlike")
+@pytest.mark.usefixtures("enable_sqlite_rlike")
+@pytest.mark.parametrize(
+    ("dialect", "expected_sql"),
+    [
+        (sqlite.dialect(), "trace_info.request_preview REGEXP"),
+        (postgresql.dialect(), "trace_info.request_preview ~"),
+        (mysql.dialect(), "AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_bin"),
+        (mssql.dialect(), None),
+    ],
+)
+def test_trace_preview_regex_uses_dialect_expression(dialect, expected_sql):
+    pattern = r"^O'Reilly\.[0-9]+$"
+    filter_string = r"request RLIKE '^O''Reilly\.[0-9]+$'"
+    if expected_sql is None:
+        with pytest.raises(MlflowException, match="RLIKE operator is not supported for MSSQL"):
+            sqlalchemy_store_module._get_filter_clauses_for_search_traces(
+                filter_string, None, dialect.name, None
+            )
+        return
+
+    clauses, *_ = sqlalchemy_store_module._get_filter_clauses_for_search_traces(
+        filter_string, None, dialect.name, None
+    )
+    compiled = clauses[0].compile(dialect=dialect)
+    assert expected_sql in str(compiled)
+    if dialect.name == MYSQL:
+        assert "REGEXP" in str(compiled)
+    assert list(compiled.params.values()) == [pattern]
+
+
+@pytest.mark.skipif(IS_MSSQL, reason="RLIKE is not supported for MSSQL database dialect.")
+@pytest.mark.usefixtures("enable_sqlite_rlike")
 def test_search_traces_with_name_rlike_filters(store: SqlAlchemyStore):
     exp_id = store.create_experiment("test_name_rlike")
 
@@ -3154,7 +3228,8 @@ def test_search_traces_with_name_rlike_filters(store: SqlAlchemyStore):
     assert traces[0].request_id == trace4_id
 
 
-@pytest.mark.usefixtures("require_rlike")
+@pytest.mark.skipif(IS_MSSQL, reason="RLIKE is not supported for MSSQL database dialect.")
+@pytest.mark.usefixtures("enable_sqlite_rlike")
 def test_search_traces_with_tag_rlike_filters(store: SqlAlchemyStore):
     exp_id = store.create_experiment("test_tag_rlike")
 
@@ -3187,7 +3262,8 @@ def test_search_traces_with_tag_rlike_filters(store: SqlAlchemyStore):
     assert traces[0].request_id == trace4_id
 
 
-@pytest.mark.usefixtures("require_rlike")
+@pytest.mark.skipif(IS_MSSQL, reason="RLIKE is not supported for MSSQL database dialect.")
+@pytest.mark.usefixtures("enable_sqlite_rlike")
 def test_search_traces_with_span_name_rlike_filters(store: SqlAlchemyStore):
     exp_id = store.create_experiment("test_span_name_rlike")
 
@@ -3257,7 +3333,8 @@ def test_search_traces_with_span_name_rlike_filters(store: SqlAlchemyStore):
     assert traces[0].request_id == trace3_id
 
 
-@pytest.mark.usefixtures("require_rlike")
+@pytest.mark.skipif(IS_MSSQL, reason="RLIKE is not supported for MSSQL database dialect.")
+@pytest.mark.usefixtures("enable_sqlite_rlike")
 def test_search_traces_with_feedback_rlike_filters(store: SqlAlchemyStore):
     exp_id = store.create_experiment("test_feedback_rlike")
 
@@ -3422,7 +3499,8 @@ def test_search_traces_with_tag_is_not_null_filter(store: SqlAlchemyStore):
     assert trace_ids == {trace1_id}
 
 
-@pytest.mark.usefixtures("require_rlike")
+@pytest.mark.skipif(IS_MSSQL, reason="RLIKE is not supported for MSSQL database dialect.")
+@pytest.mark.usefixtures("enable_sqlite_rlike")
 def test_search_traces_with_metadata_rlike_filters(store: SqlAlchemyStore):
     exp_id = store.create_experiment("test_metadata_rlike")
 
@@ -3435,7 +3513,7 @@ def test_search_traces_with_metadata_rlike_filters(store: SqlAlchemyStore):
     _create_trace(store, trace2_id, exp_id, trace_metadata={"version": "v2.0.0-beta"})
     _create_trace(store, trace3_id, exp_id, trace_metadata={"version": "v2.1.5"})
 
-    # Test: RLIKE with semantic version pattern
+    # Test: RLIKE with semantic version pattern (no anchors for SQLite compatibility)
     traces, _ = store.search_traces(
         [exp_id], filter_string='metadata.version RLIKE "v[0-9]+\\.[0-9]+\\.[0-9]"'
     )
@@ -3453,7 +3531,8 @@ def test_search_traces_with_metadata_rlike_filters(store: SqlAlchemyStore):
     assert traces[0].request_id == trace2_id
 
 
-@pytest.mark.usefixtures("require_rlike")
+@pytest.mark.skipif(IS_MSSQL, reason="RLIKE is not supported for MSSQL database dialect.")
+@pytest.mark.usefixtures("enable_sqlite_rlike")
 def test_search_traces_with_client_request_id_rlike_filters(store: SqlAlchemyStore):
     exp_id = store.create_experiment("test_client_request_id_rlike")
 
@@ -3497,7 +3576,8 @@ def test_search_traces_with_client_request_id_rlike_filters(store: SqlAlchemySto
     assert trace_ids == {trace3_id, trace4_id}
 
 
-@pytest.mark.usefixtures("require_rlike")
+@pytest.mark.skipif(IS_MSSQL, reason="RLIKE is not supported for MSSQL database dialect.")
+@pytest.mark.usefixtures("enable_sqlite_rlike")
 def test_search_traces_with_span_type_rlike_filters(store: SqlAlchemyStore):
     exp_id = store.create_experiment("test_span_type_rlike")
 
@@ -3551,7 +3631,8 @@ def test_search_traces_with_span_type_rlike_filters(store: SqlAlchemyStore):
     assert trace_ids == {trace2_id, trace4_id}
 
 
-@pytest.mark.usefixtures("require_rlike")
+@pytest.mark.skipif(IS_MSSQL, reason="RLIKE is not supported for MSSQL database dialect.")
+@pytest.mark.usefixtures("enable_sqlite_rlike")
 def test_search_traces_with_span_attributes_rlike_filters(store: SqlAlchemyStore):
     exp_id = store.create_experiment("test_span_attributes_rlike")
 
@@ -4655,6 +4736,44 @@ def test_log_spans_with_single_connection_pool(
                 }
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize(
+    "start_trace",
+    [
+        lambda store, experiment_id: _create_trace(store, "tr-single", experiment_id),
+        lambda store, experiment_id: store.deprecated_start_trace_v2(experiment_id, 0, {}, {}),
+    ],
+    ids=["start_trace", "deprecated_start_trace_v2"],
+)
+def test_start_trace_holds_single_connection(store: SqlAlchemyStore, start_trace):
+    experiment_id = store.create_experiment("single_connection_start_trace")
+    artifact_location = store.get_experiment(experiment_id).artifact_location
+    active_connections = 0
+    peak_connections = 0
+
+    def checkout(*_args):
+        nonlocal active_connections, peak_connections
+        active_connections += 1
+        peak_connections = max(peak_connections, active_connections)
+
+    def checkin(*_args):
+        nonlocal active_connections
+        active_connections -= 1
+
+    sqlalchemy.event.listen(store.engine, "checkout", checkout)
+    sqlalchemy.event.listen(store.engine, "checkin", checkin)
+    try:
+        trace_info = start_trace(store, experiment_id)
+    finally:
+        sqlalchemy.event.remove(store.engine, "checkout", checkout)
+        sqlalchemy.event.remove(store.engine, "checkin", checkin)
+
+    assert active_connections == 0
+    assert peak_connections == 1
+    assert trace_info.tags[MLFLOW_ARTIFACT_LOCATION] == append_to_uri_path(
+        artifact_location, "traces", trace_info.trace_id, "artifacts"
+    )
 
 
 def test_log_spans_multiple_traces(store: SqlAlchemyStore):
@@ -7588,6 +7707,30 @@ def test_get_trace_basic(store: SqlAlchemyStore) -> None:
     assert child_span.end_time_ns == 1_800_000_000
 
 
+def test_get_trace_span_outline(store: SqlAlchemyStore) -> None:
+    experiment_id = store.create_experiment("span_outline")
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    root = create_test_span(trace_id=trace_id, span_id=111, trace_num=12345)
+    child = create_test_span(trace_id=trace_id, span_id=222, parent_id=111, trace_num=12345)
+    store.log_spans(experiment_id, [root, child])
+
+    outline = {span["span_id"]: span for span in store.get_trace_span_outline(trace_id)}
+    assert set(outline) == {root.span_id, child.span_id}
+    assert outline[root.span_id]["parent_span_id"] is None
+    assert outline[child.span_id]["parent_span_id"] == root.span_id
+    assert outline[child.span_id]["start_time_unix_nano"] == str(child.start_time_ns)
+    assert outline[child.span_id]["attributes"] == {"mlflow.spanType": '"LLM"'}
+    assert "events" not in outline[child.span_id]
+    assert not store.get_trace_span_outline("missing_trace")
+
+    content = store.get_trace_span_content(trace_id, [child.span_id, "0000000000000003"])
+    assert [span.span_id for span in content.spans] == [child.span_id]
+
+    store.set_trace_tag(trace_id, TraceTagKey.SPANS_LOCATION, SpansLocation.ARCHIVE_REPO.value)
+    assert not store.get_trace_span_outline(trace_id)
+    assert not store.get_trace_span_content(trace_id, [child.span_id]).spans
+
+
 def test_get_trace_returns_lazy_spans_that_skip_materialization_on_to_dict(
     store: SqlAlchemyStore,
 ) -> None:
@@ -8445,7 +8588,6 @@ def _archive_traces(
         return store.archive_traces(**kwargs)
 
 
-@pytest.fixture
 def test_log_spans_rejects_archived_trace_in_multi_trace_batch(store: SqlAlchemyStore):
     experiment_id = store.create_experiment("test_multi_trace_archived_experiment")
     archived_trace_id = "tr-multi-archived"
@@ -9711,10 +9853,10 @@ def test_archive_traces_noops_when_candidate_becomes_stale(store: SqlAlchemyStor
 
     from mlflow.store.artifact.artifact_repo import ArtifactRepository
 
-    original_upload_archived_trace_data_bytes = ArtifactRepository.upload_archived_trace_data_bytes
+    original_upload_archived_trace_data_file = ArtifactRepository._upload_archived_trace_data_file
 
-    def upload_bytes_and_mutate(self, data):
-        original_upload_archived_trace_data_bytes(self, data)
+    def upload_file_and_mutate(self, local_file):
+        original_upload_archived_trace_data_file(self, local_file)
         store.log_spans(exp_id, [create_test_span(trace_id, span_id=412)])
 
     with TempDir() as tmp:
@@ -9729,7 +9871,7 @@ def test_archive_traces_noops_when_candidate_becomes_stale(store: SqlAlchemyStor
             / "traces.pb"
         )
         with mock.patch.object(
-            ArtifactRepository, "upload_archived_trace_data_bytes", new=upload_bytes_and_mutate
+            ArtifactRepository, "_upload_archived_trace_data_file", new=upload_file_and_mutate
         ):
             archived = _archive_traces(
                 store,
@@ -9870,22 +10012,22 @@ def test_archive_traces_continues_after_upload_failure_and_cleans_up_completed_a
 
     from mlflow.store.artifact.artifact_repo import ArtifactRepository
 
-    original_upload_archived_trace_data_bytes = ArtifactRepository.upload_archived_trace_data_bytes
+    original_upload_archived_trace_data_file = ArtifactRepository._upload_archived_trace_data_file
     call_count = [0]
 
-    def upload_bytes_with_failure(self, data):
+    def upload_file_with_failure(self, local_file):
         call_count[0] += 1
         if call_count[0] == 1:
             raise RuntimeError("simulated archive upload failure")
-        return original_upload_archived_trace_data_bytes(self, data)
+        return original_upload_archived_trace_data_file(self, local_file)
 
     with TempDir() as tmp:
         archive_root = Path(tmp.path("archive"))
         archive_root.mkdir()
         with mock.patch.object(
             ArtifactRepository,
-            "upload_archived_trace_data_bytes",
-            new=upload_bytes_with_failure,
+            "_upload_archived_trace_data_file",
+            new=upload_file_with_failure,
         ):
             archived = _archive_traces(
                 store,
@@ -10024,7 +10166,7 @@ def test_archive_traces_marks_serializer_failures_as_malformed_and_excludes_retr
         archive_root = Path(tmp.path("archive"))
         archive_root.mkdir()
         with mock.patch(
-            "mlflow.store.tracing.sqlalchemy_store.spans_to_traces_data_pb",
+            "mlflow.store.tracing.sqlalchemy_store.TracesDataPbWriter.add",
             side_effect=MlflowException.invalid_parameter_value("simulated malformed trace"),
         ):
             archived = _archive_traces(
@@ -10116,7 +10258,7 @@ def test_archive_traces_raises_unexpected_deserialization_errors(
         archive_root.mkdir()
         with mock.patch.object(
             store.trace_store,
-            "_serialize_trace_archival_span_rows_to_pb",
+            "_write_trace_archival_file",
             side_effect=RuntimeError("simulated unexpected serialize failure"),
         ):
             with pytest.raises(RuntimeError, match="simulated unexpected serialize failure"):
@@ -10170,7 +10312,7 @@ def test_archive_traces_leaves_retryable_errors_retryable(store: SqlAlchemyStore
         archive_root.mkdir()
         with mock.patch.object(
             ArtifactRepository,
-            "upload_archived_trace_data_bytes",
+            "_upload_archived_trace_data_file",
             side_effect=error,
         ):
             archived = _archive_traces(
@@ -10253,6 +10395,144 @@ def test_archive_traces_leaves_sqlalchemy_errors_retryable(
     assert TraceExperimentTagKey.ARCHIVE_NOW not in store.get_experiment(exp_id).tags
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        MlflowException("simulated db failure"),
+        OSError("simulated full disk"),
+    ],
+    ids=["db-error", "disk-error"],
+)
+def test_archive_traces_leaves_span_read_and_write_errors_retryable(
+    store: SqlAlchemyStore, tmp_path: Path, error: Exception
+):
+    exp_id = store.create_experiment("archive-retryable-staging-error")
+    trace_id = "tr-retryable-staging-error"
+    now_millis = 62 * 24 * 60 * 60 * 1000
+    _create_trace(store, trace_id, exp_id, request_time=now_millis - 2 * 24 * 60 * 60 * 1000)
+    store.log_spans(exp_id, [create_test_span(trace_id, span_id=591)])
+
+    with mock.patch.object(
+        store.trace_store, "_iter_span_contents", side_effect=error
+    ) as mock_iter:
+        archived = _archive_traces(
+            store,
+            default_trace_archival_location=tmp_path.as_uri(),
+            default_retention="1d",
+            now_millis=now_millis,
+        )
+
+    mock_iter.assert_called_once()
+    assert archived == 0
+    trace_info = store.get_trace_info(trace_id)
+    assert trace_info.tags[TraceTagKey.SPANS_LOCATION] == SpansLocation.TRACKING_STORE.value
+    assert TraceTagKey.ARCHIVAL_FAILURE not in trace_info.tags
+
+
+def test_write_trace_archival_file_rejects_changed_trace(store: SqlAlchemyStore, tmp_path: Path):
+    exp_id = store.create_experiment("archive-changed-before-read")
+    trace_id = "tr-changed-before-read"
+    _create_trace(store, trace_id, exp_id)
+    store.log_spans(exp_id, [create_test_span(trace_id, span_id=592)])
+    _, db_payload_generation = store.trace_store._load_trace_archival_data(trace_id)
+    store.log_spans(exp_id, [create_test_span(trace_id, span_id=593)])
+
+    archive_file = tmp_path / "traces.pb"
+    with pytest.raises(MlflowException, match="changed while it was being archived"):
+        store.trace_store._write_trace_archival_file(trace_id, db_payload_generation, archive_file)
+    assert not archive_file.exists()
+
+
+def test_iter_span_contents_reads_spans_in_batches(store: SqlAlchemyStore):
+    exp_id = store.create_experiment("archive-batched-read")
+    trace_id = "tr-batched-read"
+    _create_trace(store, trace_id, exp_id)
+    store.log_spans(exp_id, [create_test_span(trace_id, span_id=i) for i in range(1, 6)])
+    _, db_payload_generation = store.trace_store._load_trace_archival_data(trace_id)
+    with store.ManagedSessionMaker() as session:
+        expected = [
+            content
+            for (content,) in session
+            .query(SqlSpan.content)
+            .filter(SqlSpan.trace_id == trace_id)
+            .order_by(SqlSpan.span_id)
+        ]
+
+    content_queries = []
+
+    def record_content_query(conn, cursor, statement, parameters, context, executemany):
+        if statement.startswith("SELECT spans.content"):
+            content_queries.append(statement)
+
+    sqlalchemy.event.listen(store.engine, "before_cursor_execute", record_content_query)
+    try:
+        with mock.patch("mlflow.store.tracing.sqlalchemy_store._ARCHIVAL_BATCH_MAX_SPANS", 2):
+            contents = list(store.trace_store._iter_span_contents(trace_id, db_payload_generation))
+    finally:
+        sqlalchemy.event.remove(store.engine, "before_cursor_execute", record_content_query)
+
+    assert contents == expected
+    assert len(contents) == 5
+    assert len(content_queries) == 3
+
+
+@pytest.mark.parametrize(
+    ("lengths", "expected"),
+    [
+        ([], []),
+        ([1, 1, 1, 1], [["0", "1", "2"], ["3"]]),
+        ([5, 5, 1], [["0", "1"], ["2"]]),
+        ([1, 50, 1], [["0"], ["1"], ["2"]]),
+    ],
+    ids=["empty", "span-limit", "size-limit", "oversized-span"],
+)
+def test_batch_span_ids_by_size(lengths: list[int], expected: list[list[str]]):
+    with (
+        mock.patch("mlflow.store.tracing.sqlalchemy_store._ARCHIVAL_BATCH_MAX_SPANS", 3),
+        mock.patch("mlflow.store.tracing.sqlalchemy_store._ARCHIVAL_BATCH_MAX_CONTENT_LENGTH", 10),
+    ):
+        span_sizes = [(str(i), length) for i, length in enumerate(lengths)]
+        assert list(_batch_span_ids_by_size(span_sizes)) == expected
+
+
+def test_archive_traces_does_not_hold_whole_trace_in_memory(store: SqlAlchemyStore, tmp_path: Path):
+    exp_id = store.create_experiment("archive-memory")
+    trace_id = "tr-archive-memory"
+    now_millis = 63 * 24 * 60 * 60 * 1000
+    num_spans = 50
+    _create_trace(store, trace_id, exp_id, request_time=now_millis - 2 * 24 * 60 * 60 * 1000)
+    store.log_spans(
+        exp_id,
+        [
+            create_test_span(trace_id, span_id=i, attributes={"payload": "x" * 200_000})
+            for i in range(1, num_spans + 1)
+        ],
+    )
+
+    with (
+        mock.patch("mlflow.tracing.otel.otel_archival._MAX_IN_MEMORY_SPANS_BYTES", 1024),
+        mock.patch(
+            "mlflow.store.tracing.sqlalchemy_store._ARCHIVAL_BATCH_MAX_CONTENT_LENGTH", 500_000
+        ),
+    ):
+        tracemalloc.start()
+        try:
+            archived = _archive_traces(
+                store,
+                default_trace_archival_location=tmp_path.as_uri(),
+                default_retention="1d",
+                now_millis=now_millis,
+            )
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+    assert archived == 1
+    [archive_file] = tmp_path.rglob("traces.pb")
+    assert peak < archive_file.stat().st_size / 2
+    assert len(store.get_trace(trace_id).data.spans) == num_spans
+
+
 def test_archive_traces_keeps_archive_now_when_matching_traces_are_transiently_blocked(
     store: SqlAlchemyStore,
 ):
@@ -10322,7 +10602,7 @@ def test_log_spans_then_start_trace_advances_db_payload_generation(store: SqlAlc
     store.log_spans(experiment_id, [span])
     snapshot = store.trace_store._load_trace_archival_data(trace_id)
     assert snapshot is not None
-    _, db_payload_generation, _ = snapshot
+    _, db_payload_generation = snapshot
     assert db_payload_generation == 1
 
     trace_info_for_start = TraceInfo(
@@ -10556,7 +10836,7 @@ def test_finalize_archived_trace_rejects_stale_snapshot_generation(store: SqlAlc
 
     snapshot = store.trace_store._load_trace_archival_data(trace_id)
     assert snapshot is not None
-    _, db_payload_generation, _ = snapshot
+    _, db_payload_generation = snapshot
     assert db_payload_generation == 0
 
     store.log_spans(
@@ -10622,12 +10902,12 @@ def test_archive_traces_upload_race_cleans_payload_and_retries_safely(store: Sql
     from mlflow.store.artifact.artifact_repository_registry import get_artifact_repository
     from mlflow.tracing.otel.otel_archival import TRACE_ARCHIVAL_FILENAME
 
-    original_upload_archived_trace_data_bytes = ArtifactRepository.upload_archived_trace_data_bytes
+    original_upload_archived_trace_data_file = ArtifactRepository._upload_archived_trace_data_file
     uploaded_uris = []
 
-    def upload_bytes_and_mutate(self, data):
+    def upload_file_and_mutate(self, local_file):
         uploaded_uris.append(self.artifact_uri)
-        original_upload_archived_trace_data_bytes(self, data)
+        original_upload_archived_trace_data_file(self, local_file)
         store.log_spans(
             exp_id,
             [
@@ -10644,7 +10924,7 @@ def test_archive_traces_upload_race_cleans_payload_and_retries_safely(store: Sql
         archive_root = Path(tmp.path("archive"))
         archive_root.mkdir()
         with mock.patch.object(
-            ArtifactRepository, "upload_archived_trace_data_bytes", new=upload_bytes_and_mutate
+            ArtifactRepository, "_upload_archived_trace_data_file", new=upload_file_and_mutate
         ):
             archived = _archive_traces(
                 store,
@@ -10843,7 +11123,7 @@ def test_finalize_archived_trace_rejects_writer_after_finalization(store: SqlAlc
 
     snapshot = store.trace_store._load_trace_archival_data(trace_id)
     assert snapshot is not None
-    _, db_payload_generation, _ = snapshot
+    _, db_payload_generation = snapshot
     assert store.trace_store._finalize_archived_trace(
         trace_id=trace_id,
         artifact_uri="file:///unused-archive-root",
@@ -10904,9 +11184,10 @@ def test_archive_traces_stale_malformed_snapshot_does_not_mark_new_generation_te
             .update({SqlSpan.content: "not-json"}, synchronize_session=False)
         )
 
-    original_serialize = store.trace_store._serialize_trace_archival_span_rows_to_pb
+    original_iter_span_contents = store.trace_store._iter_span_contents
 
-    def serialize_after_repair(span_rows):
+    def read_before_repair(trace_id, db_payload_generation):
+        contents = list(original_iter_span_contents(trace_id, db_payload_generation))
         store.log_spans(
             exp_id,
             [
@@ -10918,16 +11199,16 @@ def test_archive_traces_stale_malformed_snapshot_does_not_mark_new_generation_te
                 )
             ],
         )
-        return original_serialize(span_rows)
+        yield from contents
 
     with TempDir() as tmp:
         archive_root = Path(tmp.path("archive"))
         archive_root.mkdir()
         with mock.patch.object(
             store.trace_store,
-            "_serialize_trace_archival_span_rows_to_pb",
-            side_effect=serialize_after_repair,
-        ):
+            "_iter_span_contents",
+            side_effect=read_before_repair,
+        ) as mock_iter:
             archived = _archive_traces(
                 store,
                 default_trace_archival_location=archive_root.as_uri(),
@@ -10935,6 +11216,7 @@ def test_archive_traces_stale_malformed_snapshot_does_not_mark_new_generation_te
                 now_millis=now_millis,
             )
 
+    mock_iter.assert_called_once()
     assert archived == 0
     trace_info = store.get_trace_info(trace_id)
     assert trace_info.tags[TraceTagKey.SPANS_LOCATION] == SpansLocation.TRACKING_STORE.value
@@ -10968,23 +11250,23 @@ def test_archive_traces_keeps_unsupported_archive_repository_retryable(
 
     from mlflow.store.artifact.artifact_repo import ArtifactRepository
 
-    original_upload_archived_trace_data_bytes = ArtifactRepository.upload_archived_trace_data_bytes
+    original_upload_archived_trace_data_file = ArtifactRepository._upload_archived_trace_data_file
 
-    def upload_bytes_unsupported(self, data):
+    def upload_file_unsupported(self, local_file):
         if fail_trace_id in self.artifact_uri:
             raise MlflowNotImplementedException(
                 "Databricks trace artifact repositories do not yet support ARCHIVE_REPO trace "
                 "payloads."
             )
-        return original_upload_archived_trace_data_bytes(self, data)
+        return original_upload_archived_trace_data_file(self, local_file)
 
     with TempDir() as tmp:
         archive_root = Path(tmp.path("archive"))
         archive_root.mkdir()
         with mock.patch.object(
             ArtifactRepository,
-            "upload_archived_trace_data_bytes",
-            new=upload_bytes_unsupported,
+            "_upload_archived_trace_data_file",
+            new=upload_file_unsupported,
         ):
             archived = _archive_traces(
                 store,

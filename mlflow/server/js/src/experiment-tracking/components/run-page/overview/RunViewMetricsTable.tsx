@@ -378,7 +378,7 @@ export const RunViewMetricsTable = ({
         css={{
           padding: theme.spacing.sm,
           border: `1px solid ${theme.colors.borderDecorative}`,
-          borderRadius: theme.general.borderRadiusBase,
+          borderRadius: theme.borders.borderRadiusMd,
           display: 'flex',
           flexDirection: 'column',
           flex: expandToParentContainer ? 1 : '0 0 auto',

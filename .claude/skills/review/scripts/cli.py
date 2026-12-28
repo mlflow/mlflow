@@ -108,6 +108,12 @@ def collect(args: argparse.Namespace) -> int:
     )
     if context["state"] != "open":
         raise ValueError("PR is not open")
+    # GitHub returns null while it computes mergeability.
+    if context["mergeable"] is False:
+        message = "This PR has merge conflicts. Resolve them and push the changes."
+        write_step_outputs(conflict=message)
+        sys.stdout.write(f"::error::{message}\n")
+        return 1
     head = context["head"]["sha"]
     if not re.fullmatch(r"[0-9a-f]{40}", head):
         raise ValueError("Unexpected PR head SHA")

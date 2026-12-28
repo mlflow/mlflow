@@ -340,6 +340,36 @@ def test_expectation_value_serialization(value):
     assert result.value == expectation.value
 
 
+@pytest.mark.parametrize("value", [42, 0, -7, 2**53 + 1, 12345678901234567])
+def test_expectation_int_keeps_its_value_and_type(value):
+    expectation = ExpectationValue(value)
+    proto = expectation.to_proto()
+    # A protobuf `Value` holds every number as a double, so an int is sent as JSON text instead
+    assert proto.HasField("serialized_value")
+    assert proto.serialized_value.value == str(value)
+
+    for result in (
+        ExpectationValue.from_proto(proto),
+        ExpectationValue.from_dictionary(expectation.to_dictionary()),
+    ):
+        assert result.value == value
+        assert isinstance(result.value, int)
+
+
+@pytest.mark.parametrize("value", [True, False, 3.14, 4.0, "42", None])
+def test_expectation_other_scalars_are_not_serialized(value):
+    expectation = ExpectationValue(value)
+    proto = expectation.to_proto()
+    assert proto.HasField("value")
+
+    for result in (
+        ExpectationValue.from_proto(proto),
+        ExpectationValue.from_dictionary(expectation.to_dictionary()),
+    ):
+        assert result.value == value
+        assert type(result.value) is type(value)
+
+
 def test_expectation_invalid_values():
     class CustomObject:
         pass
@@ -664,6 +694,32 @@ def test_expectation_from_proto_v4():
     assert expectation.metadata == {"dataset": "test_set_v1", "version": "1.0"}
 
 
+@pytest.mark.parametrize(
+    ("restore", "serialize"),
+    [
+        (Expectation.from_proto, Expectation.to_proto),
+        (Expectation.from_dictionary, Expectation.to_dictionary),
+        (Assessment.from_proto, Expectation.to_proto),
+        (Assessment.from_dictionary, Expectation.to_dictionary),
+    ],
+)
+def test_expectation_round_trip_preserves_rationale_overrides_and_valid(restore, serialize):
+    expectation = Expectation(
+        name="should_escalate",
+        value="no",
+        trace_id="tr-123",
+        rationale="Changed my mind.",
+        overrides="a-previous",
+        valid=False,
+    )
+
+    restored = restore(serialize(expectation))
+    assert isinstance(restored, Expectation)
+    assert restored.rationale == "Changed my mind."
+    assert restored.overrides == "a-previous"
+    assert restored.valid is False
+
+
 def test_feedback_converts_string_error_to_assessment_error():
     feedback = Feedback(
         name="test_feedback",
@@ -855,3 +911,12 @@ def test_issue_reference_conversion(source, metadata):
     assert proto_timestamp_to_milliseconds(dict_repr["last_update_time"]) == timestamp_ms
     assert dict_repr["issue"] == {"issue_name": "timeout_error"}
     assert dict_repr.get("metadata") == metadata
+
+
+def test_assessment_name_alias():
+    feedback = Feedback(name="correctness", value=True)
+    assert feedback.assessment_name == "correctness"
+    assert feedback.assessment_name == feedback.to_dictionary()["assessment_name"]
+    assert Expectation(name="expected", value="x").assessment_name == "expected"
+    with pytest.raises(AttributeError, match="assessment_name"):
+        feedback.assessment_name = "other"

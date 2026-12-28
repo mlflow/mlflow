@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from '../../../common/utils/RoutingUtils';
 import { renderWithDesignSystem, screen } from '../../../common/utils/TestUtils.react18';
 import { setActiveWorkspace } from '../../../workspaces/utils/WorkspaceUtils';
+import type { TracesTableColumn } from '@databricks/web-shared/genai-traces-table';
 import { EditEndpointFormRenderer } from './EditEndpointFormRenderer';
 import type { EditEndpointFormData } from '../../hooks/useEditEndpointForm';
 import type { Endpoint } from '../../types';
@@ -19,7 +20,17 @@ jest.mock('../../../common/components/long-form/LongFormSummary', () => ({
   LongFormSummary: ({ children }: any) => children,
 }));
 jest.mock('../../../experiment-tracking/components/experiment-page/components/traces-v3/TracesV3Logs', () => ({
-  TracesV3Logs: () => null,
+  TracesV3Logs: ({ defaultColumns }: { defaultColumns: TracesTableColumn[] }) => (
+    <table>
+      <thead>
+        <tr>
+          {defaultColumns.map(({ id, label }) => (
+            <th key={id}>{label}</th>
+          ))}
+        </tr>
+      </thead>
+    </table>
+  ),
 }));
 jest.mock('../../../experiment-tracking/hooks/useMonitoringConfig', () => ({
   MonitoringConfigProvider: ({ children }: any) => children,
@@ -123,6 +134,31 @@ describe('EditEndpointFormRenderer', () => {
       screen.getByText('TypeSafe endpoints require all primary and fallback models to use TypeSafe.'),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+  });
+
+  test('opens the Traces tab from an existing chart deep link', () => {
+    const url = '/gateway/endpoints/ep-1?tab=traces&startTimeLabel=CUSTOM&filter=state::EQUALS::OK';
+    renderWithDesignSystem(<TestHarness experimentId="1" initialEntry={url} />);
+
+    expect(screen.getByRole('tab', { name: 'Traces', selected: true })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open full trace viewer' })).toHaveAttribute(
+      'href',
+      '/experiments/1/traces',
+    );
+    expect(screen.getByTestId('current-location')).toHaveTextContent(url);
+  });
+
+  test('passes the seven gateway defaults to the shared traces table in display order', () => {
+    renderWithDesignSystem(<TestHarness experimentId="1" initialEntry="/?tab=traces" />);
+    expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toEqual([
+      'Time',
+      'Trace ID',
+      'Span ID',
+      'Service',
+      'State',
+      'Principal',
+      'Execution time',
+    ]);
   });
 
   test('disables Guardrails tab when experiment id is missing', () => {

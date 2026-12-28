@@ -32,6 +32,8 @@ export interface ReviewQueueItem {
   item_type: ReviewItemType;
   item_id: string;
   status: ReviewStatus;
+  /** An empty list leaves the item in the queue's shared reviewer pool. */
+  assignees?: string[];
   /** Set only in the COMPLETE / DECLINED terminal states. */
   completed_by?: string;
   completed_time_ms?: number;

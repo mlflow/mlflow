@@ -974,6 +974,8 @@ def _enforce_unnamed_col_schema(pf_input: pd.DataFrame, input_schema: Schema):
     for i, x in enumerate(input_names):
         if isinstance(input_types[i], DataType):
             new_pf_input[x] = _enforce_mlflow_datatype(x, pf_input[x], input_types[i])
+        elif isinstance(input_types[i], AnyType):
+            new_pf_input[x] = pf_input[x].infer_objects()
         # If the input_type is objects/arrays/maps, we assume pf_input must be a pandas DataFrame.
         # Otherwise, the schema is not valid.
         else:
@@ -1006,6 +1008,9 @@ def _enforce_named_col_schema(pf_input: pd.DataFrame, input_schema: Schema):
             new_pf_input[name] = _enforce_mlflow_datatype(
                 name, pf_input[name], input_type, required=required
             )
+        elif isinstance(input_type, AnyType):
+            # Object columns (e.g. from the `instances` format) must still reach models as numeric
+            new_pf_input[name] = pf_input[name].infer_objects()
         # If the input_type is objects/arrays/maps, we assume pf_input must be a pandas DataFrame.
         # Otherwise, the schema is not valid.
         else:
@@ -1418,6 +1423,8 @@ def _enforce_array(data: Any, arr: Array, required: bool = True):
             data_enforced = values.to_numpy(dtype=arr.dtype.to_numpy())
         else:
             data_enforced = data
+    elif isinstance(arr.dtype, AnyType):
+        data_enforced = list(data)
     else:
         data_enforced = [_enforce_type(x, arr.dtype, required=required) for x in data]
 
@@ -1482,6 +1489,9 @@ def _enforce_map(data: Any, map_type: Map, required: bool = True):
 
     if not all(isinstance(k, str) for k in data):
         raise MlflowException("Expected all keys in the map type data are string type.")
+
+    if isinstance(map_type.value_type, AnyType):
+        return dict(data)
 
     return {k: _enforce_type(v, map_type.value_type, required=required) for k, v in data.items()}
 

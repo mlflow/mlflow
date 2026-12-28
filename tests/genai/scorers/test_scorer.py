@@ -24,6 +24,7 @@ from mlflow.genai.judges import make_judge
 from mlflow.genai.judges.utils import CategoricalRating
 from mlflow.genai.scorers import Correctness, Guidelines, RetrievalGroundedness
 from mlflow.genai.scorers.base import (
+    ScorerSamplingConfig,
     SerializedScorer,
     _is_tracking_server_process,
     _job_executor_scorer_context,
@@ -1036,3 +1037,107 @@ def test_scorer_session_level_rejected_at_registration():
     # gate before any backend call.
     with pytest.raises(MlflowException, match="not a session-level scorer"):
         Correctness(session_level="episode")._check_can_be_registered()
+
+
+def test_scorer_run_fills_outputs_from_trace():
+    @scorer
+    def echo_outputs(outputs):
+        return str(outputs)
+
+    trace = _create_test_trace("agent", {"question": "What is MLflow?"}, "An ML platform.")
+
+    assert echo_outputs.run(trace=trace) == "An ML platform."
+
+
+def test_scorer_run_fills_inputs_and_outputs_from_trace():
+    @scorer
+    def echo(inputs, outputs):
+        return f"{inputs['question']} -> {outputs}"
+
+    trace = _create_test_trace("agent", {"question": "What is MLflow?"}, "An ML platform.")
+
+    assert echo.run(trace=trace) == "What is MLflow? -> An ML platform."
+
+
+def test_scorer_run_explicit_values_take_priority_over_trace():
+    @scorer
+    def echo(inputs, outputs):
+        return f"{inputs} -> {outputs}"
+
+    trace = _create_test_trace("agent", {"question": "What is MLflow?"}, "An ML platform.")
+
+    assert echo.run(inputs="explicit", outputs="x", trace=trace) == "explicit -> x"
+
+
+def test_scorer_run_trace_only_scorer_unchanged_and_missing_outputs_stay_none():
+    @scorer
+    def trace_name(trace):
+        return trace.info.trace_id
+
+    @scorer
+    def outputs_is_none(outputs):
+        return outputs is None
+
+    with mlflow.start_span(name="no_outputs") as span:
+        span.set_inputs({"q": "hi"})
+    trace = mlflow.get_trace(span.trace_id)
+
+    assert trace_name.run(trace=trace) == trace.info.trace_id
+    assert outputs_is_none.run(trace=trace) is True
+
+
+def test_scorer_run_keeps_explicit_none_and_tolerates_non_trace_values():
+    @scorer
+    def echo(inputs, outputs):
+        return f"{inputs} -> {outputs}"
+
+    trace = _create_test_trace("agent", {"question": "What is MLflow?"}, "An ML platform.")
+
+    assert echo.run(inputs=None, outputs=None, trace=trace) == "None -> None"
+    # Scorers such as the TruLens agent-trace ones accept a JSON string trace.
+    assert echo.run(trace=trace.to_json()) == "None -> None"
+
+
+def test_evaluate_passes_none_outputs_when_app_returns_none(is_in_databricks):
+    @mlflow.trace
+    def agent(q):
+        return "draft answer for " + q
+
+    def predict_fn(q):
+        answer = agent(q)
+        return None if q == "refuse" else answer
+
+    @scorer
+    def no_output(outputs) -> bool:
+        return outputs is None
+
+    results = mlflow.genai.evaluate(
+        data=[{"inputs": {"q": "ok"}}, {"inputs": {"q": "refuse"}}],
+        predict_fn=predict_fn,
+        scorers=[no_output],
+    )
+
+    assert results.metrics["no_output/mean"] == 0.5
+
+
+@scorer
+def _sampled_custom_scorer(outputs):
+    return True
+
+
+@pytest.mark.parametrize(
+    "scorer_obj",
+    [
+        make_judge(name="judge", instructions="Is {{ outputs }} ok?", model="openai:/gpt-4o-mini"),
+        _sampled_custom_scorer,
+    ],
+)
+def test_str_and_repr_show_sampling_config(scorer_obj):
+    scorer_obj._set_registration_metadata(
+        backend="databricks",
+        experiment_id="1",
+        sampling_config=ScorerSamplingConfig(sample_rate=0.5, filter_string="trace.name = 'a'"),
+    )
+    for text in (str(scorer_obj), repr(scorer_obj)):
+        assert "sample_rate=0.5" in text
+        assert "filter_string=\"trace.name = 'a'\"" in text

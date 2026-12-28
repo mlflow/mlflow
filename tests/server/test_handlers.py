@@ -1,5 +1,6 @@
 import hashlib
 import json
+import sys
 import urllib.parse
 import uuid
 from dataclasses import asdict
@@ -62,6 +63,7 @@ from mlflow.entities.trace_metrics import (
 )
 from mlflow.entities.trace_status import TraceStatus
 from mlflow.environment_variables import (
+    MLFLOW_ALLOW_UNSAFE_SQLITE_RLIKE,
     MLFLOW_ALLOWED_HOST_ADDRESSED_ARTIFACT_SCHEMES,
     MLFLOW_ENABLE_WORKSPACES,
 )
@@ -235,6 +237,7 @@ from mlflow.server.handlers import (
     _get_dataset_handler,
     _get_dataset_records_handler,
     _get_gateway_endpoint,
+    _get_graphql_auth_middleware,
     _get_issue,
     _get_latest_versions,
     _get_model_version,
@@ -303,6 +306,7 @@ from mlflow.server.handlers import (
     get_ui_telemetry_handler,
     initialize_workspace_store,
     post_ui_telemetry_handler,
+    search_runs_impl,
     upload_artifact_handler,
 )
 from mlflow.store._unity_catalog.registry.rest_store import UcModelRegistryStore
@@ -537,11 +541,12 @@ def test_server_info():
         assert data[SERVER_INFO_MODEL_ARTIFACT_PRESIGNED_DOWNLOADS_SUPPORTED] is True
 
 
-@pytest.mark.parametrize(
-    ("db_type", "supported"), [(SQLITE, False), (MSSQL, False), (MYSQL, True), (POSTGRES, True)]
-)
-def test_server_info_trace_search_regex_supported(monkeypatch, db_type, supported):
+@pytest.mark.parametrize("allow_sqlite_rlike", [False, True])
+@pytest.mark.parametrize("db_type", [SQLITE, MSSQL, MYSQL, POSTGRES])
+def test_server_info_trace_search_regex_supported(monkeypatch, db_type, allow_sqlite_rlike):
+    monkeypatch.setenv(MLFLOW_ALLOW_UNSAFE_SQLITE_RLIKE.name, str(allow_sqlite_rlike))
     monkeypatch.setattr(mlflow.server.handlers._get_tracking_store(), "db_type", db_type)
+    supported = allow_sqlite_rlike if db_type == SQLITE else db_type in (MYSQL, POSTGRES)
     with app.test_client() as client:
         response = client.get("/api/3.0/mlflow/server-info")
         assert response.get_json()[SERVER_INFO_TRACE_SEARCH_REGEX_SUPPORTED] is supported
@@ -1142,6 +1147,44 @@ def test_search_runs_default_view_type(mock_get_request_message, mock_tracking_s
     assert kwargs["run_view_type"] == ViewType.ACTIVE_ONLY
 
 
+@pytest.fixture
+def auth_import_attempts(monkeypatch):
+    # Importing the auth module per request is not thread-safe when the import fails (no Flask-WTF):
+    # concurrent requests can see the partially initialized module.
+    import_attempts = []
+
+    class ImportRecorder:
+        @staticmethod
+        def find_spec(name, path=None, target=None):
+            if name == "mlflow.server.auth":
+                import_attempts.append(name)
+                raise ImportError(name)
+
+    monkeypatch.delitem(sys.modules, "mlflow.server.auth", raising=False)
+    monkeypatch.delattr(mlflow.server, "auth", raising=False)
+    monkeypatch.setattr(sys, "meta_path", [ImportRecorder, *sys.meta_path])
+    return import_attempts
+
+
+def test_search_runs_does_not_import_auth_module_when_auth_disabled(
+    mock_tracking_store, auth_import_attempts
+):
+    mock_tracking_store.search_runs.return_value = PagedList([], None)
+
+    search_runs_impl(SearchRuns(experiment_ids=["0"]))
+
+    assert auth_import_attempts == []
+    mock_tracking_store.search_runs.assert_called_once()
+    assert mock_tracking_store.search_runs.call_args.kwargs["experiment_ids"] == ["0"]
+
+
+def test_graphql_auth_middleware_does_not_import_auth_module_when_auth_disabled(
+    auth_import_attempts,
+):
+    assert _get_graphql_auth_middleware() == []
+    assert auth_import_attempts == []
+
+
 def test_search_runs_empty_page_token(mock_get_request_message, mock_tracking_store):
     """
     Test that empty page_token from protobuf is converted to None before calling store
@@ -1197,6 +1240,37 @@ def test_mlflow_server_with_installed_plugin(tmp_path, monkeypatch):
     plugin_file_store = mlflow.server.handlers._get_tracking_store()
     assert isinstance(plugin_file_store, PluginFileStore)
     assert plugin_file_store.is_plugin
+
+
+def test_get_job_store_with_installed_plugin(db_uri, monkeypatch):
+    from mlflow_test_plugin.job_store import PluginJobStore
+
+    monkeypatch.setenv(
+        BACKEND_STORE_URI_ENV_VAR, f"file-plugin:{db_uri.removeprefix('sqlite:///')}"
+    )
+    monkeypatch.setattr(mlflow.server.handlers, "_job_store", None)
+    plugin_job_store = mlflow.server.handlers._get_job_store()
+    assert isinstance(plugin_job_store, PluginJobStore)
+    assert plugin_job_store.is_plugin
+
+
+def test_get_job_store_does_not_cache_a_store_without_workspace_support(db_uri, monkeypatch):
+    monkeypatch.setenv("MLFLOW_ENABLE_WORKSPACES", "true")
+    monkeypatch.setenv(
+        BACKEND_STORE_URI_ENV_VAR, f"file-plugin:{db_uri.removeprefix('sqlite:///')}"
+    )
+    monkeypatch.setattr(mlflow.server.handlers, "_job_store", None)
+    for _ in range(2):
+        with pytest.raises(MlflowException, match="does not support workspace-aware operations"):
+            mlflow.server.handlers._get_job_store()
+    assert mlflow.server.handlers._job_store is None
+
+
+def test_get_job_store_rejects_uri_without_job_store(tmp_path, monkeypatch):
+    monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, tmp_path.as_uri())
+    monkeypatch.setattr(mlflow.server.handlers, "_job_store", None)
+    with pytest.raises(MlflowException, match="Job store requires a backend store URI"):
+        mlflow.server.handlers._get_job_store()
 
 
 def jsonify(obj):
@@ -3595,6 +3669,64 @@ def test_get_trace_artifact_repo(location, expected_class, expected_uri, monkeyp
     assert repo.artifact_uri == expected_uri
 
 
+@pytest.mark.parametrize(
+    ("workspace", "location", "expected_uri"),
+    [
+        # A workspace whose default_artifact_root is proxied stores unprefixed locations.
+        (
+            "team-b",
+            "mlflow-artifacts:/2/traces/123/artifacts",
+            "s3://bucket/workspaces/team-b/2/traces/123/artifacts",
+        ),
+        # Locations inherited from the server's root already carry the prefix.
+        (
+            "team-a",
+            "mlflow-artifacts:/workspaces/team-a/1/traces/123/artifacts",
+            "s3://bucket/workspaces/team-a/1/traces/123/artifacts",
+        ),
+        # The default workspace keeps the legacy unprefixed layout.
+        (
+            DEFAULT_WORKSPACE_NAME,
+            "mlflow-artifacts:/0/traces/123/artifacts",
+            "s3://bucket/0/traces/123/artifacts",
+        ),
+    ],
+)
+def test_get_trace_artifact_repo_scopes_proxied_location_to_workspace(
+    workspace, location, expected_uri, monkeypatch
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+    monkeypatch.setenv(SERVE_ARTIFACTS_ENV_VAR, "true")
+    monkeypatch.setenv(ARTIFACTS_DESTINATION_ENV_VAR, "s3://bucket")
+    trace_info = TraceInfo(
+        trace_id="123",
+        trace_location=EntityTraceLocation.from_experiment_id("0"),
+        request_time=0,
+        execution_duration=1,
+        state=TraceState.OK,
+        tags={MLFLOW_ARTIFACT_LOCATION: location},
+    )
+    with WorkspaceContext(workspace):
+        repo = _get_trace_artifact_repo(trace_info)
+    assert repo.artifact_uri == expected_uri
+
+
+def test_get_trace_artifact_repo_rejects_other_workspace_location(monkeypatch):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+    monkeypatch.setenv(SERVE_ARTIFACTS_ENV_VAR, "true")
+    monkeypatch.setenv(ARTIFACTS_DESTINATION_ENV_VAR, "s3://bucket")
+    trace_info = TraceInfo(
+        trace_id="123",
+        trace_location=EntityTraceLocation.from_experiment_id("0"),
+        request_time=0,
+        execution_duration=1,
+        state=TraceState.OK,
+        tags={MLFLOW_ARTIFACT_LOCATION: "mlflow-artifacts:/workspaces/team-b/1/traces/123"},
+    )
+    with WorkspaceContext("team-a"), pytest.raises(MlflowException, match="targets workspace"):
+        _get_trace_artifact_repo(trace_info)
+
+
 ### Prompt Registry Tests ###
 def test_create_prompt_as_registered_model(mock_get_request_message, mock_model_registry_store):
     tags = [RegisteredModelTag(key=IS_PROMPT_TAG_KEY, value="true")]
@@ -3736,6 +3868,36 @@ def test_delete_dataset_tag(mock_tracking_store):
     mock_tracking_store.delete_dataset_tag.assert_called_once_with(
         dataset_id=dataset_id,
         key=key,
+    )
+
+
+@pytest.mark.parametrize("prefix", ["/api", "/ajax-api"])
+@pytest.mark.parametrize("key", ["a/b?#%", "/leading", "//leading", "%2F", "資料/品質", ""])
+def test_delete_dataset_tag_from_body(mock_tracking_store, prefix, key):
+    dataset_id = "d-1234567890abcdef1234567890abcdef"
+    with app.test_client() as client:
+        response = client.delete(
+            f"{prefix}/3.0/mlflow/datasets/{dataset_id}/tags", json={"key": key}
+        )
+    assert response.status_code == 200
+    mock_tracking_store.delete_dataset_tag.assert_called_once_with(dataset_id=dataset_id, key=key)
+
+
+@pytest.mark.parametrize("body", [{}, {"key": None}, {"key": 42}, {"key": []}])
+def test_delete_dataset_tag_from_body_invalid_key(mock_tracking_store, body):
+    with app.test_client() as client:
+        response = client.delete("/api/3.0/mlflow/datasets/d-test/tags", json=body)
+    assert response.status_code == 400
+    assert response.get_json()["error_code"] == "INVALID_PARAMETER_VALUE"
+    mock_tracking_store.delete_dataset_tag.assert_not_called()
+
+
+def test_delete_dataset_tag_legacy_route(mock_tracking_store):
+    with app.test_client() as client:
+        response = client.delete("/api/3.0/mlflow/datasets/d-test/tags/legacy")
+    assert response.status_code == 200
+    mock_tracking_store.delete_dataset_tag.assert_called_once_with(
+        dataset_id="d-test", key="legacy"
     )
 
 
@@ -9631,6 +9793,25 @@ def test_get_artifact_handler_serves_foreign_host_when_scheme_allowed(monkeypatc
             get_artifact_handler()
 
     mock_get_repo.assert_called_once_with("ftp://internal-host:21/pub/run1/artifacts")
+
+
+@pytest.mark.parametrize(
+    ("handler", "method"),
+    [(_download_artifact, "GET"), (_upload_artifact, "PUT")],
+)
+def test_proxied_artifact_handlers_return_404_under_no_serve_artifacts(
+    monkeypatch, handler, method
+):
+    monkeypatch.setenv(SERVE_ARTIFACTS_ENV_VAR, "false")
+
+    with app.test_request_context(method=method):
+        response = handler("model.pkl")
+
+    assert response.status_code == 404
+    assert response.mimetype == "application/json"
+    body = json.loads(response.get_data(as_text=True))
+    assert body["error_code"] == "ENDPOINT_NOT_FOUND"
+    assert "--serve-artifacts" in body["message"]
 
 
 def test_get_artifact_handler_http_root_under_no_serve_artifacts_is_refused(monkeypatch):

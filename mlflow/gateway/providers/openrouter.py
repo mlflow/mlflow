@@ -37,7 +37,7 @@ class OpenRouterProvider(OpenAICompatibleProvider):
         return await super()._passthrough(action, payload, headers=None)
 
     def _extract_passthrough_token_usage(
-        self, action: PassthroughAction, result: dict[str, Any]
+        self, action: PassthroughAction | None, result: dict[str, Any]
     ) -> dict[str, int] | None:
         if action == PassthroughAction.TYPESAFE_SYSTEM_ONE:
             return self._extract_token_usage_from_dict(

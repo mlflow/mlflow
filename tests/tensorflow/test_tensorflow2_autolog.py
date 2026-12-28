@@ -12,7 +12,6 @@ import numpy as np
 import pytest
 import tensorflow as tf
 import yaml
-from packaging.version import Version
 from tensorflow.keras import layers
 
 import mlflow
@@ -478,9 +477,8 @@ class __GeneratorClass:
         pytest.param(
             functools.partial(__GeneratorClass, np.array([[1]] * 10), np.array([[1]] * 10)),
             marks=pytest.mark.skipif(
-                Version(tf.__version__).release >= (2, 15)
-                and "TF_USE_LEGACY_KERAS" not in os.environ,
-                reason="does not support",
+                "TF_USE_LEGACY_KERAS" not in os.environ,
+                reason="Generator class inputs require legacy Keras",
             ),
         ),
     ],
@@ -580,10 +578,6 @@ def test_tf_keras_autolog_implicit_batch_size_works_multi_input(generate_data, b
     assert mlflow.last_active_run().data.params["batch_size"] == str(batch_size)
 
 
-@pytest.mark.skipif(
-    Version(tf.__version__) < Version("2.1.4"),
-    reason="Does not support passing of generator classes as `x` in `fit`",
-)
 @pytest.mark.parametrize(
     "generator",
     [
@@ -591,9 +585,8 @@ def test_tf_keras_autolog_implicit_batch_size_works_multi_input(generate_data, b
         pytest.param(
             __GeneratorClass,
             marks=pytest.mark.skipif(
-                Version(tf.__version__).release >= (2, 15)
-                and "TF_USE_LEGACY_KERAS" not in os.environ,
-                reason="does not support",
+                "TF_USE_LEGACY_KERAS" not in os.environ,
+                reason="Generator class inputs require legacy Keras",
             ),
         ),
     ],
@@ -982,16 +975,11 @@ def test_tf_keras_autolog_logs_to_and_deletes_temporary_directory_when_tensorboa
 def get_text_vec_model(train_samples):
     # Taken from: https://github.com/mlflow/mlflow/issues/3910
 
-    try:
-        from tensorflow.keras.layers.experimental.preprocessing import TextVectorization
-    except ModuleNotFoundError:
-        from tensorflow.keras.layers import TextVectorization
-
     VOCAB_SIZE = 10
     SEQUENCE_LENGTH = 16
     EMBEDDING_DIM = 16
 
-    vectorizer_layer = TextVectorization(
+    vectorizer_layer = layers.TextVectorization(
         max_tokens=VOCAB_SIZE,
         output_mode="int",
         output_sequence_length=SEQUENCE_LENGTH,
@@ -1013,14 +1001,6 @@ def get_text_vec_model(train_samples):
     return model
 
 
-@pytest.mark.skipif(
-    Version(tf.__version__) < Version("2.3.0"),
-    reason=(
-        "Deserializing a model with `TextVectorization` and `Embedding` "
-        "fails in tensorflow < 2.3.0. See this issue: "
-        "https://github.com/tensorflow/tensorflow/issues/38250."
-    ),
-)
 def test_autolog_text_vec_model(tmp_path):
     """
     Verifies autolog successfully saves a model that can't be saved in the H5 format
@@ -1078,9 +1058,6 @@ def test_callback_is_picklable():
     pickle.dumps(tb)
 
 
-@pytest.mark.skipif(
-    Version(tf.__version__) < Version("2.1.0"), reason="This test requires tensorflow >= 2.1.0"
-)
 def test_tf_keras_autolog_distributed_training(random_train_data, random_one_hot_labels):
     # Ref: https://www.tensorflow.org/tutorials/distribute/keras
     mlflow.tensorflow.autolog()
@@ -1150,10 +1127,6 @@ def test_keras_autolog_infers_model_signature_correctly_with_nparray(
         )
 
 
-@pytest.mark.skipif(
-    Version(tf.__version__) < Version("2.1.0"),
-    reason="tf.data.Dataset inputs are unsupported for input example logging in TensorFlow < 2.1.0",
-)
 def test_keras_autolog_input_example_load_and_predict_with_tf_dataset(fashion_mnist_tf_dataset):
     mlflow.tensorflow.autolog(log_input_examples=True, log_model_signatures=True)
     fashion_mnist_model = _create_fashion_mnist_model()
@@ -1166,10 +1139,6 @@ def test_keras_autolog_input_example_load_and_predict_with_tf_dataset(fashion_mn
         pyfunc_model.predict(input_example)
 
 
-@pytest.mark.skipif(
-    Version(tf.__version__) < Version("2.1.0"),
-    reason="tf.data.Dataset inputs are unsupported for signature logging in TensorFlow < 2.1.0",
-)
 def test_keras_autolog_infers_model_signature_correctly_with_tf_dataset(fashion_mnist_tf_dataset):
     mlflow.tensorflow.autolog(log_model_signatures=True)
     fashion_mnist_model = _create_fashion_mnist_model()
@@ -1291,10 +1260,6 @@ def test_extract_input_example_from_tf_input_fn_unsupported_type_returns_None():
     )
 
 
-@pytest.mark.skipif(
-    Version(tf.__version__) < Version("2.6.0"),
-    reason=("TensorFlow only has a hard dependency on Keras in version >= 2.6.0"),
-)
 def test_import_keras_model_trigger_import_tensorflow():
     # This test is for guarding importing keras model will trigger importing tensorflow
     # Because in Keras>=2.6, the keras autologging patching is installed by

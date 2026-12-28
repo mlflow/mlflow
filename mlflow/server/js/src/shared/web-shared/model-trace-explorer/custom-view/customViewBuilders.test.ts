@@ -214,7 +214,7 @@ describe('collectTraceAssessments + mapToAgentAssessments', () => {
   it('collectTraceAssessments returns RAW trace- and span-level assessments, deduped by id', () => {
     const info = asInfo({
       trace_location: {},
-      assessments: [feedback({ assessment_id: 'a1' })],
+      assessments: [feedback(), feedback({ assessment_id: 'analysis', assessment_name: 'mlflow.trace_analysis' })],
     });
     const nodeMap = {
       s1: makeNode({
@@ -238,6 +238,7 @@ describe('collectTraceAssessments + mapToAgentAssessments', () => {
       // an in-session addition that overlaps a base id is deduped
       feedback({ assessment_id: 'a1', assessment_name: 'correctness', feedback: { value: false } }),
       feedback({ assessment_id: 'a2', valid: false }),
+      feedback({ assessment_id: 'analysis', assessment_name: 'mlflow.trace_analysis' }),
     ]);
     expect(mapped).toEqual([
       {

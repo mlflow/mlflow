@@ -1469,6 +1469,45 @@ def test_base_url_api_base_reports_the_chat_endpoint_error(
     )
 
 
+@pytest.mark.parametrize(
+    ("body", "expected_message"),
+    [
+        (
+            "",
+            "Failed to invoke judge model:  (request to "
+            "http://host/gateway/mlflow/v1/chat/completions returned HTTP 404)",
+        ),
+        (
+            {"error": {"message": None}},
+            "Failed to invoke judge model: None (request to "
+            "http://host/gateway/mlflow/v1/chat/completions returned HTTP 404)",
+        ),
+        ("404 page not found", "Failed to invoke judge model: 404 page not found"),
+    ],
+)
+def test_error_without_base_url_names_the_url_only_when_the_body_is_empty(
+    monkeypatch, body, expected_message
+):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    endpoint = "http://user:secret@host/gateway/mlflow/v1/chat/completions?token=secret"
+
+    with (
+        mock.patch(
+            "mlflow.gateway.providers.openai.OpenAIProvider.get_endpoint_url",
+            return_value=endpoint,
+        ),
+        mock.patch(
+            "mlflow.genai.judges.adapters.utils.requests.post",
+            return_value=_http_response(404, body),
+        ),
+        pytest.raises(MlflowException, match="Failed to invoke judge model") as exc_info,
+    ):
+        _invoke_openai_judge(None)
+
+    assert exc_info.value.message == expected_message
+    assert "secret" not in exc_info.value.message
+
+
 # --- _get_max_context_tokens tests ---
 
 

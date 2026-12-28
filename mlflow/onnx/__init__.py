@@ -16,7 +16,6 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import yaml
-from packaging.version import Version
 
 import mlflow.tracking
 from mlflow import pyfunc
@@ -179,12 +178,9 @@ def save_model(
     model_data_path = os.path.join(path, model_data_subpath)
 
     # Save onnx-model
-    if Version(onnx.__version__) >= Version("1.9.0"):
-        onnx.save_model(
-            onnx_model, model_data_path, save_as_external_data=save_as_external_data, **kwargs
-        )
-    else:
-        onnx.save_model(onnx_model, model_data_path, **kwargs)
+    onnx.save_model(
+        onnx_model, model_data_path, save_as_external_data=save_as_external_data, **kwargs
+    )
 
     pyfunc.add_to_model(
         mlflow_model,

@@ -259,3 +259,21 @@ def test_fetch_trace_infos_in_range_empty_response(trace_loader, mock_store):
 
     assert result == []
     mock_store.search_traces.assert_called_once()
+
+
+@pytest.mark.parametrize("max_traces", [None, 0, 3, 500])
+def test_fetch_trace_infos_in_range_optional_limit(
+    trace_loader, mock_store, sample_traces, max_traces
+):
+    def search_traces(*, max_results, page_token, **kwargs):
+        offset = int(page_token or 0)
+        end = offset + max_results
+        return sample_traces[offset:end], str(end) if end < len(sample_traces) else None
+
+    mock_store.search_traces.side_effect = search_traces
+
+    result = trace_loader.fetch_trace_infos_in_range(
+        "exp1", 1000, 2000, max_traces=max_traces, page_size=2
+    )
+
+    assert result == [t.info for t in sample_traces[:max_traces]]

@@ -84,6 +84,21 @@ deny_workflow_without_concurrency contains msg if {
 	])
 }
 
+deny_workflow_without_name contains msg if {
+	# Workflow files only (composite actions have 'runs')
+	input.jobs
+	not workflow_has_name
+	msg := concat("", [
+		"Workflow must set a non-empty top-level 'name'. ",
+		"Without it GitHub displays the workflow file path instead.",
+	])
+}
+
+workflow_has_name if {
+	is_string(input.name)
+	trim_space(input.name) != ""
+}
+
 deny_job_permissions_shorthand contains msg if {
 	some job_id, job in input.jobs
 	job.permissions in {"read-all", "write-all"}

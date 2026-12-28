@@ -62,7 +62,11 @@ const mockExperimentTags = (tags: { key: string; value: string }[]) =>
   } as unknown as ReturnType<typeof useGetExperimentQuery>);
 
 describe('ExperimentEvaluationRunsPage baseline', () => {
-  const server = setupServer();
+  const server = setupServer(
+    rest.get('ajax-api/3.0/mlflow/server-info', (_req, res, ctx) =>
+      res(ctx.json({ features_enabled: { gateway: false } })),
+    ),
+  );
   const requests: string[] = [];
   const useRuns = (runs: ReturnType<typeof createMockRun>[], handler?: SearchRunsHandler) =>
     server.use(
@@ -130,7 +134,7 @@ describe('ExperimentEvaluationRunsPage baseline', () => {
         .getQueryCache()
         .getAll()
         .map((query) => query.queryKey),
-    ).toEqual([['SEARCH_RUNS', 'exp-1', '', ['attributes.start_time DESC'], false, true]]);
+    ).toEqual([['SEARCH_RUNS', 'exp-1', '', ['attributes.start_time DESC'], false, true], ['serverInfo']]);
     expect(requests.filter((request) => /users\/|runs\/get/.test(request))).toEqual([]);
   });
 

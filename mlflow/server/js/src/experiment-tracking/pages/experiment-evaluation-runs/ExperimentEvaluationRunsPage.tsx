@@ -25,12 +25,18 @@ import type { DatasetWithRunType } from '../../components/experiment-page/compon
 import { ExperimentViewDatasetDrawer } from '../../components/experiment-page/components/runs/ExperimentViewDatasetDrawer';
 import { compact, keyBy, mapValues, uniq, xor, xorBy } from 'lodash';
 import {
+  EvalRunsTableColumnId,
   EvalRunsTableKeyedColumnPrefix,
   getEvalRunsBaseSelectionState,
 } from './ExperimentEvaluationRunsTable.constants';
 import { invalidateMlflowSearchTracesCache } from '@databricks/web-shared/genai-traces-table';
 import { useQueryClient } from '@databricks/web-shared/query-client';
-import { FormattedMessage } from 'react-intl';
+import { FormattedMessage, useIntl } from 'react-intl';
+import { saveAs } from 'file-saver';
+import { useMutation } from '@mlflow/mlflow/src/common/utils/reactQueryHooks';
+import { useGetLoggedModelLazyQuery } from '../../hooks/logged-models/useGetLoggedModelQuery';
+import { MlflowService } from '../../sdk/MlflowService';
+import { evalRunsToCsv } from './evalRunsCsv';
 import {
   useSelectedRunUuid,
   SELECTED_RUN_UUID_QUERY_PARAM,
@@ -58,7 +64,7 @@ import {
 import { ExperimentEvaluationRunsPageCharts } from './charts/ExperimentEvaluationRunsPageCharts';
 import { ExperimentEvaluationRunsRowVisibilityProvider } from './hooks/useExperimentEvaluationRunsRowVisibility';
 import { useEvalRunsGrouping, useEvalRunsSorting } from './hooks/useEvalRunsTableUrlState';
-import { EvalRunsRecentRunsChart } from './charts/EvalRunsRecentRunsChart';
+import { EvalRunsRecentRunsChart, type ChartMetricSelection } from './charts/EvalRunsRecentRunsChart';
 import { EvalRunsFilterCount } from './EvalRunsFilterCount';
 import type { EvalRunsFilterButtonHandle } from './EvalRunsFilterButton';
 import { ExperimentEvaluationRunsTableControlsV2 } from './ExperimentEvaluationRunsTableControlsV2';
@@ -67,6 +73,7 @@ import { useEvalRunsUnfilteredCount } from './hooks/useEvalRunsUnfilteredCount';
 import type { EvalRunsBaselineState } from './hooks/useEvalRunsBaseline';
 import { isMatchingEvalRunsBaseline, useEvalRunsBaselineState } from './hooks/useEvalRunsBaseline';
 import type { RunEntity } from '../../types';
+import { EvalRunQualityCriteriaModal } from './EvalRunQualityCriteriaModal';
 import { getLocalStorageItem, setLocalStorageItem } from '@databricks/web-shared/hooks';
 import { useGetExperimentRunColor } from '../../components/experiment-page/hooks/useExperimentRunColor';
 import { useRegisterSelectedIds } from '@mlflow/mlflow/src/assistant';
@@ -84,15 +91,22 @@ const DEFAULT_EVAL_RUNS_GROUP_BY: RunsGroupByConfig = {
 const CHART_METRIC_SELECTION_STORAGE_VERSION = 1;
 const getChartMetricSelectionStorageKey = (experimentId: string) =>
   `mlflow.eval-runs.chart-assessments.${experimentId}`;
-const readChartMetricSelection = (experimentId: string): unknown =>
-  getLocalStorageItem(
+const isStringArray = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === 'string');
+const readChartMetricSelection = (experimentId: string): ChartMetricSelection | undefined => {
+  const stored = getLocalStorageItem<unknown>(
     getChartMetricSelectionStorageKey(experimentId),
     CHART_METRIC_SELECTION_STORAGE_VERSION,
     false,
     undefined,
   );
-const isStringArray = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.every((item) => typeof item === 'string');
+  if (isStringArray(stored)) return { keys: stored };
+  if (stored && typeof stored === 'object' && 'keys' in stored && isStringArray(stored.keys)) {
+    const clearedMetricKeys = 'clearedMetricKeys' in stored ? stored.clearedMetricKeys : undefined;
+    return { keys: stored.keys, clearedMetricKeys: isStringArray(clearedMetricKeys) ? clearedMetricKeys : undefined };
+  }
+  return undefined;
+};
 
 // The view switch unmounts the outgoing layout, so a transition isn't possible; this softens the
 // incoming charts pane.
@@ -105,6 +119,33 @@ const getLearnMoreLink = () => {
   return 'https://mlflow.org/docs/latest/genai/eval-monitor/quickstart/';
 };
 
+const getEvalRunsUniqueColumns = (runs: RunEntity[]) => {
+  const metricKeys: Set<string> = new Set();
+  const paramKeys: Set<string> = new Set();
+  const tagKeys: Set<string> = new Set();
+  // Using for-of to avoid costlier functions and iterators
+  for (const run of runs) {
+    for (const metric of run.data.metrics ?? []) {
+      metricKeys.add(metric.key);
+    }
+    for (const param of run.data.params ?? []) {
+      paramKeys.add(param.key);
+    }
+    for (const tag of run.data.tags ?? []) {
+      if (isUserFacingTag(tag.key)) {
+        tagKeys.add(tag.key);
+      }
+    }
+  }
+  return [
+    ...Array.from(metricKeys).map((key) =>
+      createEvalRunsTableKeyedColumnKey(EvalRunsTableKeyedColumnPrefix.METRIC, key),
+    ),
+    ...Array.from(paramKeys).map((key) => createEvalRunsTableKeyedColumnKey(EvalRunsTableKeyedColumnPrefix.PARAM, key)),
+    ...Array.from(tagKeys).map((key) => createEvalRunsTableKeyedColumnKey(EvalRunsTableKeyedColumnPrefix.TAG, key)),
+  ];
+};
+
 // `baseline` is only passed with the new UI, so the flag-off page mounts no baseline queries.
 const ExperimentEvaluationRunsPageImpl = ({ baseline }: { baseline?: EvalRunsBaselineState }) => {
   const { experimentId } = useParams();
@@ -114,6 +155,7 @@ const ExperimentEvaluationRunsPageImpl = ({ baseline }: { baseline?: EvalRunsBas
   const [runListHidden, setRunListHidden] = useState(false);
   const [selectedDatasetWithRun, setSelectedDatasetWithRun] = useState<DatasetWithRunType>();
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [editingQualityRun, setEditingQualityRun] = useState<RunEntity>();
   const enableNewEvalRunsUi = shouldEnableNewEvalRunsUi();
   const [selectedColumns, setSelectedColumns] = useState<{ [key: string]: boolean }>(() =>
     getEvalRunsBaseSelectionState(enableNewEvalRunsUi),
@@ -339,37 +381,10 @@ const ExperimentEvaluationRunsPageImpl = ({ baseline }: { baseline?: EvalRunsBas
     setIsComparisonMode,
   ]);
 
-  /**
-   * Generate a list of unique data columns based on runs' metrics, params, and tags.
-   */
-  const uniqueColumns = useMemo(() => {
-    const metricKeys: Set<string> = new Set();
-    const paramKeys: Set<string> = new Set();
-    const tagKeys: Set<string> = new Set();
-    // Using for-of to avoid costlier functions and iterators
-    for (const run of baselineRun ? [baselineRun, ...(runs ?? [])] : (runs ?? [])) {
-      for (const metric of run.data.metrics ?? []) {
-        metricKeys.add(metric.key);
-      }
-      for (const param of run.data.params ?? []) {
-        paramKeys.add(param.key);
-      }
-      for (const tag of run.data.tags ?? []) {
-        if (isUserFacingTag(tag.key)) {
-          tagKeys.add(tag.key);
-        }
-      }
-    }
-    return [
-      ...Array.from(metricKeys).map((key) =>
-        createEvalRunsTableKeyedColumnKey(EvalRunsTableKeyedColumnPrefix.METRIC, key),
-      ),
-      ...Array.from(paramKeys).map((key) =>
-        createEvalRunsTableKeyedColumnKey(EvalRunsTableKeyedColumnPrefix.PARAM, key),
-      ),
-      ...Array.from(tagKeys).map((key) => createEvalRunsTableKeyedColumnKey(EvalRunsTableKeyedColumnPrefix.TAG, key)),
-    ];
-  }, [baselineRun, runs]);
+  const uniqueColumns = useMemo(
+    () => getEvalRunsUniqueColumns(baselineRun ? [baselineRun, ...(runs ?? [])] : (runs ?? [])),
+    [baselineRun, runs],
+  );
 
   const baseSelectionState = useMemo(() => getEvalRunsBaseSelectionState(enableNewEvalRunsUi), [enableNewEvalRunsUi]);
   const baseColumns = useMemo(() => Object.keys(baseSelectionState), [baseSelectionState]);
@@ -408,22 +423,21 @@ const ExperimentEvaluationRunsPageImpl = ({ baseline }: { baseline?: EvalRunsBas
     [uniqueColumns],
   );
   // Undefined follows defaults; an explicit empty selection stays empty across page reloads.
-  const [storedChartMetricSelection, setStoredChartMetricSelection] = useState<unknown>(() =>
+  const [chartMetricSelection, setChartMetricSelection] = useState(() =>
     enableNewEvalRunsUi ? readChartMetricSelection(experimentId) : undefined,
   );
   const setSelectedChartMetricKeys = useCallback(
-    (metricKeys: string[]) => {
-      setStoredChartMetricSelection(metricKeys);
+    (selection: ChartMetricSelection) => {
+      setChartMetricSelection(selection);
       setLocalStorageItem(
         getChartMetricSelectionStorageKey(experimentId),
         CHART_METRIC_SELECTION_STORAGE_VERSION,
         false,
-        metricKeys,
+        selection.clearedMetricKeys ? selection : selection.keys,
       );
     },
     [experimentId],
   );
-  const chartMetricSelection = isStringArray(storedChartMetricSelection) ? storedChartMetricSelection : undefined;
 
   const isEmpty =
     runUuids.length === 0 && !baselineRun && !searchFilter && !isLoading && !(enableNewEvalRunsUi && isAnyFilterActive);
@@ -555,6 +569,62 @@ const ExperimentEvaluationRunsPageImpl = ({ baseline }: { baseline?: EvalRunsBas
   // The selection filter only applies to the chart rendered in the full-page list view.
   const isNewEvalRunsChartMounted = enableNewEvalRunsUi && shouldShowFullPageView && !isEmpty && !hasNoFilteredRuns;
 
+  const intl = useIntl();
+  const getLoggedModel = useGetLoggedModelLazyQuery();
+  const { mutate: downloadSelectedRuns, isLoading: isDownloadingSelectedRuns } = useMutation({
+    mutationFn: async () => {
+      const loadedRunsById = new Map(compact([baselineRun, ...(runs ?? [])]).map((run) => [run.info.runUuid, run]));
+      // The selection persists across filters and pages.
+      const selectedRuns = await Promise.all(
+        selectedRunUuidsFromCheckbox.map(async (runUuid) => {
+          const loadedRun = loadedRunsById.get(runUuid);
+          if (loadedRun) {
+            return loadedRun;
+          }
+          const { run } = await MlflowService.getRun({ run_id: runUuid });
+          if (!run || run.info.runUuid !== runUuid || run.info.experimentId !== experimentId) {
+            throw new Error('Selected evaluation run unavailable');
+          }
+          return run;
+        }),
+      );
+
+      const modelNames = new Map<string, string>();
+      if (selectedColumns[EvalRunsTableColumnId.modelVersion]) {
+        const modelIds = uniq(compact(selectedRuns.map((run) => run.inputs?.modelInputs?.[0]?.modelId)));
+        await Promise.all(
+          modelIds.map(async (modelId) => {
+            // The table shows the ID when a logged model is unavailable.
+            const result = await getLoggedModel(modelId).catch(() => undefined);
+            const name = result?.model?.info?.name;
+            if (name !== undefined) {
+              modelNames.set(modelId, name);
+            }
+          }),
+        );
+      }
+
+      const exportColumns = uniq([...uniqueColumns, ...getEvalRunsUniqueColumns(selectedRuns)]);
+      const csv = evalRunsToCsv({
+        runs: selectedRuns,
+        selectedColumns,
+        uniqueColumns: exportColumns,
+        viewMode,
+        intl,
+        modelNames,
+      });
+      saveAs(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }), 'runs.csv');
+    },
+    onError: () => {
+      Utils.displayGlobalErrorNotification(
+        intl.formatMessage({
+          defaultMessage: 'Could not download all selected runs. Try again.',
+          description: 'Error when exporting selected evaluation runs to CSV',
+        }),
+      );
+    },
+  });
+
   const renderTableControls = () =>
     enableNewEvalRunsUi ? (
       <ExperimentEvaluationRunsTableControlsV2
@@ -591,6 +661,8 @@ const ExperimentEvaluationRunsPageImpl = ({ baseline }: { baseline?: EvalRunsBas
           isNewEvalRunsChartMounted ? () => setFilterChartToSelectedRuns((current) => !current) : undefined
         }
         isChartFilteredToSelection={isNewEvalRunsChartMounted ? filterChartToSelectedRuns : undefined}
+        onDownloadSelectedRuns={() => downloadSelectedRuns()}
+        isDownloadingSelectedRuns={isDownloadingSelectedRuns}
         {...(baseline
           ? {
               onSetBaseline: setCurrentExperimentBaseline,
@@ -667,6 +739,7 @@ const ExperimentEvaluationRunsPageImpl = ({ baseline }: { baseline?: EvalRunsBas
       isGrouped={Boolean(groupBy?.groupByKeys?.length)}
       enableImprovedComparison={enableImprovedComparison}
       enableNewEvalRunsUi={enableNewEvalRunsUi}
+      onEditQualityCriteria={enableNewEvalRunsUi ? setEditingQualityRun : undefined}
     />
   );
 
@@ -831,6 +904,14 @@ const ExperimentEvaluationRunsPageImpl = ({ baseline }: { baseline?: EvalRunsBas
     </div>
   );
 
+  const qualityModal = editingQualityRun && (
+    <EvalRunQualityCriteriaModal
+      key={editingQualityRun.info.runUuid}
+      run={editingQualityRun}
+      onClose={() => setEditingQualityRun(undefined)}
+    />
+  );
+
   if (shouldShowFullPageView) {
     return (
       <ExperimentEvaluationRunsRowVisibilityProvider>
@@ -853,7 +934,8 @@ const ExperimentEvaluationRunsPageImpl = ({ baseline }: { baseline?: EvalRunsBas
                 onRunClick={selectRunFromChart}
                 isLoading={isLoading}
                 metricKeys={chartMetricKeys}
-                selectedMetricKeys={chartMetricSelection}
+                selectedMetricKeys={chartMetricSelection?.keys}
+                clearedMetricKeys={chartMetricSelection?.clearedMetricKeys}
                 onSelectedMetricKeysChange={setSelectedChartMetricKeys}
               />
             )}
@@ -869,6 +951,7 @@ const ExperimentEvaluationRunsPageImpl = ({ baseline }: { baseline?: EvalRunsBas
               </>
             )}
           </div>
+          {qualityModal}
           {selectedDatasetWithRun && (
             <ExperimentViewDatasetDrawer
               isOpen={isDrawerOpen}
@@ -987,6 +1070,7 @@ const ExperimentEvaluationRunsPageImpl = ({ baseline }: { baseline?: EvalRunsBas
             }}
           />
         )}
+        {qualityModal}
         {selectedDatasetWithRun && (
           <ExperimentViewDatasetDrawer
             isOpen={isDrawerOpen}

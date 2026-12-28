@@ -6,7 +6,7 @@ import math
 import re
 from abc import abstractmethod
 from dataclasses import asdict, dataclass
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Callable, Literal
 
 import pydantic
 from pydantic_core import PydanticUndefined
@@ -106,6 +106,7 @@ from mlflow.genai.utils.trace_utils import (
     extract_response_from_trace,
     extract_retrieval_context_from_trace,
     extract_tools_called_from_trace,
+    fill_empty_response,
     parse_inputs_to_str,
     parse_outputs_to_str,
     resolve_expectations_from_trace,
@@ -271,6 +272,8 @@ def resolve_scorer_fields(
 
     input_field_names = {field.name for field in judge.get_input_fields()}
     needs_inputs = inputs is None and "inputs" in input_field_names
+    if "outputs" in input_field_names:
+        outputs = fill_empty_response(outputs, trace)
     needs_outputs = outputs is None and "outputs" in input_field_names
 
     if needs_inputs or needs_outputs:
@@ -3292,7 +3295,7 @@ class Summarization(BuiltInScorer):
 # Regex patterns for PII detection. These prioritize recall (catching PII) over
 # precision (not flagging false positives). For serious privacy workflows,
 # pair this with a dedicated library like Guardrails AI or Presidio.
-PIIType = Literal["email", "phone", "ssn", "credit_card", "ip_address"]
+PIIType = Literal["email", "phone", "ssn", "credit_card", "ip_address", "in_aadhaar", "in_pan"]
 
 _PII_PATTERNS: dict[str, str] = {
     "email": r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}",
@@ -3305,18 +3308,85 @@ _PII_PATTERNS: dict[str, str] = {
         r")\b"
     ),
     "ip_address": r"\b(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\b",
+    # India Aadhaar number (12 digits). To cut false positives the pattern only
+    # accepts a first digit of 2-9, written as one run or in groups of four
+    # separated by the same space or hyphen, and candidates must also pass a
+    # Verhoeff check and are not palindromes (see `_PII_VALIDATORS`).
+    "in_aadhaar": r"(?<![0-9])(?<![0-9][ -])[2-9][0-9]{3}([ -]?)[0-9]{4}\1[0-9]{4}(?![ -]?[0-9])",
+    # India Permanent Account Number (PAN): 5 letters, 4 digits, 1 letter. The
+    # 4th letter is the holder type (P, C, H, F, A, T, B, L, J or G). Matched
+    # case-insensitively, since users often type it in lowercase.
+    "in_pan": r"(?i)\b[A-Z]{3}[ABCFGHJLPT][A-Z][0-9]{4}[A-Z]\b",
 }
+
+# Opt-in types are checked only when listed in `pii_types`. Country-specific
+# identifiers stay out of the default set, so adding one does not change results
+# for existing default users.
+_DEFAULT_PII_TYPES: list[str] = ["email", "phone", "ssn", "credit_card", "ip_address"]
+
+# Verhoeff tables (multiplication, permutation) used to validate Aadhaar candidates.
+_VERHOEFF_D = (
+    (0, 1, 2, 3, 4, 5, 6, 7, 8, 9),
+    (1, 2, 3, 4, 0, 6, 7, 8, 9, 5),
+    (2, 3, 4, 0, 1, 7, 8, 9, 5, 6),
+    (3, 4, 0, 1, 2, 8, 9, 5, 6, 7),
+    (4, 0, 1, 2, 3, 9, 5, 6, 7, 8),
+    (5, 9, 8, 7, 6, 0, 4, 3, 2, 1),
+    (6, 5, 9, 8, 7, 1, 0, 4, 3, 2),
+    (7, 6, 5, 9, 8, 2, 1, 0, 4, 3),
+    (8, 7, 6, 5, 9, 3, 2, 1, 0, 4),
+    (9, 8, 7, 6, 5, 4, 3, 2, 1, 0),
+)
+_VERHOEFF_P = (
+    (0, 1, 2, 3, 4, 5, 6, 7, 8, 9),
+    (1, 5, 7, 6, 2, 8, 3, 0, 9, 4),
+    (5, 8, 0, 3, 7, 9, 6, 1, 4, 2),
+    (8, 9, 1, 6, 0, 4, 3, 5, 2, 7),
+    (9, 4, 5, 3, 1, 2, 6, 8, 7, 0),
+    (4, 2, 8, 6, 5, 7, 3, 9, 0, 1),
+    (2, 7, 9, 3, 8, 0, 6, 4, 1, 5),
+    (7, 0, 4, 6, 9, 1, 3, 2, 5, 8),
+)
+
+
+def _verhoeff_is_valid(match: str) -> bool:
+    digits = [int(c) for c in match if c.isdigit()]
+    check = 0
+    for i, digit in enumerate(reversed(digits)):
+        check = _VERHOEFF_D[check][_VERHOEFF_P[i % 8][digit]]
+    return check == 0
+
+
+def _aadhaar_is_valid(match: str) -> bool:
+    digits = "".join(c for c in match if c.isdigit())
+    # A palindrome such as 9999 9999 9999 can pass the Verhoeff check.
+    return digits != digits[::-1] and _verhoeff_is_valid(digits)
+
+
+# Optional post-match validators that cut false positives for a PII type.
+_PII_VALIDATORS: dict[str, Callable[[str], bool]] = {
+    "in_aadhaar": _aadhaar_is_valid,
+}
+
+
+def _contains_pii(pii_type: str, text: str) -> bool:
+    validator = _PII_VALIDATORS.get(pii_type)
+    if validator is None:
+        return re.search(_PII_PATTERNS[pii_type], text) is not None
+    return any(validator(m.group(0)) for m in re.finditer(_PII_PATTERNS[pii_type], text))
 
 
 def _resolve_output_text(
     outputs: Any | None,
     trace: Trace | None,
+    *,
+    ensure_ascii: bool = True,
 ) -> str | None:
     """Resolve outputs from trace if needed and coerce to a string.
 
     Returns None when no outputs are available so the caller can
     produce a scorer-specific Feedback instead of crashing the
-    evaluation run.
+    evaluation run. ``ensure_ascii`` is passed to ``parse_outputs_to_str``.
     """
     if outputs is None and trace is not None:
         outputs = resolve_outputs_from_trace(outputs, trace)
@@ -3326,7 +3396,7 @@ def _resolve_output_text(
 
     if isinstance(outputs, str):
         return outputs
-    return parse_outputs_to_str(outputs)
+    return parse_outputs_to_str(outputs, ensure_ascii=ensure_ascii)
 
 
 class RegexMatch(BuiltInScorer):
@@ -3453,6 +3523,14 @@ class PIIDetection(BuiltInScorer):
     - ``"credit_card"``: Visa, Mastercard, Amex, Discover numbers
     - ``"ip_address"``: IPv4 addresses
 
+    Opt-in types (checked only when listed in ``pii_types``):
+
+    - ``"in_aadhaar"``: India Aadhaar numbers: 12 digits, first digit 2-9, a valid
+      Verhoeff check digit, and not a palindrome. Made-up numbers usually fail the
+      checksum (``1234 5678 9012`` is not flagged); ``2341 2341 2346`` is a
+      checksum-valid sample.
+    - ``"in_pan"``: India Permanent Account Numbers, in any case (e.g. ``ABCPE1234F``)
+
     This scorer trades precision for recall: it will occasionally flag
     false positives (for example, phone-shaped numbers in documentation). Use it
     as a first-line guardrail and follow up with a dedicated library like
@@ -3460,7 +3538,9 @@ class PIIDetection(BuiltInScorer):
 
     Args:
         name: The name of the scorer. Defaults to ``"pii_detection"``.
-        pii_types: List of PII types to check. Defaults to all supported types.
+        pii_types: List of PII types to check. Defaults to ``"email"``, ``"phone"``,
+            ``"ssn"``, ``"credit_card"`` and ``"ip_address"``; the opt-in types are
+            checked only when listed.
 
     Example (direct usage):
 
@@ -3488,7 +3568,10 @@ class PIIDetection(BuiltInScorer):
     name: str = "pii_detection"
     pii_types: list[PIIType] | None = None
     required_columns: set[str] = {"outputs"}
-    description: str = "Detect common PII (email, phone, SSN, credit card, IP) in the output."
+    description: str = (
+        "Detect common PII (email, phone, SSN, credit card, IP by default; "
+        "opt-in India Aadhaar and PAN) in the output."
+    )
 
     @property
     def feedback_value_type(self) -> Any:
@@ -3496,7 +3579,7 @@ class PIIDetection(BuiltInScorer):
 
     @property
     def instructions(self) -> str:
-        types = self.pii_types if self.pii_types is not None else list(_PII_PATTERNS.keys())
+        types = self.pii_types if self.pii_types is not None else _DEFAULT_PII_TYPES
         return f"Check whether the output contains any of the PII types: {types}."
 
     def get_input_fields(self) -> list[JudgeField]:
@@ -3521,14 +3604,20 @@ class PIIDetection(BuiltInScorer):
                 rationale="No outputs provided to evaluate.",
             )
 
-        types_to_check = (
-            self.pii_types if self.pii_types is not None else list(_PII_PATTERNS.keys())
-        )
+        types_to_check = self.pii_types if self.pii_types is not None else _DEFAULT_PII_TYPES
 
+        # Scan in_aadhaar on text that keeps non-ASCII characters: a "\uXXXX" escape before
+        # a number would put a digit in front of it and the lookbehinds would reject a valid
+        # match. Other types keep the escaped text, so their results don't change.
+        aadhaar_str = (
+            _resolve_output_text(outputs, trace, ensure_ascii=False)
+            if "in_aadhaar" in types_to_check
+            else outputs_str
+        )
         detected: list[str] = [
             pii_type
             for pii_type in types_to_check
-            if re.search(_PII_PATTERNS[pii_type], outputs_str)
+            if _contains_pii(pii_type, aadhaar_str if pii_type == "in_aadhaar" else outputs_str)
         ]
 
         if detected:

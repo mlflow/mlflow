@@ -68,7 +68,9 @@ The `search_traces` API uses a SQL-like Domain Specific Language (DSL) for query
 | **Trace Status**                          | `trace.status`                                                       | `=`, `!=`                                                                           | trace.status = "OK"                         |
 | **Trace Timestamps**                      | `trace.timestamp_ms`, `trace.execution_time_ms`, `trace.end_time_ms` | `=`, `!=`, `>`, `<`, `>=`, `<=`                                                     | trace.end_time_ms > 1762408895531           |
 | **Trace IDs**                             | `trace.run_id`                                                       | `=`                                                                                 | trace.run_id = "run_id"                     |
-| **String Fields**                         | `trace.client_request_id`, `trace.name`                              | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`                                                 | trace.name LIKE "%Generate%"                |
+| **Trace Name**                            | `trace.name`                                                         | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`, `IN`, `NOT IN`                                 | trace.name IN ('plan', 'summarize')         |
+| **Client Request ID**                     | `trace.client_request_id`                                            | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`                                                 | trace.client_request_id = 'request-id'      |
+| **Request and Response Previews**         | `trace.request`, `trace.response`                                    | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`                                                 | trace.request RLIKE '^"?Order [0-9]+"?$'    |
 | **Linked Prompts**                        | `prompt`                                                             | `=` (format: `"name/version"`)                                                      | prompt = "qa-system-prompt/4"               |
 | **Span Name/Type**                        | `span.name`, `span.type`                                             | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`                                                 | span.type RLIKE "^LLM"                      |
 | **Tags**                                  | `tag.<key>`                                                          | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`, `IS NULL`, `IS NOT NULL`                       | tag.key = "value"                           |
@@ -90,13 +92,30 @@ The `search_traces` API uses a SQL-like Domain Specific Language (DSL) for query
 
 - `LIKE`: Case-sensitive pattern matching (use `%` for wildcards)
 - `ILIKE`: Case-insensitive pattern matching (use `%` for wildcards)
-- `RLIKE`: Regular expression matching (PostgreSQL and MySQL only)
+- `RLIKE`: Regular expression matching on PostgreSQL and MySQL, and on SQLite with explicit opt-in.
 
-On SQLite (the default backend) and MSSQL, use `LIKE` or `ILIKE` for wildcard matching.
-For example, replace `trace.name RLIKE '^predict'` with `trace.name LIKE 'predict%'`.
-These operators don't support arbitrary regular expressions. On SQLite, the **Source** filter in
-the trace table now compares the full stored name for equality and inequality. If the source is
-`src/app.py`, enter `src/app.py` rather than `app.py` for an exact match.
+:::warning[SQLite regex searches]
+SQLite is the default backend. It disables `RLIKE` by default because Python evaluates regular
+expressions without a timeout. A search can block the entire process.
+
+Only enable `RLIKE` if you trust everyone who can submit trace filters. Set
+`MLFLOW_ALLOW_UNSAFE_SQLITE_RLIKE=true` on the tracking server and restart it. The setting
+applies to all callers and workspaces. Setting it on a remote client has no effect.
+If you open the SQLite store directly, set the variable before starting your Python process.
+:::
+
+With `RLIKE` disabled, use `LIKE` or `ILIKE` for wildcard searches. For example, replace
+`trace.name RLIKE '^predict'` with `trace.name LIKE 'predict%'`. Use `trace.name IN ('plan', 'summarize')`
+for a list of exact names. These filters cannot express every regular expression.
+The **Source** filter in the trace table compares full stored names for equality and inequality,
+so enter `src/app.py` instead of `app.py` for an exact match.
+
+Request and response predicates match stored previews, which may be truncated.
+Previews of plain strings and other JSON values keep their JSON encoding. For example, the string
+`Order 42` is stored as `"Order 42"` with quotes. Text extracted from chat messages is stored without
+quotes. The request regex in the table matches both forms.
+The trace UI offers regex matching for these previews when the backend enables `RLIKE`.
+SQL Server and the local FileStore return an unsupported-filter error.
 
 ### Example Queries
 
@@ -124,7 +143,7 @@ mlflow.search_traces(filter_string="trace.name LIKE '%inference%'")
 # Case-insensitive pattern matching with ILIKE
 mlflow.search_traces(filter_string="trace.name ILIKE '%PREDICT%'")
 
-# Regular expression matching with RLIKE (PostgreSQL and MySQL only)
+# Regular expression matching (requires opt-in on SQLite)
 mlflow.search_traces(filter_string="trace.name RLIKE '^(predict|inference)_[0-9]+'")
 ```
 
@@ -186,7 +205,7 @@ mlflow.search_traces(filter_string="tag.model_name LIKE 'gpt-%'")
 # Case-insensitive pattern matching with ILIKE
 mlflow.search_traces(filter_string="tag.environment ILIKE '%prod%'")
 
-# Regular expression matching with RLIKE (PostgreSQL and MySQL only)
+# Regular expression matching (requires opt-in on SQLite)
 mlflow.search_traces(filter_string="tag.version RLIKE '^v[0-9]+\\.[0-9]+'")
 
 # Find traces where a tag key exists

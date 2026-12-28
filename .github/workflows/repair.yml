@@ -17,16 +17,25 @@ on:
         type: string
         required: false
         default: ""
+      force:
+        description: Revisit previously processed failures within the per-PR budget
+        type: boolean
+        default: false
       model:
-        description: AI Gateway Claude model
-        type: string
+        description: "AI Gateway Claude model"
+        type: choice
+        default: system.ai.claude-sonnet-5-6
+        options:
+          - system.ai.claude-opus-5-6
+          - system.ai.claude-sonnet-5-6
+          - system.ai.claude-haiku-5-5
       effort:
         description: Claude reasoning effort
         type: choice
         default: high
         options: [low, medium, high, xhigh, max]
       dry_run:
-        description: Print eligible reruns without submitting them
+        description: Preview repairs without pushing, rerunning jobs or posting history
         type: boolean
         default: true
 
@@ -44,8 +53,11 @@ cache-mode: none
 env:
   GH_REPO: ${{ github.repository }}
   DRY_RUN: ${{ inputs.dry_run || false }}
+  MAX_RETRIES: "3"
+  REPAIR_FORCE: ${{ inputs.force || false }}
   TRUSTED_REF: ${{ github.sha }}
   CONTEXT_PATH: /tmp/repair-context/context.json
+  DIFF_PATH: /tmp/repair-context/pr.diff
   OUT_DIR: /tmp/repair-out
   SCRIPT: .claude/skills/repair/scripts/cli.py
 
@@ -55,6 +67,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 15
     permissions:
+      contents: read # to read the current base branch tip
       pull-requests: read # to find candidate PRs
       actions: read # to read workflow run metadata
     outputs:
@@ -78,7 +91,6 @@ jobs:
         id: discover
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          MAX_RETRIES: "3"
           PR_NUMBERS: ${{ inputs.pr_numbers }}
         run: |
           python3 "$RUNNER_TEMP/cli.py" discover --out-path "$RUNNER_TEMP/candidates.json"
@@ -133,6 +145,7 @@ jobs:
             with:
               ref: ${{ matrix.pr.head_sha }}
               path: pr
+              filter: blob:none
               persist-credentials: false
       - uses: ./trusted/.github/actions/setup-python
       - uses: ./trusted/.github/actions/setup-node
@@ -212,11 +225,17 @@ jobs:
         env:
           # Triage PRs can get a pushed code fix, so they use a model at least as capable as the
           # triage bot's. Other PRs only get reruns or base merges.
-          MODEL: ${{ inputs.model || (matrix.pr.author_is_bot && startsWith(matrix.pr.head_ref, 'triage/') && (vars.REPAIR_FIX_MODEL || 'system.ai.claude-opus-5-5')) || vars.REPAIR_MODEL || 'system.ai.claude-sonnet-5-5' }}
+          MODEL: ${{ inputs.model || (matrix.pr.author_is_bot && startsWith(matrix.pr.head_ref, 'triage/') && (vars.REPAIR_FIX_MODEL || 'system.ai.claude-opus-5-6')) || vars.REPAIR_MODEL || 'system.ai.claude-sonnet-5-6' }}
           EFFORT: ${{ inputs.effort || (matrix.pr.author_is_bot && startsWith(matrix.pr.head_ref, 'triage/') && (vars.REPAIR_FIX_EFFORT || 'high')) || vars.REPAIR_EFFORT || 'high' }}
         run: |
-          # $GITHUB_OUTPUT is line-based; a newline in the model could inject another output.
-          [[ "$MODEL" != *$'\n'* ]] || { echo "::error::Model must be a single line."; exit 1; }
+          # Keep the allowed values in sync with the workflow_dispatch choices.
+          case "$MODEL" in
+            system.ai.claude-opus-5-6 | system.ai.claude-sonnet-5-6 | system.ai.claude-haiku-5-5) ;;
+            *)
+              echo "::error::Invalid model. Check the REPAIR_MODEL or REPAIR_FIX_MODEL repository variable."
+              exit 1
+              ;;
+          esac
           case "$EFFORT" in
             low | medium | high | xhigh | max) ;;
             *)
@@ -234,6 +253,28 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python "$SCRIPT" check-budget --context "$CONTEXT_PATH"
+      - name: Prepare PR diff
+        if: steps.budget.outputs.eligible == 'true'
+        working-directory: trusted
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ matrix.pr.number }}
+          HEAD_SHA: ${{ matrix.pr.head_sha }}
+        run: |
+          if gh pr diff "$PR_NUMBER" --repo "$GH_REPO" > "$RUNNER_TEMP/pr.diff"; then
+            .claude/scripts/mask-diff.sh < "$RUNNER_TEMP/pr.diff" > "$DIFF_PATH"
+          else
+            # GitHub declines diffs over 20,000 lines, even when most changes are generated.
+            echo "::warning::Could not fetch the PR diff. Listing changed files instead."
+            echo "Diff unavailable. Changed files:" > "$DIFF_PATH"
+            gh api --paginate "repos/$GH_REPO/pulls/$PR_NUMBER/files?per_page=100" \
+              --jq '.[] | [.status, .filename] | @tsv' >> "$DIFF_PATH"
+          fi
+          head=$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER" --jq .head.sha)
+          if [ "$head" != "$HEAD_SHA" ]; then
+            echo "::error::PR head changed while fetching the diff."
+            exit 1
+          fi
       - name: Repair PR
         if: steps.budget.outputs.eligible == 'true'
         working-directory: trusted
@@ -268,10 +309,11 @@ jobs:
           OTEL_LOG_TOOL_CONTENT: "1"
           OTEL_RESOURCE_ATTRIBUTES: github.run_url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
-          printf -v prompt '/repair "%s" "%s" "%s" "%s"' \
+          printf -v prompt '/repair "%s" "%s" "%s" "%s" "%s"' \
             "$GITHUB_WORKSPACE/trusted" \
             "$GITHUB_WORKSPACE/pr" \
             "$CONTEXT_PATH" \
+            "$DIFF_PATH" \
             "$OUT_DIR"
           token=$(cat /proc/sys/kernel/random/uuid)
           echo "::stop-commands::$token"
@@ -281,6 +323,7 @@ jobs:
             --effort "$EFFORT" \
             --max-budget-usd 5 \
             --permission-mode auto \
+            --disallowed-tools "Monitor,ScheduleWakeup" \
             --print \
             --verbose \
             --output-format stream-json \
@@ -369,27 +412,29 @@ jobs:
         run: |
           python "$SCRIPT" validate \
             --payload "$OUT_DIR/payload.json" \
-            --context "$CONTEXT_PATH"
+            --context "$CONTEXT_PATH" \
+            --refresh
       - name: Checkout PR head
-        if: steps.validate.outputs.action_type == 'fix'
+        if: steps.validate.outputs.operation == 'patch'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ matrix.pr.head_sha }}
           path: pr
+          filter: blob:none
           persist-credentials: false
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        if: steps.validate.outputs.action_type != '' && env.DRY_RUN != 'true'
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        if: steps.validate.outputs.operation != '' && env.DRY_RUN != 'true'
         id: app-token
         with:
           client-id: ${{ secrets.APP_CLIENT_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
           owner: mlflow
           repositories: mlflow
-          permission-actions: ${{ steps.validate.outputs.action_type == 'rerun' && 'write' || '' }}
-          permission-pull-requests: ${{ contains(fromJSON('["push", "fix"]'), steps.validate.outputs.action_type) && 'write' || '' }}
-          permission-contents: ${{ contains(fromJSON('["push", "fix"]'), steps.validate.outputs.action_type) && 'write' || '' }}
+          permission-actions: ${{ steps.validate.outputs.operation == 'rerun' && 'write' || '' }}
+          permission-pull-requests: ${{ contains(fromJSON('["merge_base", "patch"]'), steps.validate.outputs.operation) && 'write' || '' }}
+          permission-contents: ${{ contains(fromJSON('["merge_base", "patch"]'), steps.validate.outputs.operation) && 'write' || '' }}
       - name: Execute or preview repair plan
-        if: steps.validate.outcome == 'success'
+        if: steps.validate.outputs.eligible == 'true'
         id: execute
         working-directory: trusted
         env:
@@ -399,11 +444,12 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
           python "$SCRIPT" execute \
+            --result-path "$RUNNER_TEMP/result.json" \
             --payload "$OUT_DIR/payload.json" \
             --context "$CONTEXT_PATH" \
             "$DRY_RUN_FLAG"
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        if: always() && (steps.execute.outcome == 'success' || steps.validate.outputs.action_type == 'fix') && env.DRY_RUN != 'true'
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        if: always() && steps.execute.outputs.record == 'true' && env.DRY_RUN != 'true'
         id: history-token
         with:
           client-id: ${{ secrets.APP_CLIENT_ID }}
@@ -412,14 +458,16 @@ jobs:
           repositories: mlflow
           permission-pull-requests: write
       - name: Record or preview repair history
-        if: always() && (steps.execute.outcome == 'success' || steps.validate.outputs.action_type == 'fix')
+        if: always() && steps.execute.outputs.record == 'true'
         working-directory: trusted
         env:
           GH_TOKEN: ${{ steps.history-token.outputs.token || secrets.GITHUB_TOKEN }}
+          REPAIR_OUTCOME: ${{ steps.execute.outcome }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
           DRY_RUN_FLAG: ${{ env.DRY_RUN == 'true' && '--dry-run' || '--no-dry-run' }}
         run: |
           python "$SCRIPT" record \
+            --result-path "$RUNNER_TEMP/result.json" \
             --context "$CONTEXT_PATH" \
             --run-url "$RUN_URL" \
             "$DRY_RUN_FLAG"

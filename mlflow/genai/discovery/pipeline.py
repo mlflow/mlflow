@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
+from threading import Event
 
 import pydantic
 
@@ -18,6 +19,7 @@ from mlflow.environment_variables import (
     MLFLOW_GENAI_DISCOVERY_TRIAGE_SAMPLE_SIZE,
     MLFLOW_GENAI_EVAL_MAX_WORKERS,
 )
+from mlflow.exceptions import MlflowException
 from mlflow.gateway.constants import GatewayCaller
 from mlflow.genai.discovery.clustering import (
     cluster_by_llm,
@@ -71,6 +73,7 @@ from mlflow.genai.discovery.utils import (
 from mlflow.genai.judges.make_judge import make_judge
 from mlflow.genai.scorers.base import Scorer
 from mlflow.genai.utils.llm_utils import _call_llm, _TokenCounter
+from mlflow.protos.databricks_pb2 import PERMISSION_DENIED, ErrorCode
 from mlflow.telemetry.events import DiscoverIssuesEvent
 from mlflow.telemetry.track import record_usage_event
 from mlflow.tracing.constant import AssessmentMetadataKey, TraceMetadataKey
@@ -182,8 +185,18 @@ def _annotate_issue_traces(
         return
 
     include_timing = CATEGORY_LATENCY in (categories or [])
+    write_denied = Event()
+
+    def _raise_if_write_denied(error: Exception) -> None:
+        if isinstance(error, MlflowException) and error.error_code == ErrorCode.Name(
+            PERMISSION_DENIED
+        ):
+            write_denied.set()
+            raise error
 
     def _annotate_one(item: _AnnotationWorkItem) -> str | None:
+        if write_denied.is_set():
+            return None
         trace = trace_lookup.get(item.trace_id)
         trace_content = (
             format_trace_content(trace, include_timing=include_timing)
@@ -256,9 +269,12 @@ def _annotate_issue_traces(
                 metadata=metadata,
             )
 
+        if write_denied.is_set():
+            return None
         try:
             _log(evidence)
-        except Exception:
+        except Exception as error:
+            _raise_if_write_denied(error)
             if evidence is None:
                 _logger.debug("Failed to log issue for trace %s", item.trace_id, exc_info=True)
                 return None
@@ -275,9 +291,12 @@ def _annotate_issue_traces(
                 item.trace_id,
                 exc_info=True,
             )
+            if write_denied.is_set():
+                return None
             try:
                 _log(None)
-            except Exception:
+            except Exception as error:
+                _raise_if_write_denied(error)
                 _logger.debug("Failed to log issue for trace %s", item.trace_id, exc_info=True)
                 return None
         return annotation

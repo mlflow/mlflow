@@ -45,7 +45,13 @@ def commands():
     help="Select view type for list experiments. Valid view types are "
     "'active_only' (default), 'deleted_only', and 'all'.",
 )
-def list_run(experiment_id: str, view: str) -> None:
+@click.option(
+    "--filter-string",
+    type=click.STRING,
+    help="Filter runs using the search syntax of ``mlflow.search_runs`` "
+    "(e.g., \"tags.env = 'prod' AND metrics.accuracy > 0.9\").",
+)
+def list_run(experiment_id: str, view: str, filter_string: str | None) -> None:
     """
     List all runs of the specified experiment in the configured tracking server.
     """
@@ -53,7 +59,7 @@ def list_run(experiment_id: str, view: str) -> None:
     view_type = ViewType.from_string(view) if view else ViewType.ACTIVE_ONLY
     runs = get_results_from_paginated_fn(
         lambda max_results, page_token: store.search_runs(
-            [experiment_id], None, view_type, max_results, page_token=page_token
+            [experiment_id], filter_string, view_type, max_results, page_token=page_token
         ),
         SEARCH_MAX_RESULTS_DEFAULT,
     )

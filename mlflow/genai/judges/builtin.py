@@ -25,7 +25,7 @@ _logger = logging.getLogger(__name__)
 
 _MODEL_API_DOC = {
     "model": """Judge model to use. Must be either `"databricks"` or a form of
-`<provider>:/<model-name>`, such as `"openai:/gpt-4.1-mini"`,
+`<provider>:/<model-name>`, such as `"openai:/gpt-6-luna"`,
 `"anthropic:/claude-3.5-sonnet-20240620"`. MLflow natively supports
 `["openai", "anthropic", "bedrock", "mistral", "sap-ai-core"]`, and more providers are supported
 through `LiteLLM <https://docs.litellm.ai/docs/providers>`_.
@@ -35,7 +35,7 @@ variable and the tracking URI setup:
 
 * If ``MLFLOW_GENAI_JUDGE_DEFAULT_MODEL`` is set, that value is used.
 * Databricks tracking URI: `databricks`
-* Otherwise: `openai:/gpt-4.1-mini`.
+* Otherwise: `openai:/gpt-6-luna`.
 """,
     "inference_params": """Optional dictionary of parameters such as ``temperature`` and
 ``max_tokens`` to pass to the judge model. The Databricks managed judge ignores these

@@ -5,10 +5,8 @@ from unittest import mock
 import numpy as np
 import pandas as pd
 import pytest
-import sentence_transformers
 import transformers
 import yaml
-from packaging.version import Version
 from pyspark.sql import SparkSession
 from pyspark.sql.types import ArrayType, DoubleType
 from sentence_transformers import SentenceTransformer
@@ -462,27 +460,6 @@ def test_model_pyfunc_predict_with_params(basic_model, tmp_path):
         "schema. This model does not define a params schema. Ignoring provided params: "
         "['batch_size']"
     )
-
-
-@pytest.mark.skipif(
-    Version(sentence_transformers.__version__) >= Version("3.1.0"),
-    reason="This test only passes for Sentence Transformers < 3.1.0",
-)
-def test_model_pyfunc_predict_with_invalid_params(basic_model, tmp_path):
-    sentence = "hello world and hello mlflow"
-    model_path = tmp_path / "model"
-    mlflow.sentence_transformers.save_model(
-        basic_model,
-        model_path,
-        signature=infer_signature(sentence, params={"invalid_param": "value"}),
-    )
-    loaded_pyfunc = pyfunc.load_model(model_uri=model_path)
-
-    loaded_pyfunc = pyfunc.load_model(model_uri=model_path)
-    with pytest.raises(
-        MlflowException, match=r"Received invalid parameter value for `params` argument"
-    ):
-        loaded_pyfunc.predict(sentence, {"invalid_param": "random_value"})
 
 
 def test_spark_udf(basic_model, spark):

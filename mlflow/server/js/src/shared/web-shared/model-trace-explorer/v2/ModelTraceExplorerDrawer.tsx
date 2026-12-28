@@ -257,6 +257,7 @@ export const ModelTraceExplorerDrawer = ({
   const { openAssistant: openCustomViewAssistant } = useCustomViewAssistantConnector();
   const customViewDefinition = useOptionalCustomViewDefinition();
   const [showDatasetModal, setShowDatasetModal] = useState(false);
+  const [isReviewQueueDialogOpen, setIsReviewQueueDialogOpen] = useState(false);
   const [isDrawerOpen, setIsDrawerOpen] = useState(true);
   const [isSearchVisible, setSearchVisible] = useState(false);
   const [isFlagForReviewDropdownOpen, setIsFlagForReviewDropdownOpen] = useState(false);
@@ -571,6 +572,9 @@ export const ModelTraceExplorerDrawer = ({
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
+      if (showDatasetModal || isReviewQueueDialogOpen) {
+        return;
+      }
       if (isNewEvalRunsUi && (!isDrawerOpen || isClosingRef.current)) {
         return;
       }
@@ -594,12 +598,7 @@ export const ModelTraceExplorerDrawer = ({
       } else if (isNewEvalRunsUi && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.repeat) {
         // The new eval runs UI opens the dataset (d) and review (r) actions from the keyboard. In a trace
         // comparison, which has neither action, r toggles pairwise review instead.
-        if (
-          showDatasetModal ||
-          isAddToDatasetDropdownOpen ||
-          isFlagForReviewDropdownOpen ||
-          isShortcutInteractiveTarget(e.target)
-        ) {
+        if (isAddToDatasetDropdownOpen || isFlagForReviewDropdownOpen || isShortcutInteractiveTarget(e.target)) {
           return;
         }
         if (traceComparison) {
@@ -620,6 +619,7 @@ export const ModelTraceExplorerDrawer = ({
       }
     },
     [
+      isReviewQueueDialogOpen,
       isPreviousAvailable,
       isNextAvailable,
       selectPreviousEval,
@@ -743,6 +743,7 @@ export const ModelTraceExplorerDrawer = ({
             selectedTraceInfos: [traceInfo],
             experimentId,
             open: isFlagForReviewDropdownOpen,
+            onDialogOpenChange: setIsReviewQueueDialogOpen,
             onOpenChange: (open) => {
               setIsFlagForReviewDropdownOpen(open);
               setIsFlagForReviewTooltipOpen(false);

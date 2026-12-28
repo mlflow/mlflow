@@ -159,9 +159,12 @@ def test_download_directory_path_returns_400(client, tmp_path):
     assert resp.status_code == 400
 
 
-def test_download_disabled_returns_503(client_no_serve):
-    resp = client_no_serve.get("/api/2.0/mlflow-artifacts/artifacts/model.pkl")
-    assert resp.status_code == 503
+@pytest.mark.parametrize("prefix", ["/api", "/ajax-api"])
+def test_download_disabled_returns_404(client_no_serve, prefix):
+    resp = client_no_serve.get(f"{prefix}/2.0/mlflow-artifacts/artifacts/model.pkl")
+    assert resp.status_code == 404
+    assert resp.json()["error_code"] == "ENDPOINT_NOT_FOUND"
+    assert "--serve-artifacts" in resp.json()["message"]
 
 
 def test_upload_with_stream_upload_mixin(client):
@@ -277,12 +280,15 @@ def test_upload_ajax_prefix(client):
     assert resp.status_code == 200
 
 
-def test_upload_disabled_returns_503(client_no_serve):
+@pytest.mark.parametrize("prefix", ["/api", "/ajax-api"])
+def test_upload_disabled_returns_404(client_no_serve, prefix):
     resp = client_no_serve.put(
-        "/api/2.0/mlflow-artifacts/artifacts/model.pkl",
+        f"{prefix}/2.0/mlflow-artifacts/artifacts/model.pkl",
         content=b"data",
     )
-    assert resp.status_code == 503
+    assert resp.status_code == 404
+    assert resp.json()["error_code"] == "ENDPOINT_NOT_FOUND"
+    assert "--serve-artifacts" in resp.json()["message"]
 
 
 @pytest.mark.parametrize(

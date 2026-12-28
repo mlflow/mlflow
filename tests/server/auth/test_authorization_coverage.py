@@ -356,7 +356,7 @@ def test_no_ungated_fastapi_native_routes(basic_auth_app):
         and not a._matches_route_suffix(
             a._strip_static_prefix(route.path), a._PUBLIC_ROUTE_SUFFIXES
         )
-        and not any(m in route.path for m in a._KNOWN_UNGATED_FASTAPI_ROUTE_MARKERS)
+        and not a._is_known_ungated_fastapi_route(route.path, method)
     )
     assert not uncovered, (
         "Native FastAPI routes with no authorization validator that are not documented in "

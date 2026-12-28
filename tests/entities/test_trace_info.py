@@ -99,6 +99,7 @@ def test_trace_info():
                 "last_update_time": "1970-01-02T10:17:36.789Z",
                 "expectation": {"value": 0.8},
                 "metadata": {"key1": "value1"},
+                "valid": True,
             },
         ],
         "tags": {"baz": "qux"},
@@ -384,3 +385,30 @@ def test_trace_info_to_dict_preserves_trace_id():
     dict_regular = trace_info.to_dict()
     # Regular trace_id should remain unchanged
     assert dict_regular["trace_id"] == "tr-12345"
+
+
+def _make_trace_info(**kwargs):
+    return TraceInfo(
+        trace_id="tr-12345",
+        trace_location=TraceLocation.from_experiment_id("123"),
+        request_time=0,
+        state=TraceState.OK,
+        **kwargs,
+    )
+
+
+def test_execution_duration_ms_alias():
+    trace_info = _make_trace_info(execution_duration=125)
+    assert trace_info.execution_duration_ms == 125
+    assert trace_info.execution_duration_ms == trace_info.to_dict()["execution_duration_ms"]
+    assert _make_trace_info().execution_duration_ms is None
+    with pytest.raises(AttributeError, match="execution_duration_ms"):
+        trace_info.execution_duration_ms = 1
+
+
+def test_trace_name_reads_trace_name_tag():
+    trace_info = _make_trace_info(tags={"mlflow.traceName": "answer"})
+    assert trace_info.trace_name == "answer"
+    assert _make_trace_info().trace_name is None
+    with pytest.raises(AttributeError, match="trace_name"):
+        trace_info.trace_name = "other"

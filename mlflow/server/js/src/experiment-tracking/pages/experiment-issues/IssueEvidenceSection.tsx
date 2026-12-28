@@ -1,9 +1,14 @@
-import { Alert, Button, TableSkeleton, Typography, useDesignSystemTheme } from '@databricks/design-system';
+import { Alert, Button, TableSkeleton, Typography } from '@databricks/design-system';
 import { useCallback, useMemo, useState } from 'react';
 import { FormattedMessage } from 'react-intl';
 import { compact } from 'lodash';
 import { getIssueReferenceFromAssessment, useGetTracesById } from '../../../shared/web-shared/model-trace-explorer';
-import type { ModelTraceInfoV3, TraceIssueReference } from '../../../shared/web-shared/model-trace-explorer';
+import type {
+  IssueEvidenceStep,
+  ModelTraceInfoV3,
+  SelectedSpanRequest,
+  TraceIssueReference,
+} from '../../../shared/web-shared/model-trace-explorer';
 import {
   toExplorerSpanId,
   toIssueEvidenceDetail,
@@ -63,8 +68,8 @@ const getIssueReference = (info: ModelTraceInfoV3, issueId: string): TraceIssueR
  * card's spans are read only for that card.
  */
 export const IssueEvidenceSection = ({ experimentId, issueId, onViewTrace }: IssueEvidenceSectionProps) => {
-  const { theme } = useDesignSystemTheme();
   const [expandedTraceIds, setExpandedTraceIds] = useState<string[] | undefined>(undefined);
+  const [selectedSpanRequest, setSelectedSpanRequest] = useState<SelectedSpanRequest>();
   const traces = useIssueEvidenceTraces(experimentId, issueId);
 
   // One header per affected trace, already in the search's order.
@@ -161,11 +166,21 @@ export const IssueEvidenceSection = ({ experimentId, issueId, onViewTrace }: Iss
   // it sits idle, which would otherwise render a skeleton that never resolves.
   const isLoadingTraces = traces.isLoading && traces.fetchStatus !== 'idle';
 
-  const viewTrace = (header: IssueEvidenceHeader, spanId?: string) =>
+  const viewTrace = (header: IssueEvidenceHeader, spanId?: string, step?: IssueEvidenceStep) => {
+    setSelectedSpanRequest({ highlights: step?.highlights });
     onViewTrace(
       header.addressableTraceId,
       spanId ? toExplorerSpanId(spanId) || undefined : resolveOffendingSpanId(header.traceId),
     );
+  };
+
+  const selectTraceInDrawer = useCallback(
+    (linkableTraceId: string, spanId?: string) => {
+      setSelectedSpanRequest({});
+      onViewTrace(linkableTraceId, spanId);
+    },
+    [onViewTrace],
+  );
 
   const toggleExpanded = (traceId: string) => {
     // Seed from the implicit default before the first toggle, so collapsing a second card does
@@ -177,7 +192,7 @@ export const IssueEvidenceSection = ({ experimentId, issueId, onViewTrace }: Iss
   return (
     <div
       data-testid="experiment-issue-evidence"
-      css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}
+      css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-2)' }}
     >
       <IssueDetailSectionTitle>
         <FormattedMessage
@@ -219,7 +234,7 @@ export const IssueEvidenceSection = ({ experimentId, issueId, onViewTrace }: Iss
           />
         </Typography.Text>
       ) : (
-        <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
+        <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-2)' }}>
           {headers.map((header, index) => (
             <IssueEvidenceCard
               key={header.traceId}
@@ -233,7 +248,7 @@ export const IssueEvidenceSection = ({ experimentId, issueId, onViewTrace }: Iss
                 !fetchedTraceByTraceId.has(header.traceId) &&
                 (details.isLoading || details.isFetching)
               }
-              onViewTrace={(spanId) => viewTrace(header, spanId)}
+              onViewTrace={(spanId, step) => viewTrace(header, spanId, step)}
               isExpanded={isExpanded(header.traceId, index)}
               onToggleExpanded={() => toggleExpanded(header.traceId)}
             />
@@ -279,7 +294,8 @@ export const IssueEvidenceSection = ({ experimentId, issueId, onViewTrace }: Iss
         experimentId={experimentId}
         traceInfos={traces.traceInfos}
         getOffendingSpanId={resolveOffendingSpanId}
-        onSelectTrace={onViewTrace}
+        onSelectTrace={selectTraceInDrawer}
+        selectedSpanRequest={selectedSpanRequest}
       />
     </div>
   );

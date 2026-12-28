@@ -22,4 +22,11 @@ describe('SegmentedProgressBar', () => {
     const wrapper = container.firstChild as HTMLElement;
     expect(wrapper.children).toHaveLength(3);
   });
+
+  it('renders continuous progress when a percentage is provided', () => {
+    const { getByTestId } = renderWithProviders(
+      <SegmentedProgressBar items={[{ color: 'blue' }, { color: 'gray' }]} percentage={50} />,
+    );
+    expect(getByTestId('continuous-progress-bar').firstElementChild).toHaveStyle({ width: '50%' });
+  });
 });

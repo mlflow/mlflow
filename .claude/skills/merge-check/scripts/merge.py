@@ -19,6 +19,7 @@ MAX_RATIONALE_LENGTH = 500
 FIELDS = [
     "id",
     "mergeStateStatus",
+    "reviewDecision",
     "number",
     "state",
     "isDraft",
@@ -67,6 +68,7 @@ class AutoMergeRequest(TypedDict):
 class PullRequest(TypedDict):
     id: str
     mergeStateStatus: str
+    reviewDecision: str
     number: int
     state: str
     isDraft: bool
@@ -182,11 +184,6 @@ def approved_reviews(number: int) -> dict[str, Review]:
             login = (review["user"] or {}).get("login")
             if login in REVIEWERS:
                 approves = review["state"] == "APPROVED"
-                if login == COPILOT and review["state"] == "COMMENTED":
-                    # Copilot puts its assessment at the top of the review overview.
-                    body = (review["body"] or "").strip().removeprefix("<!-- ccr-overview-v2 -->")
-                    heading = body.lstrip().partition("\n")[0].rstrip()
-                    approves = heading == "### 🟢 Approval recommended"
                 if approves:
                     approvals[login] = {
                         "author": login,
@@ -212,6 +209,8 @@ def candidate(pr: PullRequest, *, requested: bool = False) -> tuple[Candidate, l
         if not triage or pr["state"] != "OPEN" or pr["isDraft"]:
             return None
         if pr["baseRefName"] != os.environ["BASE_BRANCH"]:
+            return None
+        if pr["reviewDecision"] == "CHANGES_REQUESTED":
             return None
         # For now, skip fixes for mlflow/internal issues, which get a `triage/issue-x<hash>` branch.
         if not re.fullmatch(ISSUE_BRANCH, pr["headRefName"]) or "mlflow/internal" in pr["body"]:

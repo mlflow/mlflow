@@ -17,6 +17,7 @@ import { shouldEnableNewEvalRunsUi } from '../../../common/utils/FeatureUtils';
 import { useEvalRunsCompareMode } from '../../components/evaluations/hooks/useEvalRunsCompareMode';
 import { EvalRunComparisonBackButton } from '../eval-run-details/EvalRunComparisonBackButton';
 import { EvalRunComparisonReviewButton } from '../eval-run-details/EvalRunComparisonReviewButton';
+import { ExperimentViewManageTagsButton } from '../../components/experiment-page/components/header/ExperimentViewManageTagsButton';
 
 const breadcrumbLabelCss = {
   display: 'inline-flex',
@@ -173,6 +174,12 @@ export const ExperimentPageBreadcrumbs = ({ experiment }: ExperimentPageBreadcru
           {pairwiseReviewAction && <EvalRunComparisonReviewButton onReview={pairwiseReviewAction} />}
         </div>
       )}
+      <div css={{ flexShrink: 0 }}>
+        <ExperimentViewManageTagsButton
+          experimentId={experiment.experimentId}
+          componentId="mlflow.experiment_page.breadcrumb.manage_tags"
+        />
+      </div>
       <div css={{ flexShrink: 0 }}>
         <CopyButton
           componentId="mlflow.experiment_page.breadcrumb.copy_link"

@@ -4,11 +4,14 @@ import os
 import tempfile
 import warnings
 
+import pytorch_lightning as pl
 import torch
 from packaging.version import Version
+from pytorch_lightning.core.optimizer import LightningOptimizer
+from pytorch_lightning.utilities import rank_zero_only
+from pytorch_lightning.utilities.model_summary import ModelSummary
 
 import mlflow.pytorch
-from mlflow.exceptions import MlflowException
 from mlflow.ml_package_versions import _ML_PACKAGE_VERSIONS
 from mlflow.models import infer_signature
 from mlflow.tracking.fluent import _initialize_logged_model
@@ -25,9 +28,6 @@ from mlflow.utils.checkpoint_utils import MlflowModelCheckpointCallbackBase
 MIN_REQ_VERSION = Version(_ML_PACKAGE_VERSIONS["pytorch-lightning"]["autologging"]["minimum"])
 MAX_REQ_VERSION = Version(_ML_PACKAGE_VERSIONS["pytorch-lightning"]["autologging"]["maximum"])
 
-import pytorch_lightning as pl
-from pytorch_lightning.utilities import rank_zero_only
-
 # The following are the downsides of using PyTorch Lightning's built-in MlflowLogger.
 # 1. MlflowLogger doesn't provide a mechanism to store an entire model into mlflow.
 #    Only model checkpoint is saved.
@@ -42,32 +42,14 @@ from pytorch_lightning.utilities import rank_zero_only
 _logger = logging.getLogger(__name__)
 
 _pl_version = Version(pl.__version__)
-if _pl_version < Version("1.5.0"):
-    from pytorch_lightning.core.memory import ModelSummary
-else:
-    from pytorch_lightning.utilities.model_summary import ModelSummary
 
 
 def _get_optimizer_name(optimizer):
-    """
-    In pytorch-lightning 1.1.0, `LightningOptimizer` was introduced:
-    https://github.com/PyTorchLightning/pytorch-lightning/pull/4658
-
-    If a user sets `enable_pl_optimizer` to True when instantiating a `Trainer` object,
-    each optimizer will be wrapped by `LightningOptimizer`:
-    https://pytorch-lightning.readthedocs.io/en/stable/api/pytorch_lightning.trainer.trainer.html
-    #pytorch_lightning.trainer.trainer.Trainer.params.enable_pl_optimizer
-    """
-    if Version(pl.__version__) < Version("1.1.0"):
-        return optimizer.__class__.__name__
-    else:
-        from pytorch_lightning.core.optimizer import LightningOptimizer
-
-        return (
-            optimizer._optimizer.__class__.__name__
-            if isinstance(optimizer, LightningOptimizer)
-            else optimizer.__class__.__name__
-        )
+    return (
+        optimizer._optimizer.__class__.__name__
+        if isinstance(optimizer, LightningOptimizer)
+        else optimizer.__class__.__name__
+    )
 
 
 _MLFLOW_LIGHTNING_AUTOLOGGING_TMP_DIR_ENV = "_MLFLOW_LIGHTNING_AUTOLOGGING_TMP_DIR"
@@ -89,10 +71,6 @@ class __MlflowPLCallback(pl.Callback, metaclass=ExceptionSafeAbstractClass):
         log_every_n_step,
         log_model_signatures,
     ):
-        if log_every_n_step and _pl_version < Version("1.1.0"):
-            raise MlflowException(
-                "log_every_n_step is only supported for PyTorch-Lightning >= 1.1.0"
-            )
         self.early_stopping = False
         self.client = client
         self.metrics_logger = metrics_logger
@@ -113,21 +91,15 @@ class __MlflowPLCallback(pl.Callback, metaclass=ExceptionSafeAbstractClass):
         # as a sanity check to catch bugs without having to wait for the training routine
         # to complete. During this check, we should skip logging metrics.
         # https://pytorch-lightning.readthedocs.io/en/stable/common/trainer.html#num-sanity-val-steps
-        sanity_checking = (
-            # `running_sanity_check` has been renamed to `sanity_checking`:
-            # https://github.com/PyTorchLightning/pytorch-lightning/pull/9209
-            trainer.sanity_checking
-            if Version(pl.__version__) > Version("1.4.5")
-            else trainer.running_sanity_check
-        )
-        if sanity_checking:
+        if trainer.sanity_checking:
             return
 
         # Cast metric value as  float before passing into logger.
         metrics = {x[0]: float(x[1]) for x in metric_items}
         self.metrics_logger.record_metrics(metrics, step)
 
-    def _log_epoch_metrics(self, trainer, pl_module):
+    @rank_zero_only
+    def on_train_epoch_end(self, trainer, pl_module):
         # `trainer.callback_metrics` contains both training and validation metrics
         # and includes metrics logged on steps and epochs.
         # If we have logged any metrics on a step basis in mlflow, we exclude these from the
@@ -141,69 +113,6 @@ class __MlflowPLCallback(pl.Callback, metaclass=ExceptionSafeAbstractClass):
         self._epoch_metrics.update(name for (name, _) in metric_items)
         if (pl_module.current_epoch + 1) % self.log_every_n_epoch == 0:
             self._log_metrics(trainer, pl_module.current_epoch, metric_items)
-
-    _pl_version = Version(pl.__version__)
-
-    # In pytorch-lightning >= 1.4.0, validation is run inside the training epoch and
-    # `trainer.callback_metrics` contains both training and validation metrics of the
-    # current training epoch when `on_train_epoch_end` is called:
-    # https://github.com/PyTorchLightning/pytorch-lightning/pull/7357
-    if _pl_version >= Version("1.4.0dev"):
-
-        @rank_zero_only
-        def on_train_epoch_end(self, trainer, pl_module, *args):
-            self._log_epoch_metrics(trainer, pl_module)
-
-    # In pytorch-lightning >= 1.2.0, logging metrics in `on_epoch_end` results in duplicate
-    # metrics records because `on_epoch_end` is called after both train and validation
-    # epochs (related PR: https://github.com/PyTorchLightning/pytorch-lightning/pull/5986)
-    # As a workaround, use `on_train_epoch_end` and `on_validation_epoch_end` instead
-    # in pytorch-lightning >= 1.2.0.
-    elif _pl_version >= Version("1.2.0"):
-        # NB: Override `on_train_epoch_end` with an additional `*args` parameter for
-        # compatibility with versions of pytorch-lightning <= 1.2.0, which required an
-        # `outputs` argument that was not used and is no longer defined in
-        # pytorch-lightning >= 1.3.0
-
-        @rank_zero_only
-        def on_train_epoch_end(self, trainer, pl_module, *args):
-            """
-            Log loss and other metrics values after each train epoch
-
-            Args:
-                trainer: pytorch lightning trainer instance
-                pl_module: pytorch lightning base module
-                args: additional positional arguments
-            """
-            # If validation loop is enabled (meaning `validation_step` is overridden),
-            # log metrics in `on_validaion_epoch_end` to avoid logging the same metrics
-            # records twice
-            if not trainer.enable_validation:
-                self._log_epoch_metrics(trainer, pl_module)
-
-        @rank_zero_only
-        def on_validation_epoch_end(self, trainer, pl_module):
-            """
-            Log loss and other metrics values after each validation epoch
-
-            Args:
-                trainer: pytorch lightning trainer instance
-                pl_module: pytorch lightning base module
-            """
-            self._log_epoch_metrics(trainer, pl_module)
-
-    else:
-
-        @rank_zero_only
-        def on_epoch_end(self, trainer, pl_module):
-            """
-            Log loss and other metrics values after each epoch
-
-            Args:
-                trainer: pytorch lightning trainer instance
-                pl_module: pytorch lightning base module
-            """
-            self._log_epoch_metrics(trainer, pl_module)
 
     @rank_zero_only
     def on_train_batch_end(self, trainer, pl_module, *args):
@@ -222,7 +131,7 @@ class __MlflowPLCallback(pl.Callback, metaclass=ExceptionSafeAbstractClass):
         # metric with the non-forked name (eg. "loss" when we have "loss", "loss_step" and
         # "loss_epoch") so that this is only logged on epochs. We also record which metrics
         # we've logged per step, so we can later exclude these from metrics logged on epochs.
-        metrics = _get_step_metrics(trainer)
+        metrics = trainer.callback_metrics
         metric_items = [
             (name, val)
             for (name, val) in metrics.items()
@@ -255,10 +164,9 @@ class __MlflowPLCallback(pl.Callback, metaclass=ExceptionSafeAbstractClass):
         #    to rename the optimizer parameters based on keys in default dictionary.
 
         if hasattr(trainer, "optimizers"):
-            # Lightning >= 1.6.0 increments the global step every time an optimizer is stepped.
+            # Lightning increments the global step every time an optimizer is stepped.
             # We assume every optimizer will be stepped in each training step.
-            if _pl_version >= Version("1.6.0"):
-                self._global_steps_per_training_step = len(trainer.optimizers)
+            self._global_steps_per_training_step = len(trainer.optimizers)
             optimizer = trainer.optimizers[0]
             params["optimizer_name"] = _get_optimizer_name(optimizer)
 
@@ -357,7 +265,6 @@ class __MlflowPLCallback(pl.Callback, metaclass=ExceptionSafeAbstractClass):
 
 class MlflowModelCheckpointCallback(pl.Callback, MlflowModelCheckpointCallbackBase):
     """Callback for auto-logging pytorch-lightning model checkpoints to MLflow.
-    This callback implementation only supports pytorch-lightning >= 1.6.0.
 
     Args:
         monitor: In automatic model checkpointing, the metric name to monitor if
@@ -457,21 +364,6 @@ class MlflowModelCheckpointCallback(pl.Callback, MlflowModelCheckpointCallbackBa
                 global_step=trainer.global_step,
                 metric_dict={k: float(v) for k, v in trainer.callback_metrics.items()},
             )
-
-
-# PyTorch-Lightning refactored the LoggerConnector class in version 1.4.0 and made metrics
-# update on demand. Prior to this, the metrics from the current step were not available to
-# callbacks immediately, so the view of metrics was off by one step.
-# To avoid this problem, we access the metrics via the logger_connector for older versions.
-if _pl_version >= Version("1.4.0"):
-
-    def _get_step_metrics(trainer):
-        return trainer.callback_metrics
-
-else:
-
-    def _get_step_metrics(trainer):
-        return trainer.logger_connector.cached_results.get_latest_batch_log_metrics()
 
 
 def _log_early_stop_params(early_stop_callback, client, run_id):
@@ -601,42 +493,34 @@ def patched_fit(original, self, *args, **kwargs):
 
         model_checkpoint = get_autologging_config(mlflow.pytorch.FLAVOR_NAME, "checkpoint", True)
         if model_checkpoint:
-            # __MLflowModelCheckpoint only supports pytorch-lightning >= 1.6.0
-            if _pl_version >= Version("1.6.0"):
-                checkpoint_monitor = get_autologging_config(
-                    mlflow.pytorch.FLAVOR_NAME, "checkpoint_monitor", "val_loss"
-                )
-                checkpoint_mode = get_autologging_config(
-                    mlflow.pytorch.FLAVOR_NAME, "checkpoint_mode", "min"
-                )
-                checkpoint_save_best_only = get_autologging_config(
-                    mlflow.pytorch.FLAVOR_NAME, "checkpoint_save_best_only", True
-                )
-                checkpoint_save_weights_only = get_autologging_config(
-                    mlflow.pytorch.FLAVOR_NAME, "checkpoint_save_weights_only", False
-                )
-                checkpoint_save_freq = get_autologging_config(
-                    mlflow.pytorch.FLAVOR_NAME, "checkpoint_save_freq", "epoch"
-                )
+            checkpoint_monitor = get_autologging_config(
+                mlflow.pytorch.FLAVOR_NAME, "checkpoint_monitor", "val_loss"
+            )
+            checkpoint_mode = get_autologging_config(
+                mlflow.pytorch.FLAVOR_NAME, "checkpoint_mode", "min"
+            )
+            checkpoint_save_best_only = get_autologging_config(
+                mlflow.pytorch.FLAVOR_NAME, "checkpoint_save_best_only", True
+            )
+            checkpoint_save_weights_only = get_autologging_config(
+                mlflow.pytorch.FLAVOR_NAME, "checkpoint_save_weights_only", False
+            )
+            checkpoint_save_freq = get_autologging_config(
+                mlflow.pytorch.FLAVOR_NAME, "checkpoint_save_freq", "epoch"
+            )
 
-                if not any(
-                    isinstance(callbacks, MlflowModelCheckpointCallback)
-                    for callbacks in self.callbacks
-                ):
-                    self.callbacks += [
-                        MlflowModelCheckpointCallback(
-                            monitor=checkpoint_monitor,
-                            mode=checkpoint_mode,
-                            save_best_only=checkpoint_save_best_only,
-                            save_weights_only=checkpoint_save_weights_only,
-                            save_freq=checkpoint_save_freq,
-                        )
-                    ]
-            else:
-                warnings.warn(
-                    "Automatic model checkpointing is disabled because this feature only "
-                    "supports pytorch-lightning >= 1.6.0."
-                )
+            if not any(
+                isinstance(callback, MlflowModelCheckpointCallback) for callback in self.callbacks
+            ):
+                self.callbacks += [
+                    MlflowModelCheckpointCallback(
+                        monitor=checkpoint_monitor,
+                        mode=checkpoint_mode,
+                        save_best_only=checkpoint_save_best_only,
+                        save_weights_only=checkpoint_save_weights_only,
+                        save_freq=checkpoint_save_freq,
+                    )
+                ]
 
         client.flush(synchronous=False)
 
@@ -673,10 +557,7 @@ def patched_fit(original, self, *args, **kwargs):
             if early_stop_callback is not None:
                 _log_early_stop_metrics(early_stop_callback, client, run_id, model_id=model_id)
 
-            if Version(pl.__version__) < Version("1.4.0"):
-                summary = str(ModelSummary(self.model, mode="full"))
-            else:
-                summary = str(ModelSummary(self.model, max_depth=-1))
+            summary = str(ModelSummary(self.model, max_depth=-1))
 
             summary_file = os.path.join(tempdir, "model_summary.txt")
             with open(summary_file, "w") as f:

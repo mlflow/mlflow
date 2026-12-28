@@ -13,11 +13,13 @@ const { getDuration, getRunNameFromTags, getSourceType, getSourceName, getUser }
 const toMap = <T extends MetricEntity | KeyValueEntity>(params: T[]) =>
   params.reduce((result, entity) => ({ ...result, [entity.key]: entity }), {} as Record<string, T>);
 
+type CsvValue = string | number | null | undefined;
+
 /**
  * Escapes a string for safe inclusion in a CSV file to prevent CSV injection attacks.
  * See https://owasp.org/www-community/attacks/CSV_Injection for more information.
  */
-const csvEscape = (x: any) => {
+const csvEscape = (x: CsvValue) => {
   if (x === null || x === undefined) {
     return '';
   }
@@ -28,7 +30,7 @@ const csvEscape = (x: any) => {
 
   // If the string starts with a character that could be interpreted as a formula, escape it
   // by prepending a single quote
-  if (/^[=+\-@\r\t]/.test(sanitized)) {
+  if (typeof x === 'string' && /^[=+\-@\r\t]/.test(sanitized)) {
     sanitized = `'${sanitized}`;
   }
 
@@ -41,7 +43,7 @@ const csvEscape = (x: any) => {
  * @param columns Names of columns
  * @param data Array of rows, each of which are an array of field values
  */
-const tableToCsv = (columns: any /* TODO */, data: any /* TODO */) => {
+export const tableToCsv = (columns: string[], data: CsvValue[][]) => {
   let csv = '';
   let i;
 

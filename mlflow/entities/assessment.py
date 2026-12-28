@@ -119,6 +119,11 @@ class Assessment(_MlflowObject):
         ):
             self.run_id = self.metadata[AssessmentMetadataKey.SOURCE_RUN_ID]
 
+    @property
+    def assessment_name(self) -> str:
+        """Alias of `name`, matching the serialized ``assessment_name`` field."""
+        return self.name
+
     def to_proto(self):
         assessment = ProtoAssessment()
         assessment.assessment_name = self.name
@@ -383,6 +388,9 @@ class Expectation(Assessment):
             current time is used.
         last_update_time_ms: The last update time of the assessment in milliseconds.
             If unset, the current time is used.
+        rationale: The rationale / justification for the expectation.
+        overrides: The ID of the assessment that this expectation overrides.
+        valid: Whether the expectation is valid (i.e. has not been overridden).
 
     Example:
 
@@ -411,6 +419,9 @@ class Expectation(Assessment):
         span_id: str | None = None,
         create_time_ms: int | None = None,
         last_update_time_ms: int | None = None,
+        rationale: str | None = None,
+        overrides: str | None = None,
+        valid: bool = True,
     ):
         if source is None:
             source = AssessmentSource(source_type=AssessmentSourceType.HUMAN)
@@ -427,6 +438,9 @@ class Expectation(Assessment):
             create_time_ms=create_time_ms,
             last_update_time_ms=last_update_time_ms,
             expectation=ExpectationValue(value=value),
+            rationale=rationale,
+            overrides=overrides,
+            valid=valid,
         )
 
     @property
@@ -451,8 +465,11 @@ class Expectation(Assessment):
             create_time_ms=proto.create_time.ToMilliseconds(),
             last_update_time_ms=proto.last_update_time.ToMilliseconds(),
             value=expectation_value.value,
+            rationale=proto.rationale or None,
             metadata=metadata,
             span_id=proto.span_id or None,
+            overrides=proto.overrides or None,
+            valid=proto.valid,
         )
         expectation.assessment_id = proto.assessment_id or None
         return expectation
@@ -475,8 +492,11 @@ class Expectation(Assessment):
             create_time_ms=proto_timestamp_to_milliseconds(d["create_time"]),
             last_update_time_ms=proto_timestamp_to_milliseconds(d["last_update_time"]),
             value=expectation_value.value,
+            rationale=d.get("rationale"),
             metadata=d.get("metadata"),
             span_id=d.get("span_id"),
+            overrides=d.get("overrides"),
+            valid=d.get("valid", True),
         )
         expectation.assessment_id = d.get("assessment_id") or None
         return expectation
@@ -672,8 +692,12 @@ class ExpectationValue(_MlflowObject):
             )
 
     def _need_serialization(self):
-        # Values like None, lists, dicts, should be serialized as a JSON string
-        return self.value is not None and not isinstance(self.value, (int, float, bool, str))
+        # A protobuf `Value` holds every number as a double, which turns an int into a float and
+        # rounds it beyond 2**53, so an int is serialized as a JSON string like lists and dicts.
+        # `bool` is a subclass of `int`, but `Value` holds it exactly.
+        if isinstance(self.value, int) and not isinstance(self.value, bool):
+            return True
+        return self.value is not None and not isinstance(self.value, (float, bool, str))
 
 
 @dataclass

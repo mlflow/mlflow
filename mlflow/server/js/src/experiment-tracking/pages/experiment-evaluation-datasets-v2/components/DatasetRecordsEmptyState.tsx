@@ -1,23 +1,16 @@
-import {
-  Button,
-  Empty,
-  PlusIcon,
-  SearchIcon,
-  TableIcon,
-  Typography,
-  useDesignSystemTheme,
-} from '@databricks/design-system';
+import type { ReactNode } from 'react';
+import { Empty, SearchIcon, TableIcon, Typography, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage } from 'react-intl';
 
 interface NoRecordsEmptyStateProps {
-  onAddRecord: () => void;
+  addRecordControl: ReactNode;
 }
 
 /**
  * Initial empty state for a freshly-created dataset. Per spec: one primary "Add record"
  * button and a single link to the SDK docs for programmatic record creation.
  */
-export const DatasetRecordsEmptyState = ({ onAddRecord }: NoRecordsEmptyStateProps) => {
+export const DatasetRecordsEmptyState = ({ addRecordControl }: NoRecordsEmptyStateProps) => {
   const { theme } = useDesignSystemTheme();
 
   return (
@@ -72,18 +65,7 @@ export const DatasetRecordsEmptyState = ({ onAddRecord }: NoRecordsEmptyStatePro
           }}
         />
       </Typography.Paragraph>
-      <Button
-        componentId="mlflow.eval-datasets-v2.records.empty.add-record"
-        type="primary"
-        icon={<PlusIcon />}
-        onClick={onAddRecord}
-        css={{ marginTop: theme.spacing.md }}
-      >
-        <FormattedMessage
-          defaultMessage="Add record"
-          description="Primary button text for adding a new dataset record from the empty state"
-        />
-      </Button>
+      <div css={{ marginTop: theme.spacing.md }}>{addRecordControl}</div>
       {/* Counterbalance the ~112px icon block above the title so flex centering
        * lands the text near the optical center instead of below it. The
        * spacer is intentionally shorter than the icon block (xl * 2.5 = 80px
