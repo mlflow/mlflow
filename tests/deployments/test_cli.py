@@ -3,10 +3,12 @@ import os
 from unittest import mock
 
 import pytest
+import requests
 from click.testing import CliRunner
 
 from mlflow.deployments import cli
 from mlflow.exceptions import MlflowException
+from mlflow.utils.rest_utils import MlflowHostCreds
 
 f_model_uri = "fake_model_uri"
 f_name = "fake_deployment_name"
@@ -142,6 +144,122 @@ def test_predict(tmp_path):
     )
     with open(temp_output_file_path) as f:
         assert json.load(f) == {"predictions": [1, 2, 3]}
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"])
+@pytest.mark.parametrize("output_to_file", [False, True])
+def test_predict_gateway_json(tmp_path, scheme, output_to_file):
+    target = f"{scheme}://127.0.0.1:20004"
+    payload = {"messages": [{"role": "user", "content": "Hello"}]}
+    response_body = {
+        "id": "synthetic-completion",
+        "choices": [{"message": {"role": "assistant", "content": "Hello"}}],
+    }
+    input_path = tmp_path / "input.json"
+    input_path.write_text(json.dumps(payload))
+    output_path = tmp_path / "output.json"
+    args = [
+        "predict",
+        "--target",
+        target,
+        "--endpoint",
+        "synthetic-chat",
+        "--input-path",
+        str(input_path),
+    ]
+    if output_to_file:
+        args.extend(["--output-path", str(output_path)])
+
+    response = requests.Response()
+    response.status_code = 200
+    response._content = json.dumps(response_body).encode()
+    with (
+        mock.patch(
+            "mlflow.deployments.mlflow.get_default_host_creds",
+            return_value=MlflowHostCreds(target),
+        ),
+        mock.patch("requests.Session.send", return_value=response) as send,
+    ):
+        res = runner.invoke(cli.commands, args)
+
+    assert res.exit_code == 0, res.exception
+    send.assert_called_once()
+    request = send.call_args.args[0]
+    assert request.method == "POST"
+    assert request.url == f"{target}/endpoints/synthetic-chat/invocations"
+    assert json.loads(request.body) == payload
+    output = output_path.read_text() if output_to_file else res.stdout
+    assert json.loads(output) == response_body
+
+
+@pytest.mark.parametrize("target", ["databricks", "databricks://synthetic-profile", "openai"])
+def test_predict_json_targets(tmp_path, target):
+    payload = {"prompt": "Hello", "max_tokens": 10}
+    input_path = tmp_path / "input.json"
+    input_path.write_text(json.dumps(payload))
+
+    def predict(deployment_name=None, inputs=None, endpoint=None):
+        assert deployment_name is None
+        assert inputs == payload
+        assert endpoint == "synthetic-completions"
+        return {"choices": [{"text": "Hello"}]}
+
+    with mock.patch(
+        "mlflow.deployments.cli.interface.get_deploy_client",
+        return_value=mock.Mock(predict=predict),
+    ):
+        res = runner.invoke(
+            cli.commands,
+            [
+                "predict",
+                "--target",
+                target,
+                "--endpoint",
+                "synthetic-completions",
+                "--input-path",
+                str(input_path),
+            ],
+        )
+
+    assert res.exit_code == 0, res.exception
+    assert json.loads(res.stdout) == {"choices": [{"text": "Hello"}]}
+
+
+@pytest.mark.parametrize("supports_endpoint", [False, True])
+@pytest.mark.parametrize("output_to_file", [False, True])
+@pytest.mark.skipif(
+    "MLFLOW_SKINNY" in os.environ,
+    reason="Skinny Client does not support DataFrame inputs due to the pandas dependency",
+)
+def test_predict_dataframe_plugin(tmp_path, supports_endpoint, output_to_file):
+    import pandas as pd
+
+    input_path = tmp_path / "input.json"
+    input_path.write_text('{"data": [5000]}')
+    output_path = tmp_path / "output.json"
+    predictions = pd.DataFrame({"predictions": [1, 2, 3]})
+
+    def predict(deployment_name, inputs):
+        assert deployment_name == f_name
+        pd.testing.assert_frame_equal(inputs, pd.DataFrame({"data": [5000]}))
+        return predictions
+
+    def predict_with_endpoint(deployment_name, inputs, endpoint=None):
+        assert endpoint is None
+        return predict(deployment_name, inputs)
+
+    args = ["--target", f_target, "--name", f_name, "--input-path", str(input_path)]
+    if output_to_file:
+        args.extend(["--output-path", str(output_path)])
+    with mock.patch(
+        "mlflow.deployments.cli.interface.get_deploy_client",
+        return_value=mock.Mock(predict=predict_with_endpoint if supports_endpoint else predict),
+    ):
+        res = runner.invoke(cli.predict, args)
+
+    assert res.exit_code == 0, res.exception
+    output = output_path.read_text() if output_to_file else res.stdout
+    assert json.loads(output) == json.loads(predictions.to_json())
 
 
 def test_target_help():
