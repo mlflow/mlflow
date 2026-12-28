@@ -1398,6 +1398,17 @@ def test_log_assessment_expectation(is_databricks):
                 "update_mask": "feedback,rationale,metadata",
             },
         ),
+        (
+            {"metadata": {"confidence": 0.99}},
+            {
+                "assessment": {
+                    "assessment_id": "1234",
+                    "trace_id": "tr-1234",
+                    "metadata": {"confidence": "0.99"},
+                },
+                "update_mask": "metadata",
+            },
+        ),
     ],
 )
 def test_update_assessment(updates, expected_request_json, is_databricks):
