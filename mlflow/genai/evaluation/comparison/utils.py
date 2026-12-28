@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 import mlflow
-from mlflow.entities.assessment import Feedback
+from mlflow.entities.assessment import Assessment, Feedback
 from mlflow.entities.metric import Metric
 from mlflow.entities.trace import Trace
 from mlflow.entities.trace_state import TraceState
@@ -128,6 +128,7 @@ def _load_eval_rows(run_id: str) -> tuple[list[_EvalRow], int]:
             isinstance(assessment, Feedback) and _feedback_run_id(assessment) == run_id
             for assessment in trace.info.assessments
         )
+        assessments_by_id = {a.assessment_id: a for a in trace.info.assessments}
         for assessment in trace.info.assessments:
             if (
                 isinstance(assessment, Feedback)
@@ -135,7 +136,7 @@ def _load_eval_rows(run_id: str) -> tuple[list[_EvalRow], int]:
                 and assessment.name != "mlflow.trace_analysis"
                 # A trace can be evaluated by several runs. Exclude feedback from other runs.
                 and _feedback_run_id(assessment) in (None, run_id)
-                and AssessmentMetadataKey.EXCLUDED_FROM_METRICS not in (assessment.metadata or {})
+                and not _is_excluded_from_metrics(assessment, assessments_by_id)
             ):
                 if assessment.error is None:
                     feedbacks[assessment.name].append(assessment)
@@ -252,6 +253,21 @@ def _feedback_run_id(feedback: Feedback) -> str | None:
     that feedback is ``None`` when read back from a SQL store.
     """
     return feedback.run_id or (feedback.metadata or {}).get(AssessmentMetadataKey.SOURCE_RUN_ID)
+
+
+def _is_excluded_from_metrics(
+    feedback: Feedback, assessments_by_id: dict[str | None, Assessment]
+) -> bool:
+    """
+    Whether ``mlflow.genai.evaluate`` left ``feedback``, or the feedback it overrides, out of the
+    run's metrics. ``mlflow.override_feedback`` does not copy the metadata that marks it.
+    """
+    assessment = feedback
+    while assessment is not None:
+        if AssessmentMetadataKey.EXCLUDED_FROM_METRICS in (assessment.metadata or {}):
+            return True
+        assessment = assessments_by_id.get(assessment.overrides) if assessment.overrides else None
+    return False
 
 
 def _scorer_identities(feedback: Feedback) -> list[tuple[str, str]]:

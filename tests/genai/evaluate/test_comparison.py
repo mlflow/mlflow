@@ -814,6 +814,41 @@ def test_compare_evaluations_excludes_feedback_named_after_another_scorer(sessio
     result.assert_improved(["clarity"])
 
 
+@pytest.mark.parametrize("n_overrides", [1, 2])
+def test_compare_evaluations_excludes_overrides_of_feedback_named_after_another_scorer(
+    n_overrides,
+):
+    def evaluate(relevance: float, subscore: float) -> str:
+        @scorer(name="relevance")
+        def relevance_scorer(outputs):
+            return relevance
+
+        @scorer
+        def rubric(outputs):
+            return Feedback(name="relevance", value=subscore)
+
+        return _evaluate(_rows([0.0] * 10), scorers=[relevance_scorer, rubric])
+
+    baseline_run_id = evaluate(relevance=0.6, subscore=0.2)
+    candidate_run_id = evaluate(relevance=0.5, subscore=0.9)
+    for trace in mlflow.search_traces(run_id=candidate_run_id, return_type="list"):
+        [subscore] = [a for a in trace.info.assessments if a.value == 0.9]
+        assessment_id = subscore.assessment_id
+        for _ in range(n_overrides):
+            assessment_id = mlflow.override_feedback(
+                trace_id=trace.info.trace_id, assessment_id=assessment_id, value=1.0
+            ).assessment_id
+
+    result = mlflow.genai.compare_evaluations(candidate_run_id, baseline_run_id)
+
+    comparison = result.scorers["relevance"]
+    assert comparison.n_paired == 10
+    assert comparison.baseline_mean == pytest.approx(0.6)
+    assert comparison.candidate_mean == pytest.approx(0.5)
+    with pytest.raises(AssertionError, match="relevance"):
+        result.assert_improved(["relevance"])
+
+
 def test_compare_evaluations_counts_noise_in_per_trace_means_as_ties():
     baseline_run_id = _evaluate(_rows([0.15] * 6 + [0.5] * 4), scorers=[split_single])
     # The per-trace mean of 0.1 and 0.2 is 0.15000000000000002, which is 0.15 up to noise.
