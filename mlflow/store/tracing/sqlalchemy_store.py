@@ -2176,12 +2176,12 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                 values = asdict(link)
                 values["role"] = role.value
                 identity = {key: value for key, value in values.items() if key != "role"}
-                query = session.query(SqlSpanSkillLink).filter_by(trace_id=trace_id, **identity)
-                if self._tracking_store.db_type == MYSQL:
-                    # Read the last committed value after waiting for the trace lock, even
-                    # when the connection uses MySQL's default REPEATABLE READ isolation.
-                    query = query.with_for_update()
-                existing = query.one_or_none()
+                existing = (
+                    session
+                    .query(SqlSpanSkillLink)
+                    .filter_by(trace_id=trace_id, **identity)
+                    .one_or_none()
+                )
                 if existing is None:
                     session.add(
                         SqlSpanSkillLink(trace_id=trace_id, created_at=created_at, **values)
