@@ -11,6 +11,9 @@ import {
   isNullOperator,
 } from '../types';
 import { useSearchParams } from '../utils/RoutingUtils';
+import { CUSTOM_METADATA_COLUMN_ID } from './useTableColumns';
+import { getCustomMetadataKeyFromColumnId } from '../utils/TraceUtils';
+import { getMetadataFilterField } from '../utils/metadataFilter';
 
 const QUERY_PARAM_KEY = 'filter';
 const VALUE_SEPARATOR = '::';
@@ -41,6 +44,13 @@ export const useFilters = ({
       const [column, urlOperator, value, key] = urlFilter.split(VALUE_SEPARATOR);
       // IS NULL / IS NOT NULL operators don't require a value
       if (!column || !urlOperator || (!value && !isNullOperator(urlOperator))) return filters;
+
+      if (
+        column.startsWith(`${CUSTOM_METADATA_COLUMN_ID}:`) &&
+        !getMetadataFilterField(getCustomMetadataKeyFromColumnId(column) ?? '')
+      ) {
+        return filters;
+      }
 
       const operator = urlOperator as FilterOperator;
 

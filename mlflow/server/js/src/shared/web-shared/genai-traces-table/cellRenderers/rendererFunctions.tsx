@@ -22,6 +22,8 @@ import type { ModelTraceInfoV3 } from '../../model-trace-explorer/ModelTrace.typ
 import { ExpectationValuePreview } from '../../model-trace-explorer/assessments-pane/ExpectationValuePreview';
 import { useModelTraceExplorerRunJudgesContext } from '../../model-trace-explorer/contexts/RunJudgesContext';
 
+import { TraceCostCell } from '../../traces-table/TraceCell';
+
 import { GenAITracesTableContext } from '../GenAITracesTableContext';
 
 import { ExecutionDurationTag } from './ExecutionDurationTag';
@@ -49,6 +51,7 @@ import {
 } from '../components/GenAiEvaluationTracesReview.utils';
 import { RunColorCircle } from '../components/RunColorCircle';
 import {
+  COST_COLUMN_ID,
   CUSTOM_METADATA_COLUMN_ID,
   EXECUTION_DURATION_COLUMN_ID,
   ISSUES_COLUMN_ID,
@@ -1022,6 +1025,13 @@ export const traceInfoCellRenderer = (
     );
   } else if (colId === TOKENS_COLUMN_ID) {
     return <TokensCell currentTraceInfo={currentTraceInfo} otherTraceInfo={otherTraceInfo} isComparing={isComparing} />;
+  } else if (colId === COST_COLUMN_ID) {
+    return (
+      <StackedComponents
+        first={currentTraceInfo ? <TraceCostCell trace={currentTraceInfo} /> : <NullCell isComparing={isComparing} />}
+        second={isComparing && (otherTraceInfo ? <TraceCostCell trace={otherTraceInfo} /> : <NullCell isComparing />)}
+      />
+    );
   } else if (colId === ISSUES_COLUMN_ID) {
     const issues = comparisonEntry.currentRunValue?.issues;
     const otherIssues = comparisonEntry.otherRunValue?.issues;

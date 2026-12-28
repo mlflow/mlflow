@@ -6,6 +6,10 @@ import '@testing-library/jest-dom';
 import { DesignSystemProvider } from '@databricks/design-system';
 import { IntlProvider } from '@databricks/i18n';
 
+import {
+  ModelTraceExplorerContentExpansionProvider,
+  useModelTraceExplorerContentExpansion,
+} from '../ModelTraceExplorerContentExpansionContext';
 import { ModelTraceExplorerTextFieldRenderer } from './ModelTraceExplorerTextFieldRenderer';
 
 const renderWithProviders = (ui: React.ReactElement) =>
@@ -19,7 +23,41 @@ const COPY_ACTION_SELECTOR = '[data-component-id="shared.model-trace-explorer.co
 // longer than STRING_TRUNCATION_LIMIT (400), so the preview is truncated behind "See more"
 const longValue = 'a'.repeat(500);
 
+function ExpandAllButton() {
+  const expansion = useModelTraceExplorerContentExpansion();
+  return (
+    <button type="button" onClick={expansion?.toggleAll}>
+      {expansion?.allExpanded ? 'Collapse all' : 'Expand all'}
+    </button>
+  );
+}
+
 describe('ModelTraceExplorerTextFieldRenderer', () => {
+  it('expands and collapses both fields and stays in sync with individual toggles', async () => {
+    const conversation = (showNewField = false) => (
+      <ModelTraceExplorerContentExpansionProvider>
+        <ExpandAllButton />
+        <ModelTraceExplorerTextFieldRenderer title="prompt" value={longValue} />
+        <ModelTraceExplorerTextFieldRenderer title="response" value={longValue} />
+        {showNewField && <ModelTraceExplorerTextFieldRenderer title="new response" value={longValue} />}
+      </ModelTraceExplorerContentExpansionProvider>
+    );
+    const { rerender } = renderWithProviders(conversation());
+    await userEvent.click(screen.getByRole('button', { name: 'Expand all' }));
+    expect(screen.getAllByText('See less')).toHaveLength(2);
+
+    rerender(
+      <DesignSystemProvider>
+        <IntlProvider locale="en">{conversation(true)}</IntlProvider>
+      </DesignSystemProvider>,
+    );
+    expect(await screen.findAllByText('See less')).toHaveLength(3);
+    await userEvent.click(screen.getAllByText('See less')[0]);
+    expect(screen.getByRole('button', { name: 'Expand all' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Expand all' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Collapse all' }));
+    expect(screen.getAllByText('See more')).toHaveLength(3);
+  });
   beforeEach(() => {
     Object.defineProperty(global.navigator, 'clipboard', {
       value: { writeText: jest.fn(async () => {}) },

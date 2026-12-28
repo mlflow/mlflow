@@ -37,17 +37,18 @@ in docs).
 ## Pass
 
 If an argument path is passed (for example in CI), use it as `tmp_dir`; otherwise create one with
-`mktemp -d`. Always create `$tmp_dir/out/media` and `$tmp_dir/work`.
+`mktemp -d`. An optional `max_new_features=<n>` argument limits step 3's additions. Always create
+`$tmp_dir/out/media` and `$tmp_dir/work`.
 
 ### 0. Locate the target
 
-Work on an up-to-date checkout of `master`. Confirm `.claude/skills/feature-verify/SKILL.md` and
-`.claude/skills/feature-verify/features/README.md` exist. If `## Features` in the README is empty,
+Work on an up-to-date checkout of `master`. Confirm [.claude/skills/feature-verify/SKILL.md](../feature-verify/SKILL.md) and
+[.claude/skills/feature-verify/features/README.md](../feature-verify/features/README.md) exist. If `## Features` in the README is empty,
 stop and point the user at `/create-verification` instead of inventing entries from scratch.
 
 ### 1. Index hygiene
 
-Read `.claude/skills/feature-verify/features/README.md`, glob its sibling `*.md` files, and run:
+Read [.claude/skills/feature-verify/features/README.md](../feature-verify/features/README.md), glob its sibling `*.md` files, and run:
 
 ```bash
 uv run .claude/skills/feature-verify/scripts/feature_map.py validate
@@ -75,14 +76,17 @@ Return shape per feature:
 Confirm every feature file has a returned summary. Merge overlapping recipes into as few app states
 as practical. Spot-check cited drift against source; do not re-prove clean claims.
 
-Sweep recent churn on `master` (since the oldest `last_proven` commit in the map, or the last 7
-days) for user-facing surfaces missing from the map. CI checks out a shallow clone; if the oldest
-`last_proven` commit is not in local history, deepen it first (`git fetch --shallow-since=<date>`
-or `git fetch --deepen=<n>`). When `gh` is available, also check recent
+Sweep recent churn on `master` (since the oldest `last_proven` commit in the map, and at least the
+last 30 days) for user-facing surfaces missing from the map. CI checks out a shallow clone; if the
+window starts before local history, deepen it first (`git fetch --shallow-since=<date>` or
+`git fetch --deepen=<n>`). When `gh` is available, also check recent
 `feature-verify` PR comments for `recipe_failed`, `new_gotcha`, and `unmapped` learnings. Require
-a concrete source path before calling a surface missing. When adding new features, follow every rule
-in the map's feature entry contract and cap additions to a reviewable batch (at most 2–3 new
-features per pass).
+a concrete source path before calling a surface missing. Add every missing surface you
+find: put a surface that extends a mapped feature into that feature's file as a sub-feature, and
+give each new area its own feature file. With `max_new_features=<n>`, add at most `n` new feature
+files, starting with the areas that have the most user-facing commits in the window, and list the
+rest under "Deferred" in `summary.md`; the next pass's sweep finds them again. Follow every rule in
+the map's feature entry contract, and prove each addition in the live pass like any other feature.
 
 ### 4. Live pass
 

@@ -5,10 +5,14 @@ import uuid
 import weakref
 from collections.abc import Coroutine
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
+
+import numpy as np
 
 if TYPE_CHECKING:
     from llama_index.core import QueryBundle
 
+from mlflow.exceptions import MlflowException
 from mlflow.models.utils import _convert_llm_input_data
 
 CHAT_ENGINE_NAME = "chat"
@@ -37,6 +41,48 @@ def _run_event_loop(loop: asyncio.AbstractEventLoop) -> None:
         loop.run_forever()
     finally:
         loop.close()
+
+
+# LlamaIndex content block types whose ``path`` or ``url`` field is resolved by reading the file
+# or fetching the URL.
+_RESOURCE_CONTENT_BLOCK_TYPES = {"image", "audio", "video", "document"}
+
+
+def _get_url_scheme(url: str) -> str | None:
+    try:
+        return urlparse(url).scheme
+    except ValueError:
+        return None
+
+
+def _validate_no_content_block_resource_reference(data: Any) -> None:
+    """
+    Refuse LlamaIndex content blocks in prediction input that point at a local file or a remote
+    URL. LlamaIndex resolves a block's ``path`` or ``url`` by reading the file or fetching the URL
+    in the process that runs the model, so input data must carry the content inline instead.
+    ``data:`` URLs are decoded in place and remain accepted.
+    """
+    if isinstance(data, dict):
+        # LlamaIndex selects the content block class by the ``block_type`` discriminator, so a
+        # dict without a resource-bearing block type is never turned into such a block.
+        block_type = data.get("block_type")
+        if isinstance(block_type, str) and block_type in _RESOURCE_CONTENT_BLOCK_TYPES:
+            if data.get("path") is not None:
+                raise MlflowException.invalid_parameter_value(
+                    "Content blocks in the input must not set 'path'. Pass the content inline "
+                    "instead, e.g. as base64-encoded data or a 'data:' URL."
+                )
+            url = data.get("url")
+            if url is not None and _get_url_scheme(str(url)) != "data":
+                raise MlflowException.invalid_parameter_value(
+                    "Content blocks in the input must not set 'url' other than a 'data:' URL. "
+                    "Pass the content inline instead, e.g. as base64-encoded data."
+                )
+        for value in data.values():
+            _validate_no_content_block_resource_reference(value)
+    elif isinstance(data, (list, tuple, np.ndarray)):
+        for item in data:
+            _validate_no_content_block_resource_reference(item)
 
 
 def _convert_llm_input_data_with_unwrapping(data):
@@ -126,6 +172,11 @@ class ChatEngineWrapper(_LlamaIndexModelWrapperBase):
     def engine_type(self):
         return CHAT_ENGINE_NAME
 
+    def predict(self, data, params: dict[str, Any] | None = None) -> list[str] | str:
+        # Params are passed to ``chat`` as keyword arguments, e.g. ``chat_history``.
+        _validate_no_content_block_resource_reference(params)
+        return super().predict(data, params)
+
     def _predict_single(self, *args, **kwargs) -> str:
         return self._llama_model.chat(*args, **kwargs).response
 
@@ -135,6 +186,7 @@ class ChatEngineWrapper(_LlamaIndexModelWrapperBase):
     ) -> dict[str, Any]:
         from llama_index.core.llms import ChatMessage
 
+        _validate_no_content_block_resource_reference(data)
         if chat_message_history := data.get(_CHAT_MESSAGE_HISTORY_PARAMETER_NAME):
             if isinstance(chat_message_history, list):
                 if all(isinstance(message, dict) for message in chat_message_history):
@@ -228,6 +280,8 @@ class WorkflowWrapper(_LlamaIndexModelWrapperBase):
         return [x | params for x in inputs]
 
     async def _run_predictions(self, inputs: list[dict[str, Any]]) -> list[Any]:
+        # Validate the whole batch first so no workflow run starts when a later input is refused.
+        _validate_no_content_block_resource_reference(inputs)
         tasks = [asyncio.ensure_future(self._predict_single(x)) for x in inputs]
         try:
             return await asyncio.gather(*tasks)

@@ -51,8 +51,11 @@ from mlflow.genai.judges.utils.tool_calling_utils import (
     _raise_iteration_limit_exceeded,
     _remove_oldest_tool_call_pair,
 )
-from mlflow.genai.utils.gateway_utils import get_gateway_caller_headers
-from mlflow.genai.utils.llm_utils import _lookup_model_cost
+from mlflow.genai.utils.gateway_utils import (
+    get_gateway_caller_headers,
+    get_server_gateway_request_auth,
+)
+from mlflow.genai.utils.llm_utils import _adapt_chat_params, _lookup_model_cost
 from mlflow.genai.utils.message_utils import pydantic_to_response_format
 from mlflow.metrics.genai.model_utils import (
     _call_llm_provider_api,
@@ -648,6 +651,10 @@ class GatewayAdapter(BaseJudgeAdapter):
             judge_tools = list_judge_tools()
             tools = [tool.get_definition().to_dict() for tool in judge_tools]
 
+        inference_params = _adapt_chat_params(
+            provider, model_name, inference_params, has_tools=bool(tools)
+        )
+
         include_response_format = _MODEL_RESPONSE_FORMAT_CAPABILITIES.get(
             f"{provider}/{model_name}", True
         )
@@ -688,6 +695,7 @@ class GatewayAdapter(BaseJudgeAdapter):
                         is_chat_response=functools.partial(
                             _is_chat_response, provider=provider_instance
                         ),
+                        auth=get_server_gateway_request_auth() if provider == "gateway" else None,
                     )
                 except ChatCompletionError as e:
                     if e.is_context_window_error:
@@ -725,8 +733,9 @@ class GatewayAdapter(BaseJudgeAdapter):
 
                     message = f"Failed to invoke judge model: {e.message}"
                     # With a custom base_url, a wrong URL path is a likely cause, and the
-                    # response body often does not show which URL was called.
-                    if base_url and e.endpoint:
+                    # response body often does not show which URL was called. An empty body
+                    # says nothing at all, so name the URL and status then too.
+                    if (base_url or not str(e.message or "").strip()) and e.endpoint:
                         message += (
                             f" (request to {redact_url(e.endpoint)} returned HTTP {e.status_code}"
                         )

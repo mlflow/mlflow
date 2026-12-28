@@ -11,8 +11,8 @@ import type * as Monaco_ from 'monaco-editor';
 import { Typography, useDesignSystemTheme } from '@databricks/design-system';
 
 export interface JsonRecordEditorProps {
-  /** JSON string. Callers serialize objects via `JSON.stringify(obj, null, 2)`. */
   value: string;
+  language?: 'json' | 'yaml';
   onChange: (value: string) => void;
   readOnly?: boolean;
   /** CSS length (e.g. "240px") for the minimum editor height. */
@@ -71,13 +71,14 @@ const heightToPx = (h: string): number => {
 };
 
 /**
- * Monaco-backed JSON editor for dataset record `inputs` / `expectations`. Self-contained:
+ * Monaco-backed editor for dataset record `inputs` / `expectations`. Self-contained:
  * loads its own Monaco bundle (lazy-split by webpack via MonacoWebpackPlugin) so callers
  * don't need a separate lazy wrapper aside from `LazyJsonRecordEditor` for the React.lazy
  * code-splitting boundary.
  */
 export const JsonRecordEditor = ({
   value,
+  language = 'json',
   onChange,
   readOnly = false,
   height = '240px',
@@ -138,7 +139,7 @@ export const JsonRecordEditor = ({
         }}
       >
         <Editor
-          language="json"
+          language={language}
           value={value}
           onChange={(next) => onChange(next ?? '')}
           theme={

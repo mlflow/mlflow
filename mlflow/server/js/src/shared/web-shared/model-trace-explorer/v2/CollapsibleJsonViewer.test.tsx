@@ -64,6 +64,22 @@ describe('CollapsibleJsonViewer', () => {
   });
 
   describe('IDE view rendering', () => {
+    it('expands one string without expanding its sibling', async () => {
+      const user = userEvent.setup();
+      const prefix = 'a'.repeat(1100);
+      const data = JSON.stringify({ first: prefix + 'first tail', second: prefix + 'second tail' });
+      renderWithProviders(<CollapsibleJsonViewer data={data} initialExpanded />);
+
+      const expandFirst = screen.getByRole('button', { name: 'Expand first' });
+      expect(expandFirst).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.getAllByText('1,110 characters')).toHaveLength(1);
+      await user.click(expandFirst);
+      expect(screen.getByText(/first tail/)).toBeInTheDocument();
+      expect(screen.queryByText(/second tail/)).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Collapse first' }));
+      expect(screen.queryByText(/first tail/)).not.toBeInTheDocument();
+    });
+
     it('should render with JSON syntax in IDE view', () => {
       const data = JSON.stringify({ name: 'Alice', age: 30 });
       renderWithProviders(<CollapsibleJsonViewer data={data} initialExpanded />);

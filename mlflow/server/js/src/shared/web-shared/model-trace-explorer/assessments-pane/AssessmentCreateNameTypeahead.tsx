@@ -7,9 +7,11 @@ import {
   TypeaheadComboboxMenu,
   TypeaheadComboboxMenuItem,
   TypeaheadComboboxRoot,
+  TypeaheadComboboxSectionHeader,
+  TypeaheadComboboxSeparator,
   useComboboxState,
 } from '@databricks/design-system';
-import { defineMessages, useIntl } from '@databricks/i18n';
+import { defineMessages, FormattedMessage, useIntl } from '@databricks/i18n';
 
 import type { AssessmentSchema } from '../contexts/AssessmentSchemaContext';
 import { useAssessmentSchemas } from '../contexts/AssessmentSchemaContext';
@@ -46,12 +48,23 @@ export const AssessmentCreateNameTypeahead = ({
   handleChangeSchema: (schema: AssessmentSchema | null) => void;
   assessmentType: 'feedback' | 'expectation';
 }) => {
-  const { schemas } = useAssessmentSchemas();
+  const { schemas, recentFeedbackSchemas } = useAssessmentSchemas();
   const intl = useIntl();
-  const schemaNames = schemas.map((schema) => schema.name ?? '');
+  const recentNames = useMemo(
+    () => new Set(assessmentType === 'feedback' ? recentFeedbackSchemas.map((schema) => schema.name) : []),
+    [assessmentType, recentFeedbackSchemas],
+  );
+  const orderedSchemas = useMemo(
+    () =>
+      recentNames.size === 0
+        ? schemas
+        : [...recentFeedbackSchemas, ...schemas.filter((schema) => !recentNames.has(schema.name))],
+    [recentFeedbackSchemas, recentNames, schemas],
+  );
+  const schemaNames = useMemo(() => orderedSchemas.map((schema) => schema.name), [orderedSchemas]);
 
   const [selectedItem, setSelectedItem] = useState<AssessmentSchema | null>(null);
-  const [itemsTest, setItemsTest] = useState<(AssessmentSchema | null)[]>(schemas);
+  const [itemsTest, setItemsTest] = useState<(AssessmentSchema | null)[]>(orderedSchemas);
 
   const items = useMemo(() => {
     const filteredItems = [...itemsTest];
@@ -81,7 +94,7 @@ export const AssessmentCreateNameTypeahead = ({
 
   const comboboxState = useComboboxState<AssessmentSchema | null>({
     componentId: 'shared.model-trace-explorer.assessment-name-typeahead',
-    allItems: schemas,
+    allItems: orderedSchemas,
     items,
     setItems: setItemsTest,
     multiSelect: false,
@@ -95,6 +108,12 @@ export const AssessmentCreateNameTypeahead = ({
     formOnChange,
     preventUnsetOnBlur: true,
   });
+
+  const firstRecentIndex = items.findIndex((item) => item && recentNames.has(item.name));
+  const otherIndex =
+    firstRecentIndex === -1
+      ? -1
+      : items.findIndex((item, index) => index > firstRecentIndex && item && !recentNames.has(item.name));
 
   return (
     <TypeaheadComboboxRoot
@@ -126,7 +145,24 @@ export const AssessmentCreateNameTypeahead = ({
       />
       {nameError && <FormUI.Message type="error" message={nameError} />}
       <TypeaheadComboboxMenu comboboxState={comboboxState}>
-        {items.map((item, index) => (
+        {items.flatMap((item, index) => [
+          index === firstRecentIndex && (
+            <TypeaheadComboboxSectionHeader key="recent-header">
+              <FormattedMessage
+                defaultMessage="Recently used"
+                description="Heading for recently used human feedback names in the assessment form"
+              />
+            </TypeaheadComboboxSectionHeader>
+          ),
+          index === otherIndex && <TypeaheadComboboxSeparator key="other-separator" />,
+          index === otherIndex && (
+            <TypeaheadComboboxSectionHeader key="other-header">
+              <FormattedMessage
+                defaultMessage="Other"
+                description="Heading for other assessment names in the feedback name suggestions"
+              />
+            </TypeaheadComboboxSectionHeader>
+          ),
           <TypeaheadComboboxMenuItem
             data-testid={`assessment-name-typeahead-item-${item?.name ?? ''}`}
             key={`assessment-name-typeahead-${item?.name ?? ''}`}
@@ -135,8 +171,8 @@ export const AssessmentCreateNameTypeahead = ({
             comboboxState={comboboxState}
           >
             {item?.name ?? ''}
-          </TypeaheadComboboxMenuItem>
-        ))}
+          </TypeaheadComboboxMenuItem>,
+        ])}
       </TypeaheadComboboxMenu>
     </TypeaheadComboboxRoot>
   );

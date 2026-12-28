@@ -194,6 +194,7 @@ export function transformScorerConfig(config: ScorerConfig): ScheduledScorer {
     // Convert from backend float (0-1) to frontend percentage (0-100)
     sampleRate: config.sample_rate !== undefined ? config.sample_rate * 100 : undefined,
     version: config.scorer_version,
+    tags: config.tags,
     disableMonitoring: false,
   };
 
@@ -505,6 +506,7 @@ export function convertMLflowScorerToConfig(scorer: MLflowScorer): ScorerConfig 
     name: scorer.scorer_name,
     serialized_scorer: scorer.serialized_scorer,
     scorer_version: scorer.scorer_version,
+    tags: scorer.tags,
   };
 
   // Check if this is a built-in scorer by parsing serialized_scorer

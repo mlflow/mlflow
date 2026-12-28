@@ -48,6 +48,9 @@ const CompareTarget = () => {
 
 describe('ExperimentEvaluationRunsPage new eval runs UI', () => {
   const server = setupServer(
+    rest.get('ajax-api/3.0/mlflow/server-info', (_req, res, ctx) =>
+      res(ctx.json({ features_enabled: { gateway: false } })),
+    ),
     rest.post('ajax-api/2.0/mlflow/runs/search', (_req, res, ctx) =>
       res(
         ctx.json({
@@ -128,6 +131,7 @@ describe('ExperimentEvaluationRunsPage new eval runs UI', () => {
 
     expect(await queryKeysAfterLoad(queryClient)).toEqual([
       ['SEARCH_RUNS', 'exp-1', '', ['attributes.start_time DESC'], false, true],
+      ['serverInfo'],
     ]);
   });
 

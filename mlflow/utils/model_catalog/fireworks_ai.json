@@ -1907,6 +1907,33 @@
       },
       "last_updated_at": "2026-11-26"
     },
+    "accounts/fireworks/models/glm-5p4": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.4,
+        "output_per_million_tokens": 4.4,
+        "cache_read_per_million_tokens": 0.26,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 1.75,
+            "output_per_million_tokens": 5.5,
+            "cache_read_per_million_tokens": 0.325
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-26"
+    },
     "accounts/fireworks/models/gpt-oss-120b": {
       "mode": "chat",
       "context_window": {
@@ -2037,6 +2064,32 @@
         "response_schema": true
       },
       "last_updated_at": "2026-11-25"
+    },
+    "accounts/fireworks/models/hy4p1-flash": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 524288
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.07,
+        "output_per_million_tokens": 0.281,
+        "cache_read_per_million_tokens": 0.003,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 0.0875,
+            "output_per_million_tokens": 0.35125,
+            "cache_read_per_million_tokens": 0.00375
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-26"
     },
     "accounts/fireworks/models/inkling": {
       "mode": "chat",
@@ -5380,7 +5433,7 @@
     "accounts/fireworks/models/qwen4-max": {
       "mode": "chat",
       "context_window": {
-        "max_input": 262144
+        "max_input": 1048576
       },
       "pricing": {
         "input_per_million_tokens": 1.5,
@@ -5401,7 +5454,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-25"
+      "last_updated_at": "2026-12-24"
     },
     "accounts/fireworks/models/qwq-32b": {
       "mode": "chat",
@@ -5612,6 +5665,33 @@
       },
       "last_updated_at": "2026-10-27"
     },
+    "accounts/fireworks/models/ultramarine-1-flash": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.15,
+        "output_per_million_tokens": 0.5,
+        "cache_read_per_million_tokens": 0.03,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 0.1875,
+            "output_per_million_tokens": 0.625,
+            "cache_read_per_million_tokens": 0.0375
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": false,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-24"
+    },
     "accounts/fireworks/models/ultramarine-1-flash-us": {
       "mode": "chat",
       "context_window": {
@@ -5631,13 +5711,13 @@
         }
       },
       "capabilities": {
-        "function_calling": false,
+        "function_calling": true,
         "vision": true,
         "reasoning": false,
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-13"
+      "last_updated_at": "2026-12-24"
     },
     "accounts/fireworks/models/yi-34b": {
       "mode": "chat",
@@ -5937,8 +6017,8 @@
       },
       "pricing": {
         "input_per_million_tokens": 0.075,
-        "output_per_million_tokens": 0.3,
-        "cache_read_per_million_tokens": 0.0015
+        "output_per_million_tokens": 0.6,
+        "cache_read_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -5947,7 +6027,27 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-18"
+      "last_updated_at": "2026-12-24"
+    },
+    "accounts/fireworks/routers/deepseek-v4p1-flash-1214-flex-spot": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 393216
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.0375,
+        "output_per_million_tokens": 0.3,
+        "cache_read_per_million_tokens": 0.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-24"
     },
     "accounts/fireworks/routers/deepseek-v4p1-flash-1214-spot": {
       "mode": "chat",
@@ -6276,6 +6376,26 @@
         "response_schema": true
       },
       "last_updated_at": "2026-12-11"
+    },
+    "accounts/fireworks/routers/glm-5p3-flash-ultrafast": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.375,
+        "output_per_million_tokens": 1.25,
+        "cache_read_per_million_tokens": 0.075
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": false,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-23"
     },
     "accounts/fireworks/routers/glm-5p3-flash-us": {
       "mode": "chat",
@@ -6833,6 +6953,26 @@
       },
       "last_updated_at": "2026-11-11"
     },
+    "accounts/fireworks/routers/minimax-m3p1-flash-spot": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.075,
+        "output_per_million_tokens": 0.3,
+        "cache_read_per_million_tokens": 0.0075
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-23"
+    },
     "accounts/fireworks/routers/muse-spark-open-spot": {
       "mode": "chat",
       "context_window": {
@@ -6921,7 +7061,7 @@
     "accounts/fireworks/routers/qwen4-max-spot": {
       "mode": "chat",
       "context_window": {
-        "max_input": 262144
+        "max_input": 1048576
       },
       "pricing": {
         "input_per_million_tokens": 0.75,
@@ -6935,7 +7075,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-11"
+      "last_updated_at": "2026-12-24"
     },
     "deepseek-v4-flash": {
       "mode": "chat",

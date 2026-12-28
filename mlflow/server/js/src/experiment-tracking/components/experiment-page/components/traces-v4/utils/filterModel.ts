@@ -13,6 +13,10 @@ import { shouldEnableNewEvalRunsUi } from '@mlflow/mlflow/src/common/utils/Featu
 import { escapeFilterValue } from './buildTracesV4SearchParams';
 import { assessmentValueKindKey } from './assessmentColumns';
 import {
+  getMetadataFilterError,
+  getMetadataFilterField,
+} from '@databricks/web-shared/genai-traces-table/utils/metadataFilter';
+import {
   buildTraceFilterSuggestions,
   getTraceFilterValueOptions,
   type TraceFilterSuggestions,
@@ -97,6 +101,15 @@ const NUMERIC_OPERATORS: FilterOp[] = [
   FilterOp.LESS_THAN_OR_EQUALS,
 ];
 
+/** Search columns that accept `IN` (exact match against any listed value), offered with the new evaluation runs UI. */
+const IN_OPERATOR_COLUMNS = new Map<string, string>([
+  ['state', 'attributes.status'],
+  ['trace_name', 'attributes.name'],
+  ['span_name', 'span.name'],
+  ['span_type', 'span.type'],
+  ['span_status', 'span.status'],
+]);
+
 /** Session operators with the new evaluation runs UI (the server has no null checks for them here). */
 const SESSION_OPERATORS: FilterOp[] = [FilterOp.EQUALS, FilterOp.NOT_EQUALS, FilterOp.CONTAINS];
 
@@ -126,6 +139,7 @@ export const useMlflowTraceFilterFields = (
   assessmentNames: string[] = [],
   /** Rows on the current page, used for value suggestions with the new evaluation runs UI. */
   traces?: ModelTraceInfoV3[],
+  { includeScorerRationale = false, previewRegexSupported = false } = {},
 ): FilterFieldDef[] => {
   const intl = useIntl();
   const enhanced = shouldEnableNewEvalRunsUi();
@@ -147,6 +161,9 @@ export const useMlflowTraceFilterFields = (
     [assessmentNames, traceSuggestions],
   );
   return useMemo(() => {
+    const previewOperators = previewRegexSupported
+      ? [FilterOp.CONTAINS, FilterOp.RLIKE, FilterOp.EQUALS]
+      : [FilterOp.CONTAINS, FilterOp.EQUALS];
     const scalarValueInput = (field: keyof TraceFilterSuggestions['values']) =>
       enhanced
         ? { valueInput: 'combobox' as const, options: traceSuggestions?.values[field] ?? [] }
@@ -187,7 +204,7 @@ export const useMlflowTraceFilterFields = (
       description: 'Trace filter field dropdown section for feedback and expectation fields',
     });
 
-    return [
+    const fields: FilterFieldDef[] = [
       {
         id: 'state',
         group: traceGroup,
@@ -254,14 +271,14 @@ export const useMlflowTraceFilterFields = (
         id: 'input',
         group: traceGroup,
         label: intl.formatMessage({ defaultMessage: 'Input', description: 'Trace filter field: request/input' }),
-        operators: [FilterOp.CONTAINS],
+        operators: previewOperators,
         ...scalarValueInput('input'),
       },
       {
         id: 'output',
         group: traceGroup,
         label: intl.formatMessage({ defaultMessage: 'Output', description: 'Trace filter field: response/output' }),
-        operators: [FilterOp.CONTAINS],
+        operators: previewOperators,
         ...scalarValueInput('output'),
       },
       {
@@ -357,7 +374,39 @@ export const useMlflowTraceFilterFields = (
         }),
       },
     ];
-  }, [intl, assessmentNames, enhanced, traceSuggestions, availableAssessmentNames]);
+    if (includeScorerRationale) {
+      fields.push({
+        id: 'rationale',
+        group: assessmentsGroup,
+        label: intl.formatMessage({
+          defaultMessage: 'Scorer rationale',
+          description: 'Trace filter field for text in an evaluation scorer rationale',
+        }),
+        operators: [FilterOp.CONTAINS],
+        valueInput: 'text',
+        requiresKey: true,
+        keyInput: 'combobox',
+        keyOptions: availableAssessmentNames,
+        keyPlaceholder: intl.formatMessage({
+          defaultMessage: 'Scorer name',
+          description: 'Placeholder for the scorer name in a rationale filter',
+        }),
+      });
+    }
+    return enhanced
+      ? fields.map((field) =>
+          IN_OPERATOR_COLUMNS.has(field.id) ? { ...field, operators: [...field.operators, FilterOp.IN] } : field,
+        )
+      : fields;
+  }, [
+    intl,
+    assessmentNames,
+    enhanced,
+    traceSuggestions,
+    availableAssessmentNames,
+    includeScorerRationale,
+    previewRegexSupported,
+  ]);
 };
 
 /**
@@ -372,6 +421,8 @@ export const isSupportedFilterClause = (fields: FilterFieldDef[], clause: Filter
     (field) =>
       field.id === clause.field &&
       field.operators.includes(clause.operator) &&
+      (clause.operator !== FilterOp.IN ||
+        (Array.isArray(clause.values) && clause.values.every((item) => typeof item === 'string'))) &&
       (!field.requiresKey || (typeof clause.key === 'string' && clause.key.trim() !== '')) &&
       (!(
         (clause.field === 'assessment' || clause.field === 'expectation') &&
@@ -430,6 +481,12 @@ const compileSourceClause = (operator: FilterOp, value: string, sourceRegexSuppo
 const tagFieldRef = (key: string): string =>
   key.includes('.') || key.includes(' ') ? `tags.\`${key}\`` : `tags.${key}`;
 
+export const validateMetadataFilters = (model: TraceFilterModel, intl: IntlShape): string | undefined =>
+  getMetadataFilterError(
+    model.filter(({ field }) => field === 'metadata').map(({ key }) => key ?? ''),
+    intl,
+  );
+
 const NO_NUMERIC_ASSESSMENT_KEYS: ReadonlySet<string> = new Set();
 
 const NUMERIC_LITERAL = /^-?\d+(\.\d+)?$/;
@@ -486,6 +543,12 @@ const compileClause = (
     return undefined;
   }
   const { field, operator, value, key } = clause;
+  if (operator === FilterOp.IN) {
+    const column = enhanced ? IN_OPERATOR_COLUMNS.get(field) : undefined;
+    return column
+      ? `${column} IN (${(clause.values ?? []).map((item) => `'${escapeFilterValue(item)}'`).join(', ')})`
+      : undefined;
+  }
   // Every clause below wraps `value` in a single-quoted literal, so escape it once up front (the
   // numeric `duration` case doesn't quote and simply doesn't use this).
   const v = escapeFilterValue(value);
@@ -516,9 +579,11 @@ const compileClause = (
     case 'source':
       return compileSourceClause(operator, value, sourceRegexSupported);
     case 'input':
-      return `span.content ILIKE '%${v}%'`;
-    case 'output':
-      return `span.content ILIKE '%${v}%'`;
+    case 'output': {
+      if (operator === FilterOp.CONTAINS) return `span.content ILIKE '%${v}%'`;
+      const previewField = field === 'input' ? 'request' : 'response';
+      return `${previewField} ${operator} '${v}'`;
+    }
     case 'span_name':
       return compileSpanTextClause('span.name', operator, value);
     case 'span_type':
@@ -529,9 +594,11 @@ const compileClause = (
     case 'tag':
       // Arbitrary tag key=value; `isClauseComplete` guarantees a non-blank key here.
       return `${tagFieldRef(key ?? '')} ${operator} '${v}'`;
-    case 'metadata':
+    case 'metadata': {
       // Arbitrary trace-metadata key, matching v3's custom-metadata clause (CONTAINS → ILIKE).
-      return compileContainsAwareClause(`request_metadata.${key ?? ''}`, operator, value);
+      const fieldRef = getMetadataFilterField(key ?? '');
+      return fieldRef ? compileContainsAwareClause(fieldRef, operator, value) : undefined;
+    }
     case 'assessment':
       // The key is the assessment name; `isClauseComplete` guarantees it's non-blank (requiresKey).
       // Compiles to a `feedback.\`<name>\`` clause (matching the shared `createMlflowSearchFilter`);

@@ -160,9 +160,13 @@ class NoiseSensitivity(RagasScorer):
     """
     Evaluates how sensitive the model is to noise in the retrieval context.
 
+    Scores range from 0.0 to 1.0, and lower is better.
+
     Args:
         model: {{ model }}
-        **metric_kwargs: Additional metric-specific parameters
+        **metric_kwargs: Additional metric-specific parameters. If ``threshold`` is set, it is
+            the maximum passing score: the feedback value is ``"yes"`` when the score is less
+            than or equal to ``threshold`` and ``"no"`` otherwise.
 
     Examples:
         .. code-block:: python

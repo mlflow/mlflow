@@ -7,7 +7,7 @@ import {
   Typography,
   useDesignSystemTheme,
 } from '@databricks/design-system';
-import { useIntl } from 'react-intl';
+import { FormattedMessage, useIntl } from 'react-intl';
 import { groupBy } from 'lodash';
 import type { EvalRunsTableColumnId } from './ExperimentEvaluationRunsTable.constants';
 import {
@@ -126,10 +126,10 @@ export const EvalRunsColumnsMenu = ({ selectedColumns, setSelectedColumns }: Eva
   const toggleColumn = (column: string, selected: boolean) =>
     setSelectedColumns({ ...selectedColumns, [column]: !selected });
 
-  // Show/hide every column in a group at once (backs the group header's show/hide-all toggle).
-  const setAllInGroup = (groupColumns: [string, boolean][], nextSelected: boolean) => {
+  const toggleableColumns = columnGroups.flatMap(({ columns }) => columns);
+  const setColumns = (columns: [string, boolean][], nextSelected: boolean) => {
     const next = { ...selectedColumns };
-    groupColumns.forEach(([column]) => {
+    columns.forEach(([column]) => {
       next[column] = nextSelected;
     });
     setSelectedColumns(next);
@@ -137,6 +137,27 @@ export const EvalRunsColumnsMenu = ({ selectedColumns, setSelectedColumns }: Eva
 
   return (
     <>
+      <DropdownMenu.Item
+        componentId={`${COMPONENT_ID}.select-all`}
+        disabled={toggleableColumns.every(([, selected]) => selected)}
+        onSelect={(event) => {
+          event.preventDefault();
+          setColumns(toggleableColumns, true);
+        }}
+      >
+        <FormattedMessage defaultMessage="Select all" description="Show all toggleable evaluation run columns" />
+      </DropdownMenu.Item>
+      <DropdownMenu.Item
+        componentId={`${COMPONENT_ID}.unselect-all`}
+        disabled={toggleableColumns.every(([, selected]) => !selected)}
+        onSelect={(event) => {
+          event.preventDefault();
+          setColumns(toggleableColumns, false);
+        }}
+      >
+        <FormattedMessage defaultMessage="Unselect all" description="Hide all toggleable evaluation run columns" />
+      </DropdownMenu.Item>
+      {columnGroups.length > 0 && <DropdownMenu.Separator />}
       {columnGroups.map(({ columnType, columns }, groupIndex) => {
         const groupLabel = getGroupLabel(columnType);
         const allSelectedInGroup = columns.every(([, selected]) => selected);
@@ -150,7 +171,7 @@ export const EvalRunsColumnsMenu = ({ selectedColumns, setSelectedColumns }: Eva
                 checked={allSelectedInGroup}
                 onSelect={(event) => {
                   event.preventDefault();
-                  setAllInGroup(columns, !allSelectedInGroup);
+                  setColumns(columns, !allSelectedInGroup);
                 }}
               >
                 <DropdownMenu.ItemIndicator />

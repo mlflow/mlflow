@@ -129,6 +129,7 @@ export const ExportTracesToDatasetModal = ({
   );
   const { isLoading: isLoadingTraces, refetch: refetchTraces } = useFetchTraces({
     traceIds,
+    enabled: visible,
   });
   const [isExporting, setIsExporting] = useState(false);
 

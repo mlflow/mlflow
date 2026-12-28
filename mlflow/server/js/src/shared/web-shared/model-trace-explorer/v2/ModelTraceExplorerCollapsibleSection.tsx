@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useRevealTraceSearchMatch } from './ModelTraceExplorerSearchHighlights';
 
 import { Button, ChevronDownIcon, ChevronRightIcon, Typography, useDesignSystemTheme } from '@databricks/design-system';
 
@@ -12,6 +13,7 @@ export const ModelTraceExplorerCollapsibleSection = ({
   headerPadding,
   contentPadding,
   initialExpanded = true,
+  searchContent,
 }: {
   sectionKey: string;
   title: React.ReactNode;
@@ -22,8 +24,10 @@ export const ModelTraceExplorerCollapsibleSection = ({
   headerPadding?: number | string;
   contentPadding?: number | string;
   initialExpanded?: boolean;
+  searchContent?: unknown;
 }): React.ReactElement | null => {
   const [expanded, setExpanded] = useState(initialExpanded);
+  useRevealTraceSearchMatch(searchContent, setExpanded);
   const { theme } = useDesignSystemTheme();
 
   const borderColor = isExceptionSection ? theme.colors.actionDangerPrimaryBackgroundDefault : theme.colors.border;

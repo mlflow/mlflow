@@ -274,7 +274,11 @@ def test_map_scorer_inputs_agentic_with_expectations(expectations, assertion_fn)
             ],
         ),
         ({"expected_tool_calls": [{"arguments": {"x": 1}}]}, []),
-        ({"expected_tool_calls": [{"name": "tool1"}]}, []),
+        ({"expected_tool_calls": [{"name": "tool1"}]}, [ToolCall(name="tool1", args={})]),
+        (
+            {"expected_tool_calls": [{"name": "tool1", "arguments": {}}]},
+            [ToolCall(name="tool1", args={})],
+        ),
     ],
 )
 def test_extract_reference_tool_calls_from_expectations(expectations, expected_result):
@@ -294,6 +298,30 @@ def test_map_trace_to_ragas_messages_with_tool_call(sample_trace):
     assert isinstance(messages[1], AIMessage)
     assert len(messages[1].tool_calls) == 1
     assert messages[1].tool_calls[0].name == "tool"
+
+
+@pytest.mark.parametrize(
+    ("span_name", "attributes", "inputs"),
+    [
+        pytest.param("get_time", {}, {}, id="plain"),
+        pytest.param("get_time", {}, {"tool_name": "get_time", "tool_args": {}}, id="crewai"),
+        pytest.param("FunctionTool.acall", {"name": "get_time"}, {"kwargs": {}}, id="llama_index"),
+    ],
+)
+def test_map_trace_to_ragas_messages_keeps_tool_call_without_arguments(
+    span_name, attributes, inputs
+):
+    with mlflow.start_span(name="root") as root:
+        root.set_inputs("What time is it?")
+        with mlflow.start_span(
+            name=span_name, span_type=SpanType.TOOL, attributes=attributes
+        ) as tool:
+            tool.set_inputs(inputs)
+        root.set_outputs("Noon")
+
+    messages = map_trace_to_ragas_messages(mlflow.get_trace(root.trace_id))
+
+    assert messages[-1].tool_calls == [ToolCall(name="get_time", args={})]
 
 
 def test_map_session_to_ragas_messages_multi_turn(sample_trace):

@@ -772,7 +772,29 @@ configure_local
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "http://127.0.0.1:5000"
     assert "mlflow server --port 5000" in result.stderr
+    assert "install it in a Python environment and activate that environment" in result.stderr
     assert "uvx" not in result.stderr
+
+
+def test_local_server_prints_uvx_fallback_with_selected_port():
+    result = run_shell(
+        """
+PATH=
+uvx() { :; }
+lsof() { [ "$2" = "-iTCP:5000" ]; }
+curl() { :; }
+run_with_spinner() { :; }
+success() { :; }
+configure_remote() { printf '%s\n' "$TRACKING_URI"; }
+configure_local
+"""
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "http://127.0.0.1:5001"
+    assert "│  mlflow server --port 5001\n" in result.stderr
+    assert "activate the Python environment where it is installed" in result.stderr
+    assert "│  uvx mlflow server --port 5001\n" in result.stderr
 
 
 @pytest.mark.parametrize("experiment_id", ["", "existing-id"])

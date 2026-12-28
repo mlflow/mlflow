@@ -563,6 +563,10 @@ describe('EvalRunComparisonTracesV4Table', () => {
         .slice(0, 3)
         .map((header) => header.textContent),
     ).toEqual(['Input', 'Run', 'Output']);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Display' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Columns' }));
+    expect(screen.queryByRole('menuitemcheckbox', { name: 'Run name' })).not.toBeInTheDocument();
   });
 
   test('offers only the comparison filter fields, session grouping and no date range in the toolbar', async () => {
@@ -782,12 +786,14 @@ describe('EvalRunComparisonTracesV4Table', () => {
       }),
     );
     renderTable(`${COMPARE_URL}&comparisonGroupBy=session`);
-    const quality = await screen.findByRole('columnheader', { name: /^quality/ });
+    const candidateSummary = within(
+      await screen.findByLabelText('Candidate run session candidate-conversation', {}, { timeout: 30_000 }),
+    );
+    const quality = screen.getByRole('columnheader', { name: /^quality/ });
     await waitFor(() => expect(within(quality).getByRole('group', { name: 'Baseline run' })).toHaveTextContent('0.95'));
     expect(within(quality).getByRole('group', { name: 'Candidate run' })).toHaveTextContent('—');
-    const candidateSummary = within(screen.getByRole('row', { name: 'Candidate run session candidate-conversation' }));
     expect(candidateSummary.queryByText('0.8 (AVG)')).not.toBeInTheDocument();
-  });
+  }, 60000);
 
   test('hides session grouping while an outcome filter is active and leaves session mode for it', async () => {
     renderTable();

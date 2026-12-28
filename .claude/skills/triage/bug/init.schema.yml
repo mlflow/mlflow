@@ -36,7 +36,7 @@ properties:
 
       **<verdict>**: <one or two sentences on what happens and on which versions>.
 
-      <the diagram from viz-aid.md, if any: ![<takeaway>](<path>)>
+      <the diagram from viz-aid.md, if any: ![<alt text>](<path>)>
 
       - Expected: <what should happen>
       - Actual: <what happens, in one line, e.g. the exception and its message>

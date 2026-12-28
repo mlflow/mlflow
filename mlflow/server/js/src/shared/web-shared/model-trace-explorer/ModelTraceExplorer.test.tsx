@@ -1,5 +1,5 @@
 import { jest, beforeAll, afterAll, describe, it, expect } from '@jest/globals';
-import { render, screen, within, waitForElementToBeRemoved, waitFor } from '@testing-library/react';
+import { act, render, renderHook, screen, within, waitForElementToBeRemoved, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { cloneDeep } from 'lodash';
 import { rest } from 'msw';
@@ -13,6 +13,7 @@ import type { ModelTrace, ModelTraceInfo, ModelTraceSpanV2 } from './ModelTrace.
 import { ModelTraceExplorer } from './ModelTraceExplorer';
 import {
   MOCK_ASSESSMENT,
+  MOCK_CHAT_SPAN,
   MOCK_CHAT_TOOL_CALL_SPAN,
   MOCK_EVENTS_SPAN,
   MOCK_EXPECTATION,
@@ -24,6 +25,10 @@ import {
 } from './ModelTraceExplorer.test-utils';
 import { AssessmentSchemaContextProvider } from './contexts/AssessmentSchemaContext';
 import { ModelTraceExplorerPreferencesProvider } from './ModelTraceExplorerPreferencesContext';
+import {
+  ModelTraceExplorerViewStateProvider,
+  useModelTraceExplorerViewState,
+} from './ModelTraceExplorerViewStateContext';
 
 // increase timeout and it's a heavy test
 // eslint-disable-next-line no-restricted-syntax -- TODO(FEINF-4392)
@@ -111,6 +116,31 @@ const TestComponent = ({ modelTrace }: { modelTrace: ModelTrace }) => {
 };
 
 describe('ModelTraceExplorer', () => {
+  it('preserves the active tab when the selected span is replaced', () => {
+    const { result } = renderHook(useModelTraceExplorerViewState, {
+      wrapper: ({ children }) => (
+        <ModelTraceExplorerViewStateProvider modelTrace={MOCK_TRACE} assessmentsPaneEnabled={false}>
+          {children}
+        </ModelTraceExplorerViewStateProvider>
+      ),
+    });
+
+    act(() => result.current.setSelectedNodeAndTab(MOCK_CHAT_SPAN, 'events'));
+    act(() => result.current.setSelectedNode({ ...MOCK_CHAT_SPAN }));
+    expect(result.current.activeTab).toBe('events');
+
+    act(() => result.current.setActiveTab('chat'));
+    act(() =>
+      result.current.setSelectedNode({
+        ...MOCK_CHAT_SPAN,
+        chatMessages: undefined,
+        inputs: undefined,
+        outputs: undefined,
+      }),
+    );
+    expect(result.current.activeTab).toBe('attributes');
+  });
+
   it.each([MOCK_TRACE, MOCK_V3_TRACE])(
     'renders the component and allows to inspect selected spans',
     async (trace: ModelTrace) => {

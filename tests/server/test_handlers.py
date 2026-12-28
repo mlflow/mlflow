@@ -1,5 +1,6 @@
 import hashlib
 import json
+import sys
 import urllib.parse
 import uuid
 from dataclasses import asdict
@@ -235,6 +236,7 @@ from mlflow.server.handlers import (
     _get_dataset_handler,
     _get_dataset_records_handler,
     _get_gateway_endpoint,
+    _get_graphql_auth_middleware,
     _get_issue,
     _get_latest_versions,
     _get_model_version,
@@ -303,6 +305,7 @@ from mlflow.server.handlers import (
     get_ui_telemetry_handler,
     initialize_workspace_store,
     post_ui_telemetry_handler,
+    search_runs_impl,
     upload_artifact_handler,
 )
 from mlflow.store._unity_catalog.registry.rest_store import UcModelRegistryStore
@@ -1130,6 +1133,44 @@ def test_search_runs_default_view_type(mock_get_request_message, mock_tracking_s
     assert kwargs["run_view_type"] == ViewType.ACTIVE_ONLY
 
 
+@pytest.fixture
+def auth_import_attempts(monkeypatch):
+    # Importing the auth module per request is not thread-safe when the import fails (no Flask-WTF):
+    # concurrent requests can see the partially initialized module.
+    import_attempts = []
+
+    class ImportRecorder:
+        @staticmethod
+        def find_spec(name, path=None, target=None):
+            if name == "mlflow.server.auth":
+                import_attempts.append(name)
+                raise ImportError(name)
+
+    monkeypatch.delitem(sys.modules, "mlflow.server.auth", raising=False)
+    monkeypatch.delattr(mlflow.server, "auth", raising=False)
+    monkeypatch.setattr(sys, "meta_path", [ImportRecorder, *sys.meta_path])
+    return import_attempts
+
+
+def test_search_runs_does_not_import_auth_module_when_auth_disabled(
+    mock_tracking_store, auth_import_attempts
+):
+    mock_tracking_store.search_runs.return_value = PagedList([], None)
+
+    search_runs_impl(SearchRuns(experiment_ids=["0"]))
+
+    assert auth_import_attempts == []
+    mock_tracking_store.search_runs.assert_called_once()
+    assert mock_tracking_store.search_runs.call_args.kwargs["experiment_ids"] == ["0"]
+
+
+def test_graphql_auth_middleware_does_not_import_auth_module_when_auth_disabled(
+    auth_import_attempts,
+):
+    assert _get_graphql_auth_middleware() == []
+    assert auth_import_attempts == []
+
+
 def test_search_runs_empty_page_token(mock_get_request_message, mock_tracking_store):
     """
     Test that empty page_token from protobuf is converted to None before calling store
@@ -1185,6 +1226,37 @@ def test_mlflow_server_with_installed_plugin(tmp_path, monkeypatch):
     plugin_file_store = mlflow.server.handlers._get_tracking_store()
     assert isinstance(plugin_file_store, PluginFileStore)
     assert plugin_file_store.is_plugin
+
+
+def test_get_job_store_with_installed_plugin(db_uri, monkeypatch):
+    from mlflow_test_plugin.job_store import PluginJobStore
+
+    monkeypatch.setenv(
+        BACKEND_STORE_URI_ENV_VAR, f"file-plugin:{db_uri.removeprefix('sqlite:///')}"
+    )
+    monkeypatch.setattr(mlflow.server.handlers, "_job_store", None)
+    plugin_job_store = mlflow.server.handlers._get_job_store()
+    assert isinstance(plugin_job_store, PluginJobStore)
+    assert plugin_job_store.is_plugin
+
+
+def test_get_job_store_does_not_cache_a_store_without_workspace_support(db_uri, monkeypatch):
+    monkeypatch.setenv("MLFLOW_ENABLE_WORKSPACES", "true")
+    monkeypatch.setenv(
+        BACKEND_STORE_URI_ENV_VAR, f"file-plugin:{db_uri.removeprefix('sqlite:///')}"
+    )
+    monkeypatch.setattr(mlflow.server.handlers, "_job_store", None)
+    for _ in range(2):
+        with pytest.raises(MlflowException, match="does not support workspace-aware operations"):
+            mlflow.server.handlers._get_job_store()
+    assert mlflow.server.handlers._job_store is None
+
+
+def test_get_job_store_rejects_uri_without_job_store(tmp_path, monkeypatch):
+    monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, tmp_path.as_uri())
+    monkeypatch.setattr(mlflow.server.handlers, "_job_store", None)
+    with pytest.raises(MlflowException, match="Job store requires a backend store URI"):
+        mlflow.server.handlers._get_job_store()
 
 
 def jsonify(obj):
@@ -3782,6 +3854,36 @@ def test_delete_dataset_tag(mock_tracking_store):
     mock_tracking_store.delete_dataset_tag.assert_called_once_with(
         dataset_id=dataset_id,
         key=key,
+    )
+
+
+@pytest.mark.parametrize("prefix", ["/api", "/ajax-api"])
+@pytest.mark.parametrize("key", ["a/b?#%", "/leading", "//leading", "%2F", "資料/品質", ""])
+def test_delete_dataset_tag_from_body(mock_tracking_store, prefix, key):
+    dataset_id = "d-1234567890abcdef1234567890abcdef"
+    with app.test_client() as client:
+        response = client.delete(
+            f"{prefix}/3.0/mlflow/datasets/{dataset_id}/tags", json={"key": key}
+        )
+    assert response.status_code == 200
+    mock_tracking_store.delete_dataset_tag.assert_called_once_with(dataset_id=dataset_id, key=key)
+
+
+@pytest.mark.parametrize("body", [{}, {"key": None}, {"key": 42}, {"key": []}])
+def test_delete_dataset_tag_from_body_invalid_key(mock_tracking_store, body):
+    with app.test_client() as client:
+        response = client.delete("/api/3.0/mlflow/datasets/d-test/tags", json=body)
+    assert response.status_code == 400
+    assert response.get_json()["error_code"] == "INVALID_PARAMETER_VALUE"
+    mock_tracking_store.delete_dataset_tag.assert_not_called()
+
+
+def test_delete_dataset_tag_legacy_route(mock_tracking_store):
+    with app.test_client() as client:
+        response = client.delete("/api/3.0/mlflow/datasets/d-test/tags/legacy")
+    assert response.status_code == 200
+    mock_tracking_store.delete_dataset_tag.assert_called_once_with(
+        dataset_id="d-test", key="legacy"
     )
 
 

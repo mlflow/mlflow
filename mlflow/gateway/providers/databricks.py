@@ -1,7 +1,6 @@
 import re
 from collections.abc import AsyncIterable
 from typing import Any
-from urllib.parse import unquote
 
 from mlflow.gateway.base_models import ConfigModel
 from mlflow.gateway.config import EndpointConfig, EndpointType
@@ -12,6 +11,7 @@ from mlflow.gateway.providers.openai_compatible import (
     OpenAICompatibleProvider,
 )
 from mlflow.gateway.providers.utils import (
+    decode_proxy_path,
     proxy_root_url,
     send_proxy_request,
     send_request,
@@ -23,12 +23,15 @@ from mlflow.gateway.utils import (
     _is_unity_catalog_model_name,
     normalize_databricks_base_url,
 )
+from mlflow.tracing.constant import SpanAttributeKey
 
 _SUPPORTED_CONTENT_PART_TYPES = {"text", "image_url", "input_audio"}
 _GEMINI_ACTIONS = {
     PassthroughAction.GEMINI_GENERATE_CONTENT,
     PassthroughAction.GEMINI_STREAM_GENERATE_CONTENT,
 }
+# "<endpoint>/invocations" or "<endpoint>/served-models/<served model>/invocations"
+_INVOCATIONS_PATH_REGEX = re.compile(r"(?:^|/)([^/]+)(?:/+served-models/+[^/]+)?/+invocations/*$")
 
 
 class DatabricksConfig(ConfigModel):
@@ -160,6 +163,15 @@ class DatabricksProvider(OpenAICompatibleProvider):
             )
         return f"{self._api_base}/{_ROUTE_SUFFIXES[route_type]}"
 
+    def _get_proxy_attributes(self, path: str, payload: dict[str, Any]) -> dict[str, str]:
+        attrs = super()._get_proxy_attributes(path, payload)
+        # The invocations route takes the serving endpoint from the URL, not the model in the body.
+        if match := _INVOCATIONS_PATH_REGEX.search(decode_proxy_path(path)):
+            endpoint = match.group(1)
+            model = self.config.model.name
+            attrs[SpanAttributeKey.MODEL] = model if endpoint.lower() == model.lower() else endpoint
+        return attrs
+
     async def _proxy(
         self,
         path: str,
@@ -176,15 +188,8 @@ class DatabricksProvider(OpenAICompatibleProvider):
             # any workspace REST API, so keep it as the root. Accept paths that repeat it.
             root = self._api_base
             path = path.lstrip("/").removeprefix("serving-endpoints/")
-        # Dot segments are resolved when the URL is built, so they could climb out of the
-        # root. Decode the path first so that percent-encoded dots and slashes are caught too,
-        # and drop the query, the fragment, and the tab and newline characters that URL
-        # parsing removes, as they could otherwise hide a dot segment (e.g. ".\t." or "..#x").
-        # Drop them before decoding too, as URL parsing removes them before decoding
-        # (e.g. ".%2\tE" becomes ".%2E" and then "..").
-        path_to_check = re.sub(r"[\t\r\n]", "", re.split(r"[?#]", path, maxsplit=1)[0])
-        decoded_path = re.sub(r"[\t\r\n]", "", unquote(path_to_check))
-        segments = re.split(r"[/\\]", decoded_path)
+        # Dot segments are resolved when the URL is built, so they could climb out of the root.
+        segments = re.split(r"[/\\]", decode_proxy_path(path))
         if any(segment in (".", "..") for segment in segments):
             raise AIGatewayException(
                 status_code=400,
@@ -193,7 +198,7 @@ class DatabricksProvider(OpenAICompatibleProvider):
         gen = send_proxy_request(self._get_headers(headers), root, path, payload)
         meta = await gen.__anext__()
         if meta["is_streaming"]:
-            return gen
+            return self._stream_passthrough_with_usage(gen)
         body = await gen.__anext__()
         await gen.aclose()
         return body

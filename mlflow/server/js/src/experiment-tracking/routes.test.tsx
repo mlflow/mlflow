@@ -58,6 +58,9 @@ describe('experiment tracking page routes', () => {
     expect(Routes.getRunPageRoute('1234', 'run_uuid_1', 'sample/path/to/artifact')).toEqual(
       '/experiments/1234/runs/run_uuid_1/artifacts/sample/path/to/artifact',
     );
+    expect(Routes.getRunPageRoute('1234', 'run_uuid_1', 'folder/my report%.json')).toEqual(
+      '/experiments/1234/runs/run_uuid_1/artifacts/folder/my%20report%25.json',
+    );
     expect(Routes.getCompareRunPageRoute(['run_uuid_1', 'run_uuid_2'], ['123', '124'])).toEqual(
       '/compare-runs?runs=["run_uuid_1","run_uuid_2"]&experiments=["123","124"]',
     );

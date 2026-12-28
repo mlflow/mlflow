@@ -68,7 +68,9 @@ The `search_traces` API uses a SQL-like Domain Specific Language (DSL) for query
 | **Trace Status**                          | `trace.status`                                                       | `=`, `!=`                                                                           | trace.status = "OK"                         |
 | **Trace Timestamps**                      | `trace.timestamp_ms`, `trace.execution_time_ms`, `trace.end_time_ms` | `=`, `!=`, `>`, `<`, `>=`, `<=`                                                     | trace.end_time_ms > 1762408895531           |
 | **Trace IDs**                             | `trace.run_id`                                                       | `=`                                                                                 | trace.run_id = "run_id"                     |
-| **String Fields**                         | `trace.client_request_id`, `trace.name`                              | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`                                                 | trace.name LIKE "%Generate%"                |
+| **Trace Name**                            | `trace.name`                                                         | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`, `IN`, `NOT IN`                                 | trace.name IN ('plan', 'summarize')         |
+| **Client Request ID**                     | `trace.client_request_id`                                            | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`                                                 | trace.client_request_id = 'request-id'      |
+| **Request and Response Previews**         | `trace.request`, `trace.response`                                    | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`                                                 | trace.request RLIKE '^"?Order [0-9]+"?$'    |
 | **Linked Prompts**                        | `prompt`                                                             | `=` (format: `"name/version"`)                                                      | prompt = "qa-system-prompt/4"               |
 | **Span Name/Type**                        | `span.name`, `span.type`                                             | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`                                                 | span.type RLIKE "^LLM"                      |
 | **Tags**                                  | `tag.<key>`                                                          | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`, `IS NULL`, `IS NOT NULL`                       | tag.key = "value"                           |
@@ -91,6 +93,13 @@ The `search_traces` API uses a SQL-like Domain Specific Language (DSL) for query
 - `LIKE`: Case-sensitive pattern matching (use `%` for wildcards)
 - `ILIKE`: Case-insensitive pattern matching (use `%` for wildcards)
 - `RLIKE`: Regular expression matching
+
+Request and response predicates match stored previews, which may be truncated.
+Previews of plain strings and other JSON values keep their JSON encoding. For example, the string
+`Order 42` is stored as `"Order 42"` with quotes. Text extracted from chat messages is stored without
+quotes. The request regex in the table matches both forms.
+Regular expressions on these previews are supported on SQLite, MySQL, and PostgreSQL.
+SQL Server and the local FileStore return an unsupported-filter error.
 
 ### Example Queries
 

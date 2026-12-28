@@ -25,7 +25,10 @@ from mlflow.gateway.tracing_utils import (
 from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig
 from mlflow.tracing.client import TracingClient
 from mlflow.tracing.constant import SpanAttributeKey, TraceMetadataKey
-from mlflow.tracing.distributed import get_tracing_context_headers_for_http_request
+from mlflow.tracing.distributed import (
+    _get_tracing_headers_from_span,
+    get_tracing_context_headers_for_http_request,
+)
 from mlflow.tracing.trace_manager import InMemoryTraceManager
 from mlflow.tracing.utils import processor as processor_module
 from mlflow.tracking.fluent import _get_experiment_id
@@ -223,6 +226,7 @@ async def test_maybe_traced_gateway_call_basic(endpoint_config):
     assert gateway_span.attributes.get("endpoint_name") == "test-endpoint"
     # Input should be unwrapped (not nested under "payload" key)
     assert gateway_span.inputs == {"input": "test"}
+    assert trace.info.trace_metadata[TraceMetadataKey.GATEWAY_SPAN_ID] == gateway_span.span_id
     # No user metadata should be present in trace
     assert trace.info.request_metadata.get(TraceMetadataKey.AUTH_USERNAME) is None
     assert trace.info.request_metadata.get(TraceMetadataKey.AUTH_USER_ID) is None
@@ -313,6 +317,7 @@ async def test_maybe_traced_gateway_call_with_output_reducer(endpoint_config):
     # Input should be unwrapped (not nested under "payload" key)
     assert gateway_span.inputs == {"messages": [{"role": "user", "content": "hi"}]}
 
+    assert trace.info.trace_metadata[TraceMetadataKey.GATEWAY_SPAN_ID] == gateway_span.span_id
     # The output should be the reduced aggregated response, not raw chunks
     output = gateway_span.outputs
     assert output["object"] == "chat.completion"
@@ -982,6 +987,42 @@ async def test_maybe_traced_gateway_call_with_traceparent(gateway_experiment_id)
     assert gw_span.outputs is None
     assert provider_span.inputs is None
     assert provider_span.outputs is None
+
+
+@pytest.mark.asyncio
+async def test_batched_gateway_spans_do_not_take_trace_of_caller_in_other_experiment(
+    gateway_experiment_id, monkeypatch
+):
+    monkeypatch.setenv("MLFLOW_ENABLE_ASYNC_TRACE_LOGGING", "true")
+    ep_config = GatewayEndpointConfig(
+        endpoint_id="test-endpoint-id",
+        endpoint_name="test-endpoint",
+        experiment_id=gateway_experiment_id,
+        usage_tracking=True,
+        models=[],
+    )
+    agent_experiment_id = mlflow.create_experiment("agent")
+    agent_span = mlflow.start_span_no_context("agent-root", experiment_id=agent_experiment_id)
+    headers = _get_tracing_headers_from_span(agent_span)
+    # Hide the agent's trace during the gateway call, as if they were in separate processes.
+    trace_manager = InMemoryTraceManager.get_instance()
+    agent_trace = trace_manager._traces.pop(agent_span.trace_id)
+
+    traced = maybe_traced_gateway_call(mock_async_func, ep_config, request_headers=headers)
+    await traced({"input": "test"})
+    # The agent's root span is still open, so any gateway span would be stored before it.
+    mlflow.flush_trace_async_logging()
+    assert len(TracingClient().search_traces(locations=[gateway_experiment_id])) == 1
+
+    trace_manager._traces[agent_span.trace_id] = agent_trace
+    otel_trace_id = agent_span._span.get_span_context().trace_id
+    trace_manager._otel_id_to_mlflow_trace_id[otel_trace_id] = agent_span.trace_id
+    agent_span.end()
+    mlflow.flush_trace_async_logging(terminate=True)
+
+    trace = mlflow.get_trace(agent_span.trace_id)
+    assert trace.info.experiment_id == agent_experiment_id
+    assert [s.name for s in trace.data.spans] == ["agent-root"]
 
 
 @pytest.mark.asyncio

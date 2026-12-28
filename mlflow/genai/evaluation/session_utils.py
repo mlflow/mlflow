@@ -23,7 +23,7 @@ from mlflow.genai.evaluation.utils import (
     standardize_scorer_value,
 )
 from mlflow.genai.scorers import Scorer
-from mlflow.genai.utils.trace_utils import _session_level_group
+from mlflow.genai.utils.trace_utils import _session_level_group, get_trace_start_sort_key
 from mlflow.tracing.constant import TraceMetadataKey
 from mlflow.tracing.utils.session_hierarchy import (
     parse_session_hierarchy_levels,
@@ -91,6 +91,8 @@ def group_traces_by_session(
     Returns:
         dict: {session_id: [eval_item, ...]} where eval items are grouped by session.
               Only items with traces that have a session_id are included in the output.
+              A group is in chronological order if all its items have traces, and in input
+              order otherwise.
     """
     session_groups = defaultdict(list)
 
@@ -99,6 +101,13 @@ def group_traces_by_session(
             if level_index is not None:
                 session_id = session_group_key(session_id, level_index)
             session_groups[session_id].append(item)
+
+    # `mlflow.search_traces()` returns newest first, but scorers read the session as a conversation.
+    # Items without a trace get one during evaluation, timestamped by when a worker thread picked
+    # them up, so their input order is the only reliable turn order.
+    for items in session_groups.values():
+        if all(item.trace for item in items):
+            items.sort(key=lambda item: get_trace_start_sort_key(item.trace))
 
     return dict(session_groups)
 
@@ -226,7 +235,7 @@ def group_sessions_by_scorer_level(
 
 def get_first_trace_in_session(session_items: list["EvalItem"]) -> "EvalItem":
     """
-    Find the chronologically first trace in a session based on request_time.
+    Find the chronologically first trace in a session based on trace start time.
 
     Args:
         session_items: List of EvalItem objects from the same session.
@@ -234,7 +243,7 @@ def get_first_trace_in_session(session_items: list["EvalItem"]) -> "EvalItem":
     Returns:
         EvalItem: The eval item with the earliest trace in chronological order.
     """
-    return min(session_items, key=lambda x: x.trace.info.request_time)
+    return min(session_items, key=lambda x: get_trace_start_sort_key(x.trace))
 
 
 def evaluate_session_level_scorers(
@@ -249,7 +258,8 @@ def evaluate_session_level_scorers(
 
     Args:
         session_id: The session identifier
-        session_items: List of EvalItem objects from the same session
+        session_items: List of EvalItem objects from the same session, in conversation order.
+            Scorers receive the traces in this order.
         multi_turn_scorers: List of multi-turn scorer instances
         scorer_rate_limiter: Rate limiter to throttle scorer invocations.
         max_retries: Max 429-retry attempts per scorer call.
@@ -324,6 +334,7 @@ def evaluate_session_level_scorers(
 
     # Track scorer stats
     scorer_names_by_feedback: dict[str, str] = {}
+    feedback_scorer_names: list[tuple[Feedback, str]] = []
     scorer_stats: dict[str, ScorerStat] = {}
     all_feedbacks = []
     for scorer, feedbacks in results:
@@ -334,6 +345,7 @@ def evaluate_session_level_scorers(
         scorer_stats[scorer_name].record_invocation(failed=failed)
         for feedback in feedbacks:
             scorer_names_by_feedback[feedback.name] = scorer_name
+            feedback_scorer_names.append((feedback, scorer_name))
         all_feedbacks.extend(feedbacks)
 
     return EvalResult(
@@ -341,6 +353,7 @@ def evaluate_session_level_scorers(
         assessments=all_feedbacks,
         scorer_stats=scorer_stats,
         scorer_names_by_feedback=scorer_names_by_feedback,
+        feedback_scorer_names=feedback_scorer_names,
     )
 
 

@@ -951,8 +951,18 @@ def get_experiment_id_for_trace(span: OTelReadableSpan) -> str:
     Returns:
         The experiment ID string to use for the trace.
     """
+    from mlflow.tracking.fluent import _get_experiment_id
+
+    return get_in_memory_experiment_id_for_trace(span) or _get_experiment_id()
+
+
+def get_in_memory_experiment_id_for_trace(span: OTelReadableSpan) -> str | None:
+    """
+    Same as `get_experiment_id_for_trace`, but returns None instead of resolving the experiment from
+    the environment variables, which can send a request to the tracking server.
+    """
     from mlflow.tracing.provider import _MLFLOW_TRACE_USER_DESTINATION
-    from mlflow.tracking.fluent import _get_experiment_id, _get_latest_active_run
+    from mlflow.tracking import fluent
 
     if experiment_id := get_otel_attribute(span, SpanAttributeKey.EXPERIMENT_ID):
         return experiment_id
@@ -961,10 +971,10 @@ def get_experiment_id_for_trace(span: OTelReadableSpan) -> str:
         if exp_id := getattr(destination, "experiment_id", None):
             return exp_id
 
-    if run := _get_latest_active_run():
+    if run := fluent._get_latest_active_run():
         return run.info.experiment_id
 
-    return _get_experiment_id()
+    return fluent._active_experiment_id
 
 
 def get_active_spans_table_name() -> str | None:

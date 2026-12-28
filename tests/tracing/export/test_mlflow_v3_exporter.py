@@ -2,7 +2,7 @@ import json
 import os
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from unittest import mock
 
 import pytest
@@ -61,6 +61,41 @@ def test_other_rest_errors_do_not_disable_incremental_export(error_code):
         exporter._log_spans("1", [])
     log_spans.assert_called_once_with("1", [])
     assert exporter._store_supports_log_spans is True
+
+
+@pytest.mark.parametrize(
+    ("error", "is_retried"),
+    [
+        (RestException({"error_code": "INVALID_PARAMETER_VALUE", "message": "Invalid"}), True),
+        (MlflowException.invalid_parameter_value("Invalid"), True),
+        (RestException({"error_code": "INTERNAL_ERROR", "message": "Unavailable"}), False),
+        (ConnectionError(), False),
+    ],
+)
+def test_rejected_span_batch_is_logged_again_per_trace(error, is_retried):
+    exporter = MlflowV3SpanExporter()
+    first, second, third = (mock.Mock(trace_id=trace_id) for trace_id in ("tr-1", "tr-2", "tr-1"))
+    with mock.patch.object(exporter._client, "log_spans", side_effect=error) as log_spans:
+        exporter._log_spans("1", [first, second, third])
+
+    expected_calls = [mock.call("1", [first, second, third])]
+    if is_retried:
+        expected_calls += [mock.call("1", [first, third]), mock.call("1", [second])]
+    assert log_spans.call_args_list == expected_calls
+
+
+def test_failed_experiment_lookup_is_not_swallowed():
+    exporter = MlflowV3SpanExporter()
+    with (
+        mock.patch(
+            "mlflow.tracing.export.mlflow_v3._get_experiment_id",
+            side_effect=MlflowException("MLFLOW_EXPERIMENT_ID does not exist"),
+        ),
+        mock.patch.object(exporter._client, "log_spans") as log_spans,
+        pytest.raises(MlflowException, match="MLFLOW_EXPERIMENT_ID does not exist"),
+    ):
+        exporter._log_spans(None, [mock.Mock(trace_id="tr-1")])
+    log_spans.assert_not_called()
 
 
 def join_thread_by_name_prefix(prefix: str, timeout: float = 5.0):
@@ -427,6 +462,7 @@ def test_log_trace_does_not_raise_on_malformed_tracking_uri(monkeypatch):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Flaky on Windows")
+@pytest.mark.timeout(60, method="thread")
 def test_async_bulk_export(monkeypatch):
     monkeypatch.setenv("DATABRICKS_HOST", "dummy-host")
     monkeypatch.setenv("DATABRICKS_TOKEN", "dummy-token")
@@ -438,13 +474,11 @@ def test_async_bulk_export(monkeypatch):
     mlflow.set_tracking_uri("databricks")
     mlflow.tracing.set_destination(MlflowExperimentLocation(experiment_id=0))
 
-    # Create a mock function that simulates delay
-    def _mock_client_method(*args, **kwargs):
-        # Simulate a slow response
-        time.sleep(0.1)
-        mock_trace = mock.MagicMock()
-        mock_trace.info = mock.MagicMock()
-        return mock_trace
+    release_export = threading.Event()
+
+    def _mock_client_method(trace_info):
+        release_export.wait()
+        return trace_info
 
     with (
         mock.patch(
@@ -454,25 +488,26 @@ def test_async_bulk_export(monkeypatch):
             "mlflow.tracing.client.TracingClient._upload_trace_data", return_value=None
         ) as mock_upload_trace_data,
     ):
-        # Log many traces
-        start_time = time.time()
         with ThreadPoolExecutor(
             max_workers=10, thread_name_prefix="test-mlflow-v3-exporter"
         ) as executor:
-            for _ in range(100):
-                executor.submit(_predict, "hello")
-
-        # Trace logging should not block the main thread
-        assert time.time() - start_time < 5
+            # Predictions should finish while the backend is blocked.
+            try:
+                futures = [executor.submit(_predict, "hello") for _ in range(100)]
+                _, pending = wait(futures, timeout=30)
+            finally:
+                release_export.set()
 
         _flush_async_logging()
 
     # Verify the client methods were called the expected number of times
+    assert not pending
     assert mock_start_trace.call_count == 100
     assert mock_upload_trace_data.call_count == 100
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Flaky on Windows")
+@pytest.mark.timeout(60, method="thread")
 def test_async_bulk_export_with_batch_span_processor(monkeypatch):
     monkeypatch.setenv("DATABRICKS_HOST", "dummy-host")
     monkeypatch.setenv("DATABRICKS_TOKEN", "dummy-token")
@@ -482,11 +517,11 @@ def test_async_bulk_export_with_batch_span_processor(monkeypatch):
     mlflow.set_tracking_uri("databricks")
     mlflow.tracing.set_destination(MlflowExperimentLocation(experiment_id=0))
 
-    def _mock_client_method(*args, **kwargs):
-        time.sleep(0.1)
-        mock_trace = mock.MagicMock()
-        mock_trace.info = mock.MagicMock()
-        return mock_trace
+    release_export = threading.Event()
+
+    def _mock_client_method(trace_info):
+        release_export.wait()
+        return trace_info
 
     with (
         mock.patch(
@@ -496,21 +531,21 @@ def test_async_bulk_export_with_batch_span_processor(monkeypatch):
             "mlflow.tracing.client.TracingClient._upload_trace_data", return_value=None
         ) as mock_upload_trace_data,
     ):
-        # Log many traces concurrently
-        start_time = time.time()
         with ThreadPoolExecutor(
             max_workers=10, thread_name_prefix="test-mlflow-v3-exporter-batch"
         ) as executor:
-            for _ in range(100):
-                executor.submit(_predict, "hello")
-
-        # Trace logging should not block the main thread
-        assert time.time() - start_time < 5
+            # Predictions should finish while the backend is blocked.
+            try:
+                futures = [executor.submit(_predict, "hello") for _ in range(100)]
+                _, pending = wait(futures, timeout=30)
+            finally:
+                release_export.set()
 
         # Flush batch processor and async queue
         mlflow.flush_trace_async_logging(terminate=True)
 
     # Verify all traces were exported
+    assert not pending
     assert mock_start_trace.call_count == 100
     assert mock_upload_trace_data.call_count == 100
 

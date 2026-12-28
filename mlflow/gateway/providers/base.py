@@ -1,3 +1,6 @@
+import asyncio
+import logging
+import re
 from abc import ABC, abstractmethod
 from enum import Enum
 from typing import Any, AsyncIterable
@@ -10,12 +13,15 @@ from mlflow.gateway.base_models import ConfigModel
 from mlflow.gateway.config import EndpointConfig
 from mlflow.gateway.constants import GatewaySpanAttributeKey
 from mlflow.gateway.exceptions import AIGatewayException
+from mlflow.gateway.providers.utils import decode_proxy_path
 from mlflow.gateway.schemas import chat, completions, embeddings
 from mlflow.tracing.constant import SpanAttributeKey, TokenUsageKey
 from mlflow.tracing.fluent import start_span_no_context
 from mlflow.types.chat import ImageContentPart, TextContentPart
 from mlflow.utils.annotations import developer_stable
 from mlflow.utils.validation import _validate_gateway_traffic_weights
+
+_logger = logging.getLogger(__name__)
 
 
 class PassthroughAction(str, Enum):
@@ -263,6 +269,17 @@ class BaseProvider(ABC):
             detail=f"The proxy endpoint is not implemented for {self.DISPLAY_NAME} models.",
         )
 
+    def _set_stream_usage_default(self, payload: dict[str, Any]) -> None:
+        if self._enable_tracing or self.config._include_stream_usage:
+            payload["stream_options"] = {
+                "include_usage": True,
+                **(payload.get("stream_options") or {}),
+            }
+
+    @property
+    def supports_chat_streaming(self) -> bool:
+        return type(self)._chat_stream is not BaseProvider._chat_stream
+
     def _supports_cache_control(self) -> bool:
         """Whether the chat routes forward `cache_control` markers on content parts.
 
@@ -358,13 +375,15 @@ class BaseProvider(ABC):
                     return result
 
                 return await passthrough()
-        except Exception as e:
+        except (Exception, asyncio.CancelledError) as e:
             with mlflow.start_span(span_type=SpanType.LLM, name=self._get_span_name()) as span:
                 span.set_attributes({
                     **self._get_provider_attributes(),
                     GatewaySpanAttributeKey.ACTION: action.value,
                 })
-                raise e
+                if isinstance(e, asyncio.CancelledError):
+                    span.set_status("ERROR")
+                raise
 
     async def proxy(
         self,
@@ -383,10 +402,7 @@ class BaseProvider(ABC):
                 async def proxy():
                     span = mlflow.get_current_active_span()
                     if span is not None:
-                        span.set_attributes({
-                            **self._get_provider_attributes(),
-                            GatewaySpanAttributeKey.PROXY_PATH: path,
-                        })
+                        span.set_attributes(self._get_proxy_attributes(path, payload))
                     async for chunk in result:
                         yield chunk
 
@@ -397,20 +413,18 @@ class BaseProvider(ABC):
                 async def proxy():
                     span = mlflow.get_current_active_span()
                     if span is not None:
-                        span.set_attributes({
-                            **self._get_provider_attributes(),
-                            GatewaySpanAttributeKey.PROXY_PATH: path,
-                        })
+                        span.set_attributes(self._get_proxy_attributes(path, payload))
+                        if token_usage := self._extract_proxy_token_usage(result):
+                            span.set_attribute(SpanAttributeKey.CHAT_USAGE, token_usage)
                     return result
 
                 return await proxy()
-        except Exception as e:
+        except (Exception, asyncio.CancelledError) as e:
             with mlflow.start_span(span_type=SpanType.LLM, name=self._get_span_name()) as span:
-                span.set_attributes({
-                    **self._get_provider_attributes(),
-                    GatewaySpanAttributeKey.PROXY_PATH: path,
-                })
-                raise e
+                span.set_attributes(self._get_proxy_attributes(path, payload))
+                if isinstance(e, asyncio.CancelledError):
+                    span.set_status("ERROR")
+                raise
 
     # -------------------------------------------------------------------------
     # Tracing helper methods
@@ -451,6 +465,36 @@ class BaseProvider(ABC):
                 attrs[SpanAttributeKey.MODEL] = model_name
         return attrs
 
+    def _get_proxy_attributes(self, path: str, payload: dict[str, Any]) -> dict[str, str]:
+        """Get span attributes for a raw proxy call.
+
+        The raw proxy forwards the caller's model, which can differ from the endpoint's (e.g.
+        Claude Code uses several models), so record that one for the cost to be correct.
+        """
+        attrs = {
+            **self._get_provider_attributes(),
+            GatewaySpanAttributeKey.PROXY_PATH: path,
+        }
+        # Gemini names the model in the path: v1beta/models/<model>:generateContent
+        # Match on the decoded path, as that is the model the upstream receives.
+        if match := re.search(r"(?:^|/)models/([^/:]+):", decode_proxy_path(path)):
+            attrs[SpanAttributeKey.MODEL] = match.group(1)
+        elif (
+            # The proxy forwards any JSON body, which may not be an object.
+            isinstance(payload, dict) and (model := payload.get("model")) and isinstance(model, str)
+        ):
+            attrs[SpanAttributeKey.MODEL] = model
+        return attrs
+
+    def _extract_proxy_token_usage(self, result: Any) -> dict[str, int] | None:
+        # The raw proxy reaches any upstream API, so a response in an unknown format must not
+        # fail the request.
+        try:
+            return self._extract_passthrough_token_usage(None, result)
+        except Exception:
+            _logger.debug("Failed to extract token usage from proxy response", exc_info=True)
+            return None
+
     def _extract_token_usage(self, result) -> dict[str, int] | None:
         """Extract token usage from a response object if available."""
         if not hasattr(result, "usage") or result.usage is None:
@@ -477,7 +521,7 @@ class BaseProvider(ABC):
         return token_usage or None
 
     def _extract_passthrough_token_usage(
-        self, action: PassthroughAction, result: dict[str, Any]
+        self, action: PassthroughAction | None, result: dict[str, Any]
     ) -> dict[str, int] | None:
         """
         Extract token usage from a passthrough response dictionary.
@@ -486,7 +530,7 @@ class BaseProvider(ABC):
         response formats for passthrough endpoints.
 
         Args:
-            action: The passthrough action that was performed.
+            action: The passthrough action that was performed, or None for the raw proxy.
             result: The raw response dictionary from the provider API.
 
         Returns:
@@ -582,7 +626,12 @@ class BaseProvider(ABC):
                 GatewaySpanAttributeKey.METHOD: method_name,
             })
 
-            result = await method(*args, **kwargs)
+            try:
+                result = await method(*args, **kwargs)
+            except asyncio.CancelledError:
+                # Cancellation bypasses start_span's Exception handler.
+                span.set_status("ERROR")
+                raise
 
             if token_usage := self._extract_token_usage(result):
                 span.set_attribute(SpanAttributeKey.CHAT_USAGE, token_usage)
@@ -674,8 +723,10 @@ class BaseProvider(ABC):
         accumulated_usage: dict[str, int] = {}
         try:
             async for chunk in stream:
-                chunk_usage = self._extract_streaming_token_usage(chunk)
-                accumulated_usage.update(chunk_usage)
+                try:
+                    accumulated_usage.update(self._extract_streaming_token_usage(chunk))
+                except Exception:
+                    _logger.debug("Failed to extract token usage from chunk", exc_info=True)
                 yield chunk
         finally:
             accumulated_usage = self._normalize_streaming_token_usage(accumulated_usage)
@@ -758,6 +809,10 @@ class TrafficRouteProvider(BaseProvider):
         self._indices = np.arange(len(self._providers))
         self._enable_tracing = enable_tracing
 
+    @property
+    def supports_chat_streaming(self) -> bool:
+        return all(provider.supports_chat_streaming for provider in self._providers)
+
     def _get_provider(self):
         import numpy as np
 
@@ -836,6 +891,10 @@ class FallbackProvider(BaseProvider):
         max_attempts = max_attempts if max_attempts is not None else len(self._providers)
         self._max_attempts = min(max_attempts, len(self._providers))
         self._strategy = strategy
+
+    @property
+    def supports_chat_streaming(self) -> bool:
+        return all(provider.supports_chat_streaming for provider in self._providers)
 
     async def _execute_with_fallback(self, method_name: str, *args, **kwargs):
         """

@@ -65,7 +65,7 @@ describe('ExperimentViewRunsControlsActionsSelectTags', () => {
 
   const refreshRuns = jest.fn();
 
-  const renderComponent = () => {
+  const renderComponent = (runTags = tagsList) => {
     render(
       <MockedReduxStoreProvider>
         <MemoryRouter>
@@ -73,7 +73,7 @@ describe('ExperimentViewRunsControlsActionsSelectTags', () => {
             <ExperimentViewRunsControlsActionsSelectTags
               runInfos={runInfos}
               runsSelected={runsSelected}
-              tagsList={tagsList}
+              tagsList={runTags}
               refreshRuns={refreshRuns}
             />
           </IntlProvider>
@@ -186,10 +186,83 @@ describe('ExperimentViewRunsControlsActionsSelectTags', () => {
 
     // Get all rendered options
     const options = screen.getAllByRole('option');
-    const optionNames = options.map((option) => option.getAttribute('value'));
+    const optionNames = options.map((option) => option.textContent);
 
     // Assert that the options are in alphabetical order
     const sorted = [...optionNames].sort();
     expect(optionNames).toEqual(sorted);
+  });
+
+  it.each([
+    { key: 'project: phase', value: 'test' },
+    { key: 'project: phase: stage', value: 'test: value' },
+    { key: 'plain-key', value: 'test: value' },
+    { key: 'project: phase', value: '' },
+  ])('preserves an unchanged tag with key "$key" and value "$value"', async (tag) => {
+    const runTags = { [tag.key]: tag };
+    renderComponent([runTags, {}, runTags]);
+
+    await userEvent.click(screen.getByTestId('runs-tag-multiselect-trigger'));
+    expect(screen.getByRole('option', { name: `${tag.key}: ${tag.value}`.trimEnd() })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(setRunTagsBulkApi).toHaveBeenCalledTimes(2);
+    expect(setRunTagsBulkApi).toHaveBeenCalledWith('runUuid1', [tag], [tag]);
+    expect(setRunTagsBulkApi).toHaveBeenCalledWith('runUuid3', [tag], [tag]);
+  });
+
+  it('keeps tags with the same display label distinct when saving indeterminate selections', async () => {
+    const firstTag = { key: 'project: phase', value: 'test' };
+    const secondTag = { key: 'project', value: 'phase: test' };
+    renderComponent([{ [firstTag.key]: firstTag }, {}, { [secondTag.key]: secondTag }]);
+
+    await userEvent.click(screen.getByTestId('runs-tag-multiselect-trigger'));
+    expect(screen.getAllByRole('option', { name: 'project: phase: test' })).toHaveLength(2);
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(setRunTagsBulkApi).toHaveBeenCalledTimes(2);
+    expect(setRunTagsBulkApi).toHaveBeenCalledWith('runUuid1', [firstTag], [firstTag]);
+    expect(setRunTagsBulkApi).toHaveBeenCalledWith('runUuid3', [secondTag], [secondTag]);
+  });
+
+  it('applies a selected tag using its complete key and value', async () => {
+    const tag = { key: 'project: phase', value: 'test: value' };
+    renderComponent([{}, { [tag.key]: tag }, {}]);
+
+    await userEvent.click(screen.getByTestId('runs-tag-multiselect-trigger'));
+    await userEvent.click(screen.getByRole('option', { name: 'project: phase: test: value' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(setRunTagsBulkApi).toHaveBeenCalledWith('runUuid1', [], [tag]);
+    expect(setRunTagsBulkApi).toHaveBeenCalledWith('runUuid3', [], [tag]);
+  });
+
+  it('adds a new tag with a colon-space key and value', async () => {
+    const tag = { key: 'project: phase', value: 'test: value' };
+    renderComponent([{}, {}, {}]);
+
+    await userEvent.click(screen.getByTestId('runs-tag-multiselect-trigger'));
+    await userEvent.click(screen.getByTestId('runs-add-new-tag-button'));
+    await userEvent.type(screen.getByTestId('add-new-tag-key-input'), tag.key);
+    await userEvent.type(screen.getByTestId('add-new-tag-value-input'), tag.value);
+    await userEvent.click(screen.getByRole('button', { name: 'Add' }));
+    expect(screen.getByRole('option', { name: 'project: phase: test: value' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(setRunTagsBulkApi).toHaveBeenCalledWith('runUuid1', [], [tag]);
+    expect(setRunTagsBulkApi).toHaveBeenCalledWith('runUuid3', [], [tag]);
+  });
+
+  it('recognizes the complete key when checking for duplicate new tags', async () => {
+    const tag = { key: 'project: phase', value: 'test' };
+    renderComponent([{ [tag.key]: tag }, {}, {}]);
+
+    await userEvent.click(screen.getByTestId('runs-tag-multiselect-trigger'));
+    await userEvent.click(screen.getByTestId('runs-add-new-tag-button'));
+    await userEvent.type(screen.getByTestId('add-new-tag-key-input'), tag.key);
+    await userEvent.type(screen.getByTestId('add-new-tag-value-input'), 'new value');
+
+    expect(screen.getByText(/Tag key already exists/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add' })).toBeDisabled();
   });
 });

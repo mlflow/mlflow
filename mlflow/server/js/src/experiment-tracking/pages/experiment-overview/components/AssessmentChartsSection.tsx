@@ -1,5 +1,5 @@
 import React from 'react';
-import { SparkleIcon, Typography, useDesignSystemTheme } from '@databricks/design-system';
+import { SparkleIcon, Typography } from '@databricks/design-system';
 import { FormattedMessage } from 'react-intl';
 import { useAssessmentChartsSectionData } from '../hooks/useAssessmentChartsSectionData';
 import { useHasAssessmentsOutsideTimeRange } from '../hooks/useHasAssessmentsOutsideTimeRange';
@@ -14,8 +14,6 @@ interface AssessmentChartsSectionProps {
 }
 
 export const AssessmentChartsSection: React.FC<AssessmentChartsSectionProps> = ({ enableTraceNavigation }) => {
-  const { theme } = useDesignSystemTheme();
-
   const {
     assessmentNames,
     avgValuesByName,
@@ -46,10 +44,12 @@ export const AssessmentChartsSection: React.FC<AssessmentChartsSectionProps> = (
   }
 
   return (
-    <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md }}>
+    <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-4)' }}>
       <div>
-        <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.xs, marginBottom: theme.spacing.xs }}>
-          <SparkleIcon css={{ color: theme.colors.yellow500 }} />
+        <div
+          css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-1)', marginBottom: 'var(--db-space-1)' }}
+        >
+          <SparkleIcon css={{ color: 'var(--db-caution-text)' }} />
           <Typography.Text bold size="lg">
             <FormattedMessage
               defaultMessage="Quality Insights"

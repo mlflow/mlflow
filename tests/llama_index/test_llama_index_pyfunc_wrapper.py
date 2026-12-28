@@ -15,6 +15,7 @@ from llama_index.core import QueryBundle
 from llama_index.core.llms import ChatMessage
 
 import mlflow
+from mlflow.exceptions import MlflowException
 from mlflow.llama_index.pyfunc_wrapper import (
     _CHAT_MESSAGE_HISTORY_PARAMETER_NAME,
     CHAT_ENGINE_NAME,
@@ -97,6 +98,132 @@ def test_format_predict_input_message_history_chat_invalid_type(single_index):
     wrapped_model = create_pyfunc_wrapper(single_index, CHAT_ENGINE_NAME)
     with pytest.raises(ValueError, match="It must be a list of dicts"):
         _ = wrapped_model._format_predict_input(payload)
+
+
+_DATA_URL = "data:text/plain;base64,aGVsbG8="
+
+
+@pytest.mark.parametrize(
+    ("message", "match"),
+    [
+        (
+            {
+                "role": "user",
+                "blocks": [
+                    {
+                        "block_type": "document",
+                        "path": "notes.txt",
+                        "document_mimetype": "text/plain",
+                    }
+                ],
+            },
+            "'path'",
+        ),
+        (
+            {"role": "user", "blocks": [{"block_type": "image", "path": "image.png"}]},
+            "'path'",
+        ),
+        (
+            {
+                "role": "user",
+                "content": [{"block_type": "audio", "path": "a.wav", "format": "wav"}],
+            },
+            "'path'",
+        ),
+        (
+            {"role": "user", "blocks": [{"block_type": "document", "url": "http://example.com/a"}]},
+            "'url'",
+        ),
+        (
+            {
+                "role": "user",
+                "blocks": [{"block_type": "image", "url": "https://example.com/a.png"}],
+            },
+            "'url'",
+        ),
+        (
+            {"role": "user", "blocks": [{"block_type": "video", "url": "file:///tmp/a.mp4"}]},
+            "'url'",
+        ),
+        (
+            {
+                "role": "user",
+                "blocks": [{"block_type": "image", "url": f"https://example.com/{_DATA_URL}"}],
+            },
+            "'url'",
+        ),
+        (
+            {
+                "role": "user",
+                "blocks": [{"block_type": "image", "url": "https://[not-an-ip]/notes.txt"}],
+            },
+            "'url'",
+        ),
+        (
+            {
+                "role": "user",
+                "blocks": [
+                    {
+                        "block_type": "citable",
+                        "title": "t",
+                        "source": "s",
+                        "content": [{"block_type": "document", "path": "notes.txt"}],
+                    }
+                ],
+            },
+            "'path'",
+        ),
+    ],
+)
+def test_format_predict_input_message_history_chat_rejects_resource_reference(
+    single_index, message, match
+):
+    wrapped_model = create_pyfunc_wrapper(single_index, CHAT_ENGINE_NAME)
+    payload = {"message": "string", _CHAT_MESSAGE_HISTORY_PARAMETER_NAME: [message]}
+    with pytest.raises(MlflowException, match=match):
+        wrapped_model._format_predict_input(payload)
+
+    with pytest.raises(MlflowException, match=match):
+        wrapped_model._format_predict_input(pd.DataFrame([payload]))
+
+
+def test_chat_predict_rejects_resource_reference_in_params(single_index):
+    wrapped_model = create_pyfunc_wrapper(single_index, CHAT_ENGINE_NAME)
+    params = {
+        _CHAT_MESSAGE_HISTORY_PARAMETER_NAME: [
+            {"role": "user", "blocks": [{"block_type": "document", "path": "notes.txt"}]}
+        ]
+    }
+    with mock.patch.object(wrapped_model._llama_model, "chat") as mock_chat:
+        with pytest.raises(MlflowException, match="'path'"):
+            wrapped_model.predict("string", params=params)
+    mock_chat.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        {"block_type": "text", "text": "hi"},
+        {
+            "block_type": "image",
+            "url": "data:image/png;base64,aGVsbG8=",
+            "image_mimetype": "image/png",
+        },
+        {"block_type": "document", "url": _DATA_URL, "document_mimetype": "text/plain"},
+        {"block_type": "image", "image": "aGVsbG8=", "image_mimetype": "image/png"},
+        {"block_type": "image", "path": None, "url": None, "image": "aGVsbG8="},
+    ],
+)
+def test_format_predict_input_message_history_chat_accepts_inline_content(single_index, block):
+    wrapped_model = create_pyfunc_wrapper(single_index, CHAT_ENGINE_NAME)
+    payload = {
+        "message": "string",
+        _CHAT_MESSAGE_HISTORY_PARAMETER_NAME: [{"role": "user", "blocks": [block]}],
+    }
+    formatted_data = wrapped_model._format_predict_input(payload)
+    (message,) = formatted_data[_CHAT_MESSAGE_HISTORY_PARAMETER_NAME]
+    assert isinstance(message, ChatMessage)
+    assert message.blocks[0].block_type == block["block_type"]
 
 
 @pytest.mark.parametrize(
@@ -315,6 +442,78 @@ async def test_wrap_workflow_raise_exception():
 
     with pytest.raises((ValueError, WorkflowRuntimeError), match="Expected error"):
         wrapper.predict({"name": "Alice"})
+
+
+@pytest.mark.parametrize(
+    ("data", "match"),
+    [
+        (
+            {
+                "user_msg": "hi",
+                "chat_history": [
+                    {"role": "user", "blocks": [{"block_type": "document", "path": "notes.txt"}]}
+                ],
+            },
+            "'path'",
+        ),
+        (
+            pd.DataFrame({
+                "user_msg": ["hi"],
+                "chat_history": [
+                    [
+                        {
+                            "role": "user",
+                            "blocks": [{"block_type": "image", "url": "http://example.com"}],
+                        }
+                    ]
+                ],
+            }),
+            "'url'",
+        ),
+        (
+            [
+                {"user_msg": "hi"},
+                {
+                    "user_msg": "hi",
+                    "chat_history": [
+                        {"role": "user", "blocks": [{"block_type": "image", "path": "a.png"}]}
+                    ],
+                },
+            ],
+            "'path'",
+        ),
+    ],
+)
+def test_wrap_workflow_rejects_resource_reference(data, match):
+    from llama_index.core.workflow import StartEvent, StopEvent, Workflow, step
+
+    step_calls = []
+
+    class MyWorkflow(Workflow):
+        @step
+        async def my_step(self, ev: StartEvent) -> StopEvent:
+            step_calls.append(ev)
+            return StopEvent(result="done")
+
+    wrapper = create_pyfunc_wrapper(MyWorkflow(timeout=10, verbose=False))
+    with pytest.raises(MlflowException, match=match):
+        wrapper.predict(data)
+    assert step_calls == []
+
+    result = wrapper.predict(
+        pd.DataFrame([
+            {
+                "url": "https://example.com",
+                "path": "notes.txt",
+                "snippet": {"block_type": "code", "path": "src/main.py"},
+                "chat_history": [
+                    {"role": "user", "blocks": [{"block_type": "text", "text": "hi"}]}
+                ],
+            }
+        ])
+    )
+    assert result == "done"
+    assert len(step_calls) == 1
 
 
 def _create_workflow_with_loop_bound_state():

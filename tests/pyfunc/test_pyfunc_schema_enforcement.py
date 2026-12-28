@@ -23,8 +23,10 @@ from mlflow.models import (
     infer_signature,
 )
 from mlflow.models.utils import (
+    _enforce_named_col_schema,
     _enforce_params_schema,
     _enforce_schema,
+    _enforce_type,
 )
 from mlflow.pyfunc import PyFuncModel
 from mlflow.pyfunc.scoring_server import is_unified_llm_input
@@ -3320,3 +3322,93 @@ def test_schema_enforcement_for_anytype(input_example, expected_schema, payload_
     result = json.loads(response.content.decode("utf-8"))["predictions"]
     expected_result = df.to_dict(orient="records")
     np.testing.assert_equal(result, expected_result)
+
+
+@pytest.mark.parametrize("named", [False, True])
+@pytest.mark.parametrize(
+    "values",
+    [
+        pd.array([1, 2, 3], dtype="int64"),
+        pd.array([1.5, np.nan, 3.0], dtype="float64"),
+        np.array([1, "a", {"k": [None]}], dtype=object),
+        pd.Categorical(["a", "b", "a"], categories=["b", "a", "unused"], ordered=True),
+        pd.array([1, pd.NA, 3], dtype="Int64"),
+    ],
+    ids=["int64", "float64", "mixed", "categorical", "nullable_int64"],
+)
+def test_anytype_column_is_passed_through_without_per_element_enforcement(values, named):
+    df = pd.DataFrame({"a": values}, index=pd.Index(["x", "y", "z"], name="row_id"))
+    expected = df.copy()
+    schema = Schema([ColSpec(AnyType(), name="a" if named else None)])
+
+    with mock.patch("mlflow.models.utils._enforce_type") as mock_enforce_type:
+        result = _enforce_schema(df, schema)
+
+    mock_enforce_type.assert_not_called()
+    pd.testing.assert_frame_equal(result, expected)
+
+    # A model that modifies its input must not modify the caller's DataFrame
+    result.iloc[0, 0] = result.iloc[1, 0]
+    pd.testing.assert_frame_equal(df, expected)
+
+
+@pytest.mark.parametrize("named", [False, True])
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        ([1, 2], pd.Series([1, 2], dtype="int64")),
+        ([1.5, None], pd.Series([1.5, np.nan], dtype="float64")),
+        ([True, None], pd.Series([True, None], dtype=object)),
+    ],
+)
+def test_anytype_object_column_dtype_is_inferred(values, expected, named):
+    df = pd.DataFrame({"a": np.array(values, dtype=object)})
+    schema = Schema([ColSpec(AnyType(), name="a" if named else None)])
+    pd.testing.assert_frame_equal(_enforce_schema(df, schema), expected.to_frame("a"))
+
+
+def test_missing_anytype_column():
+    df = pd.DataFrame({"b": [1]})
+    required = Schema([ColSpec(AnyType(), name="a"), ColSpec(DataType.long, name="b")])
+    with pytest.raises(MlflowException, match="Model is missing inputs"):
+        _enforce_schema(df, required)
+    with pytest.raises(MlflowException, match="'a' is required by the model signature"):
+        _enforce_named_col_schema(df, required)
+
+    optional = Schema([
+        ColSpec(AnyType(), name="a", required=False),
+        ColSpec(DataType.long, name="b"),
+    ])
+    pd.testing.assert_frame_equal(_enforce_schema(df, optional), df)
+
+
+@pytest.mark.parametrize(
+    ("data", "data_type"),
+    [
+        ([1, "a", None], Array(AnyType())),
+        (np.array([1, "a", None], dtype=object), Array(AnyType())),
+        ({"x": 1, "y": None}, Map(AnyType())),
+    ],
+)
+def test_anytype_container_is_copied_without_per_element_enforcement(data, data_type):
+    with mock.patch("mlflow.models.utils._enforce_type") as mock_enforce_type:
+        # `_enforce_type` was imported before patching, so only the nested calls are mocked
+        result = _enforce_type(data, data_type)
+
+    mock_enforce_type.assert_not_called()
+    assert type(result) is type(data)
+    assert result is not data
+    np.testing.assert_equal(result, data)
+
+
+@pytest.mark.parametrize(
+    ("data", "data_type", "match"),
+    [
+        ("abc", Array(AnyType()), "Expected data to be list or numpy array"),
+        ([1], Map(AnyType()), "Expected data to be a dict"),
+        ({1: "a"}, Map(AnyType()), "Expected all keys in the map type data are string type"),
+    ],
+)
+def test_anytype_container_still_validates_container_type(data, data_type, match):
+    with pytest.raises(MlflowException, match=match):
+        _enforce_type(data, data_type)

@@ -125,6 +125,8 @@ class ReviewQueueItem:
 
     ``completed_by`` / ``completed_time_ms`` are populated only in the
     ``COMPLETE`` and ``DECLINED`` terminal states and cleared on reopen.
+    ``assignees`` is ``None`` when unavailable, including on the legacy protobuf
+    path. An empty list means the store loaded the item and found no assignees.
     """
 
     queue_id: str
@@ -135,6 +137,7 @@ class ReviewQueueItem:
     last_update_time_ms: int
     completed_by: str | None = None
     completed_time_ms: int | None = None
+    assignees: list[str] | None = None
 
     def to_proto(self) -> "_rq_pb.ReviewQueueItem":
         proto = _rq_pb.ReviewQueueItem(

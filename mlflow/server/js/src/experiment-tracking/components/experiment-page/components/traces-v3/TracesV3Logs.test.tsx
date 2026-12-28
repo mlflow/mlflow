@@ -17,6 +17,7 @@ import {
   useTableSort,
   GenAITracesTableProvider,
   REQUEST_TIME_COLUMN_ID,
+  RESPONSE_COLUMN_ID,
   TracesTableColumnType,
   TracesTableColumnGroup,
   FilterOperator,
@@ -196,6 +197,41 @@ describe('TracesV3Logs', () => {
 
   afterEach(() => {
     jest.clearAllMocks();
+  });
+
+  it('keeps optional columns available alongside the ordered defaults', async () => {
+    const timeColumn = {
+      id: REQUEST_TIME_COLUMN_ID,
+      label: 'Time',
+      group: TracesTableColumnGroup.BASE,
+      type: TracesTableColumnType.TRACE_INFO,
+    };
+    const responseColumn = { ...timeColumn, id: RESPONSE_COLUMN_ID, label: 'Response' };
+    jest.mocked(useMlflowTracesTableMetadata).mockReturnValue({
+      assessmentInfos: [],
+      allColumns: [responseColumn, { ...timeColumn, label: 'Request time' }],
+      totalCount: 0,
+      isLoading: false,
+      error: null,
+      isEmpty: true,
+      tableFilterOptions: { source: [] },
+      evaluatedTraces: [],
+      otherEvaluatedTraces: [],
+    });
+    jest.mocked(useSetInitialTimeFilter).mockReturnValue({ isInitialTimeFilterLoading: false });
+    jest.mocked(useSearchMlflowTraces).mockReturnValue({
+      data: [],
+      isLoading: false,
+      isFetching: false,
+      error: null,
+    } as any);
+
+    renderComponent({ defaultColumns: [timeColumn] });
+    await waitForRoutesToBeRendered();
+
+    const [, columns, selectDefaults] = jest.mocked(useSelectedColumns).mock.lastCall ?? [];
+    expect(columns).toEqual([timeColumn, responseColumn]);
+    expect(selectDefaults?.(columns ?? [])).toEqual([timeColumn]);
   });
 
   it('reuses an outer Custom View definition instead of mounting a nested experiment provider', async () => {

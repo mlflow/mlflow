@@ -154,6 +154,8 @@ def test_answers_concisely_in_english(agent):
 
 You can use the full range of MLflow scorers here, including [built-in LLM judges](/genai/eval-monitor/scorers/llm-judge/predefined), [custom judges](/genai/eval-monitor/scorers/llm-judge/custom-judges), and [code-based scorers](/genai/eval-monitor/scorers/custom).
 
+Some built-in judges return several verdicts per row. `RetrievalGroundedness` and `RetrievalSufficiency` return one per retriever span, and `RetrievalRelevance` returns one per retrieved document. `result.passed` requires every one of them to pass. The `retrieval_relevance/precision` value is reported as a metric and does not affect `result.passed`.
+
 ### Step 3: Run it
 
 ```bash

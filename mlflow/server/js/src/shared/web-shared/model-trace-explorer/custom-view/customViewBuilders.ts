@@ -1,6 +1,7 @@
 import type { Assessment, ModelTrace, ModelTraceSpanNode } from '../ModelTrace.types';
 import { getTotalTokens, isV3ModelTraceInfo } from '../ModelTraceExplorer.utils';
 import { getSerializedExpectationValue } from '../assessments-pane/utils';
+import { isInternalAssessmentName } from '../constants';
 import { formatExecutionDuration, spanTimeFormatter } from '../v2/timeline-tree/TimelineTree.utils';
 import { shouldEnableNewEvalRunsUi } from '../../../../common/utils/FeatureUtils';
 
@@ -109,6 +110,9 @@ const getAssessmentValueAndError = (assessment: Assessment): { value: unknown; e
   return { value: undefined, error: assessment.error?.error_message ?? assessment.error?.error_code };
 };
 
+const isVisibleAssessment = (assessment: Assessment): boolean =>
+  assessment.valid !== false && !isInternalAssessmentName(assessment.assessment_name);
+
 // Gathers the trace's raw assessments (trace-level + span-level), deduped by id
 // and skipping invalidated ones. Kept as raw `Assessment`s (not the mapped agent
 // shape) so callers can merge in-session edits from the trace-cached-actions
@@ -120,7 +124,7 @@ export const collectTraceAssessments = (
 ): Assessment[] => {
   const uniqueAssessmentsById = new Map<string, Assessment>();
   const add = (assessment: Assessment) => {
-    if (assessment.valid === false || uniqueAssessmentsById.has(assessment.assessment_id)) {
+    if (!isVisibleAssessment(assessment) || uniqueAssessmentsById.has(assessment.assessment_id)) {
       return;
     }
     uniqueAssessmentsById.set(assessment.assessment_id, assessment);
@@ -144,7 +148,7 @@ export const collectTraceAssessments = (
 export const mapToAgentAssessments = (assessments: Assessment[]): AgentAssessment[] => {
   const uniqueAssessmentsById = new Map<string, AgentAssessment>();
   for (const assessment of assessments) {
-    if (assessment.valid === false || uniqueAssessmentsById.has(assessment.assessment_id)) {
+    if (!isVisibleAssessment(assessment) || uniqueAssessmentsById.has(assessment.assessment_id)) {
       continue;
     }
     const { value, error } = getAssessmentValueAndError(assessment);

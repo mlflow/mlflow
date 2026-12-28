@@ -91,9 +91,15 @@ def _set_span_attributes(span: LiveSpan, instance):
         _logger.warning("An exception happens when saving span attributes. Exception: %s", e)
 
 
+# `CodeAgent.executor_kwargs` is passed to the remote executor and holds its API key.
+_AGENT_CREDENTIAL_ATTRIBUTES = {"executor_kwargs"}
+
+
 def _get_agent_attributes(instance):
     agent = {}
     for key, value in instance.__dict__.items():
+        if key in _AGENT_CREDENTIAL_ATTRIBUTES:
+            continue
         if key == "tools":
             value = _parse_tools(value)
         if value is None:
@@ -125,8 +131,33 @@ def _parse_tools(tools):
     return [_inner_get_tool_attributes(tool) for tool in tools]
 
 
-# smolagents models keep the provider API key or HF token in `client_kwargs`.
-_CREDENTIAL_ATTRIBUTES = {"api_key", "token", "client_kwargs"}
+# smolagents models keep the provider API key or HF token in `client_kwargs`, and
+# `TransformersModel` and `VLLMModel` (`model_kwargs`) and `MLXModel` (`load_kwargs`) forward
+# arguments that can hold an HF token to the model loader.
+_CREDENTIAL_ATTRIBUTES = {"api_key", "token", "client_kwargs", "model_kwargs", "load_kwargs"}
+
+# `Model.kwargs` holds every extra constructor argument and is forwarded to the provider
+# client, which also accepts credentials and headers that way. Only generation parameters
+# are logged from it.
+_GENERATION_KWARGS = {
+    "do_sample",
+    "frequency_penalty",
+    "inferenceConfig",
+    "max_completion_tokens",
+    "max_length",
+    "max_new_tokens",
+    "max_tokens",
+    "n",
+    "num_beams",
+    "presence_penalty",
+    "reasoning_effort",
+    "repetition_penalty",
+    "seed",
+    "stop",
+    "temperature",
+    "top_k",
+    "top_p",
+}
 
 
 def _get_model_attributes(instance):
@@ -134,12 +165,27 @@ def _get_model_attributes(instance):
     for key, value in instance.__dict__.items():
         if value is None or key in _CREDENTIAL_ATTRIBUTES:
             continue
+        if key == "kwargs":
+            if not isinstance(value, dict):
+                continue
+            value = {k: v for k, v in value.items() if k in _GENERATION_KWARGS}
+            if not value:
+                continue
         model[key] = str(value)
     return model
 
 
 def _parse_usage(output: Any) -> dict[str, int] | None:
     try:
+        # smolagents models report usage in `ChatMessage.token_usage`. `raw` holds the
+        # provider response, which only some models expose as an object with `usage`.
+        if isinstance(output, dict) and (token_usage := output.get("token_usage")):
+            return {
+                TokenUsageKey.INPUT_TOKENS: token_usage.input_tokens,
+                TokenUsageKey.OUTPUT_TOKENS: token_usage.output_tokens,
+                TokenUsageKey.TOTAL_TOKENS: token_usage.total_tokens,
+            }
+
         if isinstance(output, dict) and "raw" in output:
             output = output["raw"]
 

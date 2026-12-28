@@ -38,6 +38,17 @@ const matches = (trace: ModelTraceInfoV3, filter: FilterClause) =>
   filterEvalRunComparisonRows([group(trace)], [filter], '').length === 1;
 
 describe('filterEvalRunComparisonRows', () => {
+  it('matches IN against any selected trace name or state', () => {
+    const trace = makeTrace('a', { state: 'ERROR', tags: { 'mlflow.traceName': 'agent' } });
+    const matchesList = (field: string, values: string[]) =>
+      matches(trace, { field, operator: FilterOp.IN, value: '', values });
+
+    expect(matchesList('state', ['OK', 'ERROR'])).toBe(true);
+    expect(matchesList('state', ['OK', 'IN_PROGRESS'])).toBe(false);
+    expect(matchesList('trace_name', ['chat', 'agent'])).toBe(true);
+    expect(matchesList('trace_name', ['Chat', 'Agent'])).toBe(false);
+  });
+
   it('requires search and every condition on the same trace, retaining complete matched duplicates', () => {
     const baseline = [
       makeTrace('a1', { request_preview: 'same', state: 'OK', tags: { env: 'prod' } }),
@@ -247,7 +258,14 @@ describe('validateComparisonFilters', () => {
       valueInput: 'combobox',
       requiresKey: true,
     },
+    { id: 'metadata', label: 'Metadata', operators: [FilterOp.EQUALS], valueInput: 'text', requiresKey: true },
   ];
+  it.each(['my`key', 'my"key'])('keeps browser-only metadata key %j after serialization', (key) => {
+    const filters: FilterClause[] = JSON.parse(JSON.stringify([clause('metadata', 'match', FilterOp.EQUALS, key)]));
+    expect(validateComparisonFilters(filters, fields, intl)).toBeUndefined();
+    expect(matches(makeTrace('match', { trace_metadata: { [key]: 'match' } }), filters[0])).toBe(true);
+    expect(matches(makeTrace('other', { trace_metadata: { [key]: 'other' } }), filters[0])).toBe(false);
+  });
   it.each([
     clause('span_name', 'ignored'),
     clause('duration', 'Infinity'),
