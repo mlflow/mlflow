@@ -4,31 +4,36 @@ Write-time validation of a secret's ``api_base`` cannot stop DNS rebinding, redi
 internal hosts, or rows stored before it existed. This module enforces the same policy at
 the egress point: ``SSRFGuardedResolver`` rejects non-public addresses before aiohttp dials
 them, ``assert_public_upstream_url`` covers IP literals (which aiohttp never resolves), and
-``assert_public_upstream_host`` is the pre-call check for LiteLLM's own HTTP client.
+``assert_public_upstream_host`` and its sync version check URLs for LiteLLM's own HTTP clients.
 ``_aiohttp_post`` never follows redirects.
 
 Enforcement is per request via ``upstream_ssrf_protection`` (set in
-``mlflow.server.gateway_api._enable_upstream_ssrf_protection``) and is skipped entirely
-when ``MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS`` is true.
+``mlflow.server.gateway_api._enable_upstream_ssrf_protection``). The address checks are
+skipped when ``MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS`` is true;
+``assert_allowed_upstream_scheme`` is not.
 """
 
 import asyncio
 import ipaddress
 import socket
+from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any
+from typing import Any, Iterator
 from urllib.parse import urlparse
 
 import aiohttp
 from aiohttp.abc import AbstractResolver
 from aiohttp.resolver import DefaultResolver
 
-from mlflow.environment_variables import MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS
+from mlflow.environment_variables import (
+    MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS,
+    MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES,
+)
 from mlflow.utils.validation import _is_ip_literal_like, _is_public_ip
 
 
 class GatewaySSRFProtectionError(Exception):
-    """Raised when an upstream connection would target a non-public IP address.
+    """Raised when an upstream connection would violate the ``api_base`` address or scheme policy.
 
     Not an ``OSError`` subclass, so aiohttp propagates it unchanged instead of wrapping it.
     """
@@ -71,6 +76,20 @@ def _parse_upstream_hostname(url: str) -> str:
     return hostname
 
 
+def assert_allowed_upstream_scheme(url: str) -> None:
+    """Apply the write-time scheme policy to a URL that an upstream returned at request time."""
+    if not upstream_ssrf_protection.get():
+        return
+    scheme = urlparse(url).scheme
+    allowed_schemes = {s.lower() for s in MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES.get()}
+    if scheme not in allowed_schemes:
+        raise GatewaySSRFProtectionError(
+            f"Gateway upstream connection blocked: {_parse_upstream_hostname(url)!r} uses scheme "
+            f"{scheme!r}, which is not in MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES "
+            f"({', '.join(sorted(allowed_schemes))})."
+        )
+
+
 def assert_public_upstream_url(url: str) -> None:
     """Reject an upstream URL whose host is a non-public or non-canonical IP literal.
 
@@ -96,26 +115,49 @@ async def _getaddrinfo(hostname: str) -> list[Any]:
     return await asyncio.get_running_loop().getaddrinfo(hostname, None)
 
 
+def _getaddrinfo_sync(hostname: str) -> list[Any]:
+    return socket.getaddrinfo(hostname, None)
+
+
+def _hostname_to_resolve(url: str) -> str | None:
+    """Return the hostname that needs a lookup, or ``None`` if ``url`` needs no further check."""
+    if not upstream_protection_enabled():
+        return None
+    assert_public_upstream_url(url)
+    hostname = _parse_upstream_hostname(url)
+    return None if _is_ip_literal_like(hostname) else hostname
+
+
+@contextmanager
+def _reject_unresolvable(hostname: str) -> Iterator[None]:
+    try:
+        yield
+    except (OSError, UnicodeError, ValueError) as e:
+        raise GatewaySSRFProtectionError(
+            f"Cannot resolve gateway upstream host {hostname!r}: {e}"
+        ) from e
+
+
 async def assert_public_upstream_host(url: str) -> None:
     """Resolve an upstream URL's host and reject it unless every address is public.
 
     For clients that bypass ``_aiohttp_post`` (LiteLLM). The lookup is separate from the
     client's own, so a DNS-rebinding window remains between the two.
     """
-    if not upstream_protection_enabled():
-        return
-    assert_public_upstream_url(url)
-    hostname = _parse_upstream_hostname(url)
-    if _is_ip_literal_like(hostname):
-        return
-    try:
-        addr_infos = await _getaddrinfo(hostname)
-    except (OSError, UnicodeError, ValueError) as e:
-        raise GatewaySSRFProtectionError(
-            f"Cannot resolve gateway upstream host {hostname!r}: {e}"
-        ) from e
-    for addr_info in addr_infos:
-        _assert_public_ip(addr_info[4][0], hostname)
+    if hostname := _hostname_to_resolve(url):
+        with _reject_unresolvable(hostname):
+            addr_infos = await _getaddrinfo(hostname)
+        for addr_info in addr_infos:
+            _assert_public_ip(addr_info[4][0], hostname)
+
+
+def assert_public_upstream_host_sync(url: str) -> None:
+    """Blocking version of ``assert_public_upstream_host`` for LiteLLM's sync HTTP clients."""
+    if hostname := _hostname_to_resolve(url):
+        with _reject_unresolvable(hostname):
+            addr_infos = _getaddrinfo_sync(hostname)
+        for addr_info in addr_infos:
+            _assert_public_ip(addr_info[4][0], hostname)
 
 
 class SSRFGuardedResolver(AbstractResolver):

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
-from typing import Any, AsyncIterable
+from typing import TYPE_CHECKING, Any, AsyncIterable, Awaitable, Callable
 
 from mlflow.exceptions import MlflowException
 from mlflow.gateway.config import EndpointConfig, LiteLLMConfig
@@ -12,6 +13,10 @@ from mlflow.gateway.schemas import chat, embeddings
 from mlflow.gateway.utils import parse_sse_lines
 from mlflow.tracing.constant import TokenUsageKey
 from mlflow.utils.validation import GATEWAY_DESTINATION_KEYS, GATEWAY_REGION_KEYS
+
+if TYPE_CHECKING:
+    import httpx
+    from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
 
 # Credential selectors can take precedence over configured keys or select credentials from
 # the server's filesystem. They belong to endpoint configuration, never inference payloads.
@@ -34,6 +39,94 @@ _LITELLM_CREDENTIAL_KEYS = frozenset({
     "oauth_client_secret",
     "oauth_scope",
 })
+
+
+def _sap_service_key_urls(service_key: str | None) -> list[Any]:
+    """Return the token URL and AI API URL that LiteLLM's SAP provider reads from the key."""
+    if not service_key:
+        return []
+    match json.loads(service_key):
+        case {"serviceurls": {"AI_API_URL": ai_api_url}, **rest}:
+            return [rest.get("url"), ai_api_url]
+        case dict(key):
+            return [key.get("url")]
+        case _:
+            return []
+
+
+async def _check_completion_request(request: httpx.Request) -> None:
+    from mlflow.gateway.ssrf import assert_allowed_upstream_scheme, assert_public_upstream_host
+
+    # The AI API chooses this URL, so its scheme was never validated on write
+    assert_allowed_upstream_scheme(str(request.url))
+    await assert_public_upstream_host(str(request.url))
+
+
+def _assert_public_request_sync(request: httpx.Request) -> None:
+    from mlflow.gateway.ssrf import assert_public_upstream_host_sync
+
+    assert_public_upstream_host_sync(str(request.url))
+
+
+async def _guard_sap_clients() -> AsyncHTTPHandler:
+    """Check every URL, redirects included, that LiteLLM's SAP provider sends a request to.
+
+    LiteLLM offers no way to pass in the clients that fetch the token and the deployment list,
+    so the check is added to the shared clients it uses. It does nothing for requests made
+    while upstream protection is off. Only the completion client, which no other provider uses,
+    also checks the URL's scheme. Returns the client that sends completions.
+
+    Known gap: LiteLLM's Gemini bridge drops the returned client and looks it up again after
+    fetching the deployment list. If the cached client expires (after 1 hour) during that
+    fetch, the completion is sent by a new client without the check.
+    """
+    import litellm
+    from litellm.llms.custom_httpx.http_handler import (
+        _get_httpx_client,
+        get_async_httpx_client,
+    )
+
+    sync_handlers = (
+        # Fetches the token. Older LiteLLM versions cache this client per event loop, and the
+        # worker threads that LiteLLM runs SAP calls in have none, so look it up in both places.
+        _get_httpx_client(),
+        await asyncio.to_thread(_get_httpx_client),
+        # Fetches the deployment list
+        litellm.module_level_client,
+    )
+    for handler in sync_handlers:
+        request_hooks = handler.client.event_hooks["request"]
+        if _assert_public_request_sync not in request_hooks:
+            request_hooks.append(_assert_public_request_sync)
+
+    # These params match the client LiteLLM looks up when its caller passes none, as its Gemini
+    # `generateContent` bridge does. The handler needs the hooks too: it builds a new client
+    # from them when it retries a failed connection.
+    completion_handler = get_async_httpx_client("sap", params={"ssl_verify": None})
+    completion_handler.event_hooks = {"request": [_check_completion_request]}
+    completion_handler.client.event_hooks = completion_handler.event_hooks
+    return completion_handler
+
+
+async def _call_litellm(func: Callable[..., Awaitable[Any]], /, **kwargs: Any) -> Any:
+    """Call LiteLLM, returning a 502 if a ``_guard_sap_clients`` hook blocked the request.
+
+    LiteLLM wraps errors raised by its HTTP client's hooks in its own exception types, so the
+    original error has to be looked up in the exception chain.
+    """
+    from fastapi import HTTPException
+
+    from mlflow.gateway.ssrf import GatewaySSRFProtectionError
+
+    try:
+        return await func(**kwargs)
+    except Exception as e:
+        cause: BaseException | None = e
+        while cause is not None:
+            if isinstance(cause, GatewaySSRFProtectionError):
+                raise HTTPException(status_code=502, detail=str(cause)) from e
+            cause = cause.__cause__ or cause.__context__
+        raise
 
 
 def _usage_to_dict(usage: Any) -> dict[str, Any]:
@@ -158,7 +251,12 @@ class LiteLLMProvider(BaseProvider):
         - When upstream protection is on, the stored configuration may choose the upstream
           only through ``api_base`` (``base_url`` is folded in, since litellm prefers it),
           which is resolved and checked. The remaining destination keys are refused because
-          only ``api_base`` is validated on write.
+          only ``api_base`` is validated on write. SAP endpoints carry their token URL and AI
+          API URL inside the JSON service key passed as ``api_key``, so both are checked too.
+        - SAP completions are posted to the ``deploymentUrl`` that the AI API returns, which is
+          only known inside LiteLLM, and any SAP host can redirect. ``_guard_sap_clients``
+          therefore checks each request's URL before it is sent. The scheme of completion URLs
+          is checked even when private addresses are allowed.
         """
         from fastapi import HTTPException
 
@@ -166,6 +264,7 @@ class LiteLLMProvider(BaseProvider):
             GatewaySSRFProtectionError,
             assert_public_upstream_host,
             upstream_protection_enabled,
+            upstream_ssrf_protection,
         )
 
         if caller_keys := sorted((GATEWAY_DESTINATION_KEYS | GATEWAY_REGION_KEYS) & set(payload)):
@@ -181,6 +280,8 @@ class LiteLLMProvider(BaseProvider):
                 "provider credentials are fixed by the endpoint configuration.",
             )
         kwargs = self._build_litellm_kwargs(payload)
+        if self.litellm_config.litellm_provider == "sap" and upstream_ssrf_protection.get():
+            kwargs["client"] = await _guard_sap_clients()
         if not upstream_protection_enabled():
             return kwargs
         if base_url := kwargs.pop("base_url", None):
@@ -191,9 +292,12 @@ class LiteLLMProvider(BaseProvider):
                 detail=f"The endpoint's secret sets {', '.join(map(repr, stored_keys))}, which "
                 "is not supported: only 'api_base' may choose the upstream.",
             )
-        if api_base := kwargs.get("api_base"):
+        upstream_urls = [kwargs.get("api_base")]
+        if self.litellm_config.litellm_provider == "sap":
+            upstream_urls.extend(_sap_service_key_urls(kwargs.get("api_key")))
+        for url in filter(None, upstream_urls):
             try:
-                await assert_public_upstream_host(api_base)
+                await assert_public_upstream_host(url)
             except GatewaySSRFProtectionError as e:
                 raise HTTPException(status_code=502, detail=str(e)) from e
         return kwargs
@@ -209,7 +313,7 @@ class LiteLLMProvider(BaseProvider):
             self.adapter_class.chat_to_model(payload_dict, self.config)
         )
 
-        response = await litellm.acompletion(**kwargs)
+        response = await _call_litellm(litellm.acompletion, **kwargs)
 
         # Convert to dict for adapter processing
         resp_dict = {
@@ -264,7 +368,7 @@ class LiteLLMProvider(BaseProvider):
 
         self._set_stream_usage_default(kwargs)
 
-        response = await litellm.acompletion(**kwargs)
+        response = await _call_litellm(litellm.acompletion, **kwargs)
 
         async for chunk in response:
             # Convert chunk to dict for adapter processing
@@ -323,7 +427,7 @@ class LiteLLMProvider(BaseProvider):
             self.adapter_class.embeddings_to_model(payload_dict, self.config)
         )
 
-        response = await litellm.aembedding(**kwargs)
+        response = await _call_litellm(litellm.aembedding, **kwargs)
 
         # Convert to dict for adapter processing
         resp_dict = {
@@ -561,7 +665,7 @@ class LiteLLMProvider(BaseProvider):
         if kwargs.pop("stream", False):
             return self._stream_openai_responses(kwargs)
 
-        response = await litellm.aresponses(**kwargs)
+        response = await _call_litellm(litellm.aresponses, **kwargs)
         return self._response_to_dict(response)
 
     def _stream_openai_responses(self, kwargs: dict[str, Any]) -> AsyncIterable[Any]:
@@ -571,7 +675,7 @@ class LiteLLMProvider(BaseProvider):
         async def stream_generator():
             import litellm
 
-            response = await litellm.aresponses(**kwargs, stream=True)
+            response = await _call_litellm(litellm.aresponses, **kwargs, stream=True)
             async for chunk in response:
                 yield chunk
 
@@ -584,7 +688,7 @@ class LiteLLMProvider(BaseProvider):
         if kwargs.pop("stream", False):
             return self._stream_anthropic_messages(kwargs)
 
-        response = await litellm.anthropic.messages.acreate(**kwargs)
+        response = await _call_litellm(litellm.anthropic.messages.acreate, **kwargs)
         return self._response_to_dict(response)
 
     def _stream_anthropic_messages(self, kwargs: dict[str, Any]) -> AsyncIterable[bytes]:
@@ -593,7 +697,9 @@ class LiteLLMProvider(BaseProvider):
         async def stream_generator():
             import litellm
 
-            response = await litellm.anthropic.messages.acreate(**kwargs, stream=True)
+            response = await _call_litellm(
+                litellm.anthropic.messages.acreate, **kwargs, stream=True
+            )
             async for chunk in response:
                 # LiteLLM returns bytes directly, so we can yield them directly
                 yield chunk
@@ -604,7 +710,7 @@ class LiteLLMProvider(BaseProvider):
         """Passthrough for Gemini generateContent API."""
         from litellm.google_genai import agenerate_content
 
-        response = await agenerate_content(**kwargs)
+        response = await _call_litellm(agenerate_content, **kwargs)
         return self._response_to_dict(response)
 
     def _passthrough_gemini_stream_generate_content(
@@ -615,7 +721,7 @@ class LiteLLMProvider(BaseProvider):
         async def stream_generator():
             from litellm.google_genai import agenerate_content
 
-            response = await agenerate_content(**kwargs, stream=True)
+            response = await _call_litellm(agenerate_content, **kwargs, stream=True)
             async for chunk in response:
                 yield chunk
 
@@ -628,7 +734,7 @@ class LiteLLMProvider(BaseProvider):
         if kwargs.pop("stream", False):
             return self._stream_openai_chat(kwargs)
 
-        response = await litellm.acompletion(**kwargs)
+        response = await _call_litellm(litellm.acompletion, **kwargs)
         return self._response_to_dict(response)
 
     def _stream_openai_chat(self, kwargs: dict[str, Any]) -> AsyncIterable[Any]:
@@ -638,7 +744,7 @@ class LiteLLMProvider(BaseProvider):
         async def stream_generator():
             import litellm
 
-            response = await litellm.acompletion(**kwargs, stream=True)
+            response = await _call_litellm(litellm.acompletion, **kwargs, stream=True)
             async for chunk in response:
                 yield chunk
             # Chunks are re-serialized from LiteLLM objects, so the upstream terminator is lost
@@ -650,7 +756,7 @@ class LiteLLMProvider(BaseProvider):
         """Passthrough for OpenAI Embeddings API."""
         import litellm
 
-        response = await litellm.aembedding(**kwargs)
+        response = await _call_litellm(litellm.aembedding, **kwargs)
         return self._response_to_dict(response)
 
     def _response_to_dict(self, response: Any) -> dict[str, Any]:

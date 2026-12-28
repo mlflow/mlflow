@@ -1645,7 +1645,8 @@ MLFLOW_ICON_URL_ALLOWED_DOMAINS = _EnvironmentVariable(
 )
 
 #: Allowed URL schemes for an AI Gateway secret's ``api_base``. Set to ``http,https`` to
-#: allow plaintext upstreams. (default: ``https``)
+#: allow plaintext upstreams. Also applies at request time to the deployment URL that SAP AI
+#: Core returns. (default: ``https``)
 MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES = _EnvironmentVariable(
     "MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES", _split_strip, ["https"]
 )
