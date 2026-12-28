@@ -1,8 +1,14 @@
+import json
+from unittest import mock
+
 import pytest
 
+import mlflow
 from mlflow.exceptions import MlflowException
 from mlflow.genai.judges import ModelAPI, make_judge
+from mlflow.genai.judges.adapters.gateway_adapter import _chat_payload_to_responses
 from mlflow.genai.scorers import Guidelines
+from mlflow.tracing.constant import AssessmentMetadataKey
 
 
 @pytest.mark.parametrize("model_api", ["responses", ModelAPI.RESPONSES])
@@ -18,7 +24,7 @@ def test_responses_model_api_accepted_for_openai(model_api):
 
 
 @pytest.mark.parametrize(
-    "model", ["anthropic:/claude-sonnet", "gateway:/endpoint", "databricks", "gemini:/gemini-2"]
+    "model", ["anthropic:/claude-sonnet", "gateway:/endpoint", "gemini:/gemini-2"]
 )
 def test_responses_model_api_rejects_unsupported_provider(model):
     with pytest.raises(MlflowException, match="model_api='responses' is not supported"):
@@ -35,3 +41,232 @@ def test_responses_model_api_rejected_for_builtin_judges():
     scorer = Guidelines(guidelines="Be polite.", model="openai:/gpt-5", model_api="responses")
     with pytest.raises(MlflowException, match="Built-in judges do not support"):
         scorer(inputs="hi", outputs="hello")
+
+
+def _response(output, usage=None):
+    return {
+        "id": "resp_1",
+        "object": "response",
+        "output": output,
+        "usage": usage or {"input_tokens": 10, "output_tokens": 5},
+    }
+
+
+def _message_output(text):
+    return {
+        "type": "message",
+        "role": "assistant",
+        "content": [{"type": "output_text", "text": text}],
+    }
+
+
+@pytest.fixture
+def send_request(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    with mock.patch(
+        "mlflow.genai.judges.adapters.gateway_adapter.send_chat_request"
+    ) as send_chat_request:
+        yield send_chat_request
+
+
+def test_responses_judge_single_call_structured_output(send_request):
+    send_request.return_value = _response([
+        {"type": "reasoning", "id": "rs_1", "summary": []},
+        _message_output(json.dumps({"result": True, "rationale": "Correct."})),
+    ])
+    judge = make_judge(
+        name="quality",
+        instructions="Is {{ outputs }} a good answer to {{ inputs }}?",
+        model="openai:/gpt-5",
+        model_api="responses",
+        feedback_value_type=bool,
+        inference_params={"reasoning_effort": "medium", "max_tokens": 256, "temperature": 1},
+    )
+
+    feedback = judge(inputs="2+2", outputs="4")
+
+    assert feedback.value is True
+    assert feedback.rationale == "Correct."
+    assert feedback.metadata[AssessmentMetadataKey.JUDGE_INPUT_TOKENS] == 10
+    assert feedback.metadata[AssessmentMetadataKey.JUDGE_OUTPUT_TOKENS] == 5
+
+    send_request.assert_called_once()
+    kwargs = send_request.call_args.kwargs
+    assert kwargs["endpoint"] == "https://api.openai.com/v1/responses"
+    payload = kwargs["payload"]
+    assert payload["model"] == "gpt-5"
+    assert [item["role"] for item in payload["input"]] == ["system", "user"]
+    assert payload["reasoning"] == {"effort": "medium"}
+    assert payload["max_output_tokens"] == 256
+    assert payload["temperature"] == 1
+    assert "reasoning_effort" not in payload
+    assert "max_tokens" not in payload
+    assert "messages" not in payload
+    assert "tools" not in payload
+    text_format = payload["text"]["format"]
+    assert text_format["type"] == "json_schema"
+    assert text_format["strict"] is True
+    assert set(text_format["schema"]["properties"]) == {"result", "rationale"}
+
+
+@pytest.mark.parametrize(
+    ("base_url", "endpoint"),
+    [
+        ("http://proxy/v1", "http://proxy/v1/responses"),
+        ("http://proxy/v1/chat/completions", "http://proxy/v1/responses"),
+        ("http://proxy/v1/responses", "http://proxy/v1/responses"),
+    ],
+)
+def test_responses_judge_base_url(send_request, base_url, endpoint):
+    send_request.return_value = _response([
+        _message_output(json.dumps({"result": True, "rationale": "ok"}))
+    ])
+    judge = make_judge(
+        name="quality",
+        instructions="Is {{ outputs }} good?",
+        model="openai:/gpt-5",
+        model_api="responses",
+        feedback_value_type=bool,
+        base_url=base_url,
+    )
+    judge(outputs="4")
+    assert send_request.call_args.kwargs["endpoint"] == endpoint
+
+
+def test_responses_trace_judge_runs_tool_loop(send_request):
+    @mlflow.trace
+    def agent(question):
+        return "4"
+
+    agent("2+2")
+    trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
+
+    send_request.side_effect = [
+        _response([
+            {"type": "reasoning", "id": "rs_1", "summary": []},
+            {
+                "type": "function_call",
+                "id": "fc_1",
+                "call_id": "call_1",
+                "name": "get_trace_info",
+                "arguments": "{}",
+            },
+        ]),
+        _response(
+            [_message_output(json.dumps({"result": "yes", "rationale": "Trace is fine."}))],
+            usage={"input_tokens": 20, "output_tokens": 7},
+        ),
+    ]
+    judge = make_judge(
+        name="trace_quality",
+        instructions="Did the agent in {{ trace }} answer correctly?",
+        model="openai:/gpt-5",
+        model_api=ModelAPI.RESPONSES,
+        feedback_value_type=str,
+        inference_params={"reasoning_effort": "medium"},
+    )
+
+    feedback = judge(trace=trace)
+
+    assert feedback.value == "yes"
+    assert feedback.metadata[AssessmentMetadataKey.JUDGE_INPUT_TOKENS] == 30
+    assert feedback.metadata[AssessmentMetadataKey.JUDGE_OUTPUT_TOKENS] == 12
+    assert send_request.call_count == 2
+
+    first, second = (call.kwargs["payload"] for call in send_request.call_args_list)
+    tool = next(t for t in first["tools"] if t["name"] == "get_trace_info")
+    assert tool["type"] == "function"
+    assert tool["strict"] is False
+    assert "function" not in tool
+    assert "parameters" in tool
+    assert first["tool_choice"] == "auto"
+    assert first["reasoning"] == {"effort": "medium"}
+
+    function_call, function_output = second["input"][-2:]
+    assert function_call == {
+        "type": "function_call",
+        "call_id": "call_1",
+        "name": "get_trace_info",
+        "arguments": "{}",
+    }
+    assert function_output["type"] == "function_call_output"
+    assert function_output["call_id"] == "call_1"
+    assert trace.info.trace_id in function_output["output"]
+
+
+def test_responses_trace_judge_respects_max_iterations(send_request, monkeypatch):
+    monkeypatch.setenv("MLFLOW_JUDGE_MAX_ITERATIONS", "2")
+
+    @mlflow.trace
+    def agent(question):
+        return "4"
+
+    agent("2+2")
+    trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
+    send_request.return_value = _response([
+        {"type": "function_call", "call_id": "c", "name": "get_trace_info", "arguments": "{}"}
+    ])
+    judge = make_judge(
+        name="trace_quality",
+        instructions="Did the agent in {{ trace }} answer correctly?",
+        model="openai:/gpt-5",
+        model_api="responses",
+        feedback_value_type=str,
+    )
+
+    with pytest.raises(MlflowException, match="iteration limit of 2 exceeded"):
+        judge(trace=trace)
+
+    assert send_request.call_count == 2
+
+
+def test_default_model_api_still_uses_chat_completions(send_request):
+    send_request.return_value = {
+        "id": "chatcmpl-1",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "gpt-5",
+        "choices": [
+            {
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": json.dumps({"result": True, "rationale": "ok"}),
+                },
+                "finish_reason": "stop",
+            }
+        ],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+    }
+    judge = make_judge(
+        name="quality",
+        instructions="Is {{ outputs }} good?",
+        model="openai:/gpt-5",
+        feedback_value_type=bool,
+    )
+    assert judge(outputs="4").value is True
+    assert send_request.call_args.kwargs["endpoint"].endswith("/chat/completions")
+    assert "messages" in send_request.call_args.kwargs["payload"]
+
+
+def test_chat_payload_to_responses_converts_image_turn():
+    payload = {
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "Fetched image:"},
+                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}},
+                ],
+            }
+        ]
+    }
+    assert _chat_payload_to_responses(payload, "gpt-5")["input"] == [
+        {
+            "role": "user",
+            "content": [
+                {"type": "input_text", "text": "Fetched image:"},
+                {"type": "input_image", "image_url": "data:image/png;base64,AA=="},
+            ],
+        }
+    ]

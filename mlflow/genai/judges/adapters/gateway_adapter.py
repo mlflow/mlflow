@@ -41,6 +41,7 @@ from mlflow.genai.judges.adapters.utils import (
     redact_url,
     send_chat_request,
 )
+from mlflow.genai.judges.model_api import ModelAPI
 from mlflow.genai.judges.tools import list_judge_tools
 from mlflow.genai.judges.utils.parsing_utils import (
     _sanitize_justification,
@@ -178,6 +179,112 @@ def _build_request(
         payload.update(inference_params)
 
     return payload
+
+
+def _get_responses_endpoint(url: str) -> str:
+    """Point an OpenAI API base or Chat Completions URL at the Responses API."""
+    parsed = urlparse(url)
+    path = parsed.path.rstrip("/").removesuffix("/chat/completions")
+    if not path.endswith("/responses"):
+        path += "/responses"
+    return urlunparse(parsed._replace(path=path))
+
+
+def _to_responses_content(content: Any) -> Any:
+    """Convert Chat Completions content parts (e.g. an injected span image) to Responses parts."""
+    if not isinstance(content, list):
+        return content
+    parts = []
+    for part in content:
+        part = part if isinstance(part, dict) else part.to_dict()
+        if part.get("type") == "text":
+            parts.append({"type": "input_text", "text": part["text"]})
+        elif part.get("type") == "image_url":
+            parts.append({"type": "input_image", "image_url": part["image_url"]["url"]})
+        else:
+            parts.append(part)
+    return parts
+
+
+def _chat_payload_to_responses(payload: dict[str, Any], model_name: str) -> dict[str, Any]:
+    """Convert a payload from ``_build_request`` into an OpenAI Responses API request."""
+    params = dict(payload)
+    request: dict[str, Any] = {"model": model_name, "input": []}
+    for msg in params.pop("messages"):
+        if msg["role"] == "tool":
+            request["input"].append({
+                "type": "function_call_output",
+                "call_id": msg["tool_call_id"],
+                "output": msg["content"],
+            })
+            continue
+        if msg.get("content"):
+            request["input"].append({
+                "role": msg["role"],
+                "content": _to_responses_content(msg["content"]),
+            })
+        request["input"].extend(
+            {
+                "type": "function_call",
+                "call_id": tc["id"],
+                "name": tc["function"]["name"],
+                "arguments": tc["function"]["arguments"],
+            }
+            for tc in msg.get("tool_calls") or []
+        )
+    if tools := params.pop("tools", None):
+        # MLflow's judge tool schemas are not valid strict schemas.
+        request["tools"] = [
+            {**tool["function"], "type": "function", "strict": False} for tool in tools
+        ]
+    if response_format := params.pop("response_format", None):
+        request["text"] = {"format": {"type": "json_schema", **response_format["json_schema"]}}
+    if (effort := params.pop("reasoning_effort", None)) is not None:
+        request["reasoning"] = {**params.pop("reasoning", {}), "effort": effort}
+    for key in ("max_completion_tokens", "max_tokens"):
+        if (max_tokens := params.pop(key, None)) is not None:
+            params.setdefault("max_output_tokens", max_tokens)
+    request.update(params)
+    return request
+
+
+def _parse_responses_message(
+    response_data: dict[str, Any],
+) -> tuple["ChatMessage", dict[str, Any]]:
+    """Parse the assistant message and usage from an OpenAI Responses API response.
+
+    Returns the same ``(ChatMessage, usage_dict)`` shape as ``_parse_response_message``.
+    """
+    from mlflow.types.llm import ChatMessage
+
+    output = response_data.get("output") or []
+    content = response_data.get("output_text") or "".join(
+        part.get("text", "")
+        for item in output
+        if item.get("type") == "message"
+        for part in item.get("content") or []
+        if part.get("type") == "output_text"
+    )
+    # shortcut: reasoning items are not sent back with tool results, so the model re-reasons
+    # each turn; replay them (with include=["reasoning.encrypted_content"]) if quality suffers.
+    tool_calls = [
+        {
+            "id": item["call_id"],
+            "type": "function",
+            "function": {"name": item["name"], "arguments": item["arguments"]},
+        }
+        for item in output
+        if item.get("type") == "function_call"
+    ]
+    usage = response_data.get("usage") or {}
+    return ChatMessage(
+        role="assistant",
+        content=content or (None if tool_calls else ""),
+        tool_calls=tool_calls or None,
+    ), {
+        "prompt_tokens": usage.get("input_tokens"),
+        "completion_tokens": usage.get("output_tokens"),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -555,6 +662,7 @@ class GatewayAdapter(BaseJudgeAdapter):
             inference_params=input_params.inference_params,
             base_url=input_params.base_url,
             extra_headers=input_params.extra_headers,
+            use_responses_api=input_params.model_api is ModelAPI.RESPONSES,
         )
 
         cleaned_response = _strip_markdown_code_blocks(output.response)
@@ -617,8 +725,13 @@ class GatewayAdapter(BaseJudgeAdapter):
         inference_params: dict[str, Any] | None = None,
         base_url: str | None = None,
         extra_headers: dict[str, str] | None = None,
+        use_responses_api: bool = False,
     ) -> InvokeOutput:
-        """Run the tool-calling loop using the provider infrastructure for HTTP calls."""
+        """Run the tool-calling loop using the provider infrastructure for HTTP calls.
+
+        With ``use_responses_api``, each turn is sent to the OpenAI Responses API instead of
+        Chat Completions; messages are converted at the HTTP boundary so the loop is shared.
+        """
         # Lazy import: mlflow.types.llm pulls in numpy via mlflow.types.schema
         from mlflow.types.llm import ChatMessage
 
@@ -634,6 +747,9 @@ class GatewayAdapter(BaseJudgeAdapter):
             if base_url
             else None
         )
+        if use_responses_api:
+            endpoint = _get_responses_endpoint(endpoint)
+            fallback_endpoint = None
         headers = dict(provider_instance.headers or {})
         # Tag gateway requests so the server can attribute traffic to the judge, or to the
         # built-in feature that runs it
@@ -651,9 +767,11 @@ class GatewayAdapter(BaseJudgeAdapter):
             judge_tools = list_judge_tools()
             tools = [tool.get_definition().to_dict() for tool in judge_tools]
 
-        inference_params = _adapt_chat_params(
-            provider, model_name, inference_params, has_tools=bool(tools)
-        )
+        if not use_responses_api:
+            # Chat Completions restrictions; the Responses API accepts tools with reasoning.
+            inference_params = _adapt_chat_params(
+                provider, model_name, inference_params, has_tools=bool(tools)
+            )
 
         include_response_format = _MODEL_RESPONSE_FORMAT_CAPABILITIES.get(
             f"{provider}/{model_name}", True
@@ -681,8 +799,12 @@ class GatewayAdapter(BaseJudgeAdapter):
 
                 # Use the provider adapter to transform the request
                 # (e.g. adds model name, converts tool format for Anthropic)
-                chat_payload = provider_instance.adapter_class.chat_to_model(
-                    payload, provider_instance.config
+                chat_payload = (
+                    _chat_payload_to_responses(payload, model_name)
+                    if use_responses_api
+                    else provider_instance.adapter_class.chat_to_model(
+                        payload, provider_instance.config
+                    )
                 )
 
                 try:
@@ -692,9 +814,9 @@ class GatewayAdapter(BaseJudgeAdapter):
                         payload=chat_payload,
                         num_retries=num_retries,
                         fallback_endpoint=fallback_endpoint,
-                        is_chat_response=functools.partial(
-                            _is_chat_response, provider=provider_instance
-                        ),
+                        is_chat_response=None
+                        if use_responses_api
+                        else functools.partial(_is_chat_response, provider=provider_instance),
                         auth=get_server_gateway_request_auth() if provider == "gateway" else None,
                     )
                 except ChatCompletionError as e:
@@ -746,7 +868,11 @@ class GatewayAdapter(BaseJudgeAdapter):
                     raise MlflowException(message, error_code=error_code) from e
 
                 # Use the provider adapter to normalize the response
-                message, usage = _parse_response_message(response_data, provider_instance)
+                message, usage = (
+                    _parse_responses_message(response_data)
+                    if use_responses_api
+                    else _parse_response_message(response_data, provider_instance)
+                )
 
                 if (prompt_tokens := usage.get("prompt_tokens")) is not None:
                     total_prompt_tokens = (total_prompt_tokens or 0) + prompt_tokens

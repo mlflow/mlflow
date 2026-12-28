@@ -20,6 +20,7 @@ from mlflow.genai.judges.adapters.databricks_managed_judge_adapter import (
 )
 from mlflow.genai.judges.adapters.utils import get_adapter
 from mlflow.genai.judges.constants import _DATABRICKS_DEFAULT_JUDGE_MODEL
+from mlflow.genai.judges.model_api import ModelAPI
 from mlflow.genai.judges.utils.parsing_utils import _strip_markdown_code_blocks
 from mlflow.telemetry.events import InvokeCustomJudgeModelEvent
 from mlflow.telemetry.track import record_usage_event
@@ -46,6 +47,7 @@ def invoke_judge_model(
     inference_params: dict[str, Any] | None = None,
     base_url: str | None = None,
     extra_headers: dict[str, str] | None = None,
+    model_api: ModelAPI | None = None,
 ) -> Feedback:
     """
     Invoke the judge model.
@@ -74,6 +76,7 @@ def invoke_judge_model(
             requests to the LLM provider will be routed through this URL.
         extra_headers: Optional dictionary of additional HTTP headers to include in
             requests to the LLM provider.
+        model_api: Optional API route. ``ModelAPI.RESPONSES`` uses the OpenAI Responses API.
 
     Returns:
         Feedback object with the judge's assessment.
@@ -94,6 +97,7 @@ def invoke_judge_model(
         inference_params=inference_params,
         base_url=base_url,
         extra_headers=extra_headers,
+        model_api=model_api,
     )
 
     output = adapter.invoke(input_params)
