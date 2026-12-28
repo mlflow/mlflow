@@ -20,6 +20,7 @@ from mlflow.utils.providers import _lookup_model_info
 
 if TYPE_CHECKING:
     from mlflow.entities.trace import Trace
+    from mlflow.genai.judges.tools.base import JudgeTool
     from mlflow.gateway.providers.base import BaseProvider
     from mlflow.types.llm import ChatMessage, ToolCall
 
@@ -555,6 +556,8 @@ class GatewayAdapter(BaseJudgeAdapter):
             inference_params=input_params.inference_params,
             base_url=input_params.base_url,
             extra_headers=input_params.extra_headers,
+            max_iterations=input_params.max_iterations,
+            tools=input_params.tools,
         )
 
         cleaned_response = _strip_markdown_code_blocks(output.response)
@@ -617,6 +620,8 @@ class GatewayAdapter(BaseJudgeAdapter):
         inference_params: dict[str, Any] | None = None,
         base_url: str | None = None,
         extra_headers: dict[str, str] | None = None,
+        max_iterations: int | None = None,
+        tools: list["JudgeTool"] | None = None,
     ) -> InvokeOutput:
         """Run the tool-calling loop using the provider infrastructure for HTTP calls."""
         # Lazy import: mlflow.types.llm pulls in numpy via mlflow.types.schema
@@ -646,13 +651,13 @@ class GatewayAdapter(BaseJudgeAdapter):
 
         judge_messages = [ChatMessage(role=msg.role, content=msg.content) for msg in messages]
 
-        tools = []
+        tool_definitions = []
         if trace is not None:
-            judge_tools = list_judge_tools()
-            tools = [tool.get_definition().to_dict() for tool in judge_tools]
+            judge_tools = list_judge_tools() if tools is None else tools
+            tool_definitions = [tool.get_definition().to_dict() for tool in judge_tools]
 
         inference_params = _adapt_chat_params(
-            provider, model_name, inference_params, has_tools=bool(tools)
+            provider, model_name, inference_params, has_tools=bool(tool_definitions)
         )
 
         include_response_format = _MODEL_RESPONSE_FORMAT_CAPABILITIES.get(
@@ -660,7 +665,8 @@ class GatewayAdapter(BaseJudgeAdapter):
         )
 
         max_context_tokens = _get_max_context_tokens(provider, model_name)
-        max_iterations = MLFLOW_JUDGE_MAX_ITERATIONS.get()
+        if max_iterations is None:
+            max_iterations = MLFLOW_JUDGE_MAX_ITERATIONS.get()
         iteration_count = 0
         total_prompt_tokens: int | None = None
         total_completion_tokens: int | None = None
@@ -673,7 +679,7 @@ class GatewayAdapter(BaseJudgeAdapter):
             try:
                 payload = _build_request(
                     messages=judge_messages,
-                    tools=tools or None,
+                    tools=tool_definitions or None,
                     response_format=response_format,
                     include_response_format=include_response_format,
                     inference_params=inference_params,
@@ -763,7 +769,7 @@ class GatewayAdapter(BaseJudgeAdapter):
 
                 judge_messages.append(message)
                 tool_response_messages = _process_tool_calls(
-                    tool_calls=message.tool_calls, trace=trace
+                    tool_calls=message.tool_calls, trace=trace, tools=tools
                 )
                 judge_messages.extend(tool_response_messages)
 

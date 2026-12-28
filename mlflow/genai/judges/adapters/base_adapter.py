@@ -9,6 +9,7 @@ import pydantic
 
 if TYPE_CHECKING:
     from mlflow.entities.trace import Trace
+    from mlflow.genai.judges.tools.base import JudgeTool
     from mlflow.types.llm import ChatMessage
 
 from mlflow.entities.assessment import Feedback
@@ -38,6 +39,10 @@ class AdapterInvocationInput:
             requests to the LLM provider will be routed through this URL.
         extra_headers: Optional dictionary of additional HTTP headers to include in
             requests to the LLM provider.
+        max_iterations: Optional cap on the tool-calling loop. None uses the
+            MLFLOW_JUDGE_MAX_ITERATIONS environment variable.
+        tools: Optional tools offered to the model when a trace is passed. None offers
+            every tool in the global registry; an empty list offers none.
     """
 
     model_uri: str
@@ -50,6 +55,8 @@ class AdapterInvocationInput:
     inference_params: dict[str, Any] | None = None
     base_url: str | None = None
     extra_headers: dict[str, str] | None = None
+    max_iterations: int | None = None
+    tools: list["JudgeTool"] | None = None
 
     def __post_init__(self):
         self._model_provider: str | None = None

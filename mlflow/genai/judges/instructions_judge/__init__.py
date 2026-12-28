@@ -15,6 +15,7 @@ from mlflow.entities.trace import Trace
 from mlflow.exceptions import MlflowException
 from mlflow.gateway.constants import GatewayCaller
 from mlflow.genai.judges.base import Judge, JudgeField
+from mlflow.genai.judges.tools.base import JudgeTool
 from mlflow.genai.judges.constants import (
     _RATIONALE_FIELD_DESCRIPTION,
     _RESULT_FIELD_DESCRIPTION,
@@ -116,6 +117,8 @@ class InstructionsJudge(Judge):
     _base_url: str | None = PrivateAttr(default=None)
     _extra_headers: dict[str, str] | None = PrivateAttr(default=None)
     _include_timing_in_conversation: bool = PrivateAttr(default=False)
+    _max_iterations: int | None = PrivateAttr(default=None)
+    _tools: list[JudgeTool] | None = PrivateAttr(default=None)
     _model_api: ModelAPI = PrivateAttr(default=ModelAPI.DEFAULT)
     _model_api_mode: ModelAPI = PrivateAttr(default=ModelAPI.CHAT_COMPLETIONS)
     # Set by built-in features that run their own judge (e.g. issue detection's triage judge), so
@@ -136,6 +139,8 @@ class InstructionsJudge(Judge):
         extra_headers: dict[str, str] | None = None,
         include_timing_in_conversation: bool = False,
         model_api: ModelAPI | str = ModelAPI.DEFAULT,
+        max_iterations: int | None = None,
+        tools: list[JudgeTool] | None = None,
         **kwargs,
     ):
         """
@@ -168,6 +173,12 @@ class InstructionsJudge(Judge):
                            latency-aware evaluation. Default is False for backward compatibility.
             model_api: API route to use for the model. ``ModelAPI.DEFAULT`` selects the
                            provider's usual route and detects System One Gateway endpoints.
+            max_iterations: Optional cap on this judge's tool-calling loop. None uses the
+                           ``MLFLOW_JUDGE_MAX_ITERATIONS`` environment variable. Must be a
+                           positive integer.
+            tools: Optional tools offered to a ``{{ trace }}`` judge. None offers every
+                           registered tool; an empty list offers none. A judge with custom
+                           tools cannot be serialized or registered.
             kwargs: Additional configuration parameters
         """
         aggregations = kwargs.pop("aggregations", None)
@@ -201,6 +212,23 @@ class InstructionsJudge(Judge):
                         error_code=INVALID_PARAMETER_VALUE,
                     )
 
+        if max_iterations is not None and (
+            isinstance(max_iterations, bool)
+            or not isinstance(max_iterations, int)
+            or max_iterations < 1
+        ):
+            raise MlflowException(
+                f"max_iterations must be a positive integer, got {max_iterations!r}",
+                error_code=INVALID_PARAMETER_VALUE,
+            )
+        if tools is not None and (
+            not isinstance(tools, list) or not all(isinstance(t, JudgeTool) for t in tools)
+        ):
+            raise MlflowException(
+                "tools must be a list of JudgeTool instances",
+                error_code=INVALID_PARAMETER_VALUE,
+            )
+
         self._instructions = instructions
         self._model = model or get_default_model()
         self._feedback_value_type = feedback_value_type
@@ -211,6 +239,8 @@ class InstructionsJudge(Judge):
         self._extra_headers = extra_headers
         self._include_timing_in_conversation = include_timing_in_conversation
         self._model_api = model_api
+        self._max_iterations = max_iterations
+        self._tools = tools
 
         # NB: We create a dummy PromptVersion here to leverage its existing template variable
         # extraction logic. This allows us to reuse the well-tested regex patterns and variable
@@ -241,6 +271,12 @@ class InstructionsJudge(Judge):
                 f"{custom_template_variables}. "
                 f"Only the following variables are allowed: {allowed_vars}",
                 error_code=INVALID_PARAMETER_VALUE,
+            )
+
+        if tools == [] and self._TEMPLATE_VARIABLE_TRACE in self._ordered_template_variables:
+            _logger.warning(
+                f"Judge '{name}' uses {{{{ trace }}}} but has `tools=[]`. The trace can only be "
+                "read through tools, so the judge will not be able to inspect it."
             )
 
         self._validate_model_format()
@@ -706,6 +742,8 @@ class InstructionsJudge(Judge):
                 inference_params=self._inference_params,
                 base_url=self._base_url,
                 extra_headers=self._extra_headers,
+                max_iterations=self._max_iterations,
+                tools=self._tools,
             )
 
         if self._model_api_mode is ModelAPI.DECISIONS:
@@ -1054,6 +1092,12 @@ class InstructionsJudge(Judge):
 
     def model_dump(self, **kwargs) -> dict[str, Any]:
         """Override model_dump to serialize as a SerializedScorer."""
+        if self._tools is not None:
+            raise MlflowException.invalid_parameter_value(
+                f"Judge '{self.name}' was created with custom `tools`, which cannot be "
+                "serialized or registered. Create the judge without `tools`, or register "
+                "the tools globally with `register_judge_tool`."
+            )
         pydantic_data = {
             "instructions": self._instructions,
             "model": self._model,
@@ -1072,6 +1116,8 @@ class InstructionsJudge(Judge):
             pydantic_data["generate_rationale_first"] = self._generate_rationale_first
         if self._include_timing_in_conversation:
             pydantic_data["include_timing_in_conversation"] = self._include_timing_in_conversation
+        if self._max_iterations is not None:
+            pydantic_data["max_iterations"] = self._max_iterations
 
         serialized_scorer = SerializedScorer(
             name=self.name,

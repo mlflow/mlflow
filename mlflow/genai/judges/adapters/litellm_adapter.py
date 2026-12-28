@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     import litellm
 
     from mlflow.entities.trace import Trace
+    from mlflow.genai.judges.tools.base import JudgeTool
     from mlflow.types.llm import ChatMessage
 
     # A conversation message on the litellm path is either a litellm.Message or a plain
@@ -234,6 +235,8 @@ def _invoke_litellm_and_handle_tools(
     inference_params: dict[str, Any] | None = None,
     base_url: str | None = None,
     extra_headers: dict[str, str] | None = None,
+    max_iterations: int | None = None,
+    tools: list["JudgeTool"] | None = None,
 ) -> InvokeLiteLLMOutput:
     """
     Invoke litellm with retry support and handle tool calling loop.
@@ -249,6 +252,10 @@ def _invoke_litellm_and_handle_tools(
                        schema-based extraction.
         inference_params: Optional dictionary of additional inference parameters to pass
                        to the model (e.g., temperature, top_p, max_tokens).
+        max_iterations: Optional cap on the tool-calling loop. None uses
+                       MLFLOW_JUDGE_MAX_ITERATIONS.
+        tools: Optional tools offered (and invoked) when a trace is passed. None uses
+                       every tool in the global registry; an empty list offers none.
 
     Returns:
         InvokeLiteLLMOutput containing:
@@ -303,10 +310,10 @@ def _invoke_litellm_and_handle_tools(
             api_base = None
             api_key = None
 
-    tools = []
+    tool_definitions = []
     if trace is not None:
-        judge_tools = list_judge_tools()
-        tools = [tool.get_definition().to_dict() for tool in judge_tools]
+        judge_tools = list_judge_tools() if tools is None else tools
+        tool_definitions = [tool.get_definition().to_dict() for tool in judge_tools]
 
     def _prune_messages_for_context_window() -> list[_LiteLLMMessage] | None:
         if provider == "gateway":
@@ -326,7 +333,8 @@ def _invoke_litellm_and_handle_tools(
 
     include_response_format = _MODEL_RESPONSE_FORMAT_CAPABILITIES.get(model, True)
 
-    max_iterations = MLFLOW_JUDGE_MAX_ITERATIONS.get()
+    if max_iterations is None:
+        max_iterations = MLFLOW_JUDGE_MAX_ITERATIONS.get()
     iteration_count = 0
     total_cost = None
     total_prompt_tokens = None
@@ -341,7 +349,7 @@ def _invoke_litellm_and_handle_tools(
                 response = _invoke_litellm(
                     litellm_model=model,
                     messages=messages,
-                    tools=tools,
+                    tools=tool_definitions,
                     num_retries=num_retries,
                     response_format=response_format,
                     include_response_format=include_response_format,
@@ -420,7 +428,9 @@ def _invoke_litellm_and_handle_tools(
                 )
                 for tc in message.tool_calls
             ]
-            tool_response_messages = _process_tool_calls(tool_calls=mlflow_tool_calls, trace=trace)
+            tool_response_messages = _process_tool_calls(
+                tool_calls=mlflow_tool_calls, trace=trace, tools=tools
+            )
             litellm_tool_messages: list[_LiteLLMMessage] = []
             for msg in tool_response_messages:
                 # An injected image user-turn carries multimodal LIST content, which the
@@ -623,6 +633,8 @@ class LiteLLMAdapter(BaseJudgeAdapter):
             inference_params=input_params.inference_params,
             base_url=input_params.base_url,
             extra_headers=input_params.extra_headers,
+            max_iterations=input_params.max_iterations,
+            tools=input_params.tools,
         )
 
         cleaned_response = _strip_markdown_code_blocks(output.response)
