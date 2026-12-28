@@ -2742,6 +2742,30 @@ class SearchLoggedModelsUtils(SearchUtils):
     VALID_ORDER_BY_ATTRIBUTE_KEYS = VALID_SEARCH_ATTRIBUTE_KEYS
 
     @classmethod
+    def _get_latest_metric_value(
+        cls,
+        metrics: list[Metric],
+        key: str,
+        datasets: list[dict[str, Any]] | None = None,
+    ) -> float | None:
+        # `model.metrics` has one entry per dataset for each key. Pick the latest one the same way
+        # as `_get_latest_logged_model_metrics_subquery` in the SQLAlchemy store.
+        latest_metric = max(
+            (
+                metric
+                for metric in metrics
+                if metric.key == key
+                and (
+                    not datasets
+                    or any(cls._is_metric_on_dataset(metric, dataset) for dataset in datasets)
+                )
+            ),
+            key=lambda metric: (metric.step, metric.timestamp, metric.value),
+            default=None,
+        )
+        return latest_metric.value if latest_metric else None
+
+    @classmethod
     def _does_logged_model_match_clause(
         cls,
         model: LoggedModel,
@@ -2756,14 +2780,7 @@ class SearchLoggedModelsUtils(SearchUtils):
         key = SearchUtils.translate_key_alias(key)
 
         if cls.is_metric(key_type, comparator):
-            matching_metrics = [metric for metric in model.metrics if metric.key == key]
-            if datasets:
-                matching_metrics = [
-                    metric
-                    for metric in matching_metrics
-                    if any(cls._is_metric_on_dataset(metric, dataset) for dataset in datasets)
-                ]
-            lhs = matching_metrics[0].value if matching_metrics else None
+            lhs = cls._get_latest_metric_value(model.metrics, key, datasets)
             value = float(value)
         elif cls.is_param(key_type, comparator):
             lhs = model.params.get(key, None)
@@ -2873,21 +2890,20 @@ class SearchLoggedModelsUtils(SearchUtils):
         cls,
         model: LoggedModel,
         order_by: OrderBy,
+        datasets: list[dict[str, Any]] | None = None,
     ):
         if "." in order_by.field_name:
             metric_key = order_by.field_name.split(".", 1)[1]
-            filtered_metrics = sorted(
+            latest_metric_value = cls._get_latest_metric_value(
                 [
                     m
                     for m in model.metrics
-                    if m.key == metric_key
-                    and (not order_by.dataset_name or m.dataset_name == order_by.dataset_name)
+                    if (not order_by.dataset_name or m.dataset_name == order_by.dataset_name)
                     and (not order_by.dataset_digest or m.dataset_digest == order_by.dataset_digest)
                 ],
-                key=lambda metric: metric.timestamp,
-                reverse=True,
+                metric_key,
+                datasets,
             )
-            latest_metric_value = None if len(filtered_metrics) == 0 else filtered_metrics[0].value
             return (
                 _LoggedModelMetricComp(latest_metric_value)
                 if order_by.ascending
@@ -2898,7 +2914,11 @@ class SearchLoggedModelsUtils(SearchUtils):
         return value if order_by.ascending else _Reversor(value)
 
     @classmethod
-    def _get_sort_key(cls, order_by_list: list[dict[str, Any]] | None):
+    def _get_sort_key(
+        cls,
+        order_by_list: list[dict[str, Any]] | None,
+        datasets: list[dict[str, Any]] | None = None,
+    ):
         parsed_order_by = list(map(cls.parse_order_by_for_logged_models, order_by_list or []))
 
         # Add a tie-breaker
@@ -2908,13 +2928,13 @@ class SearchLoggedModelsUtils(SearchUtils):
             parsed_order_by.append(cls.OrderBy("model_id"))
 
         return lambda logged_model: tuple(
-            cls._apply_reversor_for_logged_model(logged_model, order_by)
+            cls._apply_reversor_for_logged_model(logged_model, order_by, datasets)
             for order_by in parsed_order_by
         )
 
     @classmethod
-    def sort(cls, models, order_by_list):
-        return sorted(models, key=cls._get_sort_key(order_by_list))
+    def sort(cls, models, order_by_list, datasets: list[dict[str, Any]] | None = None):
+        return sorted(models, key=cls._get_sort_key(order_by_list, datasets))
 
 
 class _LoggedModelMetricComp:

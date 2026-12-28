@@ -354,6 +354,64 @@ def test_float_numeric_attribute_is_not_truncated_for_logged_models(
     assert [model.model_id for model in filtered] == expected_model_ids
 
 
+@pytest.mark.parametrize("reverse_metrics", [False, True])
+@pytest.mark.parametrize(
+    ("datasets", "filter_string", "expected_names"),
+    [
+        (None, None, ["train_step_2", "train_only", "same_step"]),
+        (None, "metrics.loss < 0.5", ["train_step_2", "train_only"]),
+        ([{"dataset_name": "test"}], None, ["same_step", "train_step_2"]),
+        ([{"dataset_name": "test"}], "metrics.loss < 0.5", ["same_step"]),
+        (
+            [{"dataset_name": "test", "dataset_digest": "digest"}],
+            "metrics.loss > 0.5",
+            ["train_step_2"],
+        ),
+        ([{"dataset_name": "train"}], "metrics.loss > 0.5", ["same_step"]),
+    ],
+)
+def test_logged_models_filter_and_sort_use_latest_metric_across_datasets(
+    datasets, filter_string, expected_names, reverse_metrics
+):
+    # Same rows and expectations as the SQLAlchemy store test
+    # `test_search_logged_models_datasets_narrow_metric_filter_and_order_by`.
+    rows = {
+        "train_step_2": [("train", 0.1, 1000, 2), ("test", 0.9, 2000, 1)],
+        "same_step": [("test", 0.4, 1000, 0), ("train", 0.6, 1001, 0)],
+        "train_only": [("train", 0.3, 1000, 0)],
+    }
+    models = [
+        LoggedModel(
+            experiment_id="0",
+            model_id=name,
+            name=name,
+            artifact_location=f"file:///tmp/{name}",
+            creation_timestamp=0,
+            last_updated_timestamp=0,
+            metrics=[
+                Metric(
+                    "loss",
+                    value,
+                    timestamp,
+                    step,
+                    model_id=name,
+                    dataset_name=dataset_name,
+                    dataset_digest="digest",
+                )
+                for dataset_name, value, timestamp, step in (
+                    reversed(metrics) if reverse_metrics else metrics
+                )
+            ],
+        )
+        for name, metrics in rows.items()
+    ]
+
+    filtered = SearchLoggedModelsUtils.filter_logged_models(models, filter_string, datasets)
+    ordered = SearchLoggedModelsUtils.sort(filtered, [{"field_name": "metrics.loss"}], datasets)
+
+    assert [model.name for model in ordered] == expected_names
+
+
 @pytest.mark.parametrize(
     ("filter_string", "parsed_filter"),
     [
