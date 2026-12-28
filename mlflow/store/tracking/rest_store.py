@@ -908,7 +908,7 @@ class RestStore(
             assessment.rationale = rationale
             mask.paths.append("rationale")
         if metadata is not None:
-            assessment.metadata.update(metadata)
+            assessment.metadata.update({k: str(v) for k, v in metadata.items()})
             mask.paths.append("metadata")
 
         req_body = message_to_json(update)
