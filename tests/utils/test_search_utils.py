@@ -443,6 +443,44 @@ def test_logged_models_filter_ranks_nan_metric_as_zero(
     assert filtered == ([model] if expected_match else [])
 
 
+@pytest.mark.parametrize("reverse_models", [False, True])
+@pytest.mark.parametrize(
+    ("ascending", "expected_names"),
+    [
+        (True, ["low", "high", "nan_new", "missing", "nan_old"]),
+        (False, ["high", "low", "nan_new", "missing", "nan_old"]),
+    ],
+)
+def test_logged_models_sort_places_nan_metric_last(ascending, expected_names, reverse_models):
+    # NaN and missing metrics tie, so the newest model comes first among them.
+    rows = [
+        ("high", 0.5, 0),
+        ("nan_old", float("nan"), 1),
+        ("missing", None, 2),
+        ("low", 0.1, 0),
+        ("nan_new", float("nan"), 3),
+    ]
+    models = [
+        LoggedModel(
+            experiment_id="0",
+            model_id=name,
+            name=name,
+            artifact_location=f"file:///tmp/{name}",
+            creation_timestamp=creation_timestamp,
+            last_updated_timestamp=creation_timestamp,
+            metrics=[] if value is None else [Metric("loss", value, 1000, 0)],
+        )
+        for name, value, creation_timestamp in rows
+    ]
+
+    ordered = SearchLoggedModelsUtils.sort(
+        models[::-1] if reverse_models else models,
+        [{"field_name": "metrics.loss", "ascending": ascending}],
+    )
+
+    assert [model.name for model in ordered] == expected_names
+
+
 @pytest.mark.parametrize(
     ("filter_string", "parsed_filter"),
     [

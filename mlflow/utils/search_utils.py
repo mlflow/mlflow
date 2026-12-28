@@ -2909,6 +2909,9 @@ class SearchLoggedModelsUtils(SearchUtils):
                 metric_key,
                 datasets,
             )
+            # The SQL store saves NaN as NULL, so sort NaN last like a missing metric.
+            if latest_metric_value is not None and math.isnan(latest_metric_value):
+                latest_metric_value = None
             return (
                 _LoggedModelMetricComp(latest_metric_value)
                 if order_by.ascending
