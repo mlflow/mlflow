@@ -177,6 +177,7 @@ client = genai.Client(
     api_key='dummy',
     http_options={
         'base_url': "${base}/gateway/gemini",
+        'api_version': 'v1beta',
     }
 )
 response = client.models.generate_content(
