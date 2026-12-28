@@ -946,7 +946,7 @@ class FileStore(AbstractStore):
             )
         ts = int(metric_parts[0])
         val = float(metric_parts[1])
-        step = int(metric_parts[2]) if len(metric_parts) == 3 else 0
+        step = int(metric_parts[2]) if len(metric_parts) >= 3 else 0
         dataset_name = str(metric_parts[3]) if len(metric_parts) == 5 else None
         dataset_digest = str(metric_parts[4]) if len(metric_parts) == 5 else None
         return Metric(

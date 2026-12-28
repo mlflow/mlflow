@@ -279,6 +279,31 @@ def test_migrate_deduplicates_metrics_relogged_by_log_model(
     assert sorted(rows) == sorted((m, ts, step) for m in model_ids for ts, step in [(1, 0), (2, 1)])
 
 
+def test_migrate_preserves_dataset_metric_steps_and_latest_value(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MLFLOW_ALLOW_FILE_STORE", "true")
+    source = tmp_path / "mlruns"
+    src = MlflowClient(tracking_uri=source.as_uri())
+    exp_id = src.create_experiment("exp")
+    run_id = src.create_run(exp_id).info.run_id
+    dataset = {"dataset_name": "ds", "dataset_digest": "abc"}
+    # The larger step has the smaller timestamp, so losing the steps changes the latest value
+    src.log_metric(run_id, "accuracy", 0.9, timestamp=1, step=10, **dataset)
+    src.log_metric(run_id, "accuracy", 0.5, timestamp=2, step=3, **dataset)
+
+    target_uri = f"sqlite:///{tmp_path / 'target.db'}"
+    migrate(source, target_uri, progress=False)
+
+    for client in (src, MlflowClient(tracking_uri=target_uri)):
+        history = client.get_metric_history(run_id, "accuracy")
+        assert sorted((m.timestamp, m.step, m.value) for m in history) == [
+            (1, 10, 0.9),
+            (2, 3, 0.5),
+        ]
+        assert client.get_run(run_id).data.metrics == {"accuracy": 0.9}
+
+
 def test_migrate_traces_truncates_legacy_promoted_dimensions(tmp_path: Path) -> None:
     exp_dir = tmp_path / "1"
     trace_dir = exp_dir / FileStore.TRACES_FOLDER_NAME / "tr-long-dimensions"
