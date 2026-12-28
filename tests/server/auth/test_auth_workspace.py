@@ -9120,7 +9120,7 @@ def _run_scorer_list_scope(rows):
 
 
 @pytest.mark.parametrize("parent_grant", [False, True])
-def test_scorer_scope_preserves_workspace_use_list_point_divergence(
+def test_scorer_scope_matches_point_routes_for_workspace_use(
     workspace_permission_setup, parent_grant
 ):
     store = workspace_permission_setup["store"]
@@ -9131,13 +9131,41 @@ def test_scorer_scope_preserves_workspace_use_list_point_divergence(
     with auth_module.app.test_request_context("/?experiment_id=1&name=a"):
         gate = auth_module._scorer_listing_gate(user)
         scope = auth_module._compile_scorer_list_scope(gate)
-        assert scope is None or scope.permits("1", "a")
+        assert scope is not None
+        assert not scope.permits("1", "a")
         assert not auth_module._get_permission_from_scorer_name().can_read
         assert auth_module.validate_can_read_scorer_list() is parent_grant
     with auth_module.app.test_request_context("/?experiment_ids=1"):
         assert auth_module.validate_can_read_scorer_list()
     with auth_module.app.test_request_context("/"):
         assert auth_module.validate_can_read_scorer_list()
+
+
+def test_scorer_list_scope_keeps_rows_readable_through_grants(workspace_permission_setup):
+    store = workspace_permission_setup["store"]
+    user = workspace_permission_setup["username"]
+    _set_workspace_permission(store, user, USE.name)
+    _grant(
+        store,
+        user,
+        "team-a",
+        [("experiment", "1", READ.name), ("scorer", "1/a", READ.name)],
+    )
+
+    rows = [
+        {"experiment_id": 1, "scorer_name": "a"},
+        {"experiment_id": 1, "scorer_name": "b"},
+        {"experiment_id": 2, "scorer_name": "a"},
+    ]
+    assert _run_scorer_list_scope(rows) == ["a"]
+
+
+def test_scorer_list_scope_lists_everything_for_workspace_manage(workspace_permission_setup):
+    rows = [
+        {"experiment_id": 1, "scorer_name": "a"},
+        {"experiment_id": 2, "scorer_name": "b"},
+    ]
+    assert _run_scorer_list_scope(rows) == ["a", "b"]
 
 
 def test_scorer_list_scope_honors_a_scorer_deny(workspace_permission_setup):

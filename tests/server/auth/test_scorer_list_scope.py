@@ -104,7 +104,7 @@ def test_factory_admin_and_unresolved(monkeypatch):
     assert not scope.permits("1", "a")
 
 
-def test_acceptance_and_preserved_workspace_use(monkeypatch):
+def test_acceptance_and_workspace_use(monkeypatch):
     grants = [RoleGrantRow("experiment", "1", "READ"), RoleGrantRow("scorer", "1/a", "READ")]
     scope = assert_equivalent(
         factory_gate(monkeypatch, grants), [("1", "a"), ("1", "b"), ("2", "a")]
@@ -119,7 +119,9 @@ def test_acceptance_and_preserved_workspace_use(monkeypatch):
         monkeypatch,
         [RoleGrantRow("workspace", "*", "USE"), RoleGrantRow("experiment", "1", "READ")],
     )
-    assert assert_equivalent(gate, [("1", "a")]) is None
+    assert not assert_equivalent(gate, [("1", "a")]).permits("1", "a")
+    gate = factory_gate(monkeypatch, [RoleGrantRow("workspace", "*", "USE")])
+    assert not assert_equivalent(gate, [("1", "a"), ("2", "b")]).permits("1", "a")
 
 
 def test_auth_failure_propagates(monkeypatch):
@@ -646,3 +648,24 @@ def test_scope_isolation_across_apps_and_workspace_changes(scoped_auth_app):
         response = app.test_client().get("/api/3.0/mlflow/scorers/list")
         assert response.status_code == 200
         assert not response.json.get("scorers")
+
+
+@pytest.mark.parametrize(
+    "path", ["/api/3.0/mlflow/scorers/list", "/ajax-api/3.0/mlflow/scorers/list"]
+)
+def test_list_scorers_does_not_treat_workspace_use_as_read(scoped_auth_app, path):
+    app, _, auth_store, e = scoped_auth_app
+    grant(auth_store, "alice", [("workspace", "*", "USE")])
+    grant(
+        auth_store,
+        "bob",
+        [
+            ("workspace", "*", "USE"),
+            ("experiment", e, "READ"),
+            ("scorer", scorer_row_key(e, "allowed"), "READ"),
+        ],
+    )
+    for user, expected in (("alice", set()), ("bob", {"allowed"})):
+        response = app.test_client().get(path, headers={"X-Test-User": user})
+        assert response.status_code == 200, response.json
+        assert {s["scorer_name"] for s in response.json.get("scorers", [])} == expected
