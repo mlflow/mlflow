@@ -91,7 +91,9 @@ class OnlineTraceScoringProcessor:
             trace_loader=OnlineTraceLoader(tracking_store),
             checkpoint_manager=OnlineTraceCheckpointManager(tracking_store, experiment_id),
             sampler=OnlineScorerSampler(
-                online_scorers, run_custom_scorers_on_host=container_scorer is None
+                online_scorers,
+                run_custom_scorers_on_host=container_scorer is None,
+                dialect=getattr(tracking_store, "db_type", None),
             ),
             experiment_id=experiment_id,
             container_scorer=container_scorer,

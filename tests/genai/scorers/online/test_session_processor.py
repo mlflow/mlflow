@@ -945,6 +945,24 @@ class _SessionBacklog:
         }
 
 
+def test_process_sessions_skips_only_scorers_with_disabled_rlike(store, caplog):
+    backlog = _SessionBacklog(
+        store,
+        [
+            make_online_scorer(
+                ConversationCompleteness(name="regex"), filter_string="tags.tier RLIKE '^vip'"
+            ),
+            make_online_scorer(ConversationCompleteness(name="plain")),
+        ],
+        offsets_ms=[0],
+        vip={0},
+    )
+
+    assert backlog.run_job() == {"plain": ["sess-000"]}
+    assert backlog.checkpoint == (0, "sess-000")
+    assert "Skipping scorer 'regex'" in caplog.text
+
+
 def test_process_sessions_capped_filter_group_keeps_its_own_position(store, small_session_cap):
     backlog = _SessionBacklog(
         store,

@@ -552,6 +552,22 @@ class _TraceBacklog:
         }
 
 
+def test_process_traces_skips_only_scorers_with_disabled_rlike(store, caplog):
+    backlog = _TraceBacklog(
+        store,
+        [
+            make_online_scorer(Completeness(name="regex"), filter_string="tags.tier RLIKE '^vip'"),
+            make_online_scorer(Completeness(name="plain")),
+        ],
+        offsets_ms=[0],
+        vip={0},
+    )
+
+    assert backlog.run_job() == {"plain": ["tr-000"]}
+    assert backlog.checkpoint == (0, "tr-000")
+    assert "Skipping scorer 'regex'" in caplog.text
+
+
 def test_process_traces_capped_filter_group_keeps_its_own_position(store, small_trace_cap):
     backlog = _TraceBacklog(
         store,

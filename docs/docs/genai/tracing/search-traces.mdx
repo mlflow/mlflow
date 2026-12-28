@@ -102,6 +102,10 @@ Only enable `RLIKE` if you trust everyone who can submit trace filters. Set
 `MLFLOW_ALLOW_UNSAFE_SQLITE_RLIKE=true` on the tracking server and restart it. The setting
 applies to all callers and workspaces. Setting it on a remote client has no effect.
 If you open the SQLite store directly, set the variable before starting your Python process.
+
+Before upgrading, check your online scorers for `RLIKE` filters. With `RLIKE` disabled,
+MLflow skips those scorers and logs a warning. Other scorers continue to run. Update the
+filters to resume scoring. MLflow also rejects new `RLIKE` filters for online scoring and issue detection.
 :::
 
 With `RLIKE` disabled, use `LIKE` or `ILIKE` for wildcard searches. For example, replace

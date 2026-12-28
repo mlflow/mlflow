@@ -3105,7 +3105,7 @@ def test_search_traces_sqlite_rlike_disabled_by_default(store, monkeypatch, filt
         pytest.skip("Only SQLite requires an opt-in for RLIKE.")
     monkeypatch.delenv(MLFLOW_ALLOW_UNSAFE_SQLITE_RLIKE.name, raising=False)
     exp_id = store.create_experiment("sqlite_rlike_disabled")
-    with pytest.raises(MlflowException, match="RLIKE is disabled by default on SQLite") as exc:
+    with pytest.raises(MlflowException, match="RLIKE operator is not supported on SQLite") as exc:
         store.search_traces([exp_id], filter_string=filter_string)
     assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
     assert MLFLOW_ALLOW_UNSAFE_SQLITE_RLIKE.name in str(exc.value)

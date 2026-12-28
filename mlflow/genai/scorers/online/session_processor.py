@@ -119,7 +119,9 @@ class OnlineSessionScoringProcessor:
             trace_loader=OnlineTraceLoader(tracking_store),
             checkpoint_manager=OnlineSessionCheckpointManager(tracking_store, experiment_id),
             sampler=OnlineScorerSampler(
-                online_scorers, run_custom_scorers_on_host=container_scorer is None
+                online_scorers,
+                run_custom_scorers_on_host=container_scorer is None,
+                dialect=getattr(tracking_store, "db_type", None),
             ),
             experiment_id=experiment_id,
             tracking_store=tracking_store,

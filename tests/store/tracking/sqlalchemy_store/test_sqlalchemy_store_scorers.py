@@ -30,10 +30,11 @@ from mlflow.entities.gateway_endpoint import (
 from mlflow.entities.span import create_mlflow_span
 from mlflow.entities.trace_info import TraceInfo
 from mlflow.entities.trace_state import TraceState
+from mlflow.environment_variables import MLFLOW_ALLOW_UNSAFE_SQLITE_RLIKE
 from mlflow.exceptions import MlflowException
 from mlflow.genai import scorer as scorer_decorator
 from mlflow.protos.databricks_pb2 import TEMPORARILY_UNAVAILABLE
-from mlflow.store.db.db_types import MSSQL, MYSQL
+from mlflow.store.db.db_types import MSSQL, MYSQL, SQLITE
 from mlflow.store.db.utils import _get_managed_session_maker
 from mlflow.store.tracking.dbmodels.models import SqlOnlineScoringConfig, SqlScorer
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
@@ -1192,6 +1193,29 @@ def test_upsert_online_scoring_config_validates_filter_string(store: SqlAlchemyS
             sample_rate=0.5,
             filter_string="this is not a valid filter !!@@##",
         )
+
+
+def test_upsert_online_scoring_config_sqlite_rlike(store, monkeypatch):
+    if store.db_type != SQLITE:
+        pytest.skip("SQLite only")
+
+    experiment_id = store.create_experiment("sqlite_rlike")
+    with mock.patch.object(store, "get_gateway_endpoint", return_value=_mock_gateway_endpoint()):
+        store.register_scorer(experiment_id, "judge", _gateway_model_scorer_json())
+
+    upsert = partial(
+        store.upsert_online_scoring_config,
+        experiment_id=experiment_id,
+        scorer_name="judge",
+        filter_string="trace.name rlike '^predict'",
+    )
+    with monkeypatch.context() as m:
+        m.setenv(MLFLOW_ALLOW_UNSAFE_SQLITE_RLIKE.name, "true")
+        assert upsert(sample_rate=1.0).sample_rate == 1.0
+
+    with pytest.raises(MlflowException, match="RLIKE operator is not supported"):
+        upsert(sample_rate=0.5)
+    assert upsert(sample_rate=0.0).sample_rate == 0.0
 
 
 def test_upsert_online_scoring_config_disables_scorer_with_unparsable_stored_filter(

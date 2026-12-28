@@ -12096,6 +12096,18 @@ def test_detect_issues_handler_rejects_traces_from_another_experiment(
             id="malformed_filter",
         ),
         pytest.param(
+            {
+                "experiment_id": "exp-123",
+                "model": "gateway:/e",
+                "filter_string": "trace.name rlike '^predict'",
+            },
+            {},
+            {},
+            "INVALID_PARAMETER_VALUE",
+            "RLIKE operator is not supported",
+            id="disabled_rlike",
+        ),
+        pytest.param(
             {"experiment_id": "exp-123", "model": "gateway:/e"},
             {"MLFLOW_SERVER_ENABLE_JOB_EXECUTION": "false"},
             {},
@@ -12128,6 +12140,7 @@ def test_detect_issues_handler_rejects_before_creating_a_run(
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     for key, value in env.items():
         monkeypatch.setenv(key, value)
+    mock_tracking_store.db_type = SQLITE
     mock_tracking_store.get_experiment.return_value = _detection_experiment(tags)
 
     with (
