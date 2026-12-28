@@ -2760,7 +2760,12 @@ class SearchLoggedModelsUtils(SearchUtils):
                     or any(cls._is_metric_on_dataset(metric, dataset) for dataset in datasets)
                 )
             ),
-            key=lambda metric: (metric.step, metric.timestamp, metric.value),
+            key=lambda metric: (
+                metric.step,
+                metric.timestamp,
+                # NaN compares false with everything, so `max` would depend on the logging order.
+                0 if math.isnan(metric.value) else metric.value,
+            ),
             default=None,
         )
         return latest_metric.value if latest_metric else None

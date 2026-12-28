@@ -412,6 +412,37 @@ def test_logged_models_filter_and_sort_use_latest_metric_across_datasets(
     assert [model.name for model in ordered] == expected_names
 
 
+@pytest.mark.parametrize("reverse_metrics", [False, True])
+@pytest.mark.parametrize(
+    ("value", "filter_string", "expected_match"),
+    [
+        (0.6, "metrics.loss > 0.5", True),
+        # NaN ranks as 0, so it is the latest value here and doesn't match.
+        (-0.6, "metrics.loss < 0", False),
+    ],
+)
+def test_logged_models_filter_ranks_nan_metric_as_zero(
+    value, filter_string, expected_match, reverse_metrics
+):
+    metrics = [
+        Metric("loss", float("nan"), 1000, 0, dataset_name="train", dataset_digest="digest"),
+        Metric("loss", value, 1000, 0, dataset_name="test", dataset_digest="digest"),
+    ]
+    model = LoggedModel(
+        experiment_id="0",
+        model_id="model",
+        name="model",
+        artifact_location="file:///tmp/model",
+        creation_timestamp=0,
+        last_updated_timestamp=0,
+        metrics=metrics[::-1] if reverse_metrics else metrics,
+    )
+
+    filtered = SearchLoggedModelsUtils.filter_logged_models([model], filter_string)
+
+    assert filtered == ([model] if expected_match else [])
+
+
 @pytest.mark.parametrize(
     ("filter_string", "parsed_filter"),
     [
