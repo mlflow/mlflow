@@ -2,9 +2,9 @@ import types
 from typing import Any, Literal, Union, get_args, get_origin
 
 from mlflow.genai.judges.base import Judge
-from mlflow.genai.judges.tools.base import JudgeTool
 from mlflow.genai.judges.instructions_judge import InstructionsJudge
 from mlflow.genai.judges.model_api import ModelAPI
+from mlflow.genai.judges.tools.base import JudgeTool
 from mlflow.telemetry.events import MakeJudgeEvent
 from mlflow.telemetry.track import record_usage_event
 

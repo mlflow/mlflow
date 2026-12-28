@@ -20,8 +20,8 @@ from mlflow.utils.providers import _lookup_model_info
 
 if TYPE_CHECKING:
     from mlflow.entities.trace import Trace
-    from mlflow.genai.judges.tools.base import JudgeTool
     from mlflow.gateway.providers.base import BaseProvider
+    from mlflow.genai.judges.tools.base import JudgeTool
     from mlflow.types.llm import ChatMessage, ToolCall
 
 from mlflow.entities.assessment import Feedback

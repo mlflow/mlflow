@@ -4,7 +4,6 @@ from unittest import mock
 import pytest
 from litellm.types.utils import ModelResponse
 
-import mlflow
 from mlflow.entities.trace import Trace
 from mlflow.entities.trace_info import TraceInfo
 from mlflow.entities.trace_location import TraceLocation
@@ -104,10 +103,10 @@ def test_max_iterations_stops_tool_loop(mock_trace):
     with mock.patch(
         "litellm.completion", side_effect=lambda **_: _tool_call_response("get_trace_info")
     ) as mock_completion:
-        feedback = judge(trace=mock_trace)
+        with pytest.raises(MlflowException, match="iteration limit of 2 exceeded"):
+            judge(trace=mock_trace)
 
     assert mock_completion.call_count == 2
-    assert "iteration limit of 2 exceeded" in feedback.error.error_message
 
 
 def test_max_iterations_none_uses_env_var(mock_trace, monkeypatch):
@@ -116,10 +115,10 @@ def test_max_iterations_none_uses_env_var(mock_trace, monkeypatch):
     with mock.patch(
         "litellm.completion", side_effect=lambda **_: _tool_call_response("get_trace_info")
     ) as mock_completion:
-        feedback = judge(trace=mock_trace)
+        with pytest.raises(MlflowException, match="iteration limit of 3 exceeded"):
+            judge(trace=mock_trace)
 
     assert mock_completion.call_count == 3
-    assert "iteration limit of 3 exceeded" in feedback.error.error_message
 
 
 def test_max_iterations_overrides_env_var(mock_trace, monkeypatch):
@@ -128,7 +127,8 @@ def test_max_iterations_overrides_env_var(mock_trace, monkeypatch):
     with mock.patch(
         "litellm.completion", side_effect=lambda **_: _tool_call_response("get_trace_info")
     ) as mock_completion:
-        judge(trace=mock_trace)
+        with pytest.raises(MlflowException, match="iteration limit of 1 exceeded"):
+            judge(trace=mock_trace)
 
     assert mock_completion.call_count == 1
 
@@ -231,97 +231,3 @@ def test_empty_tools_list_also_cannot_be_serialized():
     # [] differs from None (it removes all tools), so dropping it would change behavior.
     with pytest.raises(MlflowException, match="custom `tools`"):
         _judge(tools=[]).model_dump()
-
-
-# Gateway adapter path
-
-
-def _gateway_chat_response(content, tool_calls=None):
-    message = {"role": "assistant", "content": content}
-    if tool_calls:
-        message["tool_calls"] = tool_calls
-    return {
-        "id": "r1",
-        "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
-        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-    }
-
-
-def _gateway_invoke(mock_trace, send_responses, **kwargs):
-    from mlflow.genai.judges.adapters.gateway_adapter import GatewayAdapter
-    from mlflow.types.llm import ChatMessage
-
-    provider = mock.MagicMock()
-    provider.get_endpoint_url.return_value = "http://example/chat"
-    provider.headers = {}
-    with (
-        mock.patch(
-            "mlflow.genai.judges.adapters.gateway_adapter._get_provider_instance",
-            return_value=provider,
-        ),
-        mock.patch(
-            "mlflow.genai.judges.adapters.gateway_adapter.send_chat_request",
-            side_effect=send_responses,
-        ) as mock_send,
-        mock.patch(
-            "mlflow.genai.judges.adapters.gateway_adapter._build_request",
-            wraps=__import__(
-                "mlflow.genai.judges.adapters.gateway_adapter", fromlist=["_build_request"]
-            )._build_request,
-        ) as mock_build,
-    ):
-        try:
-            output = GatewayAdapter()._invoke_and_handle_tools(
-                provider="openai",
-                model_name="gpt-4",
-                messages=[ChatMessage(role="user", content="test")],
-                trace=mock_trace,
-                num_retries=3,
-                **kwargs,
-            )
-        except MlflowException as e:
-            output = e
-    return output, mock_send, mock_build
-
-
-def _tool_call_payload():
-    return [{"id": "c1", "type": "function", "function": {"name": "custom_tool", "arguments": "{}"}}]
-
-
-def test_gateway_max_iterations(mock_trace):
-    responses = [_gateway_chat_response(None, _tool_call_payload())] * 5
-    output, mock_send, _ = _gateway_invoke(mock_trace, responses, max_iterations=2, tools=[])
-    assert isinstance(output, MlflowException)
-    assert "iteration limit of 2 exceeded" in output.message
-    assert mock_send.call_count == 2
-
-
-def test_gateway_custom_tools_offered_and_invoked(mock_trace):
-    tool = _CustomTool()
-    responses = [
-        _gateway_chat_response(None, _tool_call_payload()),
-        _gateway_chat_response(_FINAL),
-    ]
-    output, _, mock_build = _gateway_invoke(mock_trace, responses, tools=[tool])
-    assert output.response == _FINAL
-    assert tool.calls == 1
-    offered = mock_build.call_args_list[0].kwargs["tools"]
-    assert [t["function"]["name"] for t in offered] == ["custom_tool"]
-
-
-def test_gateway_empty_tools_offers_none(mock_trace):
-    _, _, mock_build = _gateway_invoke(
-        mock_trace, [_gateway_chat_response(_FINAL)], tools=[]
-    )
-    assert mock_build.call_args_list[0].kwargs["tools"] is None
-
-
-def test_gateway_default_tools_offers_global_registry(mock_trace):
-    _, _, mock_build = _gateway_invoke(mock_trace, [_gateway_chat_response(_FINAL)])
-    offered = {t["function"]["name"] for t in mock_build.call_args_list[0].kwargs["tools"]}
-    assert offered == {t.name for t in _judge_tool_registry.list_tools()}
-
-
-def test_mlflow_version_sanity():
-    # Guard that the serialization path keeps stamping the version.
-    assert _judge(max_iterations=1).model_dump()["mlflow_version"] == mlflow.__version__

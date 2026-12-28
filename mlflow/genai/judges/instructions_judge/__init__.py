@@ -15,7 +15,6 @@ from mlflow.entities.trace import Trace
 from mlflow.exceptions import MlflowException
 from mlflow.gateway.constants import GatewayCaller
 from mlflow.genai.judges.base import Judge, JudgeField
-from mlflow.genai.judges.tools.base import JudgeTool
 from mlflow.genai.judges.constants import (
     _RATIONALE_FIELD_DESCRIPTION,
     _RESULT_FIELD_DESCRIPTION,
@@ -31,6 +30,7 @@ from mlflow.genai.judges.structured_judge import (
     _is_gateway_model,
     _is_gateway_system_one_rejection,
 )
+from mlflow.genai.judges.tools.base import JudgeTool
 from mlflow.genai.judges.typesafe import (
     _GatewayEndpointNotSystemOne,
     _invoke_typesafe_judge,

@@ -27,10 +27,11 @@ from mlflow.genai.judges.adapters.gateway_adapter import (
     _should_proactively_prune,
 )
 from mlflow.genai.judges.adapters.utils import ChatCompletionError, is_context_window_error
+from mlflow.genai.judges.tools.base import JudgeTool
 from mlflow.genai.judges.utils.tool_calling_utils import _remove_oldest_tool_call_pair
 from mlflow.genai.utils.gateway_utils import GatewayConfig, gateway_caller
 from mlflow.metrics.genai.model_utils import _get_provider_instance, _MlflowGatewayProvider
-from mlflow.types.llm import ChatMessage
+from mlflow.types.llm import ChatMessage, ToolDefinition
 
 
 @pytest.fixture
@@ -838,7 +839,7 @@ def test_tool_calling_loop_preserves_gemini_thought_signatures(
         )
     responses.append(response([{"text": json.dumps({"result": "yes", "rationale": "ok"})}]))
 
-    def process_tool_calls(tool_calls, trace):
+    def process_tool_calls(tool_calls, trace, tools=None):
         return [
             ChatMessage(
                 role="tool",
@@ -1869,3 +1870,103 @@ def test_invoke_and_handle_tools_attributes_calls_to_the_owning_feature(caller, 
         )
 
     assert captured_headers[MLFLOW_GATEWAY_CALLER_HEADER] == expected
+
+
+# --- per-judge max_iterations / tools ---
+
+
+class _CustomJudgeTool(JudgeTool):
+    def __init__(self):
+        self.calls = 0
+
+    @property
+    def name(self) -> str:
+        return "custom_tool"
+
+    def get_definition(self) -> ToolDefinition:
+        return ToolDefinition(
+            function={
+                "name": "custom_tool",
+                "description": "A custom tool",
+                "parameters": {"type": "object", "properties": {}, "required": []},
+            },
+            type="function",
+        )
+
+    def invoke(self, trace, **kwargs) -> str:
+        self.calls += 1
+        return "custom_result"
+
+
+_CUSTOM_TOOL_CALL = [
+    {"id": "c1", "type": "function", "function": {"name": "custom_tool", "arguments": "{}"}}
+]
+
+
+def _run_tool_loop(mock_trace, responses, **kwargs):
+    with (
+        mock.patch(
+            "mlflow.genai.judges.adapters.gateway_adapter._get_provider_instance",
+            return_value=_mock_provider(),
+        ),
+        mock.patch(
+            "mlflow.genai.judges.adapters.gateway_adapter.send_chat_request",
+            side_effect=responses,
+        ) as mock_send,
+    ):
+        try:
+            return (
+                GatewayAdapter()._invoke_and_handle_tools(
+                    provider="openai",
+                    model_name="gpt-4",
+                    messages=[ChatMessage(role="user", content="test")],
+                    trace=mock_trace,
+                    num_retries=3,
+                    **kwargs,
+                ),
+                mock_send,
+            )
+        except MlflowException as e:
+            return e, mock_send
+
+
+def test_max_iterations_argument_overrides_env_var(mock_trace, monkeypatch):
+    monkeypatch.setenv("MLFLOW_JUDGE_MAX_ITERATIONS", "10")
+    responses = [_chat_response(None, tool_calls=_CUSTOM_TOOL_CALL)] * 5
+    error, mock_send = _run_tool_loop(
+        mock_trace, responses, max_iterations=2, tools=[_CustomJudgeTool()]
+    )
+
+    assert "iteration limit of 2 exceeded" in error.message
+    assert mock_send.call_count == 2
+
+
+def test_custom_tools_are_offered_and_invoked(mock_trace):
+    tool = _CustomJudgeTool()
+    responses = [
+        _chat_response(None, tool_calls=_CUSTOM_TOOL_CALL),
+        _chat_response('{"result": "yes", "rationale": "ok"}'),
+    ]
+    output, mock_send = _run_tool_loop(mock_trace, responses, tools=[tool])
+
+    assert json.loads(output.response) == {"result": "yes", "rationale": "ok"}
+    assert tool.calls == 1
+    first_payload = mock_send.call_args_list[0].kwargs["payload"]
+    assert [t["function"]["name"] for t in first_payload["tools"]] == ["custom_tool"]
+
+
+def test_empty_tools_list_sends_no_tool_definitions(mock_trace):
+    _, mock_send = _run_tool_loop(
+        mock_trace, [_chat_response('{"result": "yes", "rationale": "ok"}')], tools=[]
+    )
+    assert "tools" not in mock_send.call_args.kwargs["payload"]
+
+
+def test_tools_none_sends_global_registry(mock_trace):
+    from mlflow.genai.judges.tools import list_judge_tools
+
+    _, mock_send = _run_tool_loop(
+        mock_trace, [_chat_response('{"result": "yes", "rationale": "ok"}')]
+    )
+    sent = {t["function"]["name"] for t in mock_send.call_args.kwargs["payload"]["tools"]}
+    assert sent == {t.name for t in list_judge_tools()}
