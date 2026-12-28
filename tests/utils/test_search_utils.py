@@ -436,6 +436,87 @@ def test_span_filter_list_rejects_invalid_values(literal):
 
 
 @pytest.mark.parametrize(
+    ("filter_string", "expected"),
+    [
+        (
+            "skill = 'code-review'",
+            {"type": "attribute", "key": "skill", "comparator": "=", "value": "code-review"},
+        ),
+        (
+            "skill = '@acme/code-review/1'",
+            {
+                "type": "attribute",
+                "key": "skill",
+                "comparator": "=",
+                "value": "@acme/code-review/1",
+            },
+        ),
+        (
+            "skill = 'shared:code-review/1'",
+            {
+                "type": "attribute",
+                "key": "skill",
+                "comparator": "=",
+                "value": "shared:code-review/1",
+            },
+        ),
+    ],
+)
+def test_skill_trace_filter_parses_valid_expression(filter_string, expected):
+    assert SearchTraceUtils.parse_search_filter_for_search_traces(filter_string) == [expected]
+
+
+@pytest.mark.parametrize(
+    "filter_string",
+    [
+        "skill != 'code-review'",
+        "skill.workspace = 'shared'",
+        "skill.workspace LIKE 'shared'",
+        "skill.name != 'code-review'",
+        "skill.organization = 'acme'",
+        "skill = 'code_review'",
+        "skill = 'code-review@production'",
+        "skill = '@acme'",
+        "skill = 'code-review/latest'",
+        "skill = 'code-review/²'",
+        "skill = ':code-review/1'",
+        "skill = 'shared:'",
+        "skill = 'Shared:code-review/1'",
+        "skill = 'shared:code:review/1'",
+    ],
+)
+def test_skill_trace_filter_rejects_invalid_expression(filter_string):
+    with pytest.raises(MlflowException, match="(?i)skill|comparator|identity|version|workspace"):
+        SearchTraceUtils.parse_search_filter_for_search_traces(filter_string)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("code-review", (None, "", "code-review", None)),
+        ("@acme/code-review/1", (None, "acme", "code-review", 1)),
+        ("shared:code-review/1", ("shared", "", "code-review", 1)),
+        ("shared:@acme/code-review", ("shared", "acme", "code-review", None)),
+    ],
+)
+def test_skill_trace_filter_parses_workspace_qualified_identity(value, expected):
+    assert SearchTraceUtils._parse_skill_filter_identity(value) == expected
+
+
+def test_skill_trace_filter_is_rejected_for_in_memory_traces():
+    # Stores without SQL, such as the FileStore, filter traces in memory. Skill links live
+    # only in the SQL store, so they must reject the filter instead of failing on lookup.
+    trace = TraceInfo(
+        trace_id="t1",
+        trace_location=trace_location.TraceLocation.from_experiment_id("0"),
+        request_time=0,
+        state=TraceState.OK,
+    )
+    with pytest.raises(MlflowException, match="Skill filtering requires database support"):
+        SearchTraceUtils.filter([trace], "skill = 'code-review/1'")
+
+
+@pytest.mark.parametrize(
     ("filter_string", "error_message"),
     [
         ("metric.acc >= 0.94; metrics.rmse < 1", "Search filter contained multiple expression"),

@@ -328,6 +328,7 @@ from mlflow.tracing.analysis import TraceFilterCorrelationResult
 from mlflow.tracing.constant import SpansLocation, TraceTagKey
 from mlflow.tracing.utils import build_otel_context
 from mlflow.utils.mlflow_tags import (
+    LINKED_SKILL_TRACE_TAGS,
     MLFLOW_ARTIFACT_LOCATION,
     MLFLOW_CUSTOM_VIEW_TAG_PREFIX,
     MLFLOW_ISSUE_DETECTION_ERROR,
@@ -5759,6 +5760,7 @@ def test_delete_trace_tag_v3_handler(mock_get_request_message, mock_tracking_sto
 @pytest.mark.parametrize(
     "tag_key",
     [
+        *LINKED_SKILL_TRACE_TAGS,
         MLFLOW_ARTIFACT_LOCATION,
         TraceTagKey.SPANS_LOCATION,
         TraceTagKey.ARCHIVE_LOCATION,
@@ -5784,6 +5786,7 @@ def test_delete_trace_tag_v2_handler_rejects_immutable_tags(
 @pytest.mark.parametrize(
     "tag_key",
     [
+        *LINKED_SKILL_TRACE_TAGS,
         MLFLOW_ARTIFACT_LOCATION,
         TraceTagKey.SPANS_LOCATION,
         TraceTagKey.ARCHIVE_LOCATION,
@@ -5889,6 +5892,7 @@ def test_set_trace_tag_v3_handler(mock_get_request_message, mock_tracking_store)
 @pytest.mark.parametrize(
     "tag_key",
     [
+        *LINKED_SKILL_TRACE_TAGS,
         MLFLOW_ARTIFACT_LOCATION,
         TraceTagKey.SPANS_LOCATION,
         TraceTagKey.ARCHIVE_LOCATION,
@@ -5913,6 +5917,7 @@ def test_set_trace_tag_v2_handler_rejects_immutable_tags(
 @pytest.mark.parametrize(
     "tag_key",
     [
+        *LINKED_SKILL_TRACE_TAGS,
         MLFLOW_ARTIFACT_LOCATION,
         TraceTagKey.SPANS_LOCATION,
         TraceTagKey.ARCHIVE_LOCATION,
@@ -5972,6 +5977,7 @@ def test_start_trace_v3_handler_drops_immutable_tags(mock_get_request_message, m
             TraceTagKey.SPANS_LOCATION: "archive_repo",
             TraceTagKey.ARCHIVE_LOCATION: "file:///tmp/archive",
             TraceTagKey.ARCHIVAL_FAILURE: "failed",
+            **dict.fromkeys(LINKED_SKILL_TRACE_TAGS, "client-supplied"),
             "user_tag": "v",
         },
     )
