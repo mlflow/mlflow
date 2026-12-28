@@ -50,7 +50,7 @@ _ROW_COUNT_QUERIES: dict[str, str] = {
     "metrics": "SELECT COUNT(*) FROM metrics",
     "latest_metrics": "SELECT COUNT(*) FROM latest_metrics",
     "datasets": "SELECT COUNT(*) FROM datasets",
-    "inputs": "SELECT COUNT(*) FROM inputs WHERE source_type = 'DATASET'",
+    "inputs": "SELECT COUNT(*) FROM inputs WHERE source_type IN ('DATASET', 'RUN_INPUT')",
     "input_tags": "SELECT COUNT(*) FROM input_tags",
     "outputs": "SELECT COUNT(*) FROM inputs WHERE source_type = 'RUN_OUTPUT'",
     "traces": "SELECT COUNT(*) FROM trace_info",

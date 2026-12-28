@@ -316,10 +316,9 @@ def migrate_datasets(session: Session, mlruns: Path, stats: MigrationStats) -> N
 def _migrate_datasets_for_experiment(
     session: Session, exp_dir: Path, exp_id: int, stats: MigrationStats
 ) -> None:
+    # This directory exists only if a dataset input was logged. Don't return early when it's
+    # missing, since runs can still have model inputs.
     datasets_dir = exp_dir / FileStore.DATASETS_FOLDER_NAME
-    if not datasets_dir.is_dir():
-        return
-
     dataset_uuid_map: dict[str, str] = {}  # dataset_dir_name -> dataset_uuid
 
     for ds_dir_name in list_subdirs(datasets_dir):

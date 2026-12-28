@@ -12,6 +12,7 @@ from mlflow.entities import (
     Experiment,
     Feedback,
     IssueReference,
+    LoggedModelInput,
     Metric,
     Run,
     ViewType,
@@ -152,6 +153,27 @@ def test_model_inputs(clients: Clients) -> None:
         all_src_model_inputs.extend(src_mi)
 
     assert len(all_src_model_inputs) > 0
+
+
+def test_migrate_model_inputs_without_dataset_inputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("MLFLOW_ALLOW_FILE_STORE", "true")
+    source = tmp_path / "mlruns"
+    src = MlflowClient(tracking_uri=source.as_uri())
+    exp_id = src.create_experiment("exp")
+    run_id = src.create_run(exp_id).info.run_id
+    model_id = src.create_logged_model(exp_id, name="model").model_id
+    src.log_inputs(run_id, models=[LoggedModelInput(model_id=model_id)])
+    assert not (source / exp_id / FileStore.DATASETS_FOLDER_NAME).exists()
+
+    target_uri = f"sqlite:///{tmp_path / 'target.db'}"
+    migrate(source, target_uri, progress=False)
+
+    dst = MlflowClient(tracking_uri=target_uri)
+    assert [m.model_id for m in dst.get_run(run_id).inputs.model_inputs] == [model_id]
+    summary_rows = [line.split() for line in capsys.readouterr().out.splitlines()]
+    assert ["inputs", "1", "1"] in summary_rows
 
 
 def test_traces(clients: Clients) -> None:
