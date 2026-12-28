@@ -53,7 +53,7 @@ uv run python -I "$tmp_dir/work/seed_eval.py"
 - `evaluation-runs-list-ui`: `$browser open "http://localhost:3000/experiments#/experiments/<experiment_id>/evaluation-runs"`, then `$browser wait 5000`. `$browser snapshot -i` shows two run rows, each with `button "Edit quality criteria: Not set"`, and an `is_short` column with the values 0 and 1.
 - `quality-criteria-ui`: click the first `button "Edit quality criteria: Not set"` by its ref and run `$browser wait 600`. `dialog "Define run quality criteria"` has a rule already filled in: Metric `is_short/mean`, Passes when `≥`, and Target 0.9. Click "Save criteria" by its ref and run `$browser wait 1500`. Do the same for the other run. The buttons now read "Edit quality criteria: Does not meet quality criteria: is_short/mean" for the run with 0, and "Edit quality criteria: Meets all quality criteria" for the run with 1. Confirm with `curl -sS "http://localhost:5000/api/2.0/mlflow/runs/get?run_id=<run_id>"`, whose tags include `mlflow.genaiEvaluate.qualityCriteria`.
 - `evaluation-setup-ui`: click `button "Run evaluation"` by its ref and run `$browser wait 700`. `dialog "Set up an evaluation"` has the buttons "Evaluate traces", "Use code", and "Cancel".
-- `runs-list-cli-filter`: run ``MLFLOW_TRACKING_URI=http://localhost:5000 uv run mlflow runs list --experiment-id <experiment_id> --filter-string 'metrics.`is_short/mean` > 0.5'``. The table lists only the first run.
+- `runs-list-cli-filter`: run `` MLFLOW_TRACKING_URI=http://localhost:5000 uv run mlflow runs list --experiment-id <experiment_id> --filter-string 'metrics.`is_short/mean` > 0.5' ``. The table lists only the first run.
 
 ## Gotchas
 

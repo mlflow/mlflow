@@ -5,6 +5,8 @@ paths:
   - mlflow/gateway
   - mlflow/server/gateway_api.py
   - mlflow/server/handlers.py
+  - mlflow/store/tracking/gateway
+  - mlflow/utils/crypto.py
 ---
 
 # AI Gateway administration
