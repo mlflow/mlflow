@@ -2080,6 +2080,7 @@ mlflow.tracing.context
 mlflow.tracing.disable
 mlflow.tracing.disable_notebook_display
 mlflow.tracing.enable
+mlflow.tracing.enable_attachments
 mlflow.tracing.enable_notebook_display
 mlflow.tracing.get_bridged_tracer_provider
 mlflow.tracing.get_default_trace_location
