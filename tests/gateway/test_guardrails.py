@@ -927,9 +927,9 @@ def test_gateway_judge_caller_credentials_take_precedence_over_netrc(
     ):
         guard._invoke_judge(inputs=_make_request(), auth_headers=auth_headers)
 
-    assert send.call_args.args[1].headers.get("Authorization") == expected
-    # Skip unrelated requests, such as the model catalog fetch.
+    # Skip unrelated requests, such as the model catalog and telemetry config fetches.
     judge_calls = [c for c in send.call_args_list if c.args[1].url.startswith(guard.gateway_uri)]
+    assert judge_calls[-1].args[1].headers.get("Authorization") == expected
     assert mock_sleep.call_count == len(judge_calls) - 1
 
 
