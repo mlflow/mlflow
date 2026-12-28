@@ -157,27 +157,27 @@ export function startTimeLabelToStartEndTime(
   switch (startTimeLabel) {
     case 'LAST_HOUR':
       return {
-        startTime: new Date(new Date(dateNow).setUTCHours(new Date().getUTCHours() - 1)).toISOString(),
+        startTime: new Date(new Date(dateNow).setUTCHours(dateNow.getUTCHours() - 1)).toISOString(),
         endTime: dateNow.toISOString(),
       };
     case 'LAST_24_HOURS':
       return {
-        startTime: new Date(new Date(dateNow).setUTCDate(new Date().getUTCDate() - 1)).toISOString(),
+        startTime: new Date(new Date(dateNow).setUTCDate(dateNow.getUTCDate() - 1)).toISOString(),
         endTime: dateNow.toISOString(),
       };
     case 'LAST_7_DAYS':
       return {
-        startTime: new Date(new Date(dateNow).setUTCDate(new Date().getUTCDate() - 7)).toISOString(),
+        startTime: new Date(new Date(dateNow).setUTCDate(dateNow.getUTCDate() - 7)).toISOString(),
         endTime: dateNow.toISOString(),
       };
     case 'LAST_30_DAYS':
       return {
-        startTime: new Date(new Date(dateNow).setUTCDate(new Date().getUTCDate() - 30)).toISOString(),
+        startTime: new Date(new Date(dateNow).setUTCDate(dateNow.getUTCDate() - 30)).toISOString(),
         endTime: dateNow.toISOString(),
       };
     case 'LAST_YEAR':
       return {
-        startTime: new Date(new Date(dateNow).setUTCFullYear(new Date().getUTCFullYear() - 1)).toISOString(),
+        startTime: new Date(new Date(dateNow).setUTCFullYear(dateNow.getUTCFullYear() - 1)).toISOString(),
         endTime: dateNow.toISOString(),
       };
     case 'ALL':
