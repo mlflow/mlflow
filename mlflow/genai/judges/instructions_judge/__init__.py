@@ -84,6 +84,10 @@ def _attribute_gateway_calls(call):
     return wrapper
 
 
+def _is_pydantic_model_type(t: Any) -> bool:
+    return isinstance(t, type) and issubclass(t, pydantic.BaseModel)
+
+
 class InstructionsJudge(Judge):
     """
     A judge that evaluates traces based on user-provided instructions.
@@ -784,6 +788,16 @@ class InstructionsJudge(Judge):
         else:
             feedback = _invoke_chat()
 
+        if _is_pydantic_model_type(self._feedback_value_type) and feedback.error is None:
+            try:
+                answer = self._feedback_value_type.model_validate(feedback.value)
+            except pydantic.ValidationError as e:
+                raise MlflowException(
+                    f"Judge answer does not match {self._feedback_value_type.__name__}: {e}"
+                ) from e
+            # Feedback values are logged as JSON, so keep the plain dict, not the model.
+            feedback.value = answer.model_dump(mode="json")
+
         # Surface the judge instructions in assessment metadata so the UI can
         # show the criterion that was evaluated alongside each result.
         feedback.metadata = {**(feedback.metadata or {}), "guideline": self._instructions}
@@ -1058,6 +1072,12 @@ class InstructionsJudge(Judge):
             "instructions": self._instructions,
             "model": self._model,
         }
+        if _is_pydantic_model_type(self._feedback_value_type):
+            raise MlflowException.invalid_parameter_value(
+                f"Judge '{self.name}' uses a pydantic BaseModel feedback_value_type "
+                f"({self._feedback_value_type.__name__}) and cannot be serialized or registered. "
+                "Use a primitive, Literal, dict or list feedback_value_type to register it."
+            )
         if self._feedback_value_type is not None:
             pydantic_data["feedback_value_type"] = self._serialize_feedback_value_type(
                 self._feedback_value_type

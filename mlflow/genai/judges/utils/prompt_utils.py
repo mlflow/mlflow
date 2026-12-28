@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, get_origin
+
+import pydantic
 
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import BAD_REQUEST
@@ -35,6 +38,9 @@ def format_type(value_type: Any) -> str:
         return value_type.__name__
     elif get_origin(value_type) is Literal:
         return str(value_type).replace("typing.", "")
+    elif isinstance(value_type, type) and issubclass(value_type, pydantic.BaseModel):
+        # Spell out the structure for models that don't get the schema as a response_format.
+        return f"JSON object matching this schema: {json.dumps(value_type.model_json_schema())}"
     # dict and list
     return str(value_type)
 

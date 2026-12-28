@@ -2,7 +2,7 @@ import types
 from typing import Any, Literal, Union, get_args, get_origin
 
 from mlflow.genai.judges.base import Judge
-from mlflow.genai.judges.instructions_judge import InstructionsJudge
+from mlflow.genai.judges.instructions_judge import InstructionsJudge, _is_pydantic_model_type
 from mlflow.genai.judges.model_api import ModelAPI
 from mlflow.telemetry.events import MakeJudgeEvent
 from mlflow.telemetry.track import record_usage_event
@@ -33,9 +33,13 @@ def _validate_feedback_value_type(feedback_value_type: Any) -> None:
     - Literal types with PbValueType values
     - dict[str, PbValueType]
     - list[PbValueType]
+    - a pydantic BaseModel subclass (the value is the validated answer as a dict)
     """
 
     from mlflow.entities.assessment import PbValueType
+
+    if _is_pydantic_model_type(feedback_value_type):
+        return
 
     # Check for basic PbValueType (float, int, str, bool)
     pb_value_types = get_args(PbValueType)
@@ -105,8 +109,7 @@ def _validate_feedback_value_type(feedback_value_type: Any) -> None:
     raise MlflowException.invalid_parameter_value(
         f"Unsupported feedback_value_type: {feedback_value_type}. "
         f"Supported types (FeedbackValueType): str, int, float, bool, Literal[...], "
-        f"as well as a dict and list of these types. "
-        f"Pydantic BaseModel types are not supported."
+        f"a dict and list of these types, or a pydantic BaseModel subclass."
     )
 
 
@@ -155,8 +158,13 @@ def make_judge(
                         - dict[str, int | float | str | bool]: Dictionary with string keys and
                           int, float, str, or bool values.
                         - list[int | float | str | bool]: List of int, float, str, or bool values
-
-                        Note: Pydantic BaseModel types are not supported.
+                        - A pydantic ``BaseModel`` subclass: the model must answer in that
+                          structure (a strict JSON schema), and ``Feedback.value`` is the
+                          validated answer as a JSON-compatible dict
+                          (``model_dump(mode="json")``). Use it to answer several items in
+                          one call, e.g. a model with a ``units: list[Answer]`` field. An answer
+                          that fails validation raises an ``MlflowException``. Judges with a
+                          BaseModel type cannot be serialized or registered.
         inference_params: Optional dictionary of inference parameters to pass to the model
                         (e.g., temperature, top_p, max_tokens). These parameters allow
                         fine-grained control over the model's behavior during evaluation.
