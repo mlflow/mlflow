@@ -1,4 +1,5 @@
 import mimetypes
+import re
 import uuid
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -6,6 +7,8 @@ from urllib.parse import parse_qs, urlencode, urlparse
 from mlflow.exceptions import MlflowException
 
 _VOLUMES_PATH_PREFIX = "/Volumes/"
+# Finds `mlflow-attachment://` references anywhere in text, such as a serialized span.
+_ATTACHMENT_REF_RE = re.compile(r"mlflow-attachment://[^\s\"'\\]+")
 
 
 def _volume_full_name(volume_path: str) -> str | None:
@@ -17,7 +20,9 @@ def _volume_full_name(volume_path: str) -> str | None:
     if not volume_path.startswith(_VOLUMES_PATH_PREFIX):
         return None
     parts = volume_path[len(_VOLUMES_PATH_PREFIX) :].split("/")
-    if len(parts) < 4 or not all(parts):
+    # `.` and `..` segments are rejected because they'd point outside the Volume named by the
+    # first three segments.
+    if len(parts) < 4 or not all(parts) or any(part in {".", ".."} for part in parts):
         return None
     return ".".join(parts[:3])
 

@@ -102,7 +102,12 @@ def test_ref_with_volume_path_round_trips():
 
 @pytest.mark.parametrize(
     "volume_path",
-    ["/tmp/photo.png", "/Volumes/main/agents/media", "/Volumes/main//media/photo.png"],
+    [
+        "/tmp/photo.png",
+        "/Volumes/main/agents/media",
+        "/Volumes/main//media/photo.png",
+        "/Volumes/main/agents/media/../other/photo.png",
+    ],
 )
 def test_ref_rejects_volume_path_outside_a_volume(volume_path):
     att = Attachment(content_type="image/png", content_bytes=b"data")
@@ -112,7 +117,11 @@ def test_ref_rejects_volume_path_outside_a_volume(volume_path):
 
 @pytest.mark.parametrize(
     "query",
-    ["volume_path=%2Ftmp%2Fphoto.png", "volume_path=%2FVolumes%2Fmain%2Fagents%2Fmedia"],
+    [
+        "volume_path=%2Ftmp%2Fphoto.png",
+        "volume_path=%2FVolumes%2Fmain%2Fagents%2Fmedia",
+        "volume_path=%2FVolumes%2Fmain%2Fagents%2Fmedia%2F..%2Fother%2Fphoto.png",
+    ],
 )
 def test_parse_ref_rejects_volume_path_outside_a_volume(query):
     ref = f"mlflow-attachment://abc?content_type=image%2Fpng&trace_id=tr-1&size=4&{query}"
@@ -127,6 +136,9 @@ def test_parse_ref_rejects_volume_path_outside_a_volume(query):
         ("/Volumes/main/agents/media", None),
         ("/Volumes/main/agents/media/", None),
         ("/tmp/main/agents/media/photo.png", None),
+        ("/Volumes/main/agents/media/../other/photo.png", None),
+        ("/Volumes/main/agents/../../photo.png", None),
+        ("/Volumes/main/agents/./photo.png", None),
     ],
 )
 def test_volume_full_name(volume_path, expected):

@@ -124,6 +124,37 @@ def test_setting_inputs_again_drops_volumes_no_longer_referenced():
     assert _logged_referenced_volumes(root.trace_id) == ["main.claims.photos"]
 
 
+def test_trace_records_volumes_of_references_inside_text_and_dict_keys():
+    photo = _volume_ref("/Volumes/main/claims/photos/a.png")
+    media = _volume_ref("/Volumes/main/agents/media/tr/b.png")
+    with mlflow.start_span(name="root") as root:
+        root.set_inputs({"note": f"see {photo} for the damage", "by_ref": {media: "chart"}})
+
+    assert _logged_referenced_volumes(root.trace_id) == ["main.agents.media", "main.claims.photos"]
+
+
+def test_volume_stays_recorded_when_another_span_recomputes_during_an_update(monkeypatch):
+    import mlflow.entities.span as span_module
+
+    find_referenced_volumes = span_module._find_referenced_volumes
+    with mlflow.start_span(name="root") as root:
+        root.set_inputs({"photo": _volume_ref("/Volumes/main/claims/photos/a.png")})
+        with mlflow.start_span(name="model") as child:
+            # Another span combines the trace's Volumes while the root's references are being
+            # found again, as a parallel span update could.
+            def find_while_another_span_recomputes(serialized):
+                child._update_trace_referenced_volumes()
+                return find_referenced_volumes(serialized)
+
+            monkeypatch.setattr(
+                span_module, "_find_referenced_volumes", find_while_another_span_recomputes
+            )
+            root.set_inputs({"photo": _volume_ref("/Volumes/main/claims/photos/a.png")})
+            monkeypatch.setattr(span_module, "_find_referenced_volumes", find_referenced_volumes)
+
+    assert _logged_referenced_volumes(root.trace_id) == ["main.claims.photos"]
+
+
 def test_trace_without_volume_references_records_no_volumes():
     with mlflow.start_span(name="root") as span:
         span.set_inputs({

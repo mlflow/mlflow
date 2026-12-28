@@ -26,7 +26,7 @@ from mlflow.entities.span_log_level import SpanLogLevel
 from mlflow.entities.span_status import SpanStatus, SpanStatusCode
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
-from mlflow.tracing.attachments import Attachment, _volume_full_name
+from mlflow.tracing.attachments import _ATTACHMENT_REF_RE, Attachment, _volume_full_name
 from mlflow.tracing.constant import (
     MAX_CHARS_IN_TRACE_INFO_METADATA,
     TRACE_ID_V4_PREFIX,
@@ -823,24 +823,18 @@ def _warn_referenced_volume_name_too_long(volume: str):
     )
 
 
-def _find_referenced_volumes(value: Any) -> set[str]:
+def _find_referenced_volumes(serialized: str) -> set[str]:
     """
     Return the full names of the Unity Catalog Volumes that ``mlflow-attachment://`` references
-    in ``value`` point to.
+    in a serialized attribute point to. References are found anywhere in the text, the same way
+    readers such as ``get_span_image`` find them, so a reference inside a longer string or a dict
+    key counts too.
     """
     volumes = set()
-    pending = [value]
-    while pending:
-        item = pending.pop()
-        if isinstance(item, str):
-            if item.startswith("mlflow-attachment://") and (
-                (parsed := Attachment.parse_ref(item)) and parsed["volume_path"]
-            ):
-                volumes.add(_volume_full_name(parsed["volume_path"]))
-        elif isinstance(item, dict):
-            pending.extend(item.values())
-        elif isinstance(item, list):
-            pending.extend(item)
+    for ref in _ATTACHMENT_REF_RE.findall(serialized):
+        if (parsed := Attachment.parse_ref(ref)) and parsed["volume_path"]:
+            if volume := _volume_full_name(parsed["volume_path"]):
+                volumes.add(volume)
     return volumes
 
 
@@ -982,20 +976,29 @@ class LiveSpan(Span):
 
     def _update_referenced_volumes(self, attr_key: str):
         """Record the Unity Catalog Volumes that references in the attribute point to."""
+        from mlflow.tracing.trace_manager import InMemoryTraceManager
+
         if not self._is_recording():
             return
-        previous = self._referenced_volumes.pop(attr_key, set())
         serialized = self._span.attributes.get(attr_key)
         # Cheap check on the serialized text first, so values without Volume references aren't
-        # walked.
+        # scanned.
         if isinstance(serialized, str) and "volume_path=" in serialized:
-            volumes = _find_referenced_volumes(self._attributes.get(attr_key))
+            volumes = _find_referenced_volumes(serialized)
         else:
             volumes = set()
-        if volumes:
-            self._referenced_volumes[attr_key] = volumes
-        if volumes != previous:
-            self._update_trace_referenced_volumes()
+        if not volumes and attr_key not in self._referenced_volumes:
+            return
+        # Spans combine every span's references under the trace manager's lock, so this span's
+        # are replaced under it too, never leaving a moment where they're missing.
+        with InMemoryTraceManager.get_instance().get_trace(self.trace_id):
+            previous = self._referenced_volumes.get(attr_key, set())
+            if volumes:
+                self._referenced_volumes[attr_key] = volumes
+            else:
+                self._referenced_volumes.pop(attr_key, None)
+            if volumes != previous:
+                self._update_trace_referenced_volumes()
 
     def _update_trace_referenced_volumes(self):
         from mlflow.tracing.trace_manager import InMemoryTraceManager
