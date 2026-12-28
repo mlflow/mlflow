@@ -361,14 +361,15 @@ storage:
   mountPath: /mlflow
 
 # CPU and memory resource requests and limits for the mlflow container.
+# With background jobs on (the default), an idle server with 4 workers uses about 3 GiB.
 resources:
   {}
   # limits:
   #   cpu: 500m
-  #   memory: 512Mi
+  #   memory: 4Gi
   # requests:
   #   cpu: 250m
-  #   memory: 256Mi
+  #   memory: 3Gi
 
 # Annotations added to the MLflow pod.
 podAnnotations: {}

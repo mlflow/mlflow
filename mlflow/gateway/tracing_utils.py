@@ -13,6 +13,10 @@ from opentelemetry.trace import Status, StatusCode
 import mlflow
 from mlflow.entities import LiveSpan, SpanStatus, SpanStatusCode, SpanType
 from mlflow.entities.trace_location import MlflowExperimentLocation
+from mlflow.environment_variables import (
+    MLFLOW_ENABLE_ASYNC_TRACE_LOGGING,
+    MLFLOW_USE_BATCH_SPAN_PROCESSOR,
+)
 from mlflow.gateway.config import GatewayRequestType
 from mlflow.gateway.constants import MLFLOW_GATEWAY_CALLER_HEADER, GatewaySpanAttributeKey
 from mlflow.gateway.schemas.chat import StreamResponsePayload
@@ -350,6 +354,13 @@ def _maybe_create_distributed_span(
                 └── model/<provider>/<m>   # (one per non-root gateway span)
     """
     if not request_headers or not _has_traceparent(request_headers):
+        return
+
+    # The gateway doesn't know the caller's experiment, so these spans go to the server's own one.
+    # In batches they can be stored before the caller's trace, which then belongs to the wrong
+    # experiment, and the caller's own spans are rejected. Autologging sends `traceparent` by
+    # default, so skip the spans until the caller's experiment can be determined.
+    if MLFLOW_ENABLE_ASYNC_TRACE_LOGGING.get() and MLFLOW_USE_BATCH_SPAN_PROCESSOR.get():
         return
 
     gateway_trace_id = None

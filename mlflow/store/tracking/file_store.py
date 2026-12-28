@@ -946,7 +946,7 @@ class FileStore(AbstractStore):
             )
         ts = int(metric_parts[0])
         val = float(metric_parts[1])
-        step = int(metric_parts[2]) if len(metric_parts) == 3 else 0
+        step = int(metric_parts[2]) if len(metric_parts) >= 3 else 0
         dataset_name = str(metric_parts[3]) if len(metric_parts) == 5 else None
         dataset_digest = str(metric_parts[4]) if len(metric_parts) == 5 else None
         return Metric(
@@ -1780,6 +1780,7 @@ class FileStore(AbstractStore):
             _validate_tag_name(key)
             _validate_file_store_key(key)
             tag_path = os.path.join(trace_dir, sub_folder, key)
+            make_containing_dirs(tag_path)
             # value are written as strings
             write_to(tag_path, self._writable_value(value))
 
@@ -2743,7 +2744,7 @@ class FileStore(AbstractStore):
             models = self._list_models(experiment_id)
             all_models.extend(models)
         filtered = SearchLoggedModelsUtils.filter_logged_models(all_models, filter_string, datasets)
-        sorted_logged_models = SearchLoggedModelsUtils.sort(filtered, order_by)
+        sorted_logged_models = SearchLoggedModelsUtils.sort(filtered, order_by, datasets)
         logged_models, next_page_token = SearchLoggedModelsUtils.paginate(
             sorted_logged_models, page_token, max_results
         )

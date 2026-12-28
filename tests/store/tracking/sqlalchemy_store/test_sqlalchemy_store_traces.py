@@ -66,7 +66,7 @@ from mlflow.protos.databricks_pb2 import (
 from mlflow.store.artifact.artifact_repo import ArtifactRepository
 from mlflow.store.db.db_types import MSSQL, MYSQL, POSTGRES, SQLITE
 from mlflow.store.db.utils import _get_managed_session_maker
-from mlflow.store.tracing.sqlalchemy_store import SqlAlchemyTraceStore
+from mlflow.store.tracing.sqlalchemy_store import SqlAlchemyTraceStore, _batch_span_ids_by_size
 from mlflow.store.tracking.dbmodels.models import (
     SqlSpan,
     SqlSpanMetrics,
@@ -9816,10 +9816,10 @@ def test_archive_traces_noops_when_candidate_becomes_stale(store: SqlAlchemyStor
 
     from mlflow.store.artifact.artifact_repo import ArtifactRepository
 
-    original_upload_archived_trace_data_bytes = ArtifactRepository.upload_archived_trace_data_bytes
+    original_upload_archived_trace_data_file = ArtifactRepository._upload_archived_trace_data_file
 
-    def upload_bytes_and_mutate(self, data):
-        original_upload_archived_trace_data_bytes(self, data)
+    def upload_file_and_mutate(self, local_file):
+        original_upload_archived_trace_data_file(self, local_file)
         store.log_spans(exp_id, [create_test_span(trace_id, span_id=412)])
 
     with TempDir() as tmp:
@@ -9834,7 +9834,7 @@ def test_archive_traces_noops_when_candidate_becomes_stale(store: SqlAlchemyStor
             / "traces.pb"
         )
         with mock.patch.object(
-            ArtifactRepository, "upload_archived_trace_data_bytes", new=upload_bytes_and_mutate
+            ArtifactRepository, "_upload_archived_trace_data_file", new=upload_file_and_mutate
         ):
             archived = _archive_traces(
                 store,
@@ -9975,22 +9975,22 @@ def test_archive_traces_continues_after_upload_failure_and_cleans_up_completed_a
 
     from mlflow.store.artifact.artifact_repo import ArtifactRepository
 
-    original_upload_archived_trace_data_bytes = ArtifactRepository.upload_archived_trace_data_bytes
+    original_upload_archived_trace_data_file = ArtifactRepository._upload_archived_trace_data_file
     call_count = [0]
 
-    def upload_bytes_with_failure(self, data):
+    def upload_file_with_failure(self, local_file):
         call_count[0] += 1
         if call_count[0] == 1:
             raise RuntimeError("simulated archive upload failure")
-        return original_upload_archived_trace_data_bytes(self, data)
+        return original_upload_archived_trace_data_file(self, local_file)
 
     with TempDir() as tmp:
         archive_root = Path(tmp.path("archive"))
         archive_root.mkdir()
         with mock.patch.object(
             ArtifactRepository,
-            "upload_archived_trace_data_bytes",
-            new=upload_bytes_with_failure,
+            "_upload_archived_trace_data_file",
+            new=upload_file_with_failure,
         ):
             archived = _archive_traces(
                 store,
@@ -10129,7 +10129,7 @@ def test_archive_traces_marks_serializer_failures_as_malformed_and_excludes_retr
         archive_root = Path(tmp.path("archive"))
         archive_root.mkdir()
         with mock.patch(
-            "mlflow.store.tracing.sqlalchemy_store.spans_to_traces_data_pb",
+            "mlflow.store.tracing.sqlalchemy_store.TracesDataPbWriter.add",
             side_effect=MlflowException.invalid_parameter_value("simulated malformed trace"),
         ):
             archived = _archive_traces(
@@ -10221,7 +10221,7 @@ def test_archive_traces_raises_unexpected_deserialization_errors(
         archive_root.mkdir()
         with mock.patch.object(
             store.trace_store,
-            "_serialize_trace_archival_span_rows_to_pb",
+            "_write_trace_archival_file",
             side_effect=RuntimeError("simulated unexpected serialize failure"),
         ):
             with pytest.raises(RuntimeError, match="simulated unexpected serialize failure"):
@@ -10275,7 +10275,7 @@ def test_archive_traces_leaves_retryable_errors_retryable(store: SqlAlchemyStore
         archive_root.mkdir()
         with mock.patch.object(
             ArtifactRepository,
-            "upload_archived_trace_data_bytes",
+            "_upload_archived_trace_data_file",
             side_effect=error,
         ):
             archived = _archive_traces(
@@ -10358,6 +10358,144 @@ def test_archive_traces_leaves_sqlalchemy_errors_retryable(
     assert TraceExperimentTagKey.ARCHIVE_NOW not in store.get_experiment(exp_id).tags
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        MlflowException("simulated db failure"),
+        OSError("simulated full disk"),
+    ],
+    ids=["db-error", "disk-error"],
+)
+def test_archive_traces_leaves_span_read_and_write_errors_retryable(
+    store: SqlAlchemyStore, tmp_path: Path, error: Exception
+):
+    exp_id = store.create_experiment("archive-retryable-staging-error")
+    trace_id = "tr-retryable-staging-error"
+    now_millis = 62 * 24 * 60 * 60 * 1000
+    _create_trace(store, trace_id, exp_id, request_time=now_millis - 2 * 24 * 60 * 60 * 1000)
+    store.log_spans(exp_id, [create_test_span(trace_id, span_id=591)])
+
+    with mock.patch.object(
+        store.trace_store, "_iter_span_contents", side_effect=error
+    ) as mock_iter:
+        archived = _archive_traces(
+            store,
+            default_trace_archival_location=tmp_path.as_uri(),
+            default_retention="1d",
+            now_millis=now_millis,
+        )
+
+    mock_iter.assert_called_once()
+    assert archived == 0
+    trace_info = store.get_trace_info(trace_id)
+    assert trace_info.tags[TraceTagKey.SPANS_LOCATION] == SpansLocation.TRACKING_STORE.value
+    assert TraceTagKey.ARCHIVAL_FAILURE not in trace_info.tags
+
+
+def test_write_trace_archival_file_rejects_changed_trace(store: SqlAlchemyStore, tmp_path: Path):
+    exp_id = store.create_experiment("archive-changed-before-read")
+    trace_id = "tr-changed-before-read"
+    _create_trace(store, trace_id, exp_id)
+    store.log_spans(exp_id, [create_test_span(trace_id, span_id=592)])
+    _, db_payload_generation = store.trace_store._load_trace_archival_data(trace_id)
+    store.log_spans(exp_id, [create_test_span(trace_id, span_id=593)])
+
+    archive_file = tmp_path / "traces.pb"
+    with pytest.raises(MlflowException, match="changed while it was being archived"):
+        store.trace_store._write_trace_archival_file(trace_id, db_payload_generation, archive_file)
+    assert not archive_file.exists()
+
+
+def test_iter_span_contents_reads_spans_in_batches(store: SqlAlchemyStore):
+    exp_id = store.create_experiment("archive-batched-read")
+    trace_id = "tr-batched-read"
+    _create_trace(store, trace_id, exp_id)
+    store.log_spans(exp_id, [create_test_span(trace_id, span_id=i) for i in range(1, 6)])
+    _, db_payload_generation = store.trace_store._load_trace_archival_data(trace_id)
+    with store.ManagedSessionMaker() as session:
+        expected = [
+            content
+            for (content,) in session
+            .query(SqlSpan.content)
+            .filter(SqlSpan.trace_id == trace_id)
+            .order_by(SqlSpan.span_id)
+        ]
+
+    content_queries = []
+
+    def record_content_query(conn, cursor, statement, parameters, context, executemany):
+        if statement.startswith("SELECT spans.content"):
+            content_queries.append(statement)
+
+    sqlalchemy.event.listen(store.engine, "before_cursor_execute", record_content_query)
+    try:
+        with mock.patch("mlflow.store.tracing.sqlalchemy_store._ARCHIVAL_BATCH_MAX_SPANS", 2):
+            contents = list(store.trace_store._iter_span_contents(trace_id, db_payload_generation))
+    finally:
+        sqlalchemy.event.remove(store.engine, "before_cursor_execute", record_content_query)
+
+    assert contents == expected
+    assert len(contents) == 5
+    assert len(content_queries) == 3
+
+
+@pytest.mark.parametrize(
+    ("lengths", "expected"),
+    [
+        ([], []),
+        ([1, 1, 1, 1], [["0", "1", "2"], ["3"]]),
+        ([5, 5, 1], [["0", "1"], ["2"]]),
+        ([1, 50, 1], [["0"], ["1"], ["2"]]),
+    ],
+    ids=["empty", "span-limit", "size-limit", "oversized-span"],
+)
+def test_batch_span_ids_by_size(lengths: list[int], expected: list[list[str]]):
+    with (
+        mock.patch("mlflow.store.tracing.sqlalchemy_store._ARCHIVAL_BATCH_MAX_SPANS", 3),
+        mock.patch("mlflow.store.tracing.sqlalchemy_store._ARCHIVAL_BATCH_MAX_CONTENT_LENGTH", 10),
+    ):
+        span_sizes = [(str(i), length) for i, length in enumerate(lengths)]
+        assert list(_batch_span_ids_by_size(span_sizes)) == expected
+
+
+def test_archive_traces_does_not_hold_whole_trace_in_memory(store: SqlAlchemyStore, tmp_path: Path):
+    exp_id = store.create_experiment("archive-memory")
+    trace_id = "tr-archive-memory"
+    now_millis = 63 * 24 * 60 * 60 * 1000
+    num_spans = 50
+    _create_trace(store, trace_id, exp_id, request_time=now_millis - 2 * 24 * 60 * 60 * 1000)
+    store.log_spans(
+        exp_id,
+        [
+            create_test_span(trace_id, span_id=i, attributes={"payload": "x" * 200_000})
+            for i in range(1, num_spans + 1)
+        ],
+    )
+
+    with (
+        mock.patch("mlflow.tracing.otel.otel_archival._MAX_IN_MEMORY_SPANS_BYTES", 1024),
+        mock.patch(
+            "mlflow.store.tracing.sqlalchemy_store._ARCHIVAL_BATCH_MAX_CONTENT_LENGTH", 500_000
+        ),
+    ):
+        tracemalloc.start()
+        try:
+            archived = _archive_traces(
+                store,
+                default_trace_archival_location=tmp_path.as_uri(),
+                default_retention="1d",
+                now_millis=now_millis,
+            )
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+    assert archived == 1
+    [archive_file] = tmp_path.rglob("traces.pb")
+    assert peak < archive_file.stat().st_size / 2
+    assert len(store.get_trace(trace_id).data.spans) == num_spans
+
+
 def test_archive_traces_keeps_archive_now_when_matching_traces_are_transiently_blocked(
     store: SqlAlchemyStore,
 ):
@@ -10427,7 +10565,7 @@ def test_log_spans_then_start_trace_advances_db_payload_generation(store: SqlAlc
     store.log_spans(experiment_id, [span])
     snapshot = store.trace_store._load_trace_archival_data(trace_id)
     assert snapshot is not None
-    _, db_payload_generation, _ = snapshot
+    _, db_payload_generation = snapshot
     assert db_payload_generation == 1
 
     trace_info_for_start = TraceInfo(
@@ -10661,7 +10799,7 @@ def test_finalize_archived_trace_rejects_stale_snapshot_generation(store: SqlAlc
 
     snapshot = store.trace_store._load_trace_archival_data(trace_id)
     assert snapshot is not None
-    _, db_payload_generation, _ = snapshot
+    _, db_payload_generation = snapshot
     assert db_payload_generation == 0
 
     store.log_spans(
@@ -10727,12 +10865,12 @@ def test_archive_traces_upload_race_cleans_payload_and_retries_safely(store: Sql
     from mlflow.store.artifact.artifact_repository_registry import get_artifact_repository
     from mlflow.tracing.otel.otel_archival import TRACE_ARCHIVAL_FILENAME
 
-    original_upload_archived_trace_data_bytes = ArtifactRepository.upload_archived_trace_data_bytes
+    original_upload_archived_trace_data_file = ArtifactRepository._upload_archived_trace_data_file
     uploaded_uris = []
 
-    def upload_bytes_and_mutate(self, data):
+    def upload_file_and_mutate(self, local_file):
         uploaded_uris.append(self.artifact_uri)
-        original_upload_archived_trace_data_bytes(self, data)
+        original_upload_archived_trace_data_file(self, local_file)
         store.log_spans(
             exp_id,
             [
@@ -10749,7 +10887,7 @@ def test_archive_traces_upload_race_cleans_payload_and_retries_safely(store: Sql
         archive_root = Path(tmp.path("archive"))
         archive_root.mkdir()
         with mock.patch.object(
-            ArtifactRepository, "upload_archived_trace_data_bytes", new=upload_bytes_and_mutate
+            ArtifactRepository, "_upload_archived_trace_data_file", new=upload_file_and_mutate
         ):
             archived = _archive_traces(
                 store,
@@ -10948,7 +11086,7 @@ def test_finalize_archived_trace_rejects_writer_after_finalization(store: SqlAlc
 
     snapshot = store.trace_store._load_trace_archival_data(trace_id)
     assert snapshot is not None
-    _, db_payload_generation, _ = snapshot
+    _, db_payload_generation = snapshot
     assert store.trace_store._finalize_archived_trace(
         trace_id=trace_id,
         artifact_uri="file:///unused-archive-root",
@@ -11009,9 +11147,10 @@ def test_archive_traces_stale_malformed_snapshot_does_not_mark_new_generation_te
             .update({SqlSpan.content: "not-json"}, synchronize_session=False)
         )
 
-    original_serialize = store.trace_store._serialize_trace_archival_span_rows_to_pb
+    original_iter_span_contents = store.trace_store._iter_span_contents
 
-    def serialize_after_repair(span_rows):
+    def read_before_repair(trace_id, db_payload_generation):
+        contents = list(original_iter_span_contents(trace_id, db_payload_generation))
         store.log_spans(
             exp_id,
             [
@@ -11023,16 +11162,16 @@ def test_archive_traces_stale_malformed_snapshot_does_not_mark_new_generation_te
                 )
             ],
         )
-        return original_serialize(span_rows)
+        yield from contents
 
     with TempDir() as tmp:
         archive_root = Path(tmp.path("archive"))
         archive_root.mkdir()
         with mock.patch.object(
             store.trace_store,
-            "_serialize_trace_archival_span_rows_to_pb",
-            side_effect=serialize_after_repair,
-        ):
+            "_iter_span_contents",
+            side_effect=read_before_repair,
+        ) as mock_iter:
             archived = _archive_traces(
                 store,
                 default_trace_archival_location=archive_root.as_uri(),
@@ -11040,6 +11179,7 @@ def test_archive_traces_stale_malformed_snapshot_does_not_mark_new_generation_te
                 now_millis=now_millis,
             )
 
+    mock_iter.assert_called_once()
     assert archived == 0
     trace_info = store.get_trace_info(trace_id)
     assert trace_info.tags[TraceTagKey.SPANS_LOCATION] == SpansLocation.TRACKING_STORE.value
@@ -11073,23 +11213,23 @@ def test_archive_traces_keeps_unsupported_archive_repository_retryable(
 
     from mlflow.store.artifact.artifact_repo import ArtifactRepository
 
-    original_upload_archived_trace_data_bytes = ArtifactRepository.upload_archived_trace_data_bytes
+    original_upload_archived_trace_data_file = ArtifactRepository._upload_archived_trace_data_file
 
-    def upload_bytes_unsupported(self, data):
+    def upload_file_unsupported(self, local_file):
         if fail_trace_id in self.artifact_uri:
             raise MlflowNotImplementedException(
                 "Databricks trace artifact repositories do not yet support ARCHIVE_REPO trace "
                 "payloads."
             )
-        return original_upload_archived_trace_data_bytes(self, data)
+        return original_upload_archived_trace_data_file(self, local_file)
 
     with TempDir() as tmp:
         archive_root = Path(tmp.path("archive"))
         archive_root.mkdir()
         with mock.patch.object(
             ArtifactRepository,
-            "upload_archived_trace_data_bytes",
-            new=upload_bytes_unsupported,
+            "_upload_archived_trace_data_file",
+            new=upload_file_unsupported,
         ):
             archived = _archive_traces(
                 store,

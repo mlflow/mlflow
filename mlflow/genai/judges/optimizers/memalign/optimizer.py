@@ -1,5 +1,6 @@
 import copy
 import logging
+import threading
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
@@ -219,6 +220,23 @@ settings come from the optimizer.
 )
 
 
+class _LazyInitLock:
+    """Lock that copies and pickles as a new, unlocked lock, so judges holding one still can."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+
+    def __enter__(self) -> None:
+        self._lock.acquire()
+
+    def __exit__(self, *_: Any) -> None:
+        self._lock.release()
+
+    # Also used by copy.copy and copy.deepcopy.
+    def __reduce__(self) -> tuple[type["_LazyInitLock"], tuple[()]]:
+        return type(self), ()
+
+
 @format_docstring(_MODEL_API_DOC)
 class MemoryAugmentedJudge(Judge):
     """
@@ -285,6 +303,7 @@ class MemoryAugmentedJudge(Judge):
         )
         self._embedding_dim = embedding_dim
         self._retrieval_fields = retrieval_fields
+        self._lazy_init_lock = _LazyInitLock()
 
         # Always store trace IDs for serialization
         self._episodic_trace_ids: list[str] = []
@@ -590,19 +609,27 @@ class MemoryAugmentedJudge(Judge):
         2. Fetches traces by ID and reconstructs episodic memory
         3. Builds the episodic memory search index
 
-        No-op if already initialized (checked via _embedder not being None).
+        No-op if already initialized (checked via _embedder not being None). Concurrent callers
+        wait for the load. If it fails, the error is raised and the next call retries.
         """
-        if self._embedder is not None:
-            return
+        # Check _embedder only under the lock: it is set before the memory is loaded.
+        with self._lazy_init_lock:
+            if self._embedder is not None:
+                return
 
-        self._base_signature = create_dspy_signature(self._base_judge)
+            self._base_signature = create_dspy_signature(self._base_judge)
+            self._embedder = _build_embedder(self._embedding_model, self._embedding_dim)
+            try:
+                # Non-empty when a previous attempt fetched the traces but failed to embed them;
+                # reuse them so each retry does not fetch every trace again.
+                if not self._episodic_memory:
+                    self._episodic_memory = self._reconstruct_episodic_memory()
 
-        self._embedder = _build_embedder(self._embedding_model, self._embedding_dim)
-
-        self._episodic_memory = self._reconstruct_episodic_memory()
-
-        if self._episodic_memory:
-            self._build_episodic_memory()
+                if self._episodic_memory:
+                    self._build_episodic_memory()
+            except BaseException:  # includes KeyboardInterrupt, e.g. an interrupted notebook cell
+                self._embedder = None
+                raise
 
     def unalign(
         self,

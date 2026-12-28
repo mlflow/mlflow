@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import io
 import json
+import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -10,8 +11,10 @@ from typing import Any
 from unittest import mock
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import numpy as np
 import pytest
+import yarl
 import zstandard
 from databricks.sdk.oauth import OidcEndpoints
 from fastapi import FastAPI, HTTPException
@@ -98,6 +101,7 @@ from mlflow.tracing.constant import (
     TraceMetadataKey,
 )
 from mlflow.types.chat import ChatCompletionRequest
+from mlflow.utils.uri import append_to_uri_path
 
 from tests.helper_functions import service_account_key
 
@@ -1985,7 +1989,9 @@ async def test_gateway_cancels_provider_on_disconnect(
     [provider_span] = trace.search_spans(span_type=SpanType.LLM)
     assert provider_span.status.status_code == SpanStatusCode.ERROR
     assert provider_span.attributes[SpanAttributeKey.MODEL_PROVIDER] == provider
-    assert provider_span.attributes[SpanAttributeKey.MODEL] == "m"
+    # The raw proxy forwards the requested model instead of replacing it with the endpoint's.
+    expected_model = payload["model"] if path.startswith("proxy/") else "m"
+    assert provider_span.attributes[SpanAttributeKey.MODEL] == expected_model
     assert TraceMetadataKey.TOKEN_USAGE not in trace.info.trace_metadata
 
 
@@ -3266,6 +3272,87 @@ async def test_anthropic_passthrough_messages_streaming_error_is_a_named_event(
 # =============================================================================
 # Gemini generateContent/streamGenerateContent passthrough endpoint tests
 # =============================================================================
+
+
+@pytest.mark.parametrize(
+    ("source_path", "gemini_case"),
+    [
+        ("edit-endpoint/StarterCodeCard.tsx", "gemini-generate"),
+        ("endpoints/EndpointUsageModal.tsx", "gemini"),
+    ],
+)
+def test_gemini_python_starter_code(monkeypatch, capsys, source_path, gemini_case):
+    genai = pytest.importorskip("google.genai")
+    monkeypatch.delenv("GOOGLE_GENAI_API_VERSION", raising=False)
+    source = (
+        Path(mlflow.__file__).parent / "server/js/src/gateway/components" / source_path
+    ).read_text()
+    code_examples = source.split("const getCodeExamples = ", 1)[1]
+    gemini_source = code_examples.split(f"case '{gemini_case}':", 1)[1]
+    snippet = re.search(r"python: `([^`]+)`", gemini_source).group(1)
+    snippet = snippet.replace("${base}", "http://127.0.0.1:20000").replace(
+        "${endpointName}", "synthetic-endpoint"
+    )
+    provider = MagicMock()
+    provider.passthrough = AsyncMock(
+        return_value={
+            "candidates": [
+                {
+                    "content": {"role": "model", "parts": [{"text": "synthetic-response"}]},
+                    "finishReason": "STOP",
+                }
+            ],
+        }
+    )
+    endpoint_config = GatewayEndpointConfig(
+        endpoint_id="synthetic-id", endpoint_name="synthetic-endpoint", usage_tracking=False
+    )
+    app = FastAPI()
+    app.include_router(gateway_router)
+    sdk_client = genai.Client
+    requests = []
+
+    with (
+        TestClient(app) as local_client,
+        mock.patch(
+            "mlflow.server.gateway_api._get_store", return_value=MagicMock(spec=SqlAlchemyStore)
+        ),
+        mock.patch(
+            "mlflow.server.gateway_api._create_provider_from_endpoint_name",
+            return_value=(provider, endpoint_config),
+        ) as create_provider,
+        mock.patch("mlflow.server.gateway_api._check_budget_limit"),
+        mock.patch("mlflow.server.gateway_api._get_guardrails_and_auth", return_value=([], {})),
+        mock.patch("mlflow.server.gateway_api.make_budget_on_complete", return_value=None),
+    ):
+
+        def relay(request):
+            response = local_client.post(
+                request.url.path,
+                content=request.content,
+                headers={"content-type": "application/json"},
+            )
+            requests.append((request.url.path, response.status_code))
+            return httpx.Response(response.status_code, content=response.content)
+
+        with httpx.Client(transport=httpx.MockTransport(relay)) as http_client:
+
+            def create_client(**kwargs):
+                kwargs["http_options"]["httpx_client"] = http_client
+                return sdk_client(**kwargs)
+
+            namespace = {}
+            with mock.patch.object(genai, "Client", side_effect=create_client):
+                try:
+                    exec(compile(snippet, "gemini_starter.py", "exec"), namespace)  # noqa: S102
+                finally:
+                    if client := namespace.get("client"):
+                        client.close()
+
+    assert requests == [("/gateway/gemini/v1beta/models/synthetic-endpoint:generateContent", 200)]
+    create_provider.assert_called_once()
+    provider.passthrough.assert_awaited_once()
+    assert capsys.readouterr().out == "synthetic-response\n"
 
 
 @pytest.mark.asyncio
@@ -5119,6 +5206,245 @@ async def test_raw_proxy_cancels_sanitization_on_disconnect(store: SqlAlchemySto
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize(
+    ("provider", "path", "model", "response", "events"),
+    [
+        (
+            "anthropic",
+            "v1/messages",
+            "claude-haiku-4-5",
+            {"usage": {"input_tokens": 20, "output_tokens": 10}},
+            [
+                {"type": "message_start", "message": {"usage": {"input_tokens": 20}}},
+                {"type": "message_delta", "usage": {"output_tokens": 10}},
+            ],
+        ),
+        (
+            "openai",
+            "v1/responses",
+            "gpt-5-mini",
+            {"usage": {"input_tokens": 20, "output_tokens": 10, "total_tokens": 30}},
+            [
+                {"type": "response.created", "response": {"usage": None}},
+                {
+                    "type": "response.completed",
+                    "response": {"usage": {"input_tokens": 20, "output_tokens": 10}},
+                },
+            ],
+        ),
+        (
+            "openai",
+            "v1/chat/completions",
+            "gpt-5-mini",
+            {"usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30}},
+            [
+                {"choices": [], "usage": None},
+                {"choices": [], "usage": {"prompt_tokens": 20, "completion_tokens": 10}},
+            ],
+        ),
+        (
+            "deepseek",
+            "v1/chat/completions",
+            "deepseek-chat",
+            {"usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30}},
+            [{"choices": [], "usage": {"prompt_tokens": 20, "completion_tokens": 10}}],
+        ),
+        (
+            "groq",
+            "v1/chat/completions",
+            "llama-3.1-8b-instant",
+            {"usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30}},
+            [
+                {"choices": [], "x_groq": {"id": "req_test"}},
+                {
+                    "choices": [],
+                    "x_groq": {
+                        "id": "req_test",
+                        "usage": {"prompt_tokens": 20, "completion_tokens": 10},
+                    },
+                },
+            ],
+        ),
+        (
+            "gemini",
+            "v1beta/models/gemini-2.5-flash:generateContent",
+            "gemini-2.5-flash",
+            {"usageMetadata": {"promptTokenCount": 20, "candidatesTokenCount": 10}},
+            [{"usageMetadata": {"promptTokenCount": 20, "candidatesTokenCount": 10}}],
+        ),
+    ],
+    ids=["anthropic", "openai-responses", "openai-chat", "openai-compatible", "groq", "gemini"],
+)
+async def test_raw_proxy_records_usage_and_budget_cost(
+    store: SqlAlchemyStore, provider, path, model, response, events, stream
+):
+    endpoint = _create_endpoint(store, "test", provider)
+    # Only Gemini names the model in the path.
+    body = {} if model in path else {"model": model}
+    request = create_mock_request(cached_body=body)
+    request.url.query = ""
+    chunks = [f"data: {json.dumps(event)}\n\n".encode() for event in events]
+    content_type = "text/event-stream" if stream else "application/json"
+    upstream = MagicMock(
+        headers={"Content-Type": content_type}, json=AsyncMock(return_value=response)
+    )
+    upstream.content.__aiter__.return_value = chunks
+
+    with (
+        patch(
+            "mlflow.gateway.providers.utils._aiohttp_post",
+            return_value=contextlib.nullcontext(upstream),
+        ) as post,
+        patch(
+            "mlflow.gateway.budget.calculate_cost_by_model_and_token_usage",
+            return_value={CostKey.TOTAL_COST: 1.8},
+        ) as calculate_cost,
+        patch.object(get_budget_tracker(), "record_cost", return_value=[]) as record_cost,
+    ):
+        result = await raw_proxy(endpoint.name, path, request)
+        if stream:
+            assert [chunk async for chunk in result.body_iterator] == chunks
+        else:
+            assert result == response
+
+    post.assert_called_once()
+    calculate_cost.assert_called_once()
+    record_cost.assert_called_once_with(
+        1.8, workspace=None, endpoint_id=endpoint.endpoint_id, username=None
+    )
+    [trace] = TracingClient().search_traces(locations=[endpoint.experiment_id])
+    assert trace.info.state == TraceState.OK
+    [root, provider_span] = trace.data.spans
+    assert root.name == "gateway/test"
+    # The endpoint is configured with model "m", but the raw proxy calls the requested one.
+    assert provider_span.attributes[SpanAttributeKey.MODEL] == model
+    usage = provider_span.attributes[SpanAttributeKey.CHAT_USAGE]
+    assert usage == {
+        TokenUsageKey.INPUT_TOKENS: 20,
+        TokenUsageKey.OUTPUT_TOKENS: 10,
+        TokenUsageKey.TOTAL_TOKENS: 30,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider", "path", "query", "body", "expected_model"),
+    [
+        (
+            "openai",
+            "v1/responses",
+            "metadata=/models/unpriced:generateContent",
+            {"model": "gpt-5-mini"},
+            "gpt-5-mini",
+        ),
+        (
+            "openai",
+            "v1/responses#/models/unpriced:generateContent",
+            "",
+            {"model": "gpt-5-mini"},
+            "gpt-5-mini",
+        ),
+        (
+            "gemini",
+            "v1beta/models/gemini-2.5-flash:streamGenerateContent",
+            "alt=sse&x=/models/unpriced:generateContent",
+            {},
+            "gemini-2.5-flash",
+        ),
+    ],
+    ids=["query", "fragment", "gemini-query"],
+)
+async def test_raw_proxy_ignores_model_in_query_and_fragment(
+    store: SqlAlchemyStore, provider, path, query, body, expected_model
+):
+    endpoint = _create_endpoint(store, "test", provider)
+    request = create_mock_request(cached_body=body)
+    request.url.query = query
+    upstream = MagicMock(
+        headers={"Content-Type": "application/json"}, json=AsyncMock(return_value={"ok": True})
+    )
+
+    with patch(
+        "mlflow.gateway.providers.utils._aiohttp_post",
+        return_value=contextlib.nullcontext(upstream),
+    ) as post:
+        assert await raw_proxy(endpoint.name, path, request) == {"ok": True}
+
+    post.assert_called_once()
+    [trace] = TracingClient().search_traces(locations=[endpoint.experiment_id])
+    [_, provider_span] = trace.data.spans
+    assert provider_span.attributes[SpanAttributeKey.MODEL] == expected_model
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path",
+    [
+        "v1beta/models/gemini%2D2.5-pro:generateContent",
+        "v1beta/models/gemini-2.5-pro%3AgenerateContent",
+        "v1beta/models/gemini-2.5\t-pro:generateContent",
+    ],
+    ids=["encoded-model", "encoded-colon", "tab"],
+)
+async def test_raw_proxy_records_gemini_model_the_upstream_receives(store: SqlAlchemyStore, path):
+    endpoint = _create_endpoint(store, "test", "gemini")
+    request = create_mock_request(cached_body={})
+    request.url.query = ""
+    upstream = MagicMock(
+        headers={"Content-Type": "application/json"}, json=AsyncMock(return_value={"ok": True})
+    )
+
+    with patch(
+        "mlflow.gateway.providers.utils._aiohttp_post",
+        return_value=contextlib.nullcontext(upstream),
+    ) as post:
+        assert await raw_proxy(endpoint.name, path, request) == {"ok": True}
+
+    [_, base_url, sent_path, _] = post.call_args.args
+    sent_url = yarl.URL(append_to_uri_path(base_url, sent_path))
+    assert sent_url.raw_path.endswith("/models/gemini-2.5-pro:generateContent")
+    [trace] = TracingClient().search_traces(locations=[endpoint.experiment_id])
+    [_, provider_span] = trace.data.spans
+    assert provider_span.attributes[SpanAttributeKey.MODEL] == "gemini-2.5-pro"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("response", [[{"usage": {}}], {"usage": "none"}, {"usage": [1]}])
+async def test_raw_proxy_returns_response_with_unknown_usage_format(
+    store: SqlAlchemyStore, response
+):
+    endpoint = _create_endpoint(store, "test", "openai")
+    request = create_mock_request(cached_body={"model": "gpt-4o"})
+    request.url.query = ""
+
+    with patch.object(OpenAIProvider, "_proxy", return_value=response) as proxy:
+        assert await raw_proxy(endpoint.name, "v1/other", request) == response
+
+    proxy.assert_awaited_once()
+    [trace] = TracingClient().search_traces(locations=[endpoint.experiment_id])
+    assert trace.info.state == TraceState.OK
+    assert trace.info.token_usage is None
+
+
+@pytest.mark.asyncio
+async def test_raw_proxy_forwards_non_object_body(store: SqlAlchemyStore):
+    endpoint = _create_endpoint(store, "test", "openai")
+    request = create_mock_request()
+    request.json = AsyncMock(return_value=[1])
+    request.url.query = ""
+
+    with patch.object(OpenAIProvider, "_proxy", return_value={"ok": True}) as proxy:
+        assert await raw_proxy(endpoint.name, "v1/other", request) == {"ok": True}
+        proxy.side_effect = HTTPException(status_code=400, detail="body must be an object")
+        with pytest.raises(HTTPException, match="body must be an object") as exc:
+            await raw_proxy(endpoint.name, "v1/other", request)
+
+    assert exc.value.status_code == 400
+    assert [call.args[1] for call in proxy.await_args_list] == [[1], [1]]
+
+
+@pytest.mark.asyncio
 async def test_guardrail_spans_created_when_usage_tracking_on(store: SqlAlchemyStore):
     endpoint_name = "ep-guardrail-tracing"
     experiment_id = store.create_experiment(f"gateway/{endpoint_name}")
@@ -5238,6 +5564,144 @@ async def test_embeddings_guardrail_spans_follow_exclude_content(store: SqlAlche
     [root] = [s for s in trace.data.spans if s.parent_id is None]
     assert span_map["guardrail/safety-check"].parent_id == root.span_id
     assert span_map["judge"].parent_id == span_map["guardrail/safety-check"].span_id
+
+
+def _setup_embeddings_guardrail_endpoint(
+    store: SqlAlchemyStore,
+    name: str,
+    stage: str,
+    action: str = "VALIDATION",
+    action_endpoint_name: str | None = None,
+):
+    secret = store.create_gateway_secret(
+        secret_name=f"key-{name}",
+        secret_value={"api_key": "sk-test"},
+        provider="openai",
+    )
+    model_def = store.create_gateway_model_definition(
+        name=f"model-{name}",
+        secret_id=secret.secret_id,
+        provider="openai",
+        model_name="text-embedding-3-small",
+    )
+    endpoint = store.create_gateway_endpoint(
+        name=name,
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            )
+        ],
+    )
+    _setup_db_guardrail(store, name, stage, action, action_endpoint_name=action_endpoint_name)
+    return endpoint
+
+
+_EMBEDDINGS_RESPONSE = {
+    "object": "list",
+    "data": [{"object": "embedding", "index": 0, "embedding": [0.1, 0.2, 0.3]}],
+    "model": "text-embedding-3-small",
+    "usage": {"prompt_tokens": 5, "total_tokens": 5},
+}
+
+
+@pytest.mark.asyncio
+async def test_invocations_embeddings_pre_llm_guardrail_blocks(store: SqlAlchemyStore):
+    endpoint = _setup_embeddings_guardrail_endpoint(store, "ep-embed-pre-block", "BEFORE")
+    mock_request = _make_guardrail_mock_request({"input": "bad input"})
+    blocking_scorer = _SimpleScorer(passing=False)
+
+    with (
+        patch("mlflow.genai.scorers.base.Scorer.model_validate", return_value=blocking_scorer),
+        mock.patch(
+            "mlflow.gateway.providers.openai.send_request", return_value=_EMBEDDINGS_RESPONSE
+        ) as mock_send,
+        pytest.raises(HTTPException, match="400") as exc_info,
+    ):
+        await invocations(endpoint.name, mock_request)
+
+    assert exc_info.value.status_code == 400
+    assert blocking_scorer.call_count == 1
+    mock_send.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_invocations_embeddings_pre_llm_guardrail_passes(store: SqlAlchemyStore):
+    endpoint = _setup_embeddings_guardrail_endpoint(store, "ep-embed-pre-pass", "BEFORE")
+    mock_request = _make_guardrail_mock_request({"input": "hello", "dimensions": 3})
+    passing_scorer = _SimpleScorer(passing=True)
+
+    with (
+        patch("mlflow.genai.scorers.base.Scorer.model_validate", return_value=passing_scorer),
+        mock.patch(
+            "mlflow.gateway.providers.openai.send_request", return_value=_EMBEDDINGS_RESPONSE
+        ) as mock_send,
+    ):
+        response = await invocations(endpoint.name, mock_request)
+
+    assert response.data[0].embedding == [0.1, 0.2, 0.3]
+    assert passing_scorer.call_count == 1
+    mock_send.assert_called_once()
+    assert mock_send.call_args.kwargs["payload"]["input"] == "hello"
+    assert mock_send.call_args.kwargs["payload"]["dimensions"] == 3
+
+
+@pytest.mark.asyncio
+async def test_invocations_embeddings_pre_llm_sanitize_rewrites_request(store: SqlAlchemyStore):
+    sanitizer = _setup_guardrail_endpoint(store, "ep-embed-sanitizer")
+    endpoint = _setup_embeddings_guardrail_endpoint(
+        store,
+        "ep-embed-sanitize",
+        "BEFORE",
+        action="SANITIZATION",
+        action_endpoint_name=sanitizer.name,
+    )
+    mock_request = _make_guardrail_mock_request({"input": "bad input", "dimensions": 3})
+    failing_scorer = _SimpleScorer(passing=False)
+    sanitized_body = {"input": "cleaned input", "dimensions": 3}
+    mock_sanitize = AsyncMock(
+        return_value={"choices": [{"message": {"content": json.dumps(sanitized_body)}}]}
+    )
+
+    with (
+        patch("mlflow.genai.scorers.base.Scorer.model_validate", return_value=failing_scorer),
+        patch("mlflow.gateway.guardrails.send_request", mock_sanitize),
+        mock.patch(
+            "mlflow.gateway.providers.openai.send_request", return_value=_EMBEDDINGS_RESPONSE
+        ) as mock_send,
+    ):
+        response = await invocations(endpoint.name, mock_request)
+
+    assert response.data[0].embedding == [0.1, 0.2, 0.3]
+    assert failing_scorer.call_count == 1
+    mock_sanitize.assert_called_once()
+    mock_send.assert_called_once()
+    assert mock_send.call_args.kwargs["payload"]["input"] == "cleaned input"
+    assert mock_send.call_args.kwargs["payload"]["dimensions"] == 3
+
+
+@pytest.mark.asyncio
+async def test_invocations_embeddings_skips_post_llm_guardrails(store: SqlAlchemyStore):
+    endpoint = _setup_embeddings_guardrail_endpoint(store, "ep-embed-post", "AFTER")
+    mock_request = _make_guardrail_mock_request({"input": "hello"})
+    blocking_scorer = _SimpleScorer(passing=False)
+
+    with (
+        patch(
+            "mlflow.genai.scorers.base.Scorer.model_validate", return_value=blocking_scorer
+        ) as mock_validate,
+        mock.patch(
+            "mlflow.gateway.providers.openai.send_request", return_value=_EMBEDDINGS_RESPONSE
+        ) as mock_send,
+    ):
+        response = await invocations(endpoint.name, mock_request)
+
+    assert response.data[0].embedding == [0.1, 0.2, 0.3]
+    # The guardrail was loaded, so a zero call count means it was skipped, not missing.
+    mock_validate.assert_called_once()
+    assert blocking_scorer.call_count == 0
+    mock_send.assert_called_once()
 
 
 # ==================== Per-user budget: username derivation ====================

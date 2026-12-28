@@ -10,6 +10,9 @@ from mlflow.gateway.exceptions import AIGatewayException
 from mlflow.gateway.providers.base import PassthroughAction
 from mlflow.gateway.providers.databricks import DatabricksConfig, DatabricksProvider
 from mlflow.gateway.schemas import chat, embeddings
+from mlflow.tracing.client import TracingClient
+from mlflow.tracing.constant import SpanAttributeKey
+from mlflow.tracking.fluent import _get_experiment_id
 
 from tests.gateway.tools import (
     MockAsyncResponse,
@@ -31,6 +34,7 @@ def _make_provider(
     *,
     host: str = "https://my-workspace.databricks.com",
     model_name: str = "databricks-dbrx-instruct",
+    enable_tracing: bool = False,
 ) -> DatabricksProvider:
     endpoint_config = EndpointConfig(
         name="databricks-endpoint",
@@ -41,7 +45,7 @@ def _make_provider(
             "config": {"host": host, "token": "dapi-test-key"},
         },
     )
-    provider = DatabricksProvider(endpoint_config)
+    provider = DatabricksProvider(endpoint_config, enable_tracing=enable_tracing)
     provider._workspace_client = _mock_workspace_client(host)
     return provider
 
@@ -475,6 +479,49 @@ async def test_proxy_posts_under_api_root(model_name, path, expected_url):
     mock_client.post.assert_called_once_with(
         expected_url, json=payload, timeout=mock.ANY, allow_redirects=False
     )
+
+
+@pytest.mark.parametrize("payload", [{}, {"model": "x"}])
+@pytest.mark.parametrize(
+    ("path", "expected_model"),
+    [
+        ("databricks-dbrx-instruct/invocations", "databricks-dbrx-instruct"),
+        ("/serving-endpoints/databricks-dbrx-instruct/invocations", "databricks-dbrx-instruct"),
+        ("databricks-dbrx-instruct/invocations?a=b/c", "databricks-dbrx-instruct"),
+        ("Databricks%2Ddbrx-instruct/invo\tcations/", "databricks-dbrx-instruct"),
+        (
+            "databricks-dbrx-instruct/served-models/my-model/invocations",
+            "databricks-dbrx-instruct",
+        ),
+        ("databricks-claude-opus-4-1/invocations", "databricks-claude-opus-4-1"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_proxy_records_model_of_serving_endpoint_in_path(payload, path, expected_model):
+    provider = _make_provider(enable_tracing=True)
+    mock_client = mock_http_client(MockAsyncResponse(_chat_response()))
+
+    with mock.patch("aiohttp.ClientSession", return_value=mock_client):
+        await provider.proxy(path, payload)
+
+    mock_client.post.assert_called_once()
+    [trace] = TracingClient().search_traces(locations=[_get_experiment_id()])
+    [span] = trace.data.spans
+    assert span.attributes[SpanAttributeKey.MODEL] == expected_model
+
+
+@pytest.mark.asyncio
+async def test_proxy_records_requested_model_when_path_has_no_serving_endpoint():
+    provider = _make_provider(enable_tracing=True)
+    mock_client = mock_http_client(MockAsyncResponse(_chat_response()))
+
+    with mock.patch("aiohttp.ClientSession", return_value=mock_client):
+        await provider.proxy("chat/completions", {"model": "databricks-claude-opus-4-1"})
+
+    mock_client.post.assert_called_once()
+    [trace] = TracingClient().search_traces(locations=[_get_experiment_id()])
+    [span] = trace.data.spans
+    assert span.attributes[SpanAttributeKey.MODEL] == "databricks-claude-opus-4-1"
 
 
 @pytest.mark.parametrize("model_name", ["databricks-dbrx-instruct", "main.default.my_model"])

@@ -900,7 +900,8 @@ class InstructionsJudge(Judge):
             f"InstructionsJudge(name='{self.name}', model='{self._model}', "
             f"instructions='{instructions_preview}', "
             f"template_variables={sorted(self.template_variables)}"
-            f"{inference_params_str}{base_url_str}{extra_headers_str})"
+            f"{inference_params_str}{base_url_str}{extra_headers_str}, "
+            f"sample_rate={self.sample_rate}, filter_string={self.filter_string!r})"
         )
 
     @staticmethod

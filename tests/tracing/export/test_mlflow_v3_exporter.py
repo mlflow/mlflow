@@ -63,6 +63,41 @@ def test_other_rest_errors_do_not_disable_incremental_export(error_code):
     assert exporter._store_supports_log_spans is True
 
 
+@pytest.mark.parametrize(
+    ("error", "is_retried"),
+    [
+        (RestException({"error_code": "INVALID_PARAMETER_VALUE", "message": "Invalid"}), True),
+        (MlflowException.invalid_parameter_value("Invalid"), True),
+        (RestException({"error_code": "INTERNAL_ERROR", "message": "Unavailable"}), False),
+        (ConnectionError(), False),
+    ],
+)
+def test_rejected_span_batch_is_logged_again_per_trace(error, is_retried):
+    exporter = MlflowV3SpanExporter()
+    first, second, third = (mock.Mock(trace_id=trace_id) for trace_id in ("tr-1", "tr-2", "tr-1"))
+    with mock.patch.object(exporter._client, "log_spans", side_effect=error) as log_spans:
+        exporter._log_spans("1", [first, second, third])
+
+    expected_calls = [mock.call("1", [first, second, third])]
+    if is_retried:
+        expected_calls += [mock.call("1", [first, third]), mock.call("1", [second])]
+    assert log_spans.call_args_list == expected_calls
+
+
+def test_failed_experiment_lookup_is_not_swallowed():
+    exporter = MlflowV3SpanExporter()
+    with (
+        mock.patch(
+            "mlflow.tracing.export.mlflow_v3._get_experiment_id",
+            side_effect=MlflowException("MLFLOW_EXPERIMENT_ID does not exist"),
+        ),
+        mock.patch.object(exporter._client, "log_spans") as log_spans,
+        pytest.raises(MlflowException, match="MLFLOW_EXPERIMENT_ID does not exist"),
+    ):
+        exporter._log_spans(None, [mock.Mock(trace_id="tr-1")])
+    log_spans.assert_not_called()
+
+
 def join_thread_by_name_prefix(prefix: str, timeout: float = 5.0):
     """Join thread by name prefix to avoid time.sleep in tests."""
     for thread in threading.enumerate():

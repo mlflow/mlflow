@@ -143,6 +143,31 @@ def test_ragas_scorer_with_threshold_returns_no_when_below():
         assert result.metadata["threshold"] == 0.5
 
 
+@pytest.mark.parametrize(
+    ("score", "expected"),
+    [
+        (0.0, CategoricalRating.YES),
+        (0.3, CategoricalRating.YES),
+        (0.67, CategoricalRating.NO),
+    ],
+)
+@pytest.mark.parametrize("name", ["NoiseSensitivity", "renamed_on_registration"])
+def test_noise_sensitivity_threshold_is_maximum_passing_score(name, score, expected):
+    judge = NoiseSensitivity(model="openai:/gpt-4", threshold=0.3)
+    judge.name = name
+
+    with patch.object(judge._metric, "ascore", make_mock_ascore(score)):
+        result = judge(
+            inputs="What is MLflow?",
+            outputs="MLflow is a platform",
+            expectations={"expected_output": "MLflow is a platform"},
+        )
+
+    assert result.value == expected
+    assert result.metadata["score"] == score
+    assert result.metadata["threshold"] == 0.3
+
+
 def test_ragas_scorer_without_threshold_returns_float():
     judge = get_scorer("ExactMatch")
     result = judge(

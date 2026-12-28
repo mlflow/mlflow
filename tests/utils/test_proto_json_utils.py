@@ -839,7 +839,7 @@ def test_parse_tf_serving_input_keeps_missing_values(data_type, value, expected,
 @pytest.mark.parametrize(
     ("pandas_orient", "data"),
     [
-        ("split", {"columns": ["foo"], "data": [[1.5], [None], [0]]}),
+        ("split", {"columns": ["foo"], "data": [[1.0], [None], [0]]}),
         ("records", [{"foo": "true"}, {}, {"foo": False}]),
     ],
 )

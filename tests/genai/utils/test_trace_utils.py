@@ -415,6 +415,64 @@ def create_span(
             ],
             {"0000000000000001": []},
         ),
+        # one retrieval step - Haystack outputs
+        (
+            [
+                create_span(
+                    span_id=1,
+                    parent_id=None,
+                    inputs="What is the capital of France?",
+                    outputs={"documents": [{"id": "1", "content": "doc 1", "score": 1.8}]},
+                    span_type=SpanType.RETRIEVER,
+                ),
+            ],
+            {"0000000000000001": [{"content": "doc 1"}]},
+        ),
+        # one retrieval step - Haystack SentenceWindowRetriever outputs
+        (
+            [
+                create_span(
+                    span_id=1,
+                    parent_id=None,
+                    inputs="What is the capital of France?",
+                    outputs={
+                        "context_windows": ["doc 1 doc 2"],
+                        "context_documents": [
+                            {"id": "1", "content": "doc 1"},
+                            {"id": "2", "content": "doc 2"},
+                        ],
+                    },
+                    span_type=SpanType.RETRIEVER,
+                ),
+            ],
+            {"0000000000000001": [{"content": "doc 1"}, {"content": "doc 2"}]},
+        ),
+        # one retrieval step - DSPy outputs
+        (
+            [
+                create_span(
+                    span_id=1,
+                    parent_id=None,
+                    inputs="What is the capital of France?",
+                    outputs={"passages": ["doc 1", "doc 2"]},
+                    span_type=SpanType.RETRIEVER,
+                ),
+            ],
+            {"0000000000000001": [{"content": "doc 1"}, {"content": "doc 2"}]},
+        ),
+        # one retrieval step - wrapped empty outputs
+        (
+            [
+                create_span(
+                    span_id=1,
+                    parent_id=None,
+                    inputs="What is the capital of France?",
+                    outputs={"documents": []},
+                    span_type=SpanType.RETRIEVER,
+                ),
+            ],
+            {"0000000000000001": []},
+        ),
         # no retrieval steps
         (
             [
@@ -550,6 +608,61 @@ def test_parse_inputs_to_str(input_data, expected):
         ),
         # List of strings
         (["Response content"], "Response content"),
+        (
+            ["Sure, here are the details.", "Email john@example.com"],
+            "Sure, here are the details.\nEmail john@example.com",
+        ),
+        (
+            [
+                {"choices": [{"message": {"role": "assistant", "content": "First answer"}}]},
+                {"key": "value"},
+            ],
+            'First answer\n{"key": "value"}',
+        ),
+        # List of chat messages
+        (
+            [
+                {"role": "user", "content": "What is MLflow?"},
+                {"role": "assistant", "content": "MLflow is an ML platform."},
+            ],
+            "MLflow is an ML platform.",
+        ),
+        (
+            [
+                {"role": "user", "content": "What is MLflow?"},
+                {"role": "assistant", "content": [{"type": "text", "text": "An ML platform."}]},
+            ],
+            "An ML platform.",
+        ),
+        (
+            [
+                {"role": "system", "content": "Be concise."},
+                {"role": "developer", "content": "Use the tools."},
+                {"role": "user", "content": "What is MLflow?"},
+                {"role": "function", "content": "Function result"},
+                {"role": "tool", "content": "Tool result"},
+                {"role": "assistant", "content": "An ML platform."},
+            ],
+            "An ML platform.",
+        ),
+        # Assistant-only messages, such as n > 1 choices, are separate outputs
+        (
+            [
+                {"role": "assistant", "content": "First reply"},
+                {"role": "assistant", "content": "Second reply"},
+            ],
+            '{"role": "assistant", "content": "First reply"}\n'
+            '{"role": "assistant", "content": "Second reply"}',
+        ),
+        # List of dicts that aren't chat messages
+        (
+            [{"content": "doc 1"}, {"content": "doc 2"}],
+            '{"content": "doc 1"}\n{"content": "doc 2"}',
+        ),
+        (
+            [{"role": "admin", "content": "note 1"}, {"role": "user", "content": "note 2"}],
+            '{"role": "admin", "content": "note 1"}\n{"role": "user", "content": "note 2"}',
+        ),
         # ChatAgent response with multiple messages
         (
             [
@@ -653,8 +766,7 @@ def test_parse_outputs_to_str(output_data, expected):
         (True, "true"),
         (False, "false"),
         ([], "[]"),
-        # Only the first item of a list is used, as for lists of strings or dicts
-        ([3, 4], "3"),
+        ([3, 4], "3\n4"),
         # Values that TraceJSONEncoder stringifies must not gain literal quotes
         (Decimal("1.5"), "1.5"),
         (date(2026, 1, 2), "2026-01-02"),
@@ -1363,6 +1475,168 @@ def test_extract_tools_called_from_trace_skips_google_adk_merged_tool_span():
     trace = mlflow.get_trace(root_span.trace_id)
 
     assert [call.name for call in extract_tools_called_from_trace(trace)] == ["log_food"]
+
+
+@pytest.mark.parametrize(
+    ("span_name", "attributes", "inputs", "expected_name", "expected_arguments"),
+    [
+        pytest.param(
+            "Tool.get_weather",
+            {"name": "get_weather", "description": "Get the weather."},
+            {"location": "Paris"},
+            "get_weather",
+            {"location": "Paris"},
+            id="dspy",
+        ),
+        pytest.param(
+            "Tool.submit",
+            {"name": "submit", "description": "Submit a ticket."},
+            {"title": "Bug"},
+            "submit",
+            {"title": "Bug"},
+            id="dspy-user-defined-submit",
+        ),
+        pytest.param(
+            "FunctionTool.acall",
+            {"name": "get_weather", "description": "Get the weather."},
+            {"kwargs": {"location": "Paris"}},
+            "get_weather",
+            {"location": "Paris"},
+            id="llama_index-async",
+        ),
+        pytest.param(
+            "QueryEngineTool.call",
+            {"name": "docs", "description": "Search the docs."},
+            {"kwargs": {"input": "tracing"}},
+            "docs",
+            {"input": "tracing"},
+            id="llama_index-sync",
+        ),
+        pytest.param(
+            "FunctionTool.call",
+            {"name": "get_weather", "description": "Get the weather."},
+            {"args": ["Paris"], "kwargs": {"unit": "C"}},
+            "get_weather",
+            {"args": ["Paris"], "kwargs": {"unit": "C"}},
+            id="llama_index-positional-args",
+        ),
+        pytest.param(
+            "get_weather",
+            {},
+            {"tool_name": "get_weather", "tool_args": {"location": "Paris"}},
+            "get_weather",
+            {"location": "Paris"},
+            id="crewai",
+        ),
+        pytest.param(
+            "get_weather",
+            {},
+            {"tool_name": "get_weather", "tool_args": ["Paris"]},
+            "get_weather",
+            {"tool_name": "get_weather", "tool_args": ["Paris"]},
+            id="crewai-non-dict-args",
+        ),
+        pytest.param(
+            "run_tool",
+            {"name": "custom"},
+            {"tool_name": "get_weather", "tool_args": {"location": "Paris"}},
+            "run_tool",
+            {"tool_name": "get_weather", "tool_args": {"location": "Paris"}},
+            id="custom-span-with-tool-args",
+        ),
+        pytest.param(
+            "my_tool",
+            {"name": "custom"},
+            {"kwargs": {"a": 1}},
+            "my_tool",
+            {"kwargs": {"a": 1}},
+            id="custom-span-with-kwargs",
+        ),
+    ],
+)
+def test_extract_tools_called_from_trace_normalizes_autolog_tool_spans(
+    span_name, attributes, inputs, expected_name, expected_arguments
+):
+    with mlflow.start_span(name="root") as root_span:
+        with mlflow.start_span(
+            name=span_name, span_type=SpanType.TOOL, attributes=attributes
+        ) as tool_span:
+            tool_span.set_inputs(inputs)
+
+    trace = mlflow.get_trace(root_span.trace_id)
+
+    [call] = extract_tools_called_from_trace(trace)
+    assert call.name == expected_name
+    assert call.arguments == expected_arguments
+
+
+def test_extract_tools_called_from_trace_skips_dspy_react_submit_tool_span():
+    with mlflow.start_span(name="ReAct.forward") as root_span:
+        with mlflow.start_span(
+            name="Tool.get_weather", span_type=SpanType.TOOL, attributes={"name": "get_weather"}
+        ) as span:
+            span.set_inputs({"location": "Paris"})
+        with mlflow.start_span(
+            name="Tool.submit",
+            span_type=SpanType.TOOL,
+            attributes={
+                "name": "submit",
+                "description": "Submit the final outputs for the task.",
+            },
+        ) as span:
+            span.set_inputs({"answer": "Sunny"})
+
+    trace = mlflow.get_trace(root_span.trace_id)
+
+    assert [call.name for call in extract_tools_called_from_trace(trace)] == ["get_weather"]
+
+
+@pytest.mark.parametrize(
+    "span_names",
+    [
+        ["FunctionTool.__call__", "FunctionTool.call"],
+        ["BaseToolAsyncAdapter.acall", "BaseToolAsyncAdapter.call", "MyTool.__call__"],
+    ],
+)
+def test_extract_tools_called_from_trace_counts_delegated_llama_index_call_once(span_names):
+    def call_tool(names, inputs):
+        with mlflow.start_span(
+            name=names[0], span_type=SpanType.TOOL, attributes={"name": "get_weather"}
+        ) as span:
+            span.set_inputs(inputs)
+            if names[1:]:
+                call_tool(names[1:], inputs)
+
+    with mlflow.start_span(name="root") as root_span:
+        call_tool(span_names, {"kwargs": {"location": "Paris"}})
+        call_tool(span_names, {"kwargs": {"location": "Tokyo"}})
+
+    trace = mlflow.get_trace(root_span.trace_id)
+
+    assert [(call.name, call.arguments) for call in extract_tools_called_from_trace(trace)] == [
+        ("get_weather", {"location": "Paris"}),
+        ("get_weather", {"location": "Tokyo"}),
+    ]
+
+
+def test_extract_tools_called_from_trace_keeps_nested_llama_index_call_to_other_tool():
+    with mlflow.start_span(name="root") as root_span:
+        with mlflow.start_span(
+            name="FunctionTool.call", span_type=SpanType.TOOL, attributes={"name": "plan_trip"}
+        ):
+            with mlflow.start_span(
+                name="FunctionTool.call",
+                span_type=SpanType.TOOL,
+                attributes={"name": "get_weather"},
+            ):
+                pass
+
+    trace = mlflow.get_trace(root_span.trace_id)
+
+    assert [call.name for call in extract_tools_called_from_trace(trace)] == [
+        "plan_trip",
+        "get_weather",
+    ]
 
 
 def test_resolve_conversation_from_session():

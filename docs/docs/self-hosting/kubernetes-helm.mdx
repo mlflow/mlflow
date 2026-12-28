@@ -295,14 +295,18 @@ garbageCollection:
 
 ### Resource Limits
 
+:::note[Memory with background jobs]
+With background jobs on (the default), an idle server with 4 workers uses about 3 GiB of memory, because MLflow starts a job consumer process for each job type. To run in about 1 GiB, set `MLFLOW_SERVER_ENABLE_JOB_EXECUTION=false` under `env`. This turns off features that run as server jobs, such as online scoring and issue detection.
+:::
+
 ```yaml
 resources:
   requests:
     cpu: 500m
-    memory: 512Mi
+    memory: 3Gi
   limits:
     cpu: 2000m
-    memory: 2Gi
+    memory: 4Gi
 ```
 
 ### Server Options

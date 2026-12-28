@@ -29,10 +29,9 @@ def auth_plugin_active() -> bool:
 
     ``is_auth_enabled()`` is the plugin's authoritative signal: it is set only when the auth app
     factory runs (``mlflow server --app-name basic-auth``). Importing ``mlflow.server.auth`` is
-    NOT sufficient -- other code paths (e.g. the GraphQL middleware) import that module even on a
-    no-auth server, so a bare ``sys.modules`` check would wrongly demand credentials there. Read
-    the flag via ``sys.modules.get`` so a no-auth server never imports the module (which binds to
-    the auth database on import). Mirrors ``_is_server_auth_enabled`` in ``mlflow.server.handlers``.
+    NOT sufficient, so a bare ``sys.modules`` check could wrongly demand credentials. Read the flag
+    via ``sys.modules.get`` so a no-auth server never imports the module (which binds to the auth
+    database on import). Mirrors ``_is_server_auth_enabled`` in ``mlflow.server.handlers``.
     """
     auth_module = sys.modules.get("mlflow.server.auth")
     return bool(auth_module and auth_module.is_auth_enabled())

@@ -4,7 +4,7 @@
     "oathbreaker-deepseek-v4.1-flash": {
       "mode": "chat",
       "context_window": {
-        "max_input": 524288,
+        "max_input": 1048576,
         "max_output": 32768
       },
       "pricing": {
@@ -19,12 +19,12 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-24"
+      "last_updated_at": "2026-12-27"
     },
     "oathbreaker-deepseek-v4.1-flash-1214": {
       "mode": "chat",
       "context_window": {
-        "max_input": 524288,
+        "max_input": 1048576,
         "max_output": 32768
       },
       "pricing": {
@@ -39,12 +39,12 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-24"
+      "last_updated_at": "2026-12-27"
     },
     "oathbreaker-deepseek-v4.1-flash-fast": {
       "mode": "chat",
       "context_window": {
-        "max_input": 524288,
+        "max_input": 1048576,
         "max_output": 32768
       },
       "pricing": {
@@ -59,7 +59,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-24"
+      "last_updated_at": "2026-12-27"
     },
     "oathbreaker-glm-5.3": {
       "mode": "chat",
@@ -100,6 +100,26 @@
         "response_schema": true
       },
       "last_updated_at": "2026-12-24"
+    },
+    "oathbreaker-glm-5.4": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 32768
+      },
+      "pricing": {
+        "input_per_million_tokens": 3.0,
+        "output_per_million_tokens": 4.0,
+        "cache_read_per_million_tokens": 0.3
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-26"
     },
     "oathbreaker-kimi-k3.1-pro": {
       "mode": "chat",

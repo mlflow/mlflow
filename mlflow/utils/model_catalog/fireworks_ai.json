@@ -1907,6 +1907,33 @@
       },
       "last_updated_at": "2026-11-26"
     },
+    "accounts/fireworks/models/glm-5p4": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.4,
+        "output_per_million_tokens": 4.4,
+        "cache_read_per_million_tokens": 0.26,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 1.75,
+            "output_per_million_tokens": 5.5,
+            "cache_read_per_million_tokens": 0.325
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-26"
+    },
     "accounts/fireworks/models/gpt-oss-120b": {
       "mode": "chat",
       "context_window": {
@@ -2037,6 +2064,32 @@
         "response_schema": true
       },
       "last_updated_at": "2026-11-25"
+    },
+    "accounts/fireworks/models/hy4p1-flash": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 524288
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.07,
+        "output_per_million_tokens": 0.281,
+        "cache_read_per_million_tokens": 0.003,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 0.0875,
+            "output_per_million_tokens": 0.35125,
+            "cache_read_per_million_tokens": 0.00375
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-26"
     },
     "accounts/fireworks/models/inkling": {
       "mode": "chat",

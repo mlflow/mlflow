@@ -354,6 +354,224 @@ def test_float_numeric_attribute_is_not_truncated_for_logged_models(
     assert [model.model_id for model in filtered] == expected_model_ids
 
 
+@pytest.mark.parametrize("reverse_metrics", [False, True])
+@pytest.mark.parametrize(
+    ("datasets", "filter_string", "expected_names"),
+    [
+        (None, None, ["train_step_2", "train_only", "same_step"]),
+        (None, "metrics.loss < 0.5", ["train_step_2", "train_only"]),
+        ([{"dataset_name": "test"}], None, ["same_step", "train_step_2"]),
+        ([{"dataset_name": "test"}], "metrics.loss < 0.5", ["same_step"]),
+        (
+            [{"dataset_name": "test", "dataset_digest": "digest"}],
+            "metrics.loss > 0.5",
+            ["train_step_2"],
+        ),
+        ([{"dataset_name": "train"}], "metrics.loss > 0.5", ["same_step"]),
+    ],
+)
+def test_logged_models_filter_and_sort_use_latest_metric_across_datasets(
+    datasets, filter_string, expected_names, reverse_metrics
+):
+    # Same rows and expectations as the SQLAlchemy store test
+    # `test_search_logged_models_datasets_narrow_metric_filter_and_order_by`.
+    rows = {
+        "train_step_2": [("train", 0.1, 1000, 2), ("test", 0.9, 2000, 1)],
+        "same_step": [("test", 0.4, 1000, 0), ("train", 0.6, 1001, 0)],
+        "train_only": [("train", 0.3, 1000, 0)],
+    }
+    models = [
+        LoggedModel(
+            experiment_id="0",
+            model_id=name,
+            name=name,
+            artifact_location=f"file:///tmp/{name}",
+            creation_timestamp=0,
+            last_updated_timestamp=0,
+            metrics=[
+                Metric(
+                    "loss",
+                    value,
+                    timestamp,
+                    step,
+                    model_id=name,
+                    dataset_name=dataset_name,
+                    dataset_digest="digest",
+                )
+                for dataset_name, value, timestamp, step in (
+                    reversed(metrics) if reverse_metrics else metrics
+                )
+            ],
+        )
+        for name, metrics in rows.items()
+    ]
+
+    filtered = SearchLoggedModelsUtils.filter_logged_models(models, filter_string, datasets)
+    ordered = SearchLoggedModelsUtils.sort(filtered, [{"field_name": "metrics.loss"}], datasets)
+
+    assert [model.name for model in ordered] == expected_names
+
+
+@pytest.mark.parametrize("reverse_metrics", [False, True])
+@pytest.mark.parametrize(
+    ("value", "filter_string", "expected_match"),
+    [
+        (0.6, "metrics.loss > 0.5", True),
+        # NaN ranks as 0, so it is the latest value here and doesn't match.
+        (-0.6, "metrics.loss < 0", False),
+    ],
+)
+def test_logged_models_filter_ranks_nan_metric_as_zero(
+    value, filter_string, expected_match, reverse_metrics
+):
+    metrics = [
+        Metric("loss", float("nan"), 1000, 0, dataset_name="train", dataset_digest="digest"),
+        Metric("loss", value, 1000, 0, dataset_name="test", dataset_digest="digest"),
+    ]
+    model = LoggedModel(
+        experiment_id="0",
+        model_id="model",
+        name="model",
+        artifact_location="file:///tmp/model",
+        creation_timestamp=0,
+        last_updated_timestamp=0,
+        metrics=metrics[::-1] if reverse_metrics else metrics,
+    )
+
+    filtered = SearchLoggedModelsUtils.filter_logged_models([model], filter_string)
+
+    assert filtered == ([model] if expected_match else [])
+
+
+@pytest.mark.parametrize("reverse_models", [False, True])
+@pytest.mark.parametrize(
+    ("ascending", "expected_names"),
+    [
+        (True, ["low", "high", "nan_new", "missing", "nan_old"]),
+        (False, ["high", "low", "nan_new", "missing", "nan_old"]),
+    ],
+)
+def test_logged_models_sort_places_nan_metric_last(ascending, expected_names, reverse_models):
+    # NaN and missing metrics tie, so the newest model comes first among them.
+    rows = [
+        ("high", 0.5, 0),
+        ("nan_old", float("nan"), 1),
+        ("missing", None, 2),
+        ("low", 0.1, 0),
+        ("nan_new", float("nan"), 3),
+    ]
+    models = [
+        LoggedModel(
+            experiment_id="0",
+            model_id=name,
+            name=name,
+            artifact_location=f"file:///tmp/{name}",
+            creation_timestamp=creation_timestamp,
+            last_updated_timestamp=creation_timestamp,
+            metrics=[] if value is None else [Metric("loss", value, 1000, 0)],
+        )
+        for name, value, creation_timestamp in rows
+    ]
+
+    ordered = SearchLoggedModelsUtils.sort(
+        models[::-1] if reverse_models else models,
+        [{"field_name": "metrics.loss", "ascending": ascending}],
+    )
+
+    assert [model.name for model in ordered] == expected_names
+
+
+@pytest.mark.parametrize(
+    ("filter_string", "expected_model_ids"),
+    [
+        ("creation_time = 2", ["model-2"]),
+        ("creation_time != 2", ["model-1", "model-3"]),
+        ("creation_time > 2", ["model-3"]),
+        ("creation_time >= 2", ["model-2", "model-3"]),
+        ("creation_time < 2", ["model-1"]),
+        ("creation_time <= 2", ["model-1", "model-2"]),
+        ("attributes.creation_time > 2", ["model-3"]),
+        # The alias applies only to attributes, not to params with the same name
+        ("params.creation_time = '1'", ["model-1"]),
+    ],
+)
+def test_creation_time_alias_filter_for_logged_models(filter_string, expected_model_ids):
+    models = [
+        LoggedModel(
+            experiment_id="0",
+            model_id=f"model-{timestamp}",
+            name=f"model-{timestamp}",
+            artifact_location=f"file:///tmp/model-{timestamp}",
+            creation_timestamp=timestamp,
+            last_updated_timestamp=timestamp + 10,
+            params={"creation_time": str(timestamp)},
+        )
+        for timestamp in (1, 2, 3)
+    ]
+
+    filtered = SearchLoggedModelsUtils.filter_logged_models(models, filter_string)
+
+    assert [model.model_id for model in filtered] == expected_model_ids
+
+
+@pytest.mark.parametrize(
+    ("filter_string", "expected_names"),
+    [
+        ("tags.team IN ('ml', 'data')", ["a", "b", "c"]),
+        ("tags.team IN ('ml')", ["a", "c"]),
+        ("tags.team in ('ml')", ["a", "c"]),
+        ("tags.team IN ('ML')", []),
+        ("tags.team NOT IN ('ml')", ["b"]),
+        ("params.lr IN ('0.01', '0.1')", ["a", "b", "c"]),
+        ("params.lr NOT IN ('0.1')", ["a"]),
+        ("params.lr not in ('0.1')", ["a"]),
+        ("tags.team IN ('ml') AND params.lr NOT IN ('0.01')", ["c"]),
+    ],
+)
+def test_logged_models_tag_and_param_list_filters(filter_string: str, expected_names: list[str]):
+    # Like the SQL store, models without the tag or param match neither `IN` nor `NOT IN`.
+    models = [
+        LoggedModel(
+            experiment_id="0",
+            model_id=f"m-{name}",
+            name=name,
+            artifact_location=f"file:///tmp/{name}",
+            creation_timestamp=1,
+            last_updated_timestamp=1,
+            tags=tags,
+            params=params,
+        )
+        for name, tags, params in [
+            ("a", {"team": "ml"}, {"lr": "0.01"}),
+            ("b", {"team": "data"}, {"lr": "0.1"}),
+            ("c", {"team": "ml"}, {"lr": "0.1"}),
+            ("untagged", {}, {}),
+        ]
+    ]
+
+    filtered = SearchLoggedModelsUtils.filter_logged_models(models, filter_string)
+
+    assert [model.name for model in filtered] == expected_names
+
+
+@pytest.mark.parametrize(
+    ("filter_string", "match"),
+    [
+        ("tags.team = ('ml')", "only supported with the IN and NOT IN comparators"),
+        ("params.lr LIKE ('0.1', '0.2')", "only supported with the IN and NOT IN comparators"),
+        ("tags.team IN ()", "got empty list"),
+        ("tags.team IN (1)", "expected string value"),
+        ("params.lr IN (foo)", "got ill-formed list"),
+        ("metrics.loss IN (1)", "Invalid comparator 'IN'"),
+    ],
+)
+def test_logged_models_rejects_invalid_list_filters(filter_string: str, match: str):
+    with pytest.raises(MlflowException, match=match) as exc:
+        SearchLoggedModelsUtils.parse_search_filter(filter_string)
+
+    assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
+
+
 @pytest.mark.parametrize(
     ("filter_string", "parsed_filter"),
     [

@@ -9,7 +9,10 @@ from mlflow.environment_variables import MLFLOW_GENAI_EVAL_LLM_TIMEOUT
 from mlflow.exceptions import MlflowException
 from mlflow.gateway.config import EndpointConfig
 from mlflow.gateway.providers.openai import OpenAIConfig, OpenAIProvider
-from mlflow.genai.utils.gateway_utils import get_gateway_config
+from mlflow.genai.utils.gateway_utils import (
+    get_gateway_config,
+    get_server_gateway_request_auth,
+)
 from mlflow.genai.utils.provider_requests import post_to_provider
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
 from mlflow.utils.provider_filter import normalize_provider_name
@@ -271,11 +274,15 @@ def _call_llm_provider_api(
             chat_payload.pop("output_config", None)
             chat_payload.pop("response_format", None)
 
+        auth_kwargs = {}
+        if provider_name == "gateway" and (auth := get_server_gateway_request_auth()):
+            auth_kwargs["auth"] = auth
         try:
             response = _send_request(
                 endpoint=proxy_url or provider.get_endpoint_url("llm/v1/chat"),
                 headers=provider.headers | extra_headers,
                 payload=chat_payload,
+                **auth_kwargs,
             )
         except MlflowException as e:
             if provider_name != "anthropic" or not _is_unsupported_output_format_error(e):
@@ -528,7 +535,10 @@ def _get_provider_instance(
 
 
 def _send_request(
-    endpoint: str, headers: dict[str, str], payload: dict[str, Any]
+    endpoint: str,
+    headers: dict[str, str],
+    payload: dict[str, Any],
+    auth: requests.auth.AuthBase | None = None,
 ) -> dict[str, Any]:
     try:
         response = post_to_provider(
@@ -536,6 +546,7 @@ def _send_request(
             headers=headers,
             json=payload,
             timeout=MLFLOW_GENAI_EVAL_LLM_TIMEOUT.get(),
+            auth=auth,
         )
         response.raise_for_status()
     except requests.exceptions.HTTPError as e:

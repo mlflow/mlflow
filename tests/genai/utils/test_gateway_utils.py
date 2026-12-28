@@ -197,3 +197,42 @@ def test_get_gateway_caller_headers_falls_back_to_default():
         assert get_gateway_caller_headers(default=GatewayCaller.JUDGE) == {
             MLFLOW_GATEWAY_CALLER_HEADER: "simulator"
         }
+
+
+@pytest.mark.parametrize(
+    ("auth_headers", "expected"),
+    [
+        # The empty Cookie keeps a shared HTTP session from adding another caller's cookies.
+        ({"authorization": "Bearer caller"}, {"authorization": "Bearer caller", "cookie": ""}),
+        ({"cookie": "session=caller"}, {"cookie": "session=caller"}),
+        ({}, {"cookie": ""}),
+    ],
+)
+def test_server_gateway_uri_sends_auth_headers(monkeypatch, auth_headers, expected):
+    for name in ("MLFLOW_GATEWAY_URI", "MLFLOW_TRACKING_USERNAME", "MLFLOW_TRACKING_PASSWORD"):
+        monkeypatch.delenv(name, raising=False)
+
+    with server_gateway_uri("http://127.0.0.1:5000", auth_headers):
+        assert get_gateway_config("chat").extra_headers == expected
+    with server_gateway_uri("http://127.0.0.1:5000"):
+        assert get_gateway_config("chat").extra_headers is None
+
+
+def test_server_gateway_auth_headers_are_not_sent_to_gateway_uri_override(gateway_env):
+    with server_gateway_uri("http://127.0.0.1:5000", {"authorization": "Bearer caller"}):
+        config = get_gateway_config("chat")
+
+    assert config.api_base.startswith(GATEWAY_URI)
+    assert config.extra_headers is None
+
+
+def test_server_credentials_take_precedence_over_caller_auth_headers(monkeypatch):
+    monkeypatch.delenv("MLFLOW_GATEWAY_URI", raising=False)
+    monkeypatch.setenv("MLFLOW_TRACKING_USERNAME", "alice")
+    monkeypatch.setenv("MLFLOW_TRACKING_PASSWORD", "secret123")
+
+    with server_gateway_uri("http://127.0.0.1:5000", {"x-mlflow-authorization": "Basic caller"}):
+        config = get_gateway_config("chat")
+
+    encoded = base64.b64encode(b"alice:secret123").decode("ascii")
+    assert config.extra_headers == {"Authorization": f"Basic {encoded}"}

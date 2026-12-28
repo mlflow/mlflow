@@ -3,12 +3,15 @@ from __future__ import annotations
 import json
 import logging
 import math
+import tempfile
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any, Iterable, TypeVar
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Iterable, Iterator, TypeVar
 
 import sqlalchemy
 from sqlalchemy import and_, case, exists, func, or_, select, sql
@@ -153,7 +156,7 @@ from mlflow.tracing.constant import (
     TraceSizeStatsKey,
     TraceTagKey,
 )
-from mlflow.tracing.otel.otel_archival import TRACE_ARCHIVAL_FILENAME, spans_to_traces_data_pb
+from mlflow.tracing.otel.otel_archival import TRACE_ARCHIVAL_FILENAME, TracesDataPbWriter
 from mlflow.tracing.otel.translation import (
     translate_loaded_span,
     translate_span_when_storing,
@@ -201,6 +204,29 @@ _logger = logging.getLogger(__name__)
 _SPAN_SEARCH_TIMESTAMP_TOLERANCE_MS = 10_000
 
 _ARCHIVE_TRACE_TAG_KEYS = frozenset({TraceTagKey.SPANS_LOCATION, TraceTagKey.ARCHIVE_LOCATION})
+
+# Limits on the spans that trace archival loads with one query. The size is approximate because
+# databases measure text length in either characters or bytes.
+_ARCHIVAL_BATCH_MAX_CONTENT_LENGTH = 8 * 1024 * 1024
+_ARCHIVAL_BATCH_MAX_SPANS = 500
+
+
+def _batch_span_ids_by_size(span_sizes: Iterable[tuple[str, int]]) -> Iterator[list[str]]:
+    """Group span IDs into bounded batches. A span over the size limit gets its own batch."""
+    batch: list[str] = []
+    batch_length = 0
+    for span_id, length in span_sizes:
+        if batch and (
+            len(batch) >= _ARCHIVAL_BATCH_MAX_SPANS
+            or batch_length + length > _ARCHIVAL_BATCH_MAX_CONTENT_LENGTH
+        ):
+            yield batch
+            batch = []
+            batch_length = 0
+        batch.append(span_id)
+        batch_length += length
+    if batch:
+        yield batch
 
 
 def _stringify_trace_value(value: Any) -> str | None:
@@ -3623,7 +3649,7 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                         resolved_trace_archival_location=resolved_trace_archival_location,
                     ):
                         archived_count += 1
-                except (MlflowException, SQLAlchemyError):
+                except (MlflowException, SQLAlchemyError, OSError):
                     _logger.warning(
                         "Failed to archive trace %s; leaving it eligible for retry.",
                         candidate.trace_id,
@@ -3840,39 +3866,41 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
         archival_data = self._load_trace_archival_data(trace_id)
         if archival_data is None:
             return False
-        trace_info, db_payload_generation, span_rows = archival_data
+        trace_info, db_payload_generation = archival_data
 
-        try:
-            archived_pb = self._serialize_trace_archival_span_rows_to_pb(span_rows)
-        except MlflowTraceArchivalMalformedTrace:
-            _logger.warning("Marking trace %s as MALFORMED_TRACE during archival.", trace_id)
-            self._mark_trace_archival_failure(
-                trace_id=trace_id,
-                failure_reason=TraceArchivalFailureReason.MALFORMED_TRACE.value,
-                db_payload_generation=db_payload_generation,
+        with tempfile.TemporaryDirectory() as temp_dir:
+            archive_file = Path(temp_dir, TRACE_ARCHIVAL_FILENAME)
+            try:
+                self._write_trace_archival_file(trace_id, db_payload_generation, archive_file)
+            except MlflowTraceArchivalMalformedTrace:
+                _logger.warning("Marking trace %s as MALFORMED_TRACE during archival.", trace_id)
+                self._mark_trace_archival_failure(
+                    trace_id=trace_id,
+                    failure_reason=TraceArchivalFailureReason.MALFORMED_TRACE.value,
+                    db_payload_generation=db_payload_generation,
+                )
+                return False
+
+            artifact_uri = append_to_uri_path(
+                resolved_trace_archival_location,
+                str(trace_info.experiment_id),
+                self.TRACE_FOLDER_NAME,
+                trace_info.trace_id,
+                self.ARTIFACTS_FOLDER_NAME,
             )
-            return False
+            artifact_repo = get_artifact_repository(artifact_uri)
 
-        artifact_uri = append_to_uri_path(
-            resolved_trace_archival_location,
-            str(trace_info.experiment_id),
-            self.TRACE_FOLDER_NAME,
-            trace_info.trace_id,
-            self.ARTIFACTS_FOLDER_NAME,
-        )
-        artifact_repo = get_artifact_repository(artifact_uri)
-
-        try:
-            artifact_repo.upload_archived_trace_data_bytes(archived_pb)
-        except Exception as e:
-            self._delete_unreferenced_archived_trace_payload(
-                trace_id=trace_id,
-                artifact_uri=artifact_uri,
-                artifact_repo=artifact_repo,
-            )
-            # Normalize backend-specific upload errors so the outer archival loop
-            # can treat them as retryable without depending on repository internals.
-            raise MlflowException("Trace archival upload failed.") from e
+            try:
+                artifact_repo._upload_archived_trace_data_file(archive_file)
+            except Exception as e:
+                self._delete_unreferenced_archived_trace_payload(
+                    trace_id=trace_id,
+                    artifact_uri=artifact_uri,
+                    artifact_repo=artifact_repo,
+                )
+                # Normalize backend-specific upload errors so the outer archival loop
+                # can treat them as retryable without depending on repository internals.
+                raise MlflowException("Trace archival upload failed.") from e
 
         try:
             finalized = self._finalize_archived_trace(
@@ -3901,9 +3929,7 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
 
         return finalized
 
-    def _load_trace_archival_data(
-        self, trace_id: str
-    ) -> tuple[TraceInfo, int, list[tuple[str, str]]] | None:
+    def _load_trace_archival_data(self, trace_id: str) -> tuple[TraceInfo, int] | None:
         with self._tracking_store.ManagedSessionMaker() as session:
             sql_trace_info = (
                 self
@@ -3915,44 +3941,70 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
             if sql_trace_info is None:
                 return None
 
-            span_rows = [
-                (span_id, content)
-                for span_id, content in (
-                    session
-                    .query(SqlSpan.span_id, SqlSpan.content)
-                    .filter(SqlSpan.trace_id == trace_id)
-                    .order_by(SqlSpan.span_id)
-                    .all()
-                )
-            ]
-
             trace_info = sql_trace_info.to_mlflow_entity()
-            if not self._is_trace_actionable_for_archival(trace_info, span_rows):
+            if not self._is_trace_actionable_for_archival(trace_info):
+                return None
+            if not self._trace_has_non_empty_span_content(session, trace_id):
                 return None
 
-            return trace_info, sql_trace_info.db_payload_generation, span_rows
+            return trace_info, sql_trace_info.db_payload_generation
 
-    def _serialize_trace_archival_span_rows_to_pb(self, span_rows: list[tuple[str, str]]) -> bytes:
-        try:
-            spans = [
-                Span.from_dict(translate_loaded_span(json.loads(content)))
-                for _, content in span_rows
-            ]
-            return spans_to_traces_data_pb(spans)
-        except (MlflowException, TypeError, ValueError, AttributeError) as e:
-            raise MlflowTraceArchivalMalformedTrace(str(e)) from e
+    def _write_trace_archival_file(
+        self, trace_id: str, db_payload_generation: int, archive_file: Path
+    ) -> None:
+        """Write the trace's spans to ``archive_file``, holding one batch in memory at a time."""
+        with (
+            TracesDataPbWriter() as writer,
+            closing(self._iter_span_contents(trace_id, db_payload_generation)) as contents,
+        ):
+            for content in contents:
+                # Only conversion errors mean the trace is malformed. Database and disk errors
+                # must propagate unchanged so that archival is retried.
+                try:
+                    writer.add(Span.from_dict(translate_loaded_span(json.loads(content))))
+                except (MlflowException, TypeError, ValueError, AttributeError) as e:
+                    raise MlflowTraceArchivalMalformedTrace(str(e)) from e
 
-    def _is_trace_actionable_for_archival(
-        self, trace_info: TraceInfo, span_rows: list[tuple[str, str]]
-    ) -> bool:
+            with archive_file.open("wb") as f:
+                writer.write_to(f)
+
+    def _iter_span_contents(self, trace_id: str, db_payload_generation: int) -> Iterator[str]:
+        with self._tracking_store.ManagedSessionMaker() as session:
+            # Read the generation and the spans in the same session. Another session may use a read
+            # replica that lags behind, and finalization cannot detect stale spans read from it.
+            current_generation = (
+                self
+                ._trace_query(session)
+                .with_entities(SqlTraceInfo.db_payload_generation)
+                .filter(SqlTraceInfo.request_id == trace_id)
+                .scalar()
+            )
+            if current_generation != db_payload_generation:
+                raise MlflowException(f"Trace {trace_id} changed while it was being archived.")
+
+            span_sizes = (
+                session
+                .query(SqlSpan.span_id, func.length(SqlSpan.content))
+                .filter(SqlSpan.trace_id == trace_id)
+                .order_by(SqlSpan.span_id)
+                .all()
+            )
+            for span_ids in _batch_span_ids_by_size(span_sizes):
+                for (content,) in (
+                    session
+                    .query(SqlSpan.content)
+                    .filter(SqlSpan.trace_id == trace_id, SqlSpan.span_id.in_(span_ids))
+                    .order_by(SqlSpan.span_id)
+                ):
+                    yield content
+
+    def _is_trace_actionable_for_archival(self, trace_info: TraceInfo) -> bool:
         spans_location = trace_info.tags.get(TraceTagKey.SPANS_LOCATION)
         if not self._is_db_backed_spans_location(spans_location):
             return False
         if TraceTagKey.ARCHIVAL_FAILURE in trace_info.tags:
             return False
-        if trace_info.state == TraceState.IN_PROGRESS:
-            return False
-        return any(content != "" for _, content in span_rows)
+        return trace_info.state != TraceState.IN_PROGRESS
 
     @staticmethod
     def _is_db_backed_spans_location(spans_location: str | None) -> bool:
