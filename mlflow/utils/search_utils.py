@@ -1105,7 +1105,7 @@ class SearchUtils:
     def _parse_list_from_sql_token(cls, token):
         try:
             parsed = ast.literal_eval(token.value)
-        except SyntaxError as e:
+        except (SyntaxError, ValueError) as e:
             raise MlflowException(
                 "While parsing a list in the query,"
                 " expected a non-empty list of string values, but got ill-formed list.",
@@ -2737,9 +2737,27 @@ class SearchLoggedModelsUtils(SearchUtils):
         "status",
         "source_run_id",
     } | NUMERIC_ATTRIBUTES
-    VALID_TAG_COMPARATORS = {"!=", "=", "LIKE", "ILIKE"}
-    VALID_PARAM_COMPARATORS = {"!=", "=", "LIKE", "ILIKE"}
+    VALID_TAG_COMPARATORS = {"!=", "=", "LIKE", "ILIKE", "IN", "NOT IN"}
+    VALID_PARAM_COMPARATORS = {"!=", "=", "LIKE", "ILIKE", "IN", "NOT IN"}
     VALID_ORDER_BY_ATTRIBUTE_KEYS = VALID_SEARCH_ATTRIBUTE_KEYS
+
+    @classmethod
+    def _get_value(cls, identifier_type, key, token):
+        if identifier_type in (cls._PARAM_IDENTIFIER, cls._TAG_IDENTIFIER) and isinstance(
+            token, Parenthesis
+        ):
+            return cls._parse_list_from_sql_token(token)
+        return super()._get_value(identifier_type, key, token)
+
+    @classmethod
+    def _get_comparison(cls, comparison):
+        comp = super()._get_comparison(comparison)
+        if isinstance(comp["value"], tuple) and comp["comparator"].upper() not in ("IN", "NOT IN"):
+            raise MlflowException.invalid_parameter_value(
+                f"List values for {comp['type']} '{comp['key']}' are only supported with the "
+                f"IN and NOT IN comparators, got '{comp['comparator']}'."
+            )
+        return comp
 
     @classmethod
     def _does_logged_model_match_clause(

@@ -355,6 +355,64 @@ def test_float_numeric_attribute_is_not_truncated_for_logged_models(
 
 
 @pytest.mark.parametrize(
+    ("filter_string", "expected_names"),
+    [
+        ("tags.team IN ('ml', 'data')", ["a", "b", "c"]),
+        ("tags.team IN ('ml')", ["a", "c"]),
+        ("tags.team in ('ml')", ["a", "c"]),
+        ("tags.team IN ('ML')", []),
+        ("tags.team NOT IN ('ml')", ["b"]),
+        ("params.lr IN ('0.01', '0.1')", ["a", "b", "c"]),
+        ("params.lr NOT IN ('0.1')", ["a"]),
+        ("params.lr not in ('0.1')", ["a"]),
+        ("tags.team IN ('ml') AND params.lr NOT IN ('0.01')", ["c"]),
+    ],
+)
+def test_logged_models_tag_and_param_list_filters(filter_string: str, expected_names: list[str]):
+    # Like the SQL store, models without the tag or param match neither `IN` nor `NOT IN`.
+    models = [
+        LoggedModel(
+            experiment_id="0",
+            model_id=f"m-{name}",
+            name=name,
+            artifact_location=f"file:///tmp/{name}",
+            creation_timestamp=1,
+            last_updated_timestamp=1,
+            tags=tags,
+            params=params,
+        )
+        for name, tags, params in [
+            ("a", {"team": "ml"}, {"lr": "0.01"}),
+            ("b", {"team": "data"}, {"lr": "0.1"}),
+            ("c", {"team": "ml"}, {"lr": "0.1"}),
+            ("untagged", {}, {}),
+        ]
+    ]
+
+    filtered = SearchLoggedModelsUtils.filter_logged_models(models, filter_string)
+
+    assert [model.name for model in filtered] == expected_names
+
+
+@pytest.mark.parametrize(
+    ("filter_string", "match"),
+    [
+        ("tags.team = ('ml')", "only supported with the IN and NOT IN comparators"),
+        ("params.lr LIKE ('0.1', '0.2')", "only supported with the IN and NOT IN comparators"),
+        ("tags.team IN ()", "got empty list"),
+        ("tags.team IN (1)", "expected string value"),
+        ("params.lr IN (foo)", "got ill-formed list"),
+        ("metrics.loss IN (1)", "Invalid comparator 'IN'"),
+    ],
+)
+def test_logged_models_rejects_invalid_list_filters(filter_string: str, match: str):
+    with pytest.raises(MlflowException, match=match) as exc:
+        SearchLoggedModelsUtils.parse_search_filter(filter_string)
+
+    assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
+
+
+@pytest.mark.parametrize(
     ("filter_string", "parsed_filter"),
     [
         ("params.m = 'LR'", [{"type": "parameter", "comparator": "=", "key": "m", "value": "LR"}]),
