@@ -343,16 +343,15 @@ class OpenAIProvider(BaseProvider):
             and user_tool_calls
             and (result := parse_uc_functions(payload["messages"][0]["content"]))
         ):
-            uc_func_calls, uc_func_messages = result
             messages = [
                 *[m for m in payload["messages"] if m["role"] == "tool" or "tool_calls" in m],
                 # Join UC function calls and user tool calls
                 {
                     "role": "assistant",
                     "content": None,
-                    "tool_calls": uc_func_calls + user_tool_calls,
+                    "tool_calls": result.tool_calls + user_tool_calls,
                 },
-                *uc_func_messages,
+                *result.tool_messages,
                 *user_tool_messages,
             ]
             resp = await send_request(
