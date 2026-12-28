@@ -21,6 +21,7 @@ from mlflow.gateway.constants import (
     TYPESAFE_SYSTEM_ONE_PATH,
     GatewayCaller,
 )
+from mlflow.genai.judges.context import _append_additional_judge_instructions
 from mlflow.genai.utils.gateway_utils import _resolve_gateway_uri, get_gateway_caller_headers
 from mlflow.protos.databricks_pb2 import (
     BAD_REQUEST,
@@ -118,6 +119,7 @@ def _invoke_typesafe_judge(
             f"Expected a typesafe:/, gateway:/, or databricks:/ model URI, got {model_uri!r}."
         )
     _validate_options(provider, inference_params, base_url, extra_headers)
+    instructions = _append_additional_judge_instructions(instructions)
     _validate_input(instructions, state)
 
     question, answer_spec = _build_question(feedback_value_type)

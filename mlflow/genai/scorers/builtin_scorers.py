@@ -25,6 +25,7 @@ from mlflow.genai import judges
 from mlflow.genai.judges.base import Judge, JudgeField
 from mlflow.genai.judges.builtin import _MODEL_API_DOC
 from mlflow.genai.judges.constants import _AFFIRMATIVE_VALUES, _NEGATIVE_VALUES
+from mlflow.genai.judges.context import _get_additional_judge_instructions
 from mlflow.genai.judges.instructions_judge import InstructionsJudge
 from mlflow.genai.judges.model_api import ModelAPI
 from mlflow.genai.judges.prompts.completeness import (
@@ -518,7 +519,7 @@ class RetrievalRelevance(BuiltInScorer):
         model = self.model or get_default_model()
 
         chunk_feedbacks = []
-        if model == "databricks":
+        if model == "databricks" and not _get_additional_judge_instructions():
             from databricks.agents.evals.judges import chunk_relevance
 
             if self.inference_params:
