@@ -1,5 +1,3 @@
-import { useDesignSystemTheme } from '@databricks/design-system';
-
 export type ProgressBarItem = {
   color: string;
 };
@@ -11,12 +9,43 @@ export type ProgressBarItem = {
  * progress indicator than a single filled bar. The height/width come from the
  * caller via `className` (emotion `css`).
  */
-export const SegmentedProgressBar = ({ items, className }: { items: ProgressBarItem[]; className?: string }) => {
-  const { theme } = useDesignSystemTheme();
-  const radius = theme.borders.borderRadiusMd;
+export const SegmentedProgressBar = ({
+  items,
+  percentage,
+  className,
+}: {
+  items: ProgressBarItem[];
+  percentage?: number;
+  className?: string;
+}) => {
+  const radius = 'var(--db-shape-container-small)';
 
   if (items.length === 0) {
     return null;
+  }
+
+  if (percentage !== undefined) {
+    return (
+      <div
+        data-testid="continuous-progress-bar"
+        css={{
+          height: '100%',
+          overflow: 'hidden',
+          borderRadius: radius,
+          backgroundColor: items[items.length - 1].color,
+        }}
+        className={className}
+      >
+        <div
+          style={{ width: `${percentage}%` }}
+          css={{
+            height: '100%',
+            backgroundColor: items[0].color,
+            transition: 'width 0.4s ease',
+          }}
+        />
+      </div>
+    );
   }
 
   return (
@@ -25,7 +54,7 @@ export const SegmentedProgressBar = ({ items, className }: { items: ProgressBarI
     // share the row equally. This keeps the total width at exactly 100% — unlike
     // width% + right margin, which sums past 100% and can overflow.
     <div
-      css={{ display: 'flex', alignItems: 'center', height: '100%', gap: theme.spacing.xs / 2 }}
+      css={{ display: 'flex', alignItems: 'center', height: '100%', gap: 'var(--db-space-0-5)' }}
       className={className}
     >
       {items.map((item, index) => (

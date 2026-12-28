@@ -39,6 +39,7 @@ from mlflow.server.assistant.identity import auth_plugin_active
 from mlflow.server.fastapi_security import init_fastapi_security
 from mlflow.server.gateway_api import gateway_router
 from mlflow.server.handlers import STATIC_PREFIX_ENV_VAR, _add_static_prefix
+from mlflow.server.issue_merge_api import issue_merge_router
 from mlflow.server.job_api import job_api_router
 from mlflow.server.jobs.executor_registry import warm_executor_registry_in_background
 from mlflow.server.mcp_server_api import (
@@ -399,6 +400,7 @@ def create_fastapi_app(flask_app: Flask = flask_app):
     # Include OpenTelemetry API router BEFORE mounting Flask app
     # This ensures FastAPI routes take precedence over the catch-all Flask mount
     fastapi_app.include_router(otel_router, prefix=static_prefix)
+    fastapi_app.include_router(issue_merge_router, prefix=static_prefix)
 
     fastapi_app.include_router(job_api_router, prefix=static_prefix)
 

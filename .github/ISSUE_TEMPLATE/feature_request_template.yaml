@@ -10,7 +10,7 @@ body:
     attributes:
       label: PR policy
       options:
-        - label: I understand that a PR for this issue is closed automatically unless the issue has both the `ready` and `enhancement` labels, is assigned to the PR author, and is mentioned in the PR description. See the [contribution process](https://github.com/mlflow/mlflow/blob/master/CONTRIBUTING.md#feature-requests).
+        - label: I understand that a PR for this issue is closed automatically unless the issue has both the `ready` and `enhancement` labels, is assigned to the PR author, and is mentioned in the PR description. For small features, a maintainer may have the automated triage agent implement the feature. See the [contribution process](https://github.com/mlflow/mlflow/blob/master/CONTRIBUTING.md#feature-requests).
           required: true
   - type: markdown
     attributes:

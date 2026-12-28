@@ -59,6 +59,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.utils.lazy_load import LazyLoader
 from mlflow.utils.logging_utils import (
     _configure_mlflow_loggers,
+    _install_repeated_sdk_client_setup_log_filter,
     _install_sensitive_query_param_filter,
 )
 
@@ -167,6 +168,7 @@ if TYPE_CHECKING:
     )
 
 _install_sensitive_query_param_filter()
+_install_repeated_sdk_client_setup_log_filter()
 
 if MLFLOW_CONFIGURE_LOGGING.get() is True:
     _configure_mlflow_loggers(root_module_name=__name__)

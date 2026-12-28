@@ -3599,8 +3599,9 @@ def test_create_promptlab_run_validator_denied_without_workspace_permission(
 
 
 @pytest.mark.parametrize("path", [GET_TRACE_ARTIFACT, GET_TRACE_ARTIFACT_V3])
+@pytest.mark.parametrize("span_projection", ["", "outline", "content"])
 def test_trace_artifact_validator_denied_without_workspace_permission(
-    workspace_permission_setup, path
+    workspace_permission_setup, path, span_projection
 ):
     store = workspace_permission_setup["store"]
     username = workspace_permission_setup["username"]
@@ -3609,7 +3610,7 @@ def test_trace_artifact_validator_denied_without_workspace_permission(
     with auth_module.app.test_request_context(
         path,
         method="GET",
-        query_string={"request_id": "trace-1"},
+        query_string={"request_id": "trace-1", "span_projection": span_projection},
     ):
         assert not auth_module.validate_can_read_trace_artifact()
 

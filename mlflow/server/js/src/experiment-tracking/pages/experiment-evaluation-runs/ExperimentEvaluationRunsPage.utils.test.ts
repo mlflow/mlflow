@@ -1,4 +1,4 @@
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect, jest } from '@jest/globals';
 import type { ExperimentEvaluationRunsGroupData } from './ExperimentEvaluationRunsPage.utils';
 import { flattenRunEntityOrGroupData, getGroupByRunsData, getNestedRuns } from './ExperimentEvaluationRunsPage.utils';
 import type { RunDatasetWithTags, RunEntity } from '../../types';
@@ -9,14 +9,20 @@ import {
   RunGroupingAggregateFunction,
 } from '../../components/experiment-page/utils/experimentPage.row-types';
 import { getParentRunTagName } from '../../actions';
+import { shouldEnableNewEvalRunsUi } from '../../../common/utils/FeatureUtils';
 
-const createMockDataset = (digest: string): RunDatasetWithTags => ({
+jest.mock('../../../common/utils/FeatureUtils', () => ({
+  ...jest.requireActual<typeof import('../../../common/utils/FeatureUtils')>('../../../common/utils/FeatureUtils'),
+  shouldEnableNewEvalRunsUi: jest.fn(() => true),
+}));
+
+const createMockDataset = (digest: string, source = 'source'): RunDatasetWithTags => ({
   dataset: {
     digest,
     name: 'dataset',
     profile: 'profile',
     schema: 'schema',
-    source: 'source',
+    source,
     sourceType: 'code',
   },
   tags: [],
@@ -86,6 +92,22 @@ describe('ExperimentEvaluationRunsPage.utils', () => {
 
       expect(result).toEqual(MOCK_RUNS);
       expect(result).toHaveLength(4);
+    });
+
+    it.each([
+      [true, 'stored'],
+      [false, 'inline'],
+    ])('selects the correct digest with the new UI flag set to %s', (enableNewEvalRunsUi, expectedDigest) => {
+      jest.mocked(shouldEnableNewEvalRunsUi).mockReturnValueOnce(enableNewEvalRunsUi);
+      const inline = createMockDataset('inline', '{invalid');
+      const stored = createMockDataset('stored', '{"dataset_id":"d-first"}');
+      const secondStored = createMockDataset('second-stored', '{"dataset_id":"d-second"}');
+      const runs = [createMockRun({ runUuid: 'run-1', datasets: [inline, stored, secondStored] })];
+      const result = getGroupByRunsData(runs, {
+        aggregateFunction: RunGroupingAggregateFunction.Average,
+        groupByKeys: [{ mode: RunGroupingMode.Dataset, groupByData: 'dataset' }],
+      });
+      expect(result).toMatchObject([{ groupKey: `Dataset: ${expectedDigest}` }]);
     });
 
     it('should group runs by dataset digest', () => {

@@ -207,6 +207,35 @@ def test_chat_model_autolog():
 
 
 @pytest.mark.parametrize(
+    ("generation_info", "response_metadata", "expected"),
+    [
+        ({"finish_reason": "stop"}, {"finish_reason": "length"}, "stop"),
+        (None, {"finish_reason": "length"}, "length"),
+        ({}, {"finish_reason": "content_filter"}, "content_filter"),
+        ({"finish_reason": None}, {"finish_reason": "tool_calls"}, "tool_calls"),
+        (None, {}, None),
+    ],
+)
+def test_chat_model_autolog_records_finish_reason(generation_info, response_metadata, expected):
+    class StoppedModel(BaseChatModel):
+        @property
+        def _llm_type(self) -> str:
+            return "stopped-model"
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            message = AIMessage(content="", response_metadata=response_metadata)
+            generation = ChatGeneration(message=message, generation_info=generation_info)
+            return ChatResult(generations=[generation])
+
+    mlflow.langchain.autolog()
+    StoppedModel().invoke("hi")
+
+    trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
+    span = next(s for s in trace.data.spans if s.span_type == "CHAT_MODEL")
+    assert span.outputs["choices"][0]["finish_reason"] == expected
+
+
+@pytest.mark.parametrize(
     ("mime_type", "expected_format"),
     [
         ("audio/wav", "wav"),
@@ -1357,6 +1386,25 @@ async def test_autolog_run_tracer_inline_with_manual_traces_async():
     # Find and verify ChatOpenAI span has model name
     chat_model_span = next(s for s in spans if s.name == "ChatOpenAI")
     assert chat_model_span.model_name == "gpt-3.5-turbo"
+
+
+@pytest.mark.asyncio
+async def test_autolog_run_tracer_inline_sequential_ainvoke(async_logging_enabled):
+    mlflow.langchain.autolog(run_tracer_inline=True)
+    chain = RunnableLambda(lambda x: x + 1) | RunnableLambda(lambda x: x * 2)
+
+    assert await chain.ainvoke(1) == 4
+    assert await chain.ainvoke(2) == 6
+
+    if async_logging_enabled:
+        mlflow.flush_trace_async_logging(terminate=True)
+
+    traces = get_traces()
+    assert len(traces) == 2
+    for trace in traces:
+        spans = trace.data.spans
+        assert [s.name for s in spans] == ["RunnableSequence", "RunnableLambda", "RunnableLambda"]
+        assert spans[0].parent_id is None
 
 
 def test_autolog_secondary_patch_failure_emits_warning(caplog):

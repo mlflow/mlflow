@@ -4,9 +4,11 @@ import {
   SESSION_ID_METADATA_KEY,
   SOURCE_NAME_METADATA_KEY,
   getSerializedExpectationValue,
+  isInternalAssessmentName,
   type ModelTraceInfoV3,
 } from '@databricks/web-shared/model-trace-explorer';
 import { FilterOp, type FilterClause, type FilterFieldDef } from '@databricks/web-shared/traces-table';
+import { getMetadataFilterField } from '@databricks/web-shared/genai-traces-table/utils/metadataFilter';
 import { isAssessmentRangeOperator, parseAssessmentNumber } from './filterModel';
 
 /** A field definition together with values observed in the loaded trace rows. */
@@ -63,6 +65,9 @@ const FIELD_ALIASES = new Map<string, string[]>([
 const compareText = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
 
 const quoteString = (value: string): string => `'${value.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`;
+
+/** Formats an `IN` clause's value list, e.g. `('a', 'b')`. */
+export const formatTraceSearchValueList = (values: string[]): string => `(${values.map(quoteString).join(', ')})`;
 
 const quotePart = (value: string): string => (/^[A-Za-z0-9_.:/+-]+$/.test(value) ? value : quoteString(value));
 
@@ -149,9 +154,6 @@ const toDurationMs = (duration: string | undefined): number | undefined => {
  */
 const isSafeTagKey = (key: string): boolean => /^[A-Za-z0-9_. ]+$/.test(key);
 
-/** Metadata keys are emitted as a bare request_metadata.<key> reference by the compiler. */
-const isSafeMetadataKey = (key: string): boolean => /^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*$/.test(key);
-
 /** Assessment names are wrapped in backticks by the compiler, so embedded delimiters are unsafe. */
 const isSafeAssessmentKey = (key: string): boolean => !/[`\r\n]/.test(key);
 
@@ -160,7 +162,7 @@ const isSafeKey = (fieldId: string, key: string): boolean => {
     case 'tag':
       return isSafeTagKey(key);
     case 'metadata':
-      return isSafeMetadataKey(key);
+      return key.trim() !== '' && getMetadataFilterField(key) !== undefined;
     case 'assessment':
     case 'expectation':
     case 'rationale':
@@ -287,7 +289,7 @@ const collectKeyedValues = (field: FilterFieldDef, traces: ModelTraceInfoV3[]): 
   for (const trace of traces) {
     if (field.id === 'assessment' || field.id === 'expectation' || field.id === 'rationale') {
       for (const assessment of trace.assessments ?? []) {
-        if (assessment.valid === false || assessment.error) {
+        if (assessment.valid === false || assessment.error || isInternalAssessmentName(assessment.assessment_name)) {
           continue;
         }
         // Keep names and values scoped to the namespace that the clause compiles into.

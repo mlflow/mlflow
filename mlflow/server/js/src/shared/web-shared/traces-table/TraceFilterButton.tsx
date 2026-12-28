@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import {
   Button,
   ChevronDownIcon,
@@ -6,6 +6,7 @@ import {
   DialogCombobox,
   DialogComboboxContent,
   DialogComboboxOptionList,
+  DialogComboboxOptionListCheckboxItem,
   DialogComboboxOptionListSearch,
   DialogComboboxOptionListSelectItem,
   DialogComboboxTrigger,
@@ -27,7 +28,7 @@ import {
   type FilterClause,
   type FilterFieldDef,
   type FilterFieldSelectOption,
-  type FilterOp,
+  FilterOp,
   type TraceFilterModel,
   isClauseComplete,
   makeEmptyClause,
@@ -57,6 +58,10 @@ const renderFieldOption = (field: FilterFieldDef) => (
   </SimpleSelectOption>
 );
 
+export interface TraceFilterButtonHandle {
+  openForField: (fieldId: string, key?: string) => void;
+}
+
 export interface TraceFilterButtonProps {
   /** Filterable fields; fields sharing a group are listed together at its first member's position. */
   fields: FilterFieldDef[];
@@ -68,6 +73,7 @@ export interface TraceFilterButtonProps {
    */
   onClearAll: () => void;
   activeCount: number;
+  filterButtonRef?: Ref<TraceFilterButtonHandle>;
   /**
    * Replaces the default trigger with a consumer-rendered anchor, such as a search box that shows the
    * applied clauses as pills. `openEditor()` opens the editor with a new blank clause after the applied
@@ -102,6 +108,11 @@ export interface FilterComboboxProps {
    * trigger. Value comboboxes set this; key comboboxes keep their previous behaviour.
    */
   resetOnOpen?: boolean;
+  /** Checkboxes for several values (`IN`): `values` holds the picks and `onChange` receives the toggled one. */
+  multiSelect?: boolean;
+  values?: string[];
+  /** A fixed list, such as a `'select'` field's options, offers no search or typed values. */
+  fixedOptions?: boolean;
 }
 
 /**
@@ -119,11 +130,31 @@ const FilterCombobox = ({
   onChange,
   zIndex,
   resetOnOpen,
+  multiSelect,
+  values = [],
+  fixedOptions,
 }: FilterComboboxProps) => {
   const intl = useIntl();
   const [searchValue, setSearchValue] = useState('');
   const trimmedSearch = searchValue.trim();
-  const showCustomValue = trimmedSearch.length > 0 && !options.some((option) => option.value === searchValue);
+  const showCustomValue =
+    !fixedOptions && trimmedSearch.length > 0 && !options.some((option) => option.value === searchValue);
+  const selected = multiSelect ? values : value ? [value] : [];
+  const OptionItem = multiSelect ? DialogComboboxOptionListCheckboxItem : DialogComboboxOptionListSelectItem;
+  // Typed values a multi-select already holds stay listed so they can be unchecked.
+  const listedOptions = multiSelect
+    ? [
+        ...options,
+        ...values
+          .filter((item) => !options.some((option) => option.value === item))
+          .map((item) => ({ value: item, label: item })),
+      ]
+    : options;
+  const optionItems = listedOptions.map((option) => (
+    <OptionItem key={option.value} value={option.value} checked={selected.includes(option.value)} onChange={onChange}>
+      {option.label}
+    </OptionItem>
+  ));
 
   const resetSearchOnOpen = (isOpen: boolean) => {
     if (isOpen) {
@@ -138,7 +169,8 @@ const FilterCombobox = ({
     <DialogCombobox
       componentId={`${COMPONENT_ID}.filter.key-combobox`}
       id={id}
-      value={value ? [value] : []}
+      value={selected}
+      multiSelect={multiSelect}
       {...(resetOnOpen ? { onOpenChange: resetSearchOnOpen } : {})}
     >
       <DialogComboboxTrigger
@@ -151,31 +183,29 @@ const FilterCombobox = ({
       />
       <DialogComboboxContent width={160} style={{ zIndex }}>
         <DialogComboboxOptionList>
-          <DialogComboboxOptionListSearch onSearch={setSearchValue}>
-            {options.map((option) => (
-              <DialogComboboxOptionListSelectItem
-                key={option.value}
-                value={option.value}
-                checked={option.value === value}
-                onChange={onChange}
-              >
-                {option.label}
-              </DialogComboboxOptionListSelectItem>
-            ))}
-            {showCustomValue ? (
-              <DialogComboboxOptionListSelectItem
-                key={searchValue}
-                value={searchValue}
-                checked={searchValue === value}
-                onChange={onChange}
-              >
-                {intl.formatMessage(
-                  { defaultMessage: 'Use "{value}"', description: 'Freeform option in the traces filter key combobox' },
-                  { value: searchValue },
-                )}
-              </DialogComboboxOptionListSelectItem>
-            ) : null}
-          </DialogComboboxOptionListSearch>
+          {fixedOptions ? (
+            optionItems
+          ) : (
+            <DialogComboboxOptionListSearch onSearch={setSearchValue}>
+              {optionItems}
+              {showCustomValue ? (
+                <OptionItem
+                  key={searchValue}
+                  value={searchValue}
+                  checked={selected.includes(searchValue)}
+                  onChange={onChange}
+                >
+                  {intl.formatMessage(
+                    {
+                      defaultMessage: 'Use "{value}"',
+                      description: 'Freeform option in the traces filter key combobox',
+                    },
+                    { value: searchValue },
+                  )}
+                </OptionItem>
+              ) : null}
+            </DialogComboboxOptionListSearch>
+          )}
         </DialogComboboxOptionList>
       </DialogComboboxContent>
     </DialogCombobox>
@@ -194,6 +224,13 @@ const FilterClauseRow = ({ clause, index, fields, onChangeClause, onDelete }: Fi
   const operators = field?.operators ?? [];
   const valueOptions = field?.getValueOptions?.(clause.key ?? '', clause.operator) ?? field?.options ?? [];
   const operatorDisabled = operators.length <= 1;
+  const typedInValuesLabel =
+    clause.operator === FilterOp.IN && field?.valueInput !== 'select'
+      ? intl.formatMessage({
+          defaultMessage: 'Values (match case)',
+          description: 'Label for the trace IN filter when entered values should match capitalization',
+        })
+      : undefined;
 
   const fieldId = `${COMPONENT_ID}-filter-field-${index}`;
   const keyId = `${COMPONENT_ID}-filter-key-${index}`;
@@ -303,7 +340,16 @@ const FilterClauseRow = ({ clause, index, fields, onChangeClause, onDelete }: Fi
           contentProps={contentProps}
           value={clause.operator}
           disabled={operatorDisabled}
-          onChange={(e) => onChangeClause(index, { ...clause, operator: e.target.value as FilterOp })}
+          onChange={(e) => {
+            const operator = e.target.value as FilterOp;
+            const { values, ...singleValueClause } = clause;
+            onChangeClause(
+              index,
+              operator === FilterOp.IN
+                ? { ...clause, operator, value: '', values: values ?? (clause.value ? [clause.value] : []) }
+                : { ...singleValueClause, operator, value: values?.[0] ?? clause.value },
+            );
+          }}
         >
           {operators.map((op) => (
             <SimpleSelectOption key={op} value={op}>
@@ -315,9 +361,41 @@ const FilterClauseRow = ({ clause, index, fields, onChangeClause, onDelete }: Fi
 
       <div css={{ display: 'flex', flexDirection: 'column' }}>
         <FormUI.Label htmlFor={valueId}>
-          <FormattedMessage defaultMessage="Value" description="Label for the value input in the traces filter" />
+          {typedInValuesLabel ?? (
+            <FormattedMessage defaultMessage="Value" description="Label for the value input in the traces filter" />
+          )}
         </FormUI.Label>
-        {field?.valueInput === 'select' ? (
+        {clause.operator === FilterOp.IN ? (
+          <FilterCombobox
+            key={`${field?.id}:${clause.key ?? ''}:in`}
+            id={valueId}
+            value=""
+            values={clause.values ?? []}
+            multiSelect
+            fixedOptions={field?.valueInput === 'select'}
+            options={valueOptions}
+            ariaLabel={
+              typedInValuesLabel ??
+              intl.formatMessage({
+                defaultMessage: 'Filter values',
+                description: 'Aria label for the trace filter multi-value combobox used by the IN operator',
+              })
+            }
+            placeholder={intl.formatMessage({
+              defaultMessage: 'Select or type values',
+              description: 'Placeholder for the trace filter multi-value combobox used by the IN operator',
+            })}
+            onChange={(value) => {
+              const values = clause.values ?? [];
+              onChangeClause(index, {
+                ...clause,
+                values: values.includes(value) ? values.filter((item) => item !== value) : [...values, value],
+              });
+            }}
+            zIndex={theme.options.zIndexBase + 100}
+            resetOnOpen
+          />
+        ) : field?.valueInput === 'select' ? (
           <SimpleSelect
             id={valueId}
             componentId={`${COMPONENT_ID}.filter.value-select`}
@@ -411,6 +489,7 @@ export const TraceFilterButton: React.FC<TraceFilterButtonProps> = ({
   onChange,
   onClearAll,
   activeCount,
+  filterButtonRef,
   renderTrigger,
   description,
   validateFilters,
@@ -430,31 +509,70 @@ export const TraceFilterButton: React.FC<TraceFilterButtonProps> = ({
   const [editIndex, setEditIndex] = useState<number>();
   const hasCustomTrigger = Boolean(renderTrigger);
 
-  // Seed the draft from the applied model whenever the popover opens, so it reflects the current
-  // filters (and a fresh blank row when nothing is applied yet). A custom trigger seeds it in `openEditor`.
-  useEffect(() => {
-    if (open && !hasCustomTrigger) {
-      setDraft(filterModel.length > 0 ? filterModel.map((clause) => ({ ...clause })) : [makeEmptyClause(fields)]);
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (nextOpen && !hasCustomTrigger) {
+      setDraft(filterModel.length > 0 ? filterModel : [makeEmptyClause(fields)]);
     }
-  }, [open, filterModel, fields, hasCustomTrigger]);
+    setOpen(nextOpen);
+  };
 
   const openTimerRef = useRef<ReturnType<typeof setTimeout>>();
   useEffect(() => () => clearTimeout(openTimerRef.current), []);
+  const scheduleOpen = () => {
+    clearTimeout(openTimerRef.current);
+    // Let the header menu or search suggestions finish dismissing before opening this editor.
+    openTimerRef.current = setTimeout(() => {
+      openTimerRef.current = undefined;
+      setOpen(true);
+    }, 0);
+  };
+
   const openEditor = (filterIndex?: number) => {
     if (filterIndex !== undefined && !filterModel[filterIndex]) return;
-    clearTimeout(openTimerRef.current);
     setEditIndex(filterIndex);
     setDraft(
       filterIndex === undefined
         ? [...filterModel.map((clause) => ({ ...clause })), makeEmptyClause(fields)]
         : [{ ...filterModel[filterIndex] }],
     );
-    // Let the caller's suggestions popup close and restore focus before this editor opens.
-    openTimerRef.current = setTimeout(() => {
-      openTimerRef.current = undefined;
-      setOpen(true);
-    }, 0);
+    scheduleOpen();
   };
+
+  const editorRef = useRef<HTMLDivElement>(null);
+  const focusAppendedField = useRef(false);
+  const focusAppended = useCallback(() => {
+    if (!focusAppendedField.current) return false;
+    const field = editorRef.current?.querySelector<HTMLElement>(
+      `[id="${COMPONENT_ID}-filter-field-${draft.length - 1}"]`,
+    );
+    if (!field) return false;
+    focusAppendedField.current = false;
+    field.focus();
+    return true;
+  }, [draft.length]);
+  useEffect(() => {
+    if (open) focusAppended();
+  }, [open, focusAppended]);
+
+  useImperativeHandle(filterButtonRef, () => ({
+    openForField: (fieldId, key) => {
+      const field = fields.find(({ id }) => id === fieldId);
+      if (!field) return;
+
+      const clause = makeEmptyClause([field]);
+      if (field.requiresKey) clause.key = key ?? '';
+      const preserveDraft = open || openTimerRef.current !== undefined;
+      focusAppendedField.current = true;
+      setDraft((current) => {
+        if (!preserveDraft) return [...filterModel, clause];
+        const existing =
+          editIndex === undefined ? current : filterModel.map((applied, i) => (i === editIndex ? current[0] : applied));
+        return [...existing, clause];
+      });
+      setEditIndex(undefined);
+      scheduleOpen();
+    },
+  }));
 
   const hasActiveFilters = activeCount > 0;
   const anchorRef = useRef<HTMLDivElement>(null);
@@ -464,7 +582,7 @@ export const TraceFilterButton: React.FC<TraceFilterButtonProps> = ({
   // triggers Radix's outside-interaction auto-close, then our toggle reopens it — a close→reopen
   // flicker. `onInteractOutside` below preventDefaults interactions that land on the anchor pill, so
   // our toggle is the single source of truth for those clicks.
-  const toggleOpen = () => setOpen((prev) => !prev);
+  const toggleOpen = () => handleOpenChange(!open);
 
   const changeClause = (index: number, next: FilterClause) =>
     setDraft((prev) => prev.map((clause, i) => (i === index ? next : clause)));
@@ -504,14 +622,14 @@ export const TraceFilterButton: React.FC<TraceFilterButtonProps> = ({
     setOpen(false);
   };
 
-  // Clear everything and close. Draft is intentionally not reset here because the open-effect reseeds it.
+  // The next open seeds a draft from the newly applied model.
   const clearAll = () => {
     onClearAll();
     setOpen(false);
   };
 
   return (
-    <Popover.Root componentId={`${COMPONENT_ID}.filter.popover`} open={open} onOpenChange={setOpen}>
+    <Popover.Root componentId={`${COMPONENT_ID}.filter.popover`} open={open} onOpenChange={handleOpenChange}>
       {/* Two states share one bordered wrapper so the visible border is owned in one place (the child DS
           Buttons are borderless tertiary). Inactive: an icon-only funnel with a tooltip, matching the
           Columns control. Active: a pill reading funnel + "Filters" (N), then the clear (×), then the
@@ -620,6 +738,10 @@ export const TraceFilterButton: React.FC<TraceFilterButtonProps> = ({
         </div>
       </Popover.Anchor>
       <Popover.Content
+        ref={editorRef}
+        onOpenAutoFocus={(event) => {
+          if (focusAppended()) event.preventDefault();
+        }}
         align={renderTrigger ? 'start' : 'end'}
         css={{ padding: theme.spacing.md }}
         // Clicks on the anchor pill (the toggle buttons) must not trigger Radix's outside-close, or the
@@ -627,7 +749,9 @@ export const TraceFilterButton: React.FC<TraceFilterButtonProps> = ({
         // custom trigger holds a search input, and focusing it should close the editor.
         onInteractOutside={(event) => {
           const target = event.detail.originalEvent.target;
-          if (!renderTrigger && target instanceof Node && anchorRef.current?.contains(target)) {
+          // Keep the draft open while a column menu is appending another clause.
+          const isColumnMenu = target instanceof Element && target.closest('[data-trace-column-filter-menu]');
+          if (isColumnMenu || (!renderTrigger && target instanceof Node && anchorRef.current?.contains(target))) {
             event.preventDefault();
           }
         }}

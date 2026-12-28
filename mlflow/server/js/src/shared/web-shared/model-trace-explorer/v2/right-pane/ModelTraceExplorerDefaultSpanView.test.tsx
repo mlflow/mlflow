@@ -4,7 +4,7 @@ import { IntlProvider } from '@databricks/i18n';
 import userEvent from '@testing-library/user-event';
 import { render, screen } from '@databricks/web-shared/test-utils/render';
 
-import { ModelTraceExplorerViewStateContext } from '../ModelTraceExplorerViewStateContext';
+import { ModelTraceExplorerViewControlsContext } from '../ModelTraceExplorerViewStateContext';
 import { ModelTraceExplorerPayloadCacheProvider } from './ModelTraceExplorerPayloadCache';
 import { ModelTraceExplorerDefaultSpanView, useSpanComparisonFields } from './ModelTraceExplorerDefaultSpanView';
 import { MOCK_CHAT_SPAN } from '../../ModelTraceExplorer.test-utils';
@@ -70,15 +70,15 @@ describe('selected payload reuse', () => {
         <Badge value={active} />
         <Badge value={other} />
         {visible && (
-          <ModelTraceExplorerViewStateContext.Consumer>
+          <ModelTraceExplorerViewControlsContext.Consumer>
             {(state) => (
-              <ModelTraceExplorerViewStateContext.Provider
+              <ModelTraceExplorerViewControlsContext.Provider
                 value={{ ...state, selectedNodeComparisonRole: 'baseline', selectedComparisonNode: other }}
               >
                 {spanView(active)}
-              </ModelTraceExplorerViewStateContext.Provider>
+              </ModelTraceExplorerViewControlsContext.Provider>
             )}
-          </ModelTraceExplorerViewStateContext.Consumer>
+          </ModelTraceExplorerViewControlsContext.Consumer>
         )}
       </>
     );
@@ -108,9 +108,9 @@ describe('selected payload reuse', () => {
     const span = buildSpan();
     const stringify = jest.spyOn(JSON, 'stringify');
     render(
-      <ModelTraceExplorerViewStateContext.Consumer>
+      <ModelTraceExplorerViewControlsContext.Consumer>
         {(state) => (
-          <ModelTraceExplorerViewStateContext.Provider
+          <ModelTraceExplorerViewControlsContext.Provider
             value={{ ...state, selectedNodeComparisonRole: 'baseline', selectedComparisonNode: buildSpan() }}
           >
             <ModelTraceExplorerDefaultSpanView
@@ -119,9 +119,9 @@ describe('selected payload reuse', () => {
               activeMatch={null}
               defaultRenderMode={mode}
             />
-          </ModelTraceExplorerViewStateContext.Provider>
+          </ModelTraceExplorerViewControlsContext.Provider>
         )}
-      </ModelTraceExplorerViewStateContext.Consumer>,
+      </ModelTraceExplorerViewControlsContext.Consumer>,
       { wrapper: Providers },
     );
     expect(stringify.mock.calls.filter(([value]) => value === payload)).toHaveLength(0);

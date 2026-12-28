@@ -45,26 +45,30 @@ def test_rationale_length(cli: ModuleType, length: int) -> None:
             cli.verdict(json.dumps(payload))
 
 
-@pytest.mark.parametrize("revoked", [False, True])
+@pytest.mark.parametrize(
+    ("state", "body", "approved"),
+    [
+        ("APPROVED", "", True),
+        ("COMMENTED", "### 🟢 Approval recommended", False),
+        ("CHANGES_REQUESTED", "", False),
+    ],
+)
 def test_approvals_count_across_commits(
-    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, revoked: bool
+    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, state: str, body: str, approved: bool
 ) -> None:
     base = {"submitted_at": SUBMITTED_AT, "commit_id": "current"}
     copilot = base | {"user": {"login": cli.COPILOT}}
-    recommended = "### 🟢 Approval recommended"
     reviews = [
-        copilot | {"commit_id": "old", "state": "COMMENTED", "body": recommended},
+        copilot | {"commit_id": "old", "state": state, "body": body},
         base | {"user": {"login": "mlflow-review[bot]"}, "state": "APPROVED"},
     ]
-    if revoked:
-        reviews.append(copilot | {"state": "CHANGES_REQUESTED"})
     gh = Mock(return_value=json.dumps([reviews]))
     monkeypatch.setattr(cli, "gh", gh)
 
     approvals = cli.approved_reviews(123)
-    assert (cli.COPILOT in approvals) == (not revoked)
-    if not revoked:
-        assert approvals[cli.COPILOT] == review(cli.COPILOT, "old", recommended)
+    assert (cli.COPILOT in approvals) == approved
+    if approved:
+        assert approvals[cli.COPILOT] == review(cli.COPILOT, "old", body)
     assert approvals[cli.MLFLOW_REVIEW] == review(cli.MLFLOW_REVIEW, "current", "")
     gh.assert_called_once_with(
         "api", "--paginate", "--slurp", "repos/mlflow/mlflow/pulls/123/reviews?per_page=100"

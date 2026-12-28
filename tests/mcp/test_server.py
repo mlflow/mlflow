@@ -289,6 +289,29 @@ async def test_store_uses_operation_and_payload_not_sdk_url():
 
 
 @pytest.mark.asyncio
+async def test_store_lists_scorers_with_rest_tags():
+    def handle(request):
+        assert request.method == "GET"
+        assert request.url.path == "/api/3.0/mlflow/scorers/list"
+        assert request.url.params["experiment_id"] == "123"
+        return httpx.Response(
+            200,
+            json={
+                "scorers": [
+                    {"experiment_id": 123, "scorer_name": "judge", "tags": {"team": "quality"}}
+                ]
+            },
+        )
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handle), base_url="http://localhost"
+    ) as client:
+        (scorer,) = await anyio.to_thread.run_sync(_ASGIStore(client, "").list_scorers, "123")
+    assert scorer.scorer_name == "judge"
+    assert scorer.tags == {"team": "quality"}
+
+
+@pytest.mark.asyncio
 async def test_inner_deadline_reports_timeout(monkeypatch):
     monkeypatch.setenv("MLFLOW_HTTP_REQUEST_TIMEOUT", "0")
 

@@ -71,6 +71,20 @@ class _InlineMediaBudget:
     dropped_count: int = 0
 
 
+# Document formats accepted by the Bedrock Converse API.
+_BEDROCK_DOCUMENT_CONTENT_TYPES = {
+    "pdf": "application/pdf",
+    "csv": "text/csv",
+    "doc": "application/msword",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "xls": "application/vnd.ms-excel",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "html": "text/html",
+    "txt": "text/plain",
+    "md": "text/markdown",
+}
+
+
 def _normalize_link_trace_id(link_trace_id: str, source_trace_id: str | None) -> str | None:
     if not isinstance(link_trace_id, str):
         raise MlflowException.invalid_parameter_value("Link trace ID must be a string.")
@@ -775,6 +789,24 @@ def _encode_bytes_to_base64(bytes: bytes) -> str:
     return base64.b64encode(bytes).decode("utf-8")
 
 
+def _decode_media_bytes(data: str) -> bytes | None:
+    """
+    Decode media written in a span as base64, or as the Python repr of `bytes` (b'...'). Raw bytes
+    passed to an SDK, such as boto3 or the Gemini SDK, are recorded in their repr form.
+    """
+    if data.startswith(("b'", 'b"')):
+        try:
+            parsed = ast.literal_eval(data)
+        except Exception:
+            parsed = None
+        if isinstance(parsed, bytes):
+            return parsed
+    try:
+        return base64.b64decode(data, validate=True)
+    except Exception:
+        return None
+
+
 def _format_size(num_bytes: int) -> str:
     if num_bytes < 1024 * 1024:
         return f"{round(num_bytes / 1024, 1):g} KiB"
@@ -1038,16 +1070,25 @@ class LiveSpan(Span):
             attachment: The media to store.
             inline_value: How the media was written in the span, if it came from base64 found
                 there. Unity Catalog traces keep media inline, so this value is returned
-                unchanged when the media fits in the span's inline media budget.
+                unchanged when the media fits in the span's inline media budget. Spans exported
+                only to an OTLP endpoint return it unchanged too.
         """
         from mlflow.environment_variables import (
             MLFLOW_TRACE_EXTRACT_ATTACHMENTS,
             MLFLOW_TRACE_MAX_ATTACHMENT_SIZE,
         )
+        from mlflow.tracing.provider import _exports_only_to_otlp
 
         if not self._is_recording():
             _logger.debug("Skipping attachment storage because the span is no longer recording.")
             return attachment.ref(self.trace_id)
+
+        # An OTLP-only export uploads no attachments, so a reference would point at nothing.
+        if _exports_only_to_otlp():
+            if inline_value is not None:
+                return inline_value
+            encoded = _encode_bytes_to_base64(attachment.content_bytes)
+            return f"data:{attachment.content_type};base64,{encoded}"
 
         max_size = MLFLOW_TRACE_MAX_ATTACHMENT_SIZE.get()
         if max_size is not None and max_size > 0 and len(attachment.content_bytes) > max_size:
@@ -1127,11 +1168,14 @@ class LiveSpan(Span):
                     "input_audio": {**audio, "data": ref},
                 }
 
-        # Anthropic image content part
-        if value.get("type") == "image" and isinstance(source := value.get("source"), dict):
+        # Anthropic image or document content part
+        if value.get("type") in ("image", "document") and isinstance(
+            source := value.get("source"), dict
+        ):
             if source.get("type") == "base64":
                 data = source.get("data")
-                media_type = source.get("media_type", "image/png")
+                default_media_type = "image/png" if value["type"] == "image" else "application/pdf"
+                media_type = source.get("media_type", default_media_type)
                 if isinstance(data, str) and data:
                     try:
                         content_bytes = base64.b64decode(data, validate=True)
@@ -1178,6 +1222,7 @@ class LiveSpan(Span):
                 }
 
         # Bedrock converse API: {"image": {"format": "png", "source": {"bytes": "<base64>"}}}
+        # Raw bytes passed to boto3 are recorded as their repr (b'...').
         if isinstance(image := value.get("image"), dict):
             source = image.get("source")
             if isinstance(source, dict):
@@ -1186,9 +1231,7 @@ class LiveSpan(Span):
                 if isinstance(data, str) and data and not data.startswith("mlflow-attachment://"):
                     if not isinstance(fmt, str) or not fmt:
                         fmt = "png"
-                    try:
-                        content_bytes = base64.b64decode(data, validate=True)
-                    except Exception:
+                    if (content_bytes := _decode_media_bytes(data)) is None:
                         return None
                     ref = self._store_attachment(
                         Attachment(content_type=f"image/{fmt}", content_bytes=content_bytes),
@@ -1197,6 +1240,31 @@ class LiveSpan(Span):
                     return {
                         **value,
                         "image": {**image, "source": {**source, "bytes": ref}},
+                    }
+
+        # Bedrock converse API: {"document": {"format": "pdf", "source": {"bytes": "<base64>"}}}
+        # Raw bytes passed to boto3 are recorded as their repr (b'...').
+        if isinstance(document := value.get("document"), dict):
+            source = document.get("source")
+            if isinstance(source, dict):
+                data = source.get("bytes")
+                fmt = document.get("format")
+                if isinstance(data, str) and data and not data.startswith("mlflow-attachment://"):
+                    content_type = (
+                        _BEDROCK_DOCUMENT_CONTENT_TYPES.get(fmt) if isinstance(fmt, str) else None
+                    )
+                    if (content_bytes := _decode_media_bytes(data)) is None:
+                        return None
+                    ref = self._store_attachment(
+                        Attachment(
+                            content_type=content_type or "application/octet-stream",
+                            content_bytes=content_bytes,
+                        ),
+                        inline_value=data,
+                    )
+                    return {
+                        **value,
+                        "document": {**document, "source": {**source, "bytes": ref}},
                     }
 
         # Google Gemini: {"inline_data": {"mime_type": "image/png", "data": "<base64>"}}
@@ -1208,19 +1276,8 @@ class LiveSpan(Span):
             if isinstance(data, str) and data and not data.startswith("mlflow-attachment://"):
                 if not isinstance(mime_type, str) or not mime_type:
                     mime_type = "application/octet-stream"
-                content_bytes = None
-                if data.startswith(("b'", 'b"')):
-                    try:
-                        parsed = ast.literal_eval(data)
-                        if isinstance(parsed, bytes):
-                            content_bytes = parsed
-                    except Exception:
-                        pass
-                if content_bytes is None:
-                    try:
-                        content_bytes = base64.b64decode(data, validate=True)
-                    except Exception:
-                        return None
+                if (content_bytes := _decode_media_bytes(data)) is None:
+                    return None
                 ref = self._store_attachment(
                     Attachment(content_type=mime_type, content_bytes=content_bytes),
                     inline_value=data,

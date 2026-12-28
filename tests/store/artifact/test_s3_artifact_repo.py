@@ -300,6 +300,44 @@ def test_download_file_artifact_succeeds_when_artifact_root_is_s3_bucket_root(
         assert f.read() == file_a_text
 
 
+def test_download_missing_file_artifact_raises_resource_does_not_exist(s3_artifact_root):
+    repo = S3ArtifactRepository(posixpath.join(s3_artifact_root, "some/path"))
+
+    with pytest.raises(MlflowException, match="Not Found") as exc_info:
+        repo.download_artifacts("missing/model")
+
+    assert exc_info.value.error_code == "RESOURCE_DOES_NOT_EXIST"
+    assert exc_info.value.get_http_status_code() == 404
+
+
+@pytest.mark.parametrize(
+    ("boto_error_code", "expected_error_code"),
+    [
+        ("NoSuchKey", "RESOURCE_DOES_NOT_EXIST"),
+        ("404", "RESOURCE_DOES_NOT_EXIST"),
+        ("AccessDenied", "PERMISSION_DENIED"),
+        ("403", "PERMISSION_DENIED"),
+        ("InvalidAccessKeyId", "UNAUTHENTICATED"),
+        ("SlowDown", "INTERNAL_ERROR"),
+    ],
+)
+def test_download_file_maps_client_error_to_mlflow_error_code(
+    s3_artifact_root, tmp_path, boto_error_code, expected_error_code
+):
+    repo = S3ArtifactRepository(s3_artifact_root)
+    mock_s3 = mock.Mock()
+    mock_s3.download_file.side_effect = botocore.exceptions.ClientError(
+        {"Error": {"Code": boto_error_code, "Message": "Some error"}}, "HeadObject"
+    )
+
+    with mock.patch.object(repo, "_get_s3_client", return_value=mock_s3):
+        with pytest.raises(MlflowException, match="Some error") as exc_info:
+            repo._download_file("a.txt", str(tmp_path / "a.txt"))
+
+    mock_s3.download_file.assert_called_once()
+    assert exc_info.value.error_code == expected_error_code
+
+
 def test_get_s3_file_upload_extra_args():
     os.environ.setdefault(
         "MLFLOW_S3_UPLOAD_EXTRA_ARGS",
@@ -749,6 +787,49 @@ def test_upload_archived_trace_data_bytes_uses_in_memory_s3_upload():
     assert call_kwargs["Key"] == f"some/path/{TRACE_ARCHIVAL_FILENAME}"
     assert call_kwargs["ExtraArgs"]["ContentType"] == "application/octet-stream"
     assert call_kwargs["Fileobj"].read() == b"protobuf-bytes"
+
+
+def test_upload_archived_trace_data_file_streams_from_disk(tmp_path):
+    repo = S3ArtifactRepository("s3://test-bucket/some/path")
+    archive_file = tmp_path / TRACE_ARCHIVAL_FILENAME
+    archive_file.write_bytes(b"protobuf-bytes")
+    uploads = []
+
+    def upload_fileobj(*, Fileobj, Bucket, Key, ExtraArgs):
+        uploads.append((Fileobj.name, Fileobj.read(), Bucket, Key, ExtraArgs["ContentType"]))
+
+    mock_s3 = mock.Mock(upload_fileobj=upload_fileobj)
+    with mock.patch.object(repo, "_get_s3_client", return_value=mock_s3) as mock_get_client:
+        repo._upload_archived_trace_data_file(archive_file)
+
+    mock_get_client.assert_called_once()
+    assert uploads == [
+        (
+            str(archive_file),
+            b"protobuf-bytes",
+            "test-bucket",
+            f"some/path/{TRACE_ARCHIVAL_FILENAME}",
+            "application/octet-stream",
+        )
+    ]
+
+
+def test_upload_archived_trace_data_file_honors_subclass_bytes_override(tmp_path):
+    class PrefixingRepository(S3ArtifactRepository):
+        def upload_archived_trace_data_bytes(self, data):
+            super().upload_archived_trace_data_bytes(b"ENC" + data)
+
+    repo = PrefixingRepository("s3://test-bucket/some/path")
+    archive_file = tmp_path / TRACE_ARCHIVAL_FILENAME
+    archive_file.write_bytes(b"protobuf-bytes")
+    mock_s3 = mock.Mock()
+
+    with mock.patch.object(repo, "_get_s3_client", return_value=mock_s3) as mock_get_client:
+        repo._upload_archived_trace_data_file(archive_file)
+
+    mock_get_client.assert_called_once()
+    mock_s3.upload_fileobj.assert_called_once()
+    assert mock_s3.upload_fileobj.call_args.kwargs["Fileobj"].read() == b"ENCprotobuf-bytes"
 
 
 def test_archived_trace_data_round_trip():

@@ -91,7 +91,7 @@ Run every practical check through its planned entry point. Record the input and 
 that share setup and use fresh data when an earlier check could affect the result.
 Try routine local setup before concluding that a check is impractical.
 Install missing dependencies as needed (e.g., `uv run --with pyspark python check.py`).
-The binary tools from `bin/install.py` (e.g., `conftest`, `regal`, `buf`) are installed in
+The binary tools from [bin/install.py](../../../bin/install.py) (e.g., `conftest`, `regal`, `buf`) are installed in
 `$trusted_checkout/bin`.
 
 - Exercise HTTP endpoints against a running server and UI flows in the browser.

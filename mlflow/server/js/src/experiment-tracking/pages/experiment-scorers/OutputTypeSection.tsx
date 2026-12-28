@@ -2,7 +2,6 @@ import React from 'react';
 import type { Control } from 'react-hook-form';
 import { Controller, useWatch } from 'react-hook-form';
 import {
-  useDesignSystemTheme,
   FormUI,
   Input,
   DialogCombobox,
@@ -59,7 +58,6 @@ const PRIMITIVE_TYPE_DISPLAY_MAP = {
 } satisfies Record<string, string>;
 
 const OutputTypeSection: React.FC<OutputTypeSectionProps> = ({ mode, control }) => {
-  const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const outputTypeKind = useWatch({ control, name: 'outputTypeKind' }) ?? 'default';
 
@@ -71,7 +69,7 @@ const OutputTypeSection: React.FC<OutputTypeSectionProps> = ({ mode, control }) 
   const showPrimitiveSelector = outputTypeKind === 'dict' || outputTypeKind === 'list';
 
   return (
-    <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
+    <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-2)' }}>
       {/* Main output type selector with inline primitive type for dict/list */}
       <div css={{ display: 'flex', flexDirection: 'column' }}>
         <FormUI.Label htmlFor="mlflow-experiment-scorers-output-type">
@@ -83,7 +81,7 @@ const OutputTypeSection: React.FC<OutputTypeSectionProps> = ({ mode, control }) 
             description="Hint text for output type selection with alignment warning"
           />
         </FormUI.Hint>
-        <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.sm, marginTop: theme.spacing.xs }}>
+        <div css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-2)', marginTop: 'var(--db-space-1)' }}>
           <Controller
             name="outputTypeKind"
             control={control}

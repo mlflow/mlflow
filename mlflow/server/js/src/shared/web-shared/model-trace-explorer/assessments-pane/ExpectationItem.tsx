@@ -10,7 +10,7 @@ import { AssessmentSourceName } from './AssessmentSourceName';
 import { getParsedExpectationValue } from './AssessmentsPane.utils';
 import { ExpectationValuePreview } from './ExpectationValuePreview';
 import { SpanNameDetailViewLink } from './SpanNameDetailViewLink';
-import { getSourceIcon } from './utils';
+import { AssessmentSourceAvatar } from './AssessmentSourceAvatar';
 import type { ExpectationAssessment } from '../ModelTrace.types';
 import { useModelTraceExplorerViewState } from '../ModelTraceExplorerViewStateContext';
 import { ASSESSMENT_SESSION_METADATA_KEY } from '../constants';
@@ -35,7 +35,6 @@ export const ExpectationItem = ({ expectation }: { expectation: ExpectationAsses
   const showAssociatedSpan = activeView === 'summary' && associatedSpan && !showSessionTag;
 
   const parsedValue = getParsedExpectationValue(expectation.expectation);
-  const SourceIcon = getSourceIcon(expectation.source);
 
   return (
     <div
@@ -73,8 +72,8 @@ export const ExpectationItem = ({ expectation }: { expectation: ExpectationAsses
       ) : (
         <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
           <div css={{ display: 'flex', alignItems: 'center' }}>
-            <SourceIcon
-              size={theme.typography.fontSizeSm}
+            <AssessmentSourceAvatar
+              source={expectation.source}
               css={{
                 padding: 2,
                 backgroundColor: theme.colors.actionIconBackgroundHover,

@@ -69,7 +69,7 @@ const PromptsPage = ({ experimentId }: { experimentId?: string } = {}) => {
                 <span
                   css={{
                     display: 'flex',
-                    borderRadius: theme.borders.borderRadiusSm,
+                    borderRadius: theme.borders.borderRadiusMd,
                     backgroundColor: theme.colors.backgroundSecondary,
                     padding: theme.spacing.sm,
                   }}

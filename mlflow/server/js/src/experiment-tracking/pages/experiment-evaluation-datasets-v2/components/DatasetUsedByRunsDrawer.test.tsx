@@ -54,7 +54,8 @@ const searchRunsHandler: ResponseResolver<
   );
 };
 
-const server = setupServer(rest.post(/\/ajax-api\/2\.0\/mlflow\/(?:databricks\/)?runs\/search$/, searchRunsHandler));
+const searchRunsPath = /\/ajax-api\/2\.0\/mlflow\/(?:databricks\/)?runs\/search$/;
+const server = setupServer(rest.post(searchRunsPath, searchRunsHandler));
 
 const DatasetUsedByRunsPanelHarness = () => {
   const [open, setOpen] = useState(false);
@@ -78,6 +79,42 @@ const LocationProbe = () => {
 };
 
 describe('DatasetUsedByRunsPanel', () => {
+  test('clears the visible chart assessments while keeping selections hidden by the name filter', async () => {
+    const makeRun = (name: string, metric: string) => ({
+      data: { metrics: [{ key: metric, value: 0.9, timestamp: 0, step: 0 }], params: [], tags: [] },
+      info: { run_uuid: name, run_name: name, experiment_id: 'exp-1', start_time: 1, status: 'FINISHED' },
+    });
+    const alpha = makeRun('alpha', 'Correctness');
+    const beta = makeRun('beta', 'Relevance');
+    server.use(
+      rest.post<SearchRunsRequestBody>(searchRunsPath, (req, res, ctx) =>
+        res(ctx.json({ runs: req.body.filter?.includes('%alpha%') ? [alpha] : [alpha, beta] })),
+      ),
+    );
+    const user = userEvent.setup();
+    renderDatasetsPage({
+      initialUrl: '/experiments/exp-1/datasets/ds-1',
+      routes: [{ path: '/experiments/:experimentId/datasets/:datasetId', element: <DatasetUsedByRunsPanelHarness /> }],
+      history: {},
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Evaluation Runs' }));
+    await user.click(await screen.findByRole('button', { name: 'All assessments' }));
+    await user.click(screen.getByRole('menuitemcheckbox', { name: 'Correctness' }));
+    await user.keyboard('{Escape}');
+
+    const nameFilter = screen.getByRole('textbox', { name: 'Filter by evaluation name' });
+    await user.type(nameFilter, 'alpha');
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'beta' })).not.toBeInTheDocument());
+    await user.click(await screen.findByRole('button', { name: 'All assessments' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Unselect all' }));
+    expect(screen.getByRole('button', { name: 'No assessments' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+
+    await user.clear(nameFilter);
+    expect(await screen.findByRole('button', { name: 'Relevance' })).toBeInTheDocument();
+  });
+
   test('lists runs lazily and navigates to the dataset-filtered evaluation runs page', async () => {
     const user = userEvent.setup();
     searchRequests.length = 0;

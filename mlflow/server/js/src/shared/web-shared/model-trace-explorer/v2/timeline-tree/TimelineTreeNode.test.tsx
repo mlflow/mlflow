@@ -16,7 +16,7 @@ import {
   useModelTraceExplorerPreferences,
 } from '../ModelTraceExplorerPreferencesContext';
 import {
-  ModelTraceExplorerViewStateContext,
+  ModelTraceExplorerSpanRowStateContext,
   useModelTraceExplorerViewState,
 } from '../ModelTraceExplorerViewStateContext';
 import { MOCK_TRACE } from '../../ModelTraceExplorer.test-utils';
@@ -73,10 +73,9 @@ const ViewStateOverride = ({
   const [activeTab, setActiveTab] = useState(viewState.activeTab);
 
   return (
-    <ModelTraceExplorerViewStateContext.Provider
+    <ModelTraceExplorerSpanRowStateContext.Provider
       value={{
         ...viewState,
-        activeTab,
         setActiveTab,
         comparisonNodeMap: comparisonSpan ? { [String(node.key)]: comparisonSpan } : {},
         comparisonNodeRoleMap: comparisonRole ? { [String(node.key)]: comparisonRole } : {},
@@ -84,7 +83,7 @@ const ViewStateOverride = ({
     >
       {children}
       <span data-testid="active-tab">{activeTab}</span>
-    </ModelTraceExplorerViewStateContext.Provider>
+    </ModelTraceExplorerSpanRowStateContext.Provider>
   );
 };
 

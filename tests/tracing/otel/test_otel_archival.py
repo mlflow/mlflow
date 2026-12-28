@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+from io import BytesIO
+from unittest import mock
 
 import pytest
 from opentelemetry.proto.trace.v1.trace_pb2 import TracesData
@@ -15,11 +17,12 @@ from mlflow.exceptions import MlflowException
 from mlflow.tracing.constant import SpanAttributeKey
 from mlflow.tracing.otel.otel_archival import (
     TRACE_ARCHIVAL_FILENAME,
+    TracesDataPbWriter,
     spans_to_traces_data_pb,
     traces_data_pb_to_spans,
 )
 from mlflow.tracing.utils import build_otel_context
-from mlflow.tracing.utils.otlp import _decode_otel_proto_anyvalue
+from mlflow.tracing.utils.otlp import _decode_otel_proto_anyvalue, resource_to_otel_proto
 
 
 def _make_span(
@@ -74,6 +77,41 @@ def test_round_trip_multiple_spans_same_trace():
     ]
     restored = traces_data_pb_to_spans(spans_to_traces_data_pb(originals))
     assert [span.to_dict() for span in restored] == [span.to_dict() for span in originals]
+
+
+@pytest.mark.parametrize(
+    "resource",
+    [None, OTelResource({}), OTelResource({"service.name": "svc", "note": "x" * 300})],
+    ids=["no-resource", "empty-resource", "long-resource"],
+)
+@pytest.mark.parametrize("max_in_memory_bytes", [1, 1024 * 1024], ids=["on-disk", "in-memory"])
+def test_writer_output_matches_single_message(resource, max_in_memory_bytes):
+    # The name lengths make the length prefixes span one, two, and three bytes
+    spans = [
+        _make_span(trace_id=1, span_id=i, name="n" * length, resource=resource)
+        for i, length in enumerate([1, 200, 20_000], start=1)
+    ]
+    expected = TracesData()
+    resource_spans = expected.resource_spans.add()
+    resource_spans.resource.CopyFrom(resource_to_otel_proto(spans[0]._span.resource))
+    resource_spans.scope_spans.add().spans.extend(span.to_otel_proto() for span in spans)
+
+    output = BytesIO()
+    with mock.patch(
+        "mlflow.tracing.otel.otel_archival._MAX_IN_MEMORY_SPANS_BYTES", max_in_memory_bytes
+    ):
+        with TracesDataPbWriter() as writer:
+            for span in spans:
+                writer.add(span)
+            writer.write_to(output)
+
+    assert output.getvalue() == expected.SerializeToString()
+
+
+def test_rejects_payload_too_large_to_read_back():
+    with mock.patch("mlflow.tracing.otel.otel_archival._MAX_SPANS_BYTES", 100):
+        with pytest.raises(MlflowException, match="exceeds the 2 GiB protobuf message size limit"):
+            spans_to_traces_data_pb([_make_span(trace_id=1, span_id=10)])
 
 
 def test_deserialize_normalizes_spans_to_root_first_order():

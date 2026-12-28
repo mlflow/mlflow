@@ -22,8 +22,13 @@ on:
         type: boolean
         default: false
       model:
-        description: AI Gateway Claude model
-        type: string
+        description: "AI Gateway Claude model"
+        type: choice
+        default: system.ai.claude-sonnet-5-6
+        options:
+          - system.ai.claude-opus-5-6
+          - system.ai.claude-sonnet-5-6
+          - system.ai.claude-haiku-5-5
       effort:
         description: Claude reasoning effort
         type: choice
@@ -220,11 +225,17 @@ jobs:
         env:
           # Triage PRs can get a pushed code fix, so they use a model at least as capable as the
           # triage bot's. Other PRs only get reruns or base merges.
-          MODEL: ${{ inputs.model || (matrix.pr.author_is_bot && startsWith(matrix.pr.head_ref, 'triage/') && (vars.REPAIR_FIX_MODEL || 'system.ai.claude-opus-5-5')) || vars.REPAIR_MODEL || 'system.ai.claude-sonnet-5-5' }}
+          MODEL: ${{ inputs.model || (matrix.pr.author_is_bot && startsWith(matrix.pr.head_ref, 'triage/') && (vars.REPAIR_FIX_MODEL || 'system.ai.claude-opus-5-6')) || vars.REPAIR_MODEL || 'system.ai.claude-sonnet-5-6' }}
           EFFORT: ${{ inputs.effort || (matrix.pr.author_is_bot && startsWith(matrix.pr.head_ref, 'triage/') && (vars.REPAIR_FIX_EFFORT || 'high')) || vars.REPAIR_EFFORT || 'high' }}
         run: |
-          # $GITHUB_OUTPUT is line-based; a newline in the model could inject another output.
-          [[ "$MODEL" != *$'\n'* ]] || { echo "::error::Model must be a single line."; exit 1; }
+          # Keep the allowed values in sync with the workflow_dispatch choices.
+          case "$MODEL" in
+            system.ai.claude-opus-5-6 | system.ai.claude-sonnet-5-6 | system.ai.claude-haiku-5-5) ;;
+            *)
+              echo "::error::Invalid model. Check the REPAIR_MODEL or REPAIR_FIX_MODEL repository variable."
+              exit 1
+              ;;
+          esac
           case "$EFFORT" in
             low | medium | high | xhigh | max) ;;
             *)
@@ -312,6 +323,7 @@ jobs:
             --effort "$EFFORT" \
             --max-budget-usd 5 \
             --permission-mode auto \
+            --disallowed-tools "Monitor,ScheduleWakeup" \
             --print \
             --verbose \
             --output-format stream-json \
@@ -410,7 +422,7 @@ jobs:
           path: pr
           filter: blob:none
           persist-credentials: false
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         if: steps.validate.outputs.operation != '' && env.DRY_RUN != 'true'
         id: app-token
         with:
@@ -436,7 +448,7 @@ jobs:
             --payload "$OUT_DIR/payload.json" \
             --context "$CONTEXT_PATH" \
             "$DRY_RUN_FLAG"
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         if: always() && steps.execute.outputs.record == 'true' && env.DRY_RUN != 'true'
         id: history-token
         with:

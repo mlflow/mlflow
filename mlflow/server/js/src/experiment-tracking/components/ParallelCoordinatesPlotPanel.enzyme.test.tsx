@@ -23,12 +23,8 @@ describe('unit tests', () => {
       sharedMetricKeys: ['metric_0', 'metric_1'],
       allParamKeys: ['param_0', 'param_1', 'param_2'],
       allMetricKeys: ['metric_0', 'metric_1', 'metric_2'],
+      legendRuns: [],
     };
-  });
-
-  test('should render with minimal props without exploding', () => {
-    wrapper = shallow(<ParallelCoordinatesPlotPanel {...mininumProps} />);
-    expect(wrapper.length).toBe(1);
   });
 
   test('should render empty component when no dimension is selected', () => {
@@ -53,6 +49,11 @@ describe('unit tests', () => {
       runId3: { param1: { value: 1 }, param2: { value: 3 } },
     };
     expect(getDiffParams(allParamKeys, runUuids, paramsByRunId)).toEqual(['param2', 'param3']);
+  });
+
+  test('should render with minimal props without exploding', () => {
+    wrapper = shallow(<ParallelCoordinatesPlotPanel {...mininumProps} />);
+    expect(wrapper.length).toBe(1);
   });
 
   test('should select differing params correctly when only one param', () => {

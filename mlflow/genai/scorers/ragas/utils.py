@@ -9,6 +9,7 @@ from mlflow.genai.scorers.scorer_utils import parse_tool_call_expectations
 from mlflow.genai.utils.trace_utils import (
     extract_retrieval_context_from_trace,
     extract_tools_called_from_trace,
+    fill_empty_response,
     parse_inputs_to_str,
     parse_outputs_to_str,
     resolve_expectations_from_session,
@@ -91,7 +92,7 @@ def _create_single_turn_sample(
 ):
     if trace:
         inputs = resolve_inputs_from_trace(inputs, trace)
-        outputs = resolve_outputs_from_trace(outputs, trace)
+        outputs = fill_empty_response(resolve_outputs_from_trace(outputs, trace), trace)
         expectations = resolve_expectations_from_trace(expectations, trace)
 
     user_input = parse_inputs_to_str(inputs) if inputs is not None else None
@@ -221,9 +222,9 @@ def map_trace_to_ragas_messages(
     if include_tool_calls:
         if tools_called := extract_tools_called_from_trace(trace):
             tool_calls.extend(
-                ToolCall(name=tool.name, args=tool.arguments)
+                ToolCall(name=tool.name, args=tool.arguments or {})
                 for tool in tools_called
-                if tool.name and tool.arguments
+                if tool.name
             )
 
     if outputs := resolve_outputs_from_trace(None, trace):
@@ -256,11 +257,7 @@ def extract_reference_tool_calls_from_expectations(
     if not function_calls:
         return []
 
-    return [
-        ToolCall(name=fc.name, args=fc.arguments)
-        for fc in function_calls
-        if fc.name and fc.arguments
-    ]
+    return [ToolCall(name=fc.name, args=fc.arguments or {}) for fc in function_calls if fc.name]
 
 
 def create_mlflow_error_message_from_ragas_param(error_msg: str, metric_name: str) -> str:

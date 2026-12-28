@@ -21,7 +21,7 @@ import { useQueryClient } from '../../query-client/queryClient';
 import { invalidateMlflowSearchTracesCache } from '../hooks/invalidateMlflowSearchTracesCache';
 import { FETCH_TRACE_INFO_QUERY_KEY } from '../ModelTraceExplorer.utils';
 import { isEvaluatingTracesInDetailsViewEnabled } from '../FeatureUtils';
-import { INTERNAL_ASSESSMENT_ISSUE_DISCOVERY_JUDGE } from '../constants';
+import { isInternalAssessmentName } from '../constants';
 import { NOTES_ASSESSMENT_NAME } from './AssessmentsPaneNotesSection';
 
 type GroupedFeedbacksByValue = { [value: string]: FeedbackAssessment[] };
@@ -143,9 +143,7 @@ export const AssessmentsPaneFeedbackSection = ({
   const visibleFeedbacks = useMemo(
     () =>
       feedbacks.filter(
-        (f) =>
-          f.assessment_name !== INTERNAL_ASSESSMENT_ISSUE_DISCOVERY_JUDGE &&
-          f.assessment_name !== NOTES_ASSESSMENT_NAME,
+        (f) => !isInternalAssessmentName(f.assessment_name) && f.assessment_name !== NOTES_ASSESSMENT_NAME,
       ),
     [feedbacks],
   );

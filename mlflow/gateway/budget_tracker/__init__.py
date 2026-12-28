@@ -10,6 +10,7 @@ import logging
 import threading
 import time
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -62,6 +63,10 @@ class BudgetWindow:
     window_end: datetime
     cumulative_spend: float = 0.0
     exceeded: bool = False
+
+    def calculate_spend(self, sum_cost: Callable[[datetime, datetime], float]) -> float:
+        """Read historical spend for this window using half-open time ranges."""
+        return sum_cost(self.window_start, self.window_end)
 
 
 class BudgetTracker(ABC):

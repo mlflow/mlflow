@@ -479,6 +479,12 @@ def _apply_dimension_to_query(
                     return query, SqlTraceInfo.status.label(TraceMetricDimensionKey.TRACE_STATUS)
                 case TraceMetricDimensionKey.GATEWAY_CALLER:
                     return _join_gateway_caller(query, SqlTraceInfo.request_id)
+                case TraceMetricDimensionKey.TAG_KEY:
+                    return _join_trace_tags(query)
+                case _ if dimension.startswith(TraceMetricDimensionKey.TAG_VALUE_PREFIX):
+                    return _join_trace_tags(
+                        query, dimension.removeprefix(TraceMetricDimensionKey.TAG_VALUE_PREFIX)
+                    )
         case MetricViewType.SPANS:
             match dimension:
                 case SpanMetricDimensionKey.GATEWAY_CALLER:
@@ -510,6 +516,17 @@ def _apply_dimension_to_query(
     raise MlflowException.invalid_parameter_value(
         f"Unsupported dimension `{dimension}` with view type {view_type}"
     )
+
+
+def _join_trace_tags(query: Query, key: str | None = None) -> tuple[Query, Column]:
+    # Keep this join separate from the table used in trace tag filter subqueries.
+    tag = aliased(SqlTraceTag)
+    query = query.join(tag, tag.request_id == SqlTraceInfo.request_id).filter(
+        ~tag.key.startswith("mlflow."), tag.value.is_not(None)
+    )
+    if key is None:
+        return query, tag.key.label(TraceMetricDimensionKey.TAG_KEY)
+    return query.filter(tag.key == key), tag.value.label(TraceMetricDimensionKey.TAG_VALUE)
 
 
 def _join_gateway_caller(query: Query, trace_id_column: Column) -> tuple[Query, Column]:
@@ -1024,8 +1041,22 @@ def validate_query_trace_metrics_params(
             f"Supported aggregation types: {supported_aggs}",
         )
 
-    dimensions_list = dimensions or []
-    if invalid_dimensions := (set(dimensions_list) - metrics_config.dimensions):
+    dimensions_set = set(dimensions or [])
+    if view_type == MetricViewType.TRACES and metric_name == TraceMetricKey.TRACE_COUNT:
+        tag_dimensions = {
+            dimension
+            for dimension in dimensions_set
+            if dimension == TraceMetricDimensionKey.TAG_KEY
+            or (
+                dimension.startswith(TraceMetricDimensionKey.TAG_VALUE_PREFIX)
+                and dimension != TraceMetricDimensionKey.TAG_VALUE_PREFIX
+            )
+        }
+        if len(tag_dimensions) > 1:
+            raise MlflowException.invalid_parameter_value("Only one trace tag dimension is allowed")
+        dimensions_set -= tag_dimensions
+
+    if invalid_dimensions := (dimensions_set - metrics_config.dimensions):
         supported_dims = sorted([d for d in metrics_config.dimensions if d is not None])
         raise MlflowException.invalid_parameter_value(
             f"Found invalid dimension(s): {sorted(invalid_dimensions)}. "

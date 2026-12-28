@@ -42,6 +42,7 @@ from mlflow.utils.file_utils import path_to_local_file_uri
 from mlflow.utils.proto_json_utils import (
     MlflowInvalidInputException,
     NumpyEncoder,
+    _cast_boolean_column,
     _get_jsonable_obj,
     dataframe_from_parsed_json,
     parse_tf_serving_input,
@@ -184,34 +185,6 @@ def infer_and_parse_data(data, schema: Schema = None):
         return dataframe_from_parsed_json(
             data[input_format], pandas_orient=pandas_orient, schema=schema
         )
-
-
-def _parse_csv_bool_value(value):
-    if not isinstance(value, str):
-        # A blank cell, which `read_csv` reads as NaN
-        return value
-    # Match case-insensitively, as `read_csv` with a bool dtype does
-    if value.lower() == "true":
-        return True
-    if value.lower() == "false":
-        return False
-    # `read_csv` with a bool dtype also accepts numeric 1 and 0, such as `1` or `0.0`
-    try:
-        number = float(value)
-    except ValueError:
-        number = None
-    if number in (0, 1):
-        return bool(number)
-    raise ValueError(f"Invalid boolean value {value!r}")
-
-
-def _parse_csv_bool_column(column):
-    values = column.map(_parse_csv_bool_value).astype(object)
-    if values.isna().any():
-        # Keep blanks as missing values in an object column, which schema enforcement passes
-        # through unchanged rather than casting NaN to True
-        return values
-    return values.astype(bool)
 
 
 def _parse_csv_integer(value, dtype):
@@ -382,7 +355,7 @@ def parse_csv_input(csv_input, schema: Schema = None):
             if dtype.kind == "b":
                 df = pd.read_csv(csv_input, dtype=str)
                 for name in df.columns:
-                    df[name] = _parse_csv_bool_column(df[name])
+                    df[name] = _cast_boolean_column(df[name])
                 return df
             df = pd.read_csv(csv_input, dtype="float64" if dtype.kind == "f" else None)
             return _convert_csv_numeric_columns(df, dict.fromkeys(df.columns, dtype), read_csv_text)
@@ -402,7 +375,7 @@ def parse_csv_input(csv_input, schema: Schema = None):
             #   separately, so a column can mix formats such as `2024-01-01 10:00:00` and
             #   `2024-01-03T00:00:00`.
             # - `read_csv` with a bool dtype rejects blank cells, so boolean columns are read
-            #   as strings and converted by `_parse_csv_bool_column`.
+            #   as strings and converted by `_cast_boolean_column`.
             # - Numeric columns are converted by `_convert_csv_numeric_columns`.
             datetime_dtype = DataType.datetime.to_pandas()
             bool_dtype = DataType.boolean.to_pandas()
@@ -415,7 +388,7 @@ def parse_csv_input(csv_input, schema: Schema = None):
                     converters[name] = lambda column: column.astype(datetime_dtype)
                 elif dtype == bool_dtype:
                     read_dtypes[name] = str
-                    converters[name] = _parse_csv_bool_column
+                    converters[name] = _cast_boolean_column
                 elif getattr(dtype, "kind", None) in ("i", "u", "f"):
                     numeric_dtypes[name] = dtype
                     if dtype.kind == "f":

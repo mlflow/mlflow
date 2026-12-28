@@ -136,11 +136,9 @@ export class CompareModelVersionsPageImpl extends Component<
 
 const mapStateToProps = (state: any, ownProps: WithRouterNextProps) => {
   const { location } = ownProps;
-  const searchValues = qs.parse(location.search);
-  // @ts-expect-error TS(2345): Argument of type 'string | string[] | ParsedQs | P... Remove this comment to see the full error message
-  const modelName = decodeURIComponent(JSON.parse(searchValues['?name']));
-  // @ts-expect-error TS(2345): Argument of type 'string | string[] | ParsedQs | P... Remove this comment to see the full error message
-  const versionsToRuns = JSON.parse(searchValues['runs']);
+  const searchValues = qs.parse(location.search, { ignoreQueryPrefix: true });
+  const modelName = decodeURIComponent(JSON.parse(String(searchValues['name'])));
+  const versionsToRuns = JSON.parse(String(searchValues['runs']));
   return { modelName, versionsToRuns };
 };
 

@@ -12,6 +12,7 @@ import {
   ModelTraceExplorerPreferencesProvider,
   shouldEnableModelTraceExplorerCustomTraceView,
   type ModelTraceInfoV3,
+  type SelectedSpanRequest,
 } from '../../../shared/web-shared/model-trace-explorer';
 import { AssistantAwareDrawer } from '../../../common/components/AssistantAwareDrawer';
 import { useSearchParams } from '../../../common/utils/RoutingUtils';
@@ -93,6 +94,8 @@ export interface IssueTraceDrawerProps {
   getOffendingSpanId: (traceId: string) => string | undefined;
   /** Writes the drawer's selection the way an Evidence card does -- trace and span together. */
   onSelectTrace: (linkableTraceId: string, spanId?: string) => void;
+  /** The evidence excerpts to highlight when a step opened the drawer. */
+  selectedSpanRequest?: SelectedSpanRequest;
 }
 
 /**
@@ -105,6 +108,7 @@ export const IssueTraceDrawer = ({
   traceInfos,
   getOffendingSpanId,
   onSelectTrace,
+  selectedSpanRequest,
 }: IssueTraceDrawerProps) => {
   // Resolves against the page's search params, so the selection stays in the URL and a copied
   // link reopens the same trace on the same span.
@@ -163,6 +167,7 @@ export const IssueTraceDrawer = ({
       assessmentInfos={NO_ASSESSMENT_INFOS}
       getTrace={getTrace}
       selectedSpanId={selectedSpanId}
+      selectedSpanRequest={selectedSpanRequest}
     />
   );
 };

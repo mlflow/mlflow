@@ -8,6 +8,7 @@ import type { Assessment, AssessmentError, AssessmentMetadata, FeedbackAssessmen
 import { AssessmentDisplayValue } from '../assessments-pane/AssessmentDisplayValue';
 import { FeedbackErrorItem } from '../assessments-pane/FeedbackErrorItem';
 import { getAssessmentValue } from '../assessments-pane/utils';
+import { isInternalAssessmentName } from '../constants';
 
 export const SIMPLIFIED_ASSESSMENT_VIEW_MIN_WIDTH = 300;
 
@@ -131,7 +132,10 @@ export const SimplifiedAssessmentView = ({
   const feedbackAssessments: FeedbackAssessment[] = useMemo(
     () =>
       assessments.filter(
-        (assessment) => 'feedback' in assessment && assessment.valid !== false,
+        (assessment) =>
+          'feedback' in assessment &&
+          assessment.valid !== false &&
+          !isInternalAssessmentName(assessment.assessment_name),
       ) as FeedbackAssessment[],
     [assessments],
   );

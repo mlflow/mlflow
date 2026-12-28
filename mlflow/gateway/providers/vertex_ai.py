@@ -275,7 +275,7 @@ class _VertexAIClaudeProvider(AnthropicProvider):
         )
         meta = await gen.__anext__()
         if meta["is_streaming"]:
-            return gen
+            return self._stream_passthrough_with_usage(gen)
         body = await gen.__anext__()
         await gen.aclose()
         return body
@@ -343,7 +343,7 @@ class _VertexAIMaaSProvider(OpenAICompatibleProvider):
         )
         meta = await gen.__anext__()
         if meta["is_streaming"]:
-            return gen
+            return self._stream_passthrough_with_usage(gen)
         body = await gen.__anext__()
         await gen.aclose()
         return body

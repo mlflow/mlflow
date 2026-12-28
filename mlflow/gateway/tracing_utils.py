@@ -13,6 +13,10 @@ from opentelemetry.trace import Status, StatusCode
 import mlflow
 from mlflow.entities import LiveSpan, SpanStatus, SpanStatusCode, SpanType
 from mlflow.entities.trace_location import MlflowExperimentLocation
+from mlflow.environment_variables import (
+    MLFLOW_ENABLE_ASYNC_TRACE_LOGGING,
+    MLFLOW_USE_BATCH_SPAN_PROCESSOR,
+)
 from mlflow.gateway.config import GatewayRequestType
 from mlflow.gateway.constants import MLFLOW_GATEWAY_CALLER_HEADER, GatewaySpanAttributeKey
 from mlflow.gateway.schemas.chat import StreamResponsePayload
@@ -238,6 +242,13 @@ def build_gateway_trace_metadata(
     return combined_metadata
 
 
+def _record_gateway_trace_metadata(metadata: dict[str, Any]) -> None:
+    if span := mlflow.get_current_active_span():
+        mlflow.update_current_trace(
+            metadata={**metadata, TraceMetadataKey.GATEWAY_SPAN_ID: span.span_id}
+        )
+
+
 def _dump_payload(value: Any) -> Any:
     """Serialize pydantic request payloads without None fields so the trace input
     shows only the fields the caller actually sent, not every optional parameter.
@@ -343,6 +354,13 @@ def _maybe_create_distributed_span(
                 └── model/<provider>/<m>   # (one per non-root gateway span)
     """
     if not request_headers or not _has_traceparent(request_headers):
+        return
+
+    # The gateway doesn't know the caller's experiment, so these spans go to the server's own one.
+    # In batches they can be stored before the caller's trace, which then belongs to the wrong
+    # experiment, and the caller's own spans are rejected. Autologging sends `traceparent` by
+    # default, so skip the spans until the caller's experiment can be determined.
+    if MLFLOW_ENABLE_ASYNC_TRACE_LOGGING.get() and MLFLOW_USE_BATCH_SPAN_PROCESSOR.get():
         return
 
     gateway_trace_id = None
@@ -458,7 +476,7 @@ def maybe_traced_gateway_call(
 
         @functools.wraps(func)
         async def wrapper(*args, **kwargs):
-            mlflow.update_current_trace(metadata=combined_metadata)
+            _record_gateway_trace_metadata(combined_metadata)
             _maybe_unwrap_single_arg_input(args, kwargs)
             chunks = []
             try:
@@ -480,7 +498,7 @@ def maybe_traced_gateway_call(
 
         @functools.wraps(func)
         async def wrapper(*args, **kwargs):
-            mlflow.update_current_trace(metadata=combined_metadata)
+            _record_gateway_trace_metadata(combined_metadata)
             _maybe_unwrap_single_arg_input(args, kwargs)
             try:
                 result = await func(*args, **kwargs)
@@ -497,7 +515,7 @@ def maybe_traced_gateway_call(
 
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
-            mlflow.update_current_trace(metadata=combined_metadata)
+            _record_gateway_trace_metadata(combined_metadata)
             _maybe_unwrap_single_arg_input(args, kwargs)
             try:
                 result = func(*args, **kwargs)

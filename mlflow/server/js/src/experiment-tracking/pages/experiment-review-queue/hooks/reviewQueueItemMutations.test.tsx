@@ -4,10 +4,13 @@ import React from 'react';
 
 import { QueryClient, QueryClientProvider } from '@databricks/web-shared/query-client';
 
+import { fetchAPI } from '../../../../common/utils/FetchUtils';
 import { useAddItemsToReviewQueueMutation } from './useAddItemsToReviewQueueMutation';
 import { LIST_REVIEW_QUEUE_ITEMS_QUERY_KEY } from './useListReviewQueueItemsQuery';
 import { LIST_REVIEW_QUEUES_QUERY_KEY } from './useListReviewQueuesQuery';
 import { useRemoveItemsFromReviewQueueMutation } from './useRemoveItemsFromReviewQueueMutation';
+import { useSetReviewQueueItemAssigneesMutation } from './useSetReviewQueueItemAssigneesMutation';
+import { useUpdateReviewQueueMutation } from './useUpdateReviewQueueMutation';
 
 jest.mock('../../../../common/utils/FetchUtils', () => ({
   fetchAPI: jest.fn(() => Promise.resolve({})),
@@ -36,7 +39,31 @@ const renderMutation = (useMutationHook: () => { run: (p: { queue_id: string; it
   return spy;
 };
 
-describe('review-queue item add/remove mutations', () => {
+describe('review-queue mutations', () => {
+  it('refreshes item assignments after changing a queue’s reviewers', async () => {
+    const spy = renderMutation(() => {
+      const { updateReviewQueueAsync } = useUpdateReviewQueueMutation();
+      return { run: ({ queue_id }) => updateReviewQueueAsync({ queue_id, users: ['alice'] }) };
+    });
+    await waitFor(() => {
+      expect(spy).toHaveBeenCalledWith([LIST_REVIEW_QUEUE_ITEMS_QUERY_KEY, 'rq-1']);
+      expect(spy).toHaveBeenCalledWith([LIST_REVIEW_QUEUES_QUERY_KEY]);
+    });
+  });
+
+  it('refreshes the queue after a failed bulk assignee update', async () => {
+    jest.mocked(fetchAPI).mockRejectedValueOnce(new Error('Trace is no longer attached'));
+    const spy = renderMutation(() => {
+      const { mutate } = useSetReviewQueueItemAssigneesMutation();
+      return { run: (params) => mutate({ ...params, assignees: ['alice'], operation: 'add' }) };
+    });
+    await waitFor(() => {
+      expect(spy).toHaveBeenCalledWith(
+        expect.objectContaining({ queryKey: [LIST_REVIEW_QUEUE_ITEMS_QUERY_KEY, 'rq-1'] }),
+      );
+    });
+  });
+
   it('add invalidates both the queue trace list and the queue list (per-trace membership)', async () => {
     const spy = renderMutation(() => {
       const { addItemsToReviewQueueAsync } = useAddItemsToReviewQueueMutation();

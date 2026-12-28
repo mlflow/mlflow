@@ -1703,6 +1703,19 @@ def test_evaluation_dataset_tags_crud_workflow(experiments):
     })
     assert dataset.tags == expected_tags
 
+    set_dataset_tags(
+        dataset_id=dataset.dataset_id,
+        tags={"project": None, "status": "archived"},
+    )
+
+    dataset = get_dataset(dataset_id=dataset.dataset_id)
+    expected_tags = initial_tags.copy()
+    expected_tags.update({
+        "team": "ml-platform",
+        "status": "archived",
+    })
+    assert dataset.tags == expected_tags
+
     delete_dataset(dataset_id=dataset.dataset_id)
 
     with pytest.raises(MlflowException, match="Could not find|not found"):

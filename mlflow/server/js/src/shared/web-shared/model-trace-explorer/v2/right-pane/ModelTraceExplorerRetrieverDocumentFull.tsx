@@ -12,26 +12,32 @@ import { FormattedMessage } from '@databricks/i18n';
 
 import { GenAIMarkdownRenderer } from '../../../genai-markdown-renderer/GenAIMarkdownRenderer';
 import type { FeedbackAssessment } from '../ModelTrace.types';
-import { useModelTraceExplorerViewState } from '../ModelTraceExplorerViewStateContext';
+import { useModelTraceExplorerViewControls } from '../ModelTraceExplorerViewStateContext';
 import { AssessmentDisplayValue } from '../../assessments-pane/AssessmentDisplayValue';
 import { getAssessmentDisplayName } from '../../assessments-pane/AssessmentsPane.utils';
 import { KeyValueTag } from '../../key-value-tag/KeyValueTag';
+
+import { LARGE_TRACE_TEXT_LIMIT, ModelTraceExplorerLargeText } from '../ModelTraceExplorerLargeText';
 
 export function ModelTraceExplorerRetrieverDocumentFull({
   text,
   metadataTags,
   setExpanded,
   relevanceAssessment,
+  searchFilter,
+  activeMatchIndex,
   logDocumentClick,
 }: {
   text: string;
   metadataTags: { key: string; value: string }[];
   setExpanded: (expanded: boolean) => void;
   relevanceAssessment?: FeedbackAssessment;
+  searchFilter?: string;
+  activeMatchIndex?: number;
   logDocumentClick?: (action: string) => void;
 }): JSX.Element {
   const { theme } = useDesignSystemTheme();
-  const { highlightAssessment, setAssessmentsPaneExpanded } = useModelTraceExplorerViewState();
+  const { highlightAssessment, setAssessmentsPaneExpanded } = useModelTraceExplorerViewControls();
 
   const handleAssessmentBadgeClick = useCallback(
     (e: React.MouseEvent) => {
@@ -104,7 +110,16 @@ export function ModelTraceExplorerRetrieverDocumentFull({
         )}
       </div>
       <div css={{ padding: theme.spacing.md, paddingBottom: 0 }}>
-        <GenAIMarkdownRenderer>{text}</GenAIMarkdownRenderer>
+        {typeof text === 'string' && text.length > LARGE_TRACE_TEXT_LIMIT ? (
+          <ModelTraceExplorerLargeText
+            text={text}
+            copyText={text}
+            searchFilter={searchFilter}
+            activeMatchIndex={activeMatchIndex}
+          />
+        ) : (
+          <GenAIMarkdownRenderer>{text}</GenAIMarkdownRenderer>
+        )}
       </div>
       <div css={{ padding: theme.spacing.md, paddingTop: 0 }}>
         {metadataTags.map(({ key, value }) => (

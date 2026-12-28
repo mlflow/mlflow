@@ -578,6 +578,56 @@ def test_query_trace_metrics_count_by_name(store: SqlAlchemyStore):
     }
 
 
+def test_query_trace_metrics_count_by_custom_tag(store: SqlAlchemyStore):
+    exp_id = store.create_experiment("test_count_by_custom_tag")
+    tag_key = "deployment.region:primary"
+    next_day = 86_400_000
+    for index, (timestamp, status, tags) in enumerate([
+        (100, TraceStatus.OK, {tag_key: "west", "tier": "prod"}),
+        (200, TraceStatus.OK, {tag_key: "west", "tier": "prod"}),
+        (300, TraceStatus.ERROR, {tag_key: "east", "tier": "test"}),
+        (next_day + 100, TraceStatus.OK, {tag_key: "east"}),
+        (next_day + 200, TraceStatus.OK, {"tier": "prod"}),
+    ]):
+        store.start_trace(
+            TraceInfo(
+                trace_id=f"tag-trace-{index}",
+                trace_location=trace_location.TraceLocation.from_experiment_id(exp_id),
+                request_time=timestamp,
+                execution_duration=1,
+                state=status,
+                tags={**tags, TraceTagKey.TRACE_NAME: "workflow"},
+            )
+        )
+
+    query = {
+        "experiment_ids": [exp_id],
+        "view_type": MetricViewType.TRACES,
+        "metric_name": TraceMetricKey.TRACE_COUNT,
+        "aggregations": [MetricAggregation(aggregation_type=AggregationType.COUNT)],
+        "start_time_ms": 0,
+        "end_time_ms": 2 * next_day,
+    }
+    keys = store.query_trace_metrics(**query, dimensions=[TraceMetricDimensionKey.TAG_KEY])
+    assert {point.dimensions["tag_key"]: point.values["COUNT"] for point in keys} == {
+        tag_key: 4,
+        "tier": 4,
+    }
+    values = store.query_trace_metrics(
+        **query,
+        time_interval_seconds=86400,
+        dimensions=[f"{TraceMetricDimensionKey.TAG_VALUE_PREFIX}{tag_key}"],
+        filters=["trace.status = 'OK'"],
+    )
+    assert [
+        (point.dimensions["time_bucket"], point.dimensions["tag_value"], point.values["COUNT"])
+        for point in values
+    ] == [
+        ("1970-01-01T00:00:00+00:00", "west", 2),
+        ("1970-01-02T00:00:00+00:00", "east", 1),
+    ]
+
+
 def test_query_trace_metrics_count_by_multiple_dimensions(store: SqlAlchemyStore):
     exp_id = store.create_experiment("test_count_by_multiple_dimensions")
 

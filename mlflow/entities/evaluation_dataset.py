@@ -43,6 +43,8 @@ class EvaluationDataset(_MlflowObject, Dataset, PyFuncConvertibleDatasetMixin):
     only metadata is loaded. Records are fetched when to_df() or merge_records() is called.
     """
 
+    _tracking_uri: str | None = None
+
     def __init__(
         self,
         dataset_id: str,
@@ -120,7 +122,7 @@ class EvaluationDataset(_MlflowObject, Dataset, PyFuncConvertibleDatasetMixin):
         """Load experiment IDs from the backend."""
         from mlflow.tracking._tracking_service.utils import _get_store
 
-        tracking_store = _get_store()
+        tracking_store = _get_store(self._tracking_uri)
         self._experiment_ids = tracking_store.get_dataset_experiment_ids(self.dataset_id)
 
     @property
@@ -134,7 +136,7 @@ class EvaluationDataset(_MlflowObject, Dataset, PyFuncConvertibleDatasetMixin):
         if self._records is None:
             from mlflow.tracking._tracking_service.utils import _get_store
 
-            tracking_store = _get_store()
+            tracking_store = _get_store(self._tracking_uri)
             # For lazy loading, we want all records (no pagination)
             self._records, _ = tracking_store._load_dataset_records(
                 self.dataset_id, max_results=None
@@ -278,7 +280,7 @@ class EvaluationDataset(_MlflowObject, Dataset, PyFuncConvertibleDatasetMixin):
 
         self._infer_source_types(record_dicts)
 
-        tracking_store = _get_store()
+        tracking_store = _get_store(self._tracking_uri)
 
         try:
             existing_dataset = tracking_store.get_dataset(self.dataset_id)
@@ -286,8 +288,8 @@ class EvaluationDataset(_MlflowObject, Dataset, PyFuncConvertibleDatasetMixin):
         except Exception as e:
             raise MlflowException.invalid_parameter_value(
                 f"Cannot add records to dataset {self.dataset_id}: Dataset not found. "
-                f"Please verify the dataset exists and check your tracking URI is set correctly "
-                f"(currently set to: {get_tracking_uri()})."
+                f"Please verify the dataset exists at the dataset tracking URI: "
+                f"{self._tracking_uri or get_tracking_uri()}."
             ) from e
 
         self._validate_schema(record_dicts)
@@ -490,7 +492,7 @@ class EvaluationDataset(_MlflowObject, Dataset, PyFuncConvertibleDatasetMixin):
         """
         from mlflow.tracking._tracking_service.utils import _get_store
 
-        tracking_store = _get_store()
+        tracking_store = _get_store(self._tracking_uri)
         deleted_count = tracking_store.delete_dataset_records(
             dataset_id=self.dataset_id,
             dataset_record_ids=record_ids,

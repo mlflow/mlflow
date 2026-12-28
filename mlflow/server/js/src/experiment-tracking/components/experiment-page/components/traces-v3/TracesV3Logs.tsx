@@ -162,6 +162,7 @@ const TracesV3LogsImpl = React.memo(
     additionalFilters,
     disableActions = false,
     customDefaultSelectedColumns,
+    defaultColumns,
     toolbarAddons,
     toolbarCornerAddons,
     enableSavedViews = false,
@@ -191,6 +192,8 @@ const TracesV3LogsImpl = React.memo(
     additionalFilters?: TableFilter[];
     disableActions?: boolean;
     customDefaultSelectedColumns?: (column: TracesTableColumn) => boolean;
+    /** Columns to show first by default. The remaining columns are still available in the picker. */
+    defaultColumns?: TracesTableColumn[];
     toolbarAddons?: React.ReactNode;
     // Rendered in the toolbar's top-right corner, above the sampled-count badge, for page-level
     // controls (saved views) that should sit apart from the filter/sort/column cluster. Wrapped in
@@ -252,7 +255,7 @@ const TracesV3LogsImpl = React.memo(
     // Get metadata
     const {
       assessmentInfos,
-      allColumns,
+      allColumns: metadataColumns,
       totalCount,
       evaluatedTraces,
       isLoading: isMetadataLoading,
@@ -266,6 +269,12 @@ const TracesV3LogsImpl = React.memo(
       disabled: isQueryDisabled,
       scorerDescriptionsByName,
     });
+
+    const allColumns = useMemo(() => {
+      if (!defaultColumns) return metadataColumns;
+      const defaultIds = new Set(defaultColumns.map(({ id }) => id));
+      return [...defaultColumns, ...metadataColumns.filter(({ id }) => !defaultIds.has(id))];
+    }, [defaultColumns, metadataColumns]);
 
     // Setup table states
     const [searchQuery, setSearchQuery] = useState<string>('');
@@ -283,13 +292,20 @@ const TracesV3LogsImpl = React.memo(
       return [...additionalFilters, ...filters];
     }, [additionalFilters, filters]);
 
+    const groupBySession = forceGroupBySession || isGroupedBySession;
+    const preserveColumnOrder = Boolean(defaultColumns) && !groupBySession;
+
     const defaultSelectedColumns = useCallback(
       (allColumns: TracesTableColumn[]) => {
-        const { responseHasContent, inputHasContent, tokensHasContent } = checkColumnContents(evaluatedTraces);
-
+        if (defaultColumns) {
+          return allColumns.filter(
+            (column) => defaultColumns.includes(column) || (groupBySession && column.id === SESSION_COLUMN_ID),
+          );
+        }
         if (customDefaultSelectedColumns) {
           return allColumns.filter(customDefaultSelectedColumns);
         }
+        const { responseHasContent, inputHasContent, tokensHasContent } = checkColumnContents(evaluatedTraces);
         const hasSessionIds = evaluatedTraces.some((t) =>
           Boolean(t.traceInfo?.trace_metadata?.[SESSION_ID_METADATA_KEY]),
         );
@@ -311,7 +327,7 @@ const TracesV3LogsImpl = React.memo(
             (hasIssues && col.id === ISSUES_COLUMN_ID),
         );
       },
-      [evaluatedTraces, customDefaultSelectedColumns],
+      [evaluatedTraces, customDefaultSelectedColumns, defaultColumns, groupBySession],
     );
 
     const { selectedColumns, toggleColumns, setSelectedColumns } = useSelectedColumns(
@@ -622,10 +638,11 @@ const TracesV3LogsImpl = React.memo(
                 setFilters={setFilters}
                 filters={filters}
                 selectedColumns={effectiveColumns}
+                preserveColumnOrder={preserveColumnOrder}
                 tableSort={effectiveSort}
                 onTraceTagsEdit={showEditTagsModalForTrace}
                 isTableLoading={isTableLoading}
-                isGroupedBySession={forceGroupBySession || isGroupedBySession}
+                isGroupedBySession={groupBySession}
                 searchQuery={searchQuery}
                 fetchNextPage={fetchNextPage}
                 hasNextPage={hasNextPage}
@@ -698,10 +715,11 @@ const TracesV3LogsImpl = React.memo(
                   setFilters={setFilters}
                   filters={filters}
                   selectedColumns={effectiveColumns}
+                  preserveColumnOrder={preserveColumnOrder}
                   tableSort={effectiveSort}
                   onTraceTagsEdit={showEditTagsModalForTrace}
                   isTableLoading={isTableLoading}
-                  isGroupedBySession={forceGroupBySession || isGroupedBySession}
+                  isGroupedBySession={groupBySession}
                   searchQuery={searchQuery}
                   fetchNextPage={fetchNextPage}
                   hasNextPage={hasNextPage}
@@ -727,7 +745,7 @@ const TracesV3LogsImpl = React.memo(
         <GenAITracesTableProvider
           experimentId={singleExperimentId}
           getTrace={getTrace}
-          isGroupedBySession={forceGroupBySession || isGroupedBySession}
+          isGroupedBySession={groupBySession}
         >
           <div
             css={{
@@ -772,6 +790,7 @@ const TracesV3LogsImpl = React.memo(
               tableSort={toolbarTableSort}
               setTableSort={toolbarSetTableSort}
               allColumns={allColumns}
+              preserveColumnOrder={preserveColumnOrder}
               selectedColumns={toolbarSelectedColumns}
               toggleColumns={toolbarToggleColumns}
               setSelectedColumns={toolbarSetSelectedColumns}
@@ -797,7 +816,7 @@ const TracesV3LogsImpl = React.memo(
                   toolbarCornerAddons
                 )
               }
-              isGroupedBySession={forceGroupBySession || isGroupedBySession}
+              isGroupedBySession={groupBySession}
               forceGroupBySession={forceGroupBySession}
               onToggleSessionGrouping={onToggleSessionGrouping}
               onDetectIssues={disableActions ? undefined : () => setIsIssueDetectionModalOpen(true)}

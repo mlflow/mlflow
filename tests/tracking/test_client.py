@@ -4363,3 +4363,137 @@ def test_register_prompt_ui_link_logs_debug_on_error(tracking_uri):
         client._log_prompt_ui_link("catalog.schema.my_prompt", 1)
 
     log_debug.assert_called_once_with("Failed to log prompt UI link", exc_info=True)
+
+
+@pytest.mark.skipif(
+    "MLFLOW_SKINNY" in os.environ,
+    reason="Dataset record operations require pandas",
+)
+@pytest.mark.parametrize("method", ["create", "get", "search", "add", "remove"])
+@pytest.mark.parametrize("change_default_after_retrieval", [False, True])
+def test_dataset_handles_keep_client_tracking_uri(
+    tmp_path, db_uri, method, change_default_after_retrieval
+):
+    origin_uri = db_uri
+    shutil.copy2(Path(db_uri.removeprefix("sqlite:///")), tmp_path / "default.db")
+    default_uri = f"sqlite:///{tmp_path / 'default.db'}"
+    origin = MlflowClient(tracking_uri=origin_uri)
+    default = MlflowClient(tracking_uri=default_uri)
+    experiment_id = origin.create_experiment("origin")
+    other_experiment_id = origin.create_experiment("other")
+    default_experiment_id = default.create_experiment("default")
+    default_dataset = default.create_dataset("default", experiment_id=default_experiment_id)
+
+    with _use_tracking_uri(origin_uri if change_default_after_retrieval else default_uri):
+        dataset = origin.create_dataset("origin", experiment_id=experiment_id)
+        origin._tracking_client.store.upsert_dataset_records(
+            dataset.dataset_id, [{"inputs": {"question": "original"}}]
+        )
+        if method == "get":
+            dataset = origin.get_dataset(dataset.dataset_id)
+        elif method == "search":
+            origin.create_dataset("second", experiment_id=experiment_id)
+            page = origin.search_datasets(max_results=1, order_by=["name ASC"])
+            assert page.token is not None
+            dataset = page[0]
+        elif method == "add":
+            dataset = origin.add_dataset_to_experiments(dataset.dataset_id, [other_experiment_id])
+        elif method == "remove":
+            origin.add_dataset_to_experiments(dataset.dataset_id, [other_experiment_id])
+            dataset = origin.remove_dataset_from_experiments(
+                dataset.dataset_id, [other_experiment_id]
+            )
+
+    with _use_tracking_uri(default_uri):
+        # Exercise the lazy association read even for backends that preload associations.
+        dataset._experiment_ids = None
+        expected_experiments = (
+            {experiment_id, other_experiment_id} if method == "add" else {experiment_id}
+        )
+        assert set(dataset.experiment_ids) == expected_experiments
+        assert [record.inputs for record in dataset.records] == [{"question": "original"}]
+        dataset.merge_records([{"inputs": {"question": "added"}}])
+        assert len(dataset.to_df()) == 2
+        assert dataset.digest == origin.get_dataset(dataset.dataset_id).digest
+        record_id = next(
+            record.dataset_record_id
+            for record in dataset.records
+            if record.inputs == {"question": "added"}
+        )
+        assert dataset.delete_records([record_id]) == 1
+        assert [record.inputs for record in dataset.records] == [{"question": "original"}]
+        assert dataset.digest == origin.get_dataset(dataset.dataset_id).digest
+        assert default.get_dataset(default_dataset.dataset_id).records == []
+        assert len(default.search_datasets()) == 1
+        origin.delete_dataset(dataset.dataset_id)
+        with pytest.raises(MlflowException, match="Dataset not found") as error:
+            dataset.merge_records([{"inputs": {"question": "missing"}}])
+        assert origin_uri in str(error.value)
+        assert default_uri not in str(error.value)
+
+
+@pytest.mark.skipif(
+    "MLFLOW_SKINNY" in os.environ,
+    reason="Dataset record operations require pandas",
+)
+@pytest.mark.parametrize("serialization", ["dict", "proto"])
+def test_deserialized_dataset_handles_use_global_tracking_uri(tmp_path, db_uri, serialization):
+    origin_uri = db_uri
+    shutil.copy2(Path(db_uri.removeprefix("sqlite:///")), tmp_path / "default.db")
+    default_uri = f"sqlite:///{tmp_path / 'default.db'}"
+    origin = MlflowClient(tracking_uri=origin_uri)
+    default = MlflowClient(tracking_uri=default_uri)
+    dataset = origin.create_dataset("origin")
+    dataset.merge_records([{"inputs": {"question": "original"}}])
+
+    if serialization == "dict":
+        restored = EvaluationDataset.from_dict(dataset.to_dict())
+    else:
+        restored = EvaluationDataset.from_proto(dataset.to_proto())
+
+    with _use_tracking_uri(default_uri):
+        with pytest.raises(MlflowException, match="Dataset not found") as error:
+            restored.merge_records([{"inputs": {"question": "restored"}}])
+        assert default_uri in str(error.value)
+        assert origin_uri not in str(error.value)
+        assert default.search_datasets() == []
+
+        dataset.merge_records([{"inputs": {"question": "bound"}}])
+        assert {record.inputs["question"] for record in dataset.records} == {"original", "bound"}
+
+
+@pytest.mark.skipif(
+    "MLFLOW_SKINNY" in os.environ,
+    reason="Dataset record operations require pandas",
+)
+@pytest.mark.parametrize("bound", [False, True])
+def test_pickled_dataset_handles_keep_tracking_uri_compatibility(db_uri, tmp_path, bound):
+    shutil.copy2(Path(db_uri.removeprefix("sqlite:///")), tmp_path / "default.db")
+    default_uri = f"sqlite:///{tmp_path / 'default.db'}"
+    origin = MlflowClient(tracking_uri=db_uri)
+    default = MlflowClient(tracking_uri=default_uri)
+    client = origin if bound else default
+    experiment_id = client.create_experiment("pickle")
+    dataset = client.create_dataset("pickle", experiment_id=experiment_id)
+    client._tracking_client.store.upsert_dataset_records(
+        dataset.dataset_id, [{"inputs": {"question": "original"}}]
+    )
+    dataset = EvaluationDataset.from_dict(dataset.to_dict())
+    dataset._records = None
+    dataset._experiment_ids = None
+    if bound:
+        dataset._tracking_uri = db_uri
+    else:
+        # Pickles written before URI binding have no instance attribute.
+        dataset.__dict__.pop("_tracking_uri", None)
+    restored = pickle.loads(pickle.dumps(dataset))
+    assert ("_tracking_uri" in restored.__dict__) is bound
+
+    with _use_tracking_uri(default_uri):
+        assert restored.experiment_ids == [experiment_id]
+        assert [record.inputs for record in restored.records] == [{"question": "original"}]
+        restored.merge_records([{"inputs": {"question": "added"}}])
+        assert len(restored.to_df()) == 2
+        assert len(client.get_dataset(dataset.dataset_id).records) == 2
+        other = default if bound else origin
+        assert other.search_datasets() == []
