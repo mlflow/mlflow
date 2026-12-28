@@ -4487,7 +4487,9 @@ def filter_experiment_ids(experiment_ids: list[str]) -> list[str]:
     Returns:
         Filtered list of experiment IDs the user can read
     """
-    if not auth_config:
+    # The auth module is importable on servers that run without the basic-auth app, and
+    # ``search_runs_impl`` calls this filter there as well.
+    if not auth_config or not is_auth_enabled():
         return experiment_ids
 
     try:
@@ -4500,8 +4502,8 @@ def filter_experiment_ids(experiment_ids: list[str]) -> list[str]:
         )
         return [exp_id for exp_id in experiment_ids if predicate(exp_id)]
     except (RuntimeError, AttributeError):
-        # Auth system not fully initialized, skip filtering
-        return experiment_ids
+        _logger.exception("Failed to resolve readable experiments for run search; denying access")
+        return []
 
 
 def username_is_sender():
