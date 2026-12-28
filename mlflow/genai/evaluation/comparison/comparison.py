@@ -44,7 +44,8 @@ def compare_evaluations(
     back to a stable hash of the row inputs. Rows that cannot be paired are reported in the
     result and excluded from the statistics. Several feedbacks of one name on a trace (e.g.
     from a scorer returning a list of feedbacks) are averaged per trace, as
-    :py:func:`mlflow.genai.evaluate` averages them into ``<scorer>/mean``. Each scorer that
+    :py:func:`mlflow.genai.evaluate` averages them into ``<scorer>/mean``. As in that metric,
+    feedback named after a scorer other than the one that produced it is left out. Each scorer that
     produced feedback in both runs, valid or errored, is then compared over the paired rows,
     with the test chosen from the paired values rather than from the type the scorer returned:
 

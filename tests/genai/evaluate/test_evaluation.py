@@ -587,6 +587,41 @@ def test_evaluate_passed_checks_quality_criteria(quality_criteria, expected_reas
     assert result.reason == expected_reason
 
 
+@pytest.mark.parametrize(
+    ("own_value", "expected_metric", "expected_reason"),
+    [
+        (0.6, 0.6, "quality criteria relevance/mean >= 0.75: got 0.6"),
+        (
+            None,
+            None,
+            "quality criteria relevance/mean >= 0.75: this evaluation produced no such metric",
+        ),
+    ],
+)
+def test_evaluate_quality_criteria_ignores_same_name_feedback_from_another_scorer(
+    own_value, expected_metric, expected_reason
+):
+    @scorer(pass_if=lambda v: v >= 0.5)
+    def relevance(outputs):
+        return own_value
+
+    @scorer(pass_if=lambda v: v >= 0.5)
+    def rubric(outputs):
+        return [Feedback(name="relevance", value=1.0), Feedback(name="clarity", value=1.0)]
+
+    result = mlflow.genai.evaluate(
+        data=[{"inputs": {"q": "x"}, "outputs": "y"}],
+        scorers=[relevance, rubric],
+        quality_criteria="relevance >= 0.75",
+    )
+
+    assert result.metrics.get("relevance/mean") == expected_metric
+    assert mlflow.get_run(result.run_id).data.metrics == result.metrics
+    assert result.metrics["clarity/mean"] == 1.0
+    assert not result.passed
+    assert result.reason == expected_reason
+
+
 def test_evaluate_logs_quality_criteria_run_tag(server_config):
     @scorer
     def is_good(outputs) -> bool:

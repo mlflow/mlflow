@@ -752,6 +752,103 @@ def test_compare_evaluations_averages_same_name_feedbacks_per_trace():
     )
 
 
+@pytest.mark.parametrize("session_level", [None, "relevance", "rubric"])
+def test_compare_evaluations_excludes_feedback_named_after_another_scorer(session_level):
+    traces = []
+    for i in range(10):
+        with mlflow.start_span(f"request_{i}") as span:
+            span.set_inputs({"i": i})
+            mlflow.update_current_trace(metadata={"mlflow.trace.session": f"session_{i}"})
+        traces.append(mlflow.get_trace(span.trace_id))
+
+    def make_scorer(name, values):
+        if name == session_level:
+
+            @scorer(name=name)
+            def fn(session):
+                return values()
+
+        else:
+
+            @scorer(name=name)
+            def fn(trace):
+                return values()
+
+        return fn
+
+    def evaluate(relevance: float, subscore: float) -> str:
+        def rubric_feedback():
+            return [
+                Feedback(name="relevance", value=subscore),
+                Feedback(name="relevance", error=TimeoutError("judge timed out")),
+                Feedback(name="clarity", value=subscore),
+            ]
+
+        return _evaluate(
+            traces,
+            scorers=[
+                make_scorer("relevance", lambda: relevance),
+                make_scorer("rubric", rubric_feedback),
+            ],
+        )
+
+    # The scorer regresses while the subscore that another scorer names after it improves.
+    baseline_run_id = evaluate(relevance=0.6, subscore=0.2)
+    candidate_run_id = evaluate(relevance=0.5, subscore=0.9)
+
+    result = mlflow.genai.compare_evaluations(candidate_run_id, baseline_run_id)
+
+    assert set(result.scorers) == {"relevance", "clarity"}
+    comparison = result.scorers["relevance"]
+    assert comparison.status == "ok"
+    assert comparison.n_paired == 10
+    client = MlflowClient()
+    for run_id, mean, expected in [
+        (baseline_run_id, comparison.baseline_mean, 0.6),
+        (candidate_run_id, comparison.candidate_mean, 0.5),
+    ]:
+        assert mean == pytest.approx(expected)
+        assert client.get_run(run_id).data.metrics["relevance/mean"] == pytest.approx(expected)
+    with pytest.raises(AssertionError, match="relevance"):
+        result.assert_improved(["relevance"])
+    result.assert_improved(["clarity"])
+
+
+@pytest.mark.parametrize("n_overrides", [1, 2])
+def test_compare_evaluations_excludes_overrides_of_feedback_named_after_another_scorer(
+    n_overrides,
+):
+    def evaluate(relevance: float, subscore: float) -> str:
+        @scorer(name="relevance")
+        def relevance_scorer(outputs):
+            return relevance
+
+        @scorer
+        def rubric(outputs):
+            return Feedback(name="relevance", value=subscore)
+
+        return _evaluate(_rows([0.0] * 10), scorers=[relevance_scorer, rubric])
+
+    baseline_run_id = evaluate(relevance=0.6, subscore=0.2)
+    candidate_run_id = evaluate(relevance=0.5, subscore=0.9)
+    for trace in mlflow.search_traces(run_id=candidate_run_id, return_type="list"):
+        [subscore] = [a for a in trace.info.assessments if a.value == 0.9]
+        assessment_id = subscore.assessment_id
+        for _ in range(n_overrides):
+            assessment_id = mlflow.override_feedback(
+                trace_id=trace.info.trace_id, assessment_id=assessment_id, value=1.0
+            ).assessment_id
+
+    result = mlflow.genai.compare_evaluations(candidate_run_id, baseline_run_id)
+
+    comparison = result.scorers["relevance"]
+    assert comparison.n_paired == 10
+    assert comparison.baseline_mean == pytest.approx(0.6)
+    assert comparison.candidate_mean == pytest.approx(0.5)
+    with pytest.raises(AssertionError, match="relevance"):
+        result.assert_improved(["relevance"])
+
+
 def test_compare_evaluations_counts_noise_in_per_trace_means_as_ties():
     baseline_run_id = _evaluate(_rows([0.15] * 6 + [0.5] * 4), scorers=[split_single])
     # The per-trace mean of 0.1 and 0.2 is 0.15000000000000002, which is 0.15 up to noise.

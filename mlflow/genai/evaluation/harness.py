@@ -10,7 +10,7 @@ import time
 import traceback
 import uuid
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, as_completed, wait
-from typing import Any, Callable
+from typing import Any, Callable, Collection
 
 import pandas as pd
 
@@ -85,7 +85,10 @@ from mlflow.genai.evaluation.utils import (
     standardize_scorer_value,
     validate_tags,
 )
-from mlflow.genai.scorers.aggregation import compute_aggregated_metrics
+from mlflow.genai.scorers.aggregation import (
+    compute_aggregated_metrics,
+    is_named_after_other_scorer,
+)
 from mlflow.genai.scorers.base import Scorer
 from mlflow.genai.scorers.builtin_scorers import RetrievalRelevance
 from mlflow.genai.utils.trace_utils import (
@@ -423,6 +426,11 @@ class _ScoreSubmitter:
         self._eval_items = eval_items
         self._single_turn_scorers = single_turn_scorers
         self._session_buckets = session_buckets
+        self._scorer_names = {
+            scorer.name
+            for scorers in (single_turn_scorers, *(bucket for _, bucket in session_buckets))
+            for scorer in scorers
+        }
         self._run_id = run_id
         self._max_retries = max_retries
         self._limiter = _make_rate_limiter(
@@ -460,6 +468,7 @@ class _ScoreSubmitter:
             self._run_id,
             self._limiter,
             self._max_retries,
+            self._scorer_names,
         )
         self._score_futures_to_eval_id[future] = idx
         return future
@@ -478,6 +487,7 @@ class _ScoreSubmitter:
     def _timed_multi_turn_score(self, **kwargs) -> EvalResult:
         start = time.monotonic()
         eval_result = evaluate_session_level_scorers(**kwargs)
+        _mark_feedback_excluded_from_metrics(eval_result, self._scorer_names)
         # Log assessments to traces from the worker thread (like single-turn _run_score).
         try:
             _log_assessments(
@@ -1005,6 +1015,7 @@ def _run_score(
     run_id: str | None,
     scorer_rate_limiter: RateLimiter,
     max_retries: int = 0,
+    scorer_names: Collection[str] = (),
 ) -> EvalResult:
     if run_id:
         ctx = context.get_context()
@@ -1020,6 +1031,7 @@ def _run_score(
             rate_limiter=scorer_rate_limiter,
             max_retries=max_retries,
         )
+    _mark_feedback_excluded_from_metrics(eval_result, scorer_names)
     eval_result.assessments.extend(_get_new_expectations(eval_item))
 
     tags = eval_item.tags if not is_none_or_nan(eval_item.tags) else {}
@@ -1052,6 +1064,22 @@ def _run_score(
         _logger.warning(f"Failed to log trace and assessments to MLflow: {e}")
 
     return eval_result
+
+
+def _mark_feedback_excluded_from_metrics(
+    eval_result: EvalResult, scorer_names: Collection[str]
+) -> None:
+    """
+    Record on the feedback itself that ``compute_aggregated_metrics`` leaves it out, since
+    ``compare_evaluations`` reads it back from the traces, which don't tell what scorers ran.
+    ``scorer_names`` are the names of all scorers of the evaluation, row-level and session-level.
+    """
+    for feedback, producer in eval_result.feedback_scorer_names:
+        if is_named_after_other_scorer(feedback, producer, scorer_names):
+            feedback.metadata = {
+                **(feedback.metadata or {}),
+                AssessmentMetadataKey.EXCLUDED_FROM_METRICS: "true",
+            }
 
 
 def _record_assessment_logging_failure(eval_result: EvalResult) -> None:

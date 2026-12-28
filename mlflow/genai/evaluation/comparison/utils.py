@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 import mlflow
-from mlflow.entities.assessment import Feedback
+from mlflow.entities.assessment import Assessment, Feedback
 from mlflow.entities.metric import Metric
 from mlflow.entities.trace import Trace
 from mlflow.entities.trace_state import TraceState
@@ -128,6 +128,7 @@ def _load_eval_rows(run_id: str) -> tuple[list[_EvalRow], int]:
             isinstance(assessment, Feedback) and _feedback_run_id(assessment) == run_id
             for assessment in trace.info.assessments
         )
+        assessments_by_id = {a.assessment_id: a for a in trace.info.assessments}
         for assessment in trace.info.assessments:
             if (
                 isinstance(assessment, Feedback)
@@ -135,6 +136,7 @@ def _load_eval_rows(run_id: str) -> tuple[list[_EvalRow], int]:
                 and assessment.name != "mlflow.trace_analysis"
                 # A trace can be evaluated by several runs. Exclude feedback from other runs.
                 and _feedback_run_id(assessment) in (None, run_id)
+                and not _is_excluded_from_metrics(assessment, assessments_by_id)
             ):
                 if assessment.error is None:
                     feedbacks[assessment.name].append(assessment)
@@ -253,6 +255,21 @@ def _feedback_run_id(feedback: Feedback) -> str | None:
     return feedback.run_id or (feedback.metadata or {}).get(AssessmentMetadataKey.SOURCE_RUN_ID)
 
 
+def _is_excluded_from_metrics(
+    feedback: Feedback, assessments_by_id: dict[str | None, Assessment]
+) -> bool:
+    """
+    Whether ``mlflow.genai.evaluate`` left ``feedback``, or the feedback it overrides, out of the
+    run's metrics. ``mlflow.override_feedback`` does not copy the metadata that marks it.
+    """
+    assessment = feedback
+    while assessment is not None:
+        if AssessmentMetadataKey.EXCLUDED_FROM_METRICS in (assessment.metadata or {}):
+            return True
+        assessment = assessments_by_id.get(assessment.overrides) if assessment.overrides else None
+    return False
+
+
 def _scorer_identities(feedback: Feedback) -> list[tuple[str, str]]:
     """
     Keys identifying the scorer that logged ``feedback``, most specific first: its definition
@@ -319,9 +336,10 @@ def _scorer_names(rows: list[_EvalRow]) -> set[str]:
 def _mean_feedback_value(feedbacks: list[Feedback]) -> float | None:
     """
     Average the values of the same-name feedbacks of one trace into the row's value for the
-    scorer. :py:func:`mlflow.genai.evaluate` pools all of a run's same-name feedback values
-    into its ``<scorer>/mean`` metric, so the per-trace mean is the value that metric is made
-    of. Returns ``None`` when no feedback has a value that can be cast to a float.
+    scorer. :py:func:`mlflow.genai.evaluate` pools the same values into its ``<scorer>/mean``
+    metric, so the per-trace mean is the value that metric is made of. ``_load_eval_rows`` has
+    already dropped the feedback that the metric excludes because another scorer produced it.
+    Returns ``None`` when no feedback has a value that can be cast to a float.
     """
     # `mlflow.genai.scorers.aggregation` imports numpy at module level, which `mlflow-skinny`
     # does not have.
