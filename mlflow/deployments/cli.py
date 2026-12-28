@@ -3,6 +3,7 @@ import sys
 from inspect import signature
 
 import click
+from pydantic import BaseModel
 
 from mlflow.deployments import interface
 from mlflow.mcp.decorator import mlflow_mcp
@@ -467,6 +468,8 @@ def get_endpoint(target, endpoint):
     """
     client = interface.get_deploy_client(target)
     desc = client.get_endpoint(endpoint)
+    if isinstance(desc, BaseModel):
+        desc = desc.model_dump()
     for key, val in desc.items():
         click.echo(f"{key}: {val}")
     click.echo("\n")

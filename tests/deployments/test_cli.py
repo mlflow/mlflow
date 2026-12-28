@@ -6,6 +6,7 @@ import pytest
 from click.testing import CliRunner
 
 from mlflow.deployments import cli
+from mlflow.deployments.server.config import Endpoint
 from mlflow.exceptions import MlflowException
 
 f_model_uri = "fake_model_uri"
@@ -111,6 +112,36 @@ def test_get():
     res = runner.invoke(cli.get_deployment, ["--name", f_name, "--target", f_target])
     assert "key1: val1" in res.stdout
     assert "key2: val2" in res.stdout
+
+
+@pytest.mark.parametrize("response_type", [dict, Endpoint])
+def test_get_endpoint(response_type):
+    endpoint_name = "synthetic-chat"
+    response = response_type(
+        name=endpoint_name,
+        endpoint_type="llm/v1/chat",
+        model={"name": "synthetic-model", "provider": "openai"},
+        endpoint_url="/endpoints/synthetic-chat/invocations",
+        limit=None,
+    )
+    with mock.patch("mlflow.deployments.cli.interface.get_deploy_client") as get_deploy_client:
+        client = get_deploy_client.return_value
+        client.get_endpoint.return_value = response
+        res = runner.invoke(
+            cli.commands,
+            ["get-endpoint", "--endpoint", endpoint_name, "--target", f_target],
+        )
+
+    assert res.exit_code == 0, res.exception
+    get_deploy_client.assert_called_once_with(f_target)
+    client.get_endpoint.assert_called_once_with(endpoint_name)
+    assert res.stdout == (
+        "name: synthetic-chat\n"
+        "endpoint_type: llm/v1/chat\n"
+        "model: {'name': 'synthetic-model', 'provider': 'openai'}\n"
+        "endpoint_url: /endpoints/synthetic-chat/invocations\n"
+        "limit: None\n\n\n"
+    )
 
 
 @pytest.mark.skipif(
