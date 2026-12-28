@@ -48,14 +48,32 @@ def compute_aggregated_metrics(
     Returns:
         Dictionary of aggregated metrics (metric name -> aggregated value)
     """
+    scorer_names = {scorer.name for scorer in scorers}
     # Collect assessment values in a flat dictionary
     assessment_values: dict[str, list[float]] = collections.defaultdict(list)
+    excluded_feedback: set[tuple[str, str]] = set()
     for eval_result in eval_results:
+        producers = {
+            id(feedback): scorer_name for feedback, scorer_name in eval_result.feedback_scorer_names
+        }
         for assessment in eval_result.assessments:
             if isinstance(assessment, Feedback):
+                # `<scorer>/<aggregation>` belongs to the scorer with that name, so don't mix in
+                # same-name feedback from other scorers.
+                producer = producers.get(id(assessment), assessment.name)
+                if assessment.name in scorer_names and producer != assessment.name:
+                    excluded_feedback.add((assessment.name, producer))
+                    continue
                 value = _cast_assessment_value_to_float(assessment)
                 if value is not None:  # Exclude None from aggregation
                     assessment_values[assessment.name].append(value)
+
+    for name, producer in sorted(excluded_feedback):
+        _logger.warning(
+            f"Scorer {producer!r} returned feedback named {name!r}, which is also the name of "
+            f"another scorer. The '{name}/...' metrics only include feedback from scorer "
+            f"{name!r}. Rename the feedback to aggregate it separately."
+        )
 
     extra_aggregations = extra_aggregations or {}
     # List all aggregations to compute for each scorer
