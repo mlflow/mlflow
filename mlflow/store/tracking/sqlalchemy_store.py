@@ -6798,7 +6798,10 @@ class SqlAlchemyStore(
                 raise
             # Lost the create race (or the queue already existed): return the
             # single existing user queue, keeping the call idempotent.
-            existing = self.get_review_queue_by_name(experiment_id, name=name)
+            # Like create's response, leave the item counts unset.
+            existing = self._get_review_queue_by_name(
+                experiment_id, name=name, with_item_counts=False
+            )
             if ReviewQueueType(existing.queue_type) != ReviewQueueType.USER:
                 # A custom queue squatting on this user's name — don't hand it
                 # back as if it were the user's personal queue.
@@ -6815,6 +6818,9 @@ class SqlAlchemyStore(
             return self._hydrate_review_queues(session, [sql_queue], with_item_counts=True)[0]
 
     def get_review_queue_by_name(self, experiment_id, *, name):
+        return self._get_review_queue_by_name(experiment_id, name=name, with_item_counts=True)
+
+    def _get_review_queue_by_name(self, experiment_id, *, name, with_item_counts):
         with self.ManagedSessionMaker() as session:
             self._validate_experiment_exists(session, experiment_id)
             sql_queue = (
@@ -6832,7 +6838,9 @@ class SqlAlchemyStore(
                     f"Review queue with name '{name}' not found for experiment '{experiment_id}'.",
                     error_code=RESOURCE_DOES_NOT_EXIST,
                 )
-            return self._hydrate_review_queues(session, [sql_queue])[0]
+            return self._hydrate_review_queues(
+                session, [sql_queue], with_item_counts=with_item_counts
+            )[0]
 
     def list_review_queues(
         self, experiment_id, *, user=None, item_id=None, max_results=None, page_token=None

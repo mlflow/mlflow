@@ -427,6 +427,7 @@ def test_get_and_list_review_queues_return_item_counts(store):
 
     expected = {full.queue_id: (5, 3), empty.queue_id: (0, 0)}
     fetched = [store.get_review_queue(queue_id) for queue_id in expected]
+    fetched += [store.get_review_queue_by_name(exp_id, name=name) for name in ("full", "empty")]
     listed = store.list_review_queues(exp_id)
     assert len(listed) == 2
     for read in [*fetched, *listed]:
@@ -475,11 +476,16 @@ def test_list_review_queues_loads_item_counts_in_one_query(store):
     assert all(q.pending_item_count == q.total_item_count for q in queues)
 
 
-def test_create_and_update_review_queue_leave_item_counts_unset(store):
+def test_create_update_and_get_or_create_leave_item_counts_unset(store):
     exp_id = _create_experiments(store, "item_counts_unset")
     created = store.create_review_queue(exp_id, name="q", queue_type="custom")
     updated = store.update_review_queue(created.queue_id, name="renamed")
-    for queue in (created, updated):
+    user_queue = store.get_or_create_user_queue(exp_id, user="alice")
+    _fill_queue(store, user_queue.queue_id, pending=1, complete=0)
+    # The second call returns the existing queue, not a newly created one.
+    existing_user_queue = store.get_or_create_user_queue(exp_id, user="alice")
+    assert existing_user_queue.queue_id == user_queue.queue_id
+    for queue in (created, updated, user_queue, existing_user_queue):
         assert queue.total_item_count is None
         assert queue.pending_item_count is None
         assert not queue.to_proto().HasField("total_item_count")

@@ -641,13 +641,18 @@ def test_get_and_list_review_queue_json_item_counts_match_sql(tmp_path, db_uri):
             side_effect=[
                 GetReviewQueue(queue_id=full.queue_id),
                 GetReviewQueue(queue_id=empty.queue_id),
+                GetReviewQueueByName(experiment_id=exp_id, name="full"),
+                GetReviewQueueByName(experiment_id=exp_id, name="empty"),
                 ListReviewQueues(experiment_id=exp_id),
             ],
         ),
     ):
         fetched = [json.loads(_get_review_queue().get_data())["review_queue"] for _ in range(2)]
+        fetched += [
+            json.loads(_get_review_queue_by_name().get_data())["review_queue"] for _ in range(2)
+        ]
         listed = json.loads(_list_review_queues().get_data())["review_queues"]
-    assert get_store.call_count == 3
+    assert get_store.call_count == 5
     assert len(listed) == 2
 
     expected = {full.queue_id: (5, 3), empty.queue_id: (0, 0)}

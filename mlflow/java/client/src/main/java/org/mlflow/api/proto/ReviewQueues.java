@@ -605,9 +605,10 @@ public final class ReviewQueues {
 
     /**
      * <pre>
-     * Number of items attached to the queue, in any status. Set on GetReviewQueue
-     * and ListReviewQueues responses; clients that see it unset (other RPCs, or an
-     * older server) should fall back to counting via ListReviewQueueItems.
+     * Number of items attached to the queue, in any status. Set on GetReviewQueue,
+     * GetReviewQueueByName and ListReviewQueues responses; clients that see it
+     * unset (other RPCs, or an older server) should fall back to counting via
+     * ListReviewQueueItems.
      * </pre>
      *
      * <code>optional int64 total_item_count = 11;</code>
@@ -616,9 +617,10 @@ public final class ReviewQueues {
     boolean hasTotalItemCount();
     /**
      * <pre>
-     * Number of items attached to the queue, in any status. Set on GetReviewQueue
-     * and ListReviewQueues responses; clients that see it unset (other RPCs, or an
-     * older server) should fall back to counting via ListReviewQueueItems.
+     * Number of items attached to the queue, in any status. Set on GetReviewQueue,
+     * GetReviewQueueByName and ListReviewQueues responses; clients that see it
+     * unset (other RPCs, or an older server) should fall back to counting via
+     * ListReviewQueueItems.
      * </pre>
      *
      * <code>optional int64 total_item_count = 11;</code>
@@ -1239,9 +1241,10 @@ public final class ReviewQueues {
     private long totalItemCount_;
     /**
      * <pre>
-     * Number of items attached to the queue, in any status. Set on GetReviewQueue
-     * and ListReviewQueues responses; clients that see it unset (other RPCs, or an
-     * older server) should fall back to counting via ListReviewQueueItems.
+     * Number of items attached to the queue, in any status. Set on GetReviewQueue,
+     * GetReviewQueueByName and ListReviewQueues responses; clients that see it
+     * unset (other RPCs, or an older server) should fall back to counting via
+     * ListReviewQueueItems.
      * </pre>
      *
      * <code>optional int64 total_item_count = 11;</code>
@@ -1253,9 +1256,10 @@ public final class ReviewQueues {
     }
     /**
      * <pre>
-     * Number of items attached to the queue, in any status. Set on GetReviewQueue
-     * and ListReviewQueues responses; clients that see it unset (other RPCs, or an
-     * older server) should fall back to counting via ListReviewQueueItems.
+     * Number of items attached to the queue, in any status. Set on GetReviewQueue,
+     * GetReviewQueueByName and ListReviewQueues responses; clients that see it
+     * unset (other RPCs, or an older server) should fall back to counting via
+     * ListReviewQueueItems.
      * </pre>
      *
      * <code>optional int64 total_item_count = 11;</code>
@@ -2770,9 +2774,10 @@ public final class ReviewQueues {
       private long totalItemCount_ ;
       /**
        * <pre>
-       * Number of items attached to the queue, in any status. Set on GetReviewQueue
-       * and ListReviewQueues responses; clients that see it unset (other RPCs, or an
-       * older server) should fall back to counting via ListReviewQueueItems.
+       * Number of items attached to the queue, in any status. Set on GetReviewQueue,
+       * GetReviewQueueByName and ListReviewQueues responses; clients that see it
+       * unset (other RPCs, or an older server) should fall back to counting via
+       * ListReviewQueueItems.
        * </pre>
        *
        * <code>optional int64 total_item_count = 11;</code>
@@ -2784,9 +2789,10 @@ public final class ReviewQueues {
       }
       /**
        * <pre>
-       * Number of items attached to the queue, in any status. Set on GetReviewQueue
-       * and ListReviewQueues responses; clients that see it unset (other RPCs, or an
-       * older server) should fall back to counting via ListReviewQueueItems.
+       * Number of items attached to the queue, in any status. Set on GetReviewQueue,
+       * GetReviewQueueByName and ListReviewQueues responses; clients that see it
+       * unset (other RPCs, or an older server) should fall back to counting via
+       * ListReviewQueueItems.
        * </pre>
        *
        * <code>optional int64 total_item_count = 11;</code>
@@ -2798,9 +2804,10 @@ public final class ReviewQueues {
       }
       /**
        * <pre>
-       * Number of items attached to the queue, in any status. Set on GetReviewQueue
-       * and ListReviewQueues responses; clients that see it unset (other RPCs, or an
-       * older server) should fall back to counting via ListReviewQueueItems.
+       * Number of items attached to the queue, in any status. Set on GetReviewQueue,
+       * GetReviewQueueByName and ListReviewQueues responses; clients that see it
+       * unset (other RPCs, or an older server) should fall back to counting via
+       * ListReviewQueueItems.
        * </pre>
        *
        * <code>optional int64 total_item_count = 11;</code>
@@ -2815,9 +2822,10 @@ public final class ReviewQueues {
       }
       /**
        * <pre>
-       * Number of items attached to the queue, in any status. Set on GetReviewQueue
-       * and ListReviewQueues responses; clients that see it unset (other RPCs, or an
-       * older server) should fall back to counting via ListReviewQueueItems.
+       * Number of items attached to the queue, in any status. Set on GetReviewQueue,
+       * GetReviewQueueByName and ListReviewQueues responses; clients that see it
+       * unset (other RPCs, or an older server) should fall back to counting via
+       * ListReviewQueueItems.
        * </pre>
        *
        * <code>optional int64 total_item_count = 11;</code>

@@ -130,9 +130,10 @@ class ReviewQueue(_message.Message):
     creation_time_ms: _builtins.int
     last_update_time_ms: _builtins.int
     total_item_count: _builtins.int
-    """Number of items attached to the queue, in any status. Set on GetReviewQueue
-    and ListReviewQueues responses; clients that see it unset (other RPCs, or an
-    older server) should fall back to counting via ListReviewQueueItems.
+    """Number of items attached to the queue, in any status. Set on GetReviewQueue,
+    GetReviewQueueByName and ListReviewQueues responses; clients that see it
+    unset (other RPCs, or an older server) should fall back to counting via
+    ListReviewQueueItems.
     """
     pending_item_count: _builtins.int
     """Number of attached items whose status is PENDING. Set alongside

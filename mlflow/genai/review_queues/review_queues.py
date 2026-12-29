@@ -185,8 +185,8 @@ class ReviewQueue:
     ``USER`` queue (which resolves to all of the experiment's schemas live
     at read time, a concern of the read/handler layer, not storage).
 
-    ``total_item_count`` and ``pending_item_count`` are filled on get and list
-    reads only, and are ``None`` elsewhere.
+    ``total_item_count`` and ``pending_item_count`` are filled on get (by ID or
+    name) and list reads only, and are ``None`` elsewhere.
     """
 
     queue_id: str

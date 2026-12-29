@@ -5857,9 +5857,9 @@ def filter_list_review_queues(resp: Response) -> None:
 
     A server admin, or any caller whose governing permission carries EDIT (or MANAGE), sees every
     queue. The list tier is deliberately BROADER than the detail tier -- a row exposes only a
-    queue's name, type, owner, timestamps, assigned users and schema ids, while opening one is
-    separately gated by ``validate_can_view_review_queue``. A READ-only caller sees only queues
-    they are assigned to.
+    queue's name, type, owner, timestamps, assigned users, schema ids and item counts, while
+    opening one is separately gated by ``validate_can_view_review_queue``. A READ-only caller sees
+    only queues they are assigned to.
 
     That deliberate breadth means the two are NOT mirrors: an experiment EDITor is listed queues
     they can neither manage, own, nor belong to, and opening those 403s. Upstream behaves the same
