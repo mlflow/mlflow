@@ -86,7 +86,7 @@ def _invoke_gateway_judge(model_uri: str, *, chat_invoker, **kwargs) -> Feedback
     return _invoke_typesafe_judge(model_uri, **kwargs)
 
 
-def _reject_builtin_responses_api(model_api: ModelAPI | None) -> ModelAPI | None:
+def _reject_builtin_responses_api(model_api: ModelAPI) -> ModelAPI:
     if model_api is ModelAPI.RESPONSES:
         raise MlflowException.invalid_parameter_value(
             "Built-in judges do not support model_api='responses'. Use make_judge instead."

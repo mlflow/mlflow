@@ -122,6 +122,11 @@ from mlflow.utils.docstring_utils import format_docstring
 
 GENAI_CONFIG_NAME = "databricks-agent"
 
+# Built-in judges reject model_api="responses" when the scorer is constructed.
+_BuiltinModelAPI = Annotated[
+    ModelAPI | None, pydantic.AfterValidator(_reject_builtin_responses_api)
+]
+
 
 @dataclass
 class FieldExtractionConfig:
@@ -1273,9 +1278,7 @@ class Guidelines(BuiltInScorer):
     name: str = "guidelines"
     guidelines: str | list[str]
     model: str | None = None
-    model_api: Annotated[
-        ModelAPI | None, pydantic.AfterValidator(_reject_builtin_responses_api)
-    ] = None
+    model_api: _BuiltinModelAPI | None = None
     required_columns: set[str] = {"inputs", "outputs"}
     description: str = (
         "Evaluate whether the agent's response follows specific constraints or instructions "
@@ -1418,9 +1421,7 @@ class ExpectationsGuidelines(BuiltInScorer):
 
     name: str = "expectations_guidelines"
     model: str | None = None
-    model_api: Annotated[
-        ModelAPI | None, pydantic.AfterValidator(_reject_builtin_responses_api)
-    ] = None
+    model_api: _BuiltinModelAPI | None = None
     required_columns: set[str] = {"inputs", "outputs"}
     description: str = (
         "Evaluate whether the agent's response follows specific constraints or instructions "
