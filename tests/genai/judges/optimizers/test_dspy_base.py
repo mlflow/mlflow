@@ -576,7 +576,10 @@ def test_create_judge_from_dspy_program_preserves_model_api():
 
 
 def test_create_judge_from_dspy_program_preserves_judge_config():
+    from mlflow.genai.judges.tools import GetTraceInfoTool
+
     optimizer = ConcreteDSPyOptimizer()
+    tool = GetTraceInfoTool()
     judge = make_judge(
         name="test_judge",
         instructions="Check {{inputs}} vs {{outputs}}",
@@ -587,12 +590,16 @@ def test_create_judge_from_dspy_program_preserves_judge_config():
         base_url="https://example.com/v1",
         extra_headers={"X-Custom": "value"},
         generate_rationale_first=True,
+        max_iterations=7,
+        tools=[tool],
     )
 
     program = dspy.Predict("inputs, outputs -> result, rationale")
     program.signature.instructions = "Check {{inputs}} vs {{outputs}}"
 
     result = optimizer._create_judge_from_dspy_program(program, judge)
+    assert result._max_iterations == 7
+    assert result._tools == [tool]
 
     assert result.description == "Test judge description"
     assert result.inference_params == {"temperature": 0.2}

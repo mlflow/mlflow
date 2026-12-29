@@ -28,6 +28,7 @@ from mlflow.genai.judges.adapters.gateway_adapter import (
 )
 from mlflow.genai.judges.adapters.utils import ChatCompletionError, is_context_window_error
 from mlflow.genai.judges.tools.base import JudgeTool
+from mlflow.genai.judges.tools.registry import JudgeToolRegistry
 from mlflow.genai.judges.utils.tool_calling_utils import _remove_oldest_tool_call_pair
 from mlflow.genai.utils.gateway_utils import GatewayConfig, gateway_caller
 from mlflow.metrics.genai.model_utils import _get_provider_instance, _MlflowGatewayProvider
@@ -839,7 +840,7 @@ def test_tool_calling_loop_preserves_gemini_thought_signatures(
         )
     responses.append(response([{"text": json.dumps({"result": "yes", "rationale": "ok"})}]))
 
-    def process_tool_calls(tool_calls, trace, tools=None):
+    def process_tool_calls(tool_calls, trace, registry=None):
         return [
             ChatMessage(
                 role="tool",
@@ -871,7 +872,7 @@ def test_tool_calling_loop_preserves_gemini_thought_signatures(
     tool_rounds = 1 if parallel else len(signatures)
     assert mock_send.call_count == tool_rounds + 1 + int(prune)
     assert mock_process.call_args_list == [
-        mock.call(tool_calls=mock.ANY, trace=mock_trace, tools=None) for _ in range(tool_rounds)
+        mock.call(tool_calls=mock.ANY, trace=mock_trace, registry=None) for _ in range(tool_rounds)
     ]
     assert json.loads(output.response) == {"result": "yes", "rationale": "ok"}
     final_payload = mock_send.call_args_list[-1].kwargs["payload"]
@@ -1934,7 +1935,10 @@ def test_max_iterations_argument_overrides_env_var(mock_trace, monkeypatch):
     monkeypatch.setenv("MLFLOW_JUDGE_MAX_ITERATIONS", "10")
     responses = [_chat_response(None, tool_calls=_CUSTOM_TOOL_CALL)] * 5
     error, mock_send = _run_tool_loop(
-        mock_trace, responses, max_iterations=2, tools=[_CustomJudgeTool()]
+        mock_trace,
+        responses,
+        max_iterations=2,
+        tool_registry=JudgeToolRegistry([_CustomJudgeTool()]),
     )
 
     assert "iteration limit of 2 exceeded" in error.message
@@ -1947,7 +1951,9 @@ def test_custom_tools_are_offered_and_invoked(mock_trace):
         _chat_response(None, tool_calls=_CUSTOM_TOOL_CALL),
         _chat_response('{"result": "yes", "rationale": "ok"}'),
     ]
-    output, mock_send = _run_tool_loop(mock_trace, responses, tools=[tool])
+    output, mock_send = _run_tool_loop(
+        mock_trace, responses, tool_registry=JudgeToolRegistry([tool])
+    )
 
     assert json.loads(output.response) == {"result": "yes", "rationale": "ok"}
     assert tool.calls == 1
@@ -1957,7 +1963,9 @@ def test_custom_tools_are_offered_and_invoked(mock_trace):
 
 def test_empty_tools_list_sends_no_tool_definitions(mock_trace):
     _, mock_send = _run_tool_loop(
-        mock_trace, [_chat_response('{"result": "yes", "rationale": "ok"}')], tools=[]
+        mock_trace,
+        [_chat_response('{"result": "yes", "rationale": "ok"}')],
+        tool_registry=JudgeToolRegistry(),
     )
     assert "tools" not in mock_send.call_args.kwargs["payload"]
 
@@ -1970,3 +1978,34 @@ def test_tools_none_sends_global_registry(mock_trace):
     )
     sent = {t["function"]["name"] for t in mock_send.call_args.kwargs["payload"]["tools"]}
     assert sent == {t.name for t in list_judge_tools()}
+
+
+def test_make_judge_max_iterations_and_tools_reach_gateway_adapter(mock_trace, monkeypatch):
+    from mlflow.genai import make_judge
+
+    monkeypatch.setenv("MLFLOW_JUDGE_MAX_ITERATIONS", "10")
+    tool = _CustomJudgeTool()
+    judge = make_judge(
+        name="trace_judge",
+        instructions="Evaluate {{ trace }}",
+        model="openai:/gpt-4",
+        max_iterations=2,
+        tools=[tool],
+    )
+    with (
+        mock.patch(
+            "mlflow.genai.judges.adapters.gateway_adapter._get_provider_instance",
+            return_value=_mock_provider(),
+        ),
+        mock.patch(
+            "mlflow.genai.judges.adapters.gateway_adapter.send_chat_request",
+            return_value=_chat_response(None, tool_calls=_CUSTOM_TOOL_CALL),
+        ) as mock_send,
+    ):
+        with pytest.raises(MlflowException, match="iteration limit of 2 exceeded"):
+            judge(trace=mock_trace)
+
+    assert mock_send.call_count == 2
+    assert tool.calls == 2
+    payload = mock_send.call_args.kwargs["payload"]
+    assert [t["function"]["name"] for t in payload["tools"]] == ["custom_tool"]

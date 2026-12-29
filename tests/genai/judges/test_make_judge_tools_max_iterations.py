@@ -183,8 +183,33 @@ def test_custom_tools_are_only_ones_offered_and_invoked(mock_trace):
 
 
 def test_custom_tools_do_not_reach_global_registry(mock_trace):
-    _judge(tools=[_CustomTool()])
-    assert "custom_tool" not in {t.name for t in _judge_tool_registry.list_tools()}
+    before = [t.name for t in _judge_tool_registry.list_tools()]
+    judge = _judge(tools=[_CustomTool()])
+    with mock.patch("litellm.completion", side_effect=[_tool_call_response(), _final_response()]):
+        judge(trace=mock_trace)
+
+    assert [t.name for t in _judge_tool_registry.list_tools()] == before
+
+
+def test_duplicate_tool_names_rejected():
+    with pytest.raises(MlflowException, match=r"unique names.*custom_tool"):
+        _judge(tools=[_CustomTool(), _CustomTool()])
+
+
+def test_tools_list_is_copied():
+    tools = [_CustomTool()]
+    judge = _judge(tools=tools)
+    tools.append(_CustomTool())
+    assert len(judge._tools) == 1
+
+
+def test_register_rejects_custom_tools_before_copying_judge():
+    import threading
+
+    tool = _CustomTool()
+    tool.lock = threading.Lock()  # not picklable, so deep-copying the judge would fail
+    with pytest.raises(MlflowException, match="custom `tools`"):
+        _judge(tools=[tool]).register()
 
 
 def test_calling_tool_outside_custom_list_returns_error_to_model(mock_trace):
