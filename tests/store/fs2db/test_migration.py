@@ -301,6 +301,73 @@ def test_migrate_deduplicates_metrics_relogged_by_log_model(
     assert sorted(rows) == sorted((m, ts, step) for m in model_ids for ts, step in [(1, 0), (2, 1)])
 
 
+@pytest.mark.parametrize(
+    "values",
+    [[0.9, 0.4], [0.4, 0.9], [math.nan, 0.4], [0.4, math.nan]],
+)
+def test_migrate_logged_model_metrics_with_conflicting_values(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, values: list[float]
+) -> None:
+    monkeypatch.setenv("MLFLOW_ALLOW_FILE_STORE", "true")
+    source = tmp_path / "mlruns"
+    src = MlflowClient(tracking_uri=source.as_uri())
+    exp_id = src.create_experiment("exp")
+    run_id = src.create_run(exp_id).info.run_id
+    model_id = src.create_logged_model(exp_id, name="model").model_id
+    src.log_batch(run_id, metrics=[Metric("score", v, 1, 5, model_id=model_id) for v in values])
+
+    target_uri = f"sqlite:///{tmp_path / 'target.db'}"
+    migrate(source, target_uri, progress=False)
+
+    [expected] = src.get_logged_model(model_id).metrics
+    [actual] = MlflowClient(tracking_uri=target_uri).get_logged_model(model_id).metrics
+    assert (actual.timestamp, actual.step, actual.run_id) == (1, 5, run_id)
+    assert actual.value == pytest.approx(expected.value, nan_ok=True)
+
+
+@pytest.mark.parametrize("datasets", [["train", "test"], ["test", "train"]])
+def test_migrate_logged_model_metrics_with_conflicting_datasets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, datasets: list[str]
+) -> None:
+    monkeypatch.setenv("MLFLOW_ALLOW_FILE_STORE", "true")
+    source = tmp_path / "mlruns"
+    src = MlflowClient(tracking_uri=source.as_uri())
+    exp_id = src.create_experiment("exp")
+    run_id = src.create_run(exp_id).info.run_id
+    model_id = src.create_logged_model(exp_id, name="model").model_id
+    values = {"train": 0.9, "test": 0.4}
+    src.log_batch(
+        run_id,
+        metrics=[
+            Metric(
+                "score",
+                values[name],
+                1,
+                5,
+                model_id=model_id,
+                dataset_name=name,
+                dataset_digest=f"{name}-digest",
+            )
+            for name in datasets
+        ],
+    )
+
+    target_uri = f"sqlite:///{tmp_path / 'target.db'}"
+    with mock.patch("mlflow.store.fs2db._tracking._logger.warning") as mock_warning:
+        migrate(source, target_uri, progress=False)
+    mock_warning.assert_called_once_with(mock.ANY, "score", model_id)
+
+    dst = MlflowClient(tracking_uri=target_uri)
+    [metric] = dst.get_logged_model(model_id).metrics
+    assert (metric.value, metric.dataset_name, metric.dataset_digest) == (
+        0.9,
+        "train",
+        "train-digest",
+    )
+    # The run's own metric history still has both values
+    assert sorted(m.value for m in dst.get_metric_history(run_id, "score")) == [0.4, 0.9]
+
+
 def test_migrate_preserves_dataset_metric_steps_and_latest_value(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
