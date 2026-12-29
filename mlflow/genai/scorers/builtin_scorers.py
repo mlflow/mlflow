@@ -123,9 +123,7 @@ from mlflow.utils.docstring_utils import format_docstring
 GENAI_CONFIG_NAME = "databricks-agent"
 
 # Built-in judges reject model_api="responses" when the scorer is constructed.
-_BuiltinModelAPI = Annotated[
-    ModelAPI | None, pydantic.AfterValidator(_reject_builtin_responses_api)
-]
+_BuiltinModelAPI = Annotated[ModelAPI, pydantic.AfterValidator(_reject_builtin_responses_api)]
 
 
 @dataclass
