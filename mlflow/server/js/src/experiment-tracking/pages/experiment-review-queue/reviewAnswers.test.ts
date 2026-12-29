@@ -394,6 +394,14 @@ describe('validateAnswer', () => {
     expect(validateAnswer(multi, 'low')).toEqual({ kind: 'invalidOption' });
   });
 
+  it('flags an answer whose type does not match the question', () => {
+    expect(validateAnswer({ numeric: { min_value: 1, max_value: 5 } }, 'good')).toEqual({ kind: 'invalidType' });
+    expect(validateAnswer({ text: { max_length: 10 } }, 3)).toEqual({ kind: 'invalidType' });
+    expect(validateAnswer({ pass_fail: {} }, 'yes')).toEqual({ kind: 'invalidType' });
+    expect(validateAnswer({ pass_fail: {} }, true)).toBeUndefined();
+    expect(validateAnswer({ categorical: { options: ['low'] } }, 3)).toEqual({ kind: 'invalidOption' });
+  });
+
   it('does not flag an unanswered question', () => {
     const input = { numeric: { min_value: 1 }, categorical: { options: ['a'] } };
     expect(validateAnswer(input, undefined)).toBeUndefined();

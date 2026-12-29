@@ -2,6 +2,7 @@ import { getSerializedExpectationValue } from '@databricks/web-shared/model-trac
 
 import type { LabelSchema, LabelSchemaInput } from '../../components/label-schemas';
 import type { LabelSchemaValue } from '../../components/label-schemas';
+import { isValidTraceSchemaValue } from '../../components/label-schemas/traceSchemaAnswers';
 import { sameUser } from './queuePermissions';
 
 /**
@@ -27,7 +28,8 @@ export type AnswerViolation =
   | { kind: 'min'; min: number }
   | { kind: 'max'; max: number }
   | { kind: 'maxLength'; maxLength: number }
-  | { kind: 'invalidOption' };
+  | { kind: 'invalidOption' }
+  | { kind: 'invalidType' };
 
 /**
  * The first constraint `value` breaks for a question's `input`, or `undefined`
@@ -52,14 +54,10 @@ export const validateAnswer = (input: LabelSchemaInput, value: LabelSchemaValue)
   if (maxLength != null && typeof value === 'string' && value.length > maxLength) {
     return { kind: 'maxLength', maxLength };
   }
-  if (input.categorical) {
-    const { options, multi_select: multiSelect } = input.categorical;
-    const selected: LabelSchemaValue[] = Array.isArray(value) ? value : [value];
-    // A list is only valid for a multi-select question, matching what the widget renders.
-    const shapeMatches = Array.isArray(value) === (multiSelect === true);
-    if (!shapeMatches || !selected.every((option) => typeof option === 'string' && options.includes(option))) {
-      return { kind: 'invalidOption' };
-    }
+  // Anything else that doesn't fit the question, such as a prior answer of the
+  // wrong type recorded before the question changed.
+  if (!isValidTraceSchemaValue(input, value)) {
+    return { kind: input.categorical ? 'invalidOption' : 'invalidType' };
   }
   return undefined;
 };

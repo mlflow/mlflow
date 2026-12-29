@@ -304,6 +304,12 @@ export const FocusedReview = ({
         { maxLength: violation.maxLength },
       );
     }
+    if (violation.kind === 'invalidType') {
+      return intl.formatMessage({
+        defaultMessage: 'Enter a valid answer.',
+        description: 'Review focused view: an answer does not match the question type',
+      });
+    }
     return intl.formatMessage({
       defaultMessage: 'Select a valid option.',
       description: 'Review focused view: a categorical answer is not one of the question options',

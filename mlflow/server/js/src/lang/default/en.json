@@ -12591,6 +12591,10 @@
     "defaultMessage": "Add a custom expectation to this session.",
     "description": "Hint message prompting user to add a new expectation to a session"
   },
+  "YzZ/N3": {
+    "defaultMessage": "Enter a valid answer.",
+    "description": "Review focused view: an answer does not match the question type"
+  },
   "YzemxC": {
     "defaultMessage": "Create",
     "description": "Create budget policy button text"
