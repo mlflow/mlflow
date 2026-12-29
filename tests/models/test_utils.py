@@ -271,7 +271,7 @@ def test_enforce_datatype_scalar_conversion_parity(data, data_type, required):
 
 @pytest.mark.parametrize("infer_string", [True, False])
 @pytest.mark.parametrize("storage", ["python", "pyarrow"])
-@pytest.mark.parametrize("data", ["sample", "café", "\ud800"])
+@pytest.mark.parametrize("data", ["sample", "café", "日本語 — \u201cquotes\u201d 😀", "\ud800"])
 def test_enforce_datatype_string_storage_parity(data, storage, infer_string):
     with pd.option_context("future.infer_string", infer_string, "mode.string_storage", storage):
         try:
@@ -285,8 +285,9 @@ def test_enforce_datatype_string_storage_parity(data, storage, infer_string):
             assert actual == expected
 
 
-def test_enforce_nested_scalars_without_series_allocation():
-    data = [{"name": "sample", "count": 42, "score": 0.5, "enabled": True} for _ in range(10)]
+@pytest.mark.parametrize("name", ["sample", "café", "日本語 — \u201cquotes\u201d 😀"])
+def test_enforce_nested_scalars_without_series_allocation(name):
+    data = [{"name": name, "count": 42, "score": 0.5, "enabled": True} for _ in range(10)]
     schema = Array(
         Object([
             Property("name", DataType.string),
@@ -298,7 +299,7 @@ def test_enforce_nested_scalars_without_series_allocation():
     with cProfile.Profile() as profile:
         actual = _enforce_array(data, schema)
 
-    assert actual == [{"name": "sample", "count": 42, "score": 0.5, "enabled": True}] * 10
+    assert actual == [{"name": name, "count": 42, "score": 0.5, "enabled": True}] * 10
     for item in actual:
         assert type(item["name"]) is str
         assert type(item["count"]) is np.int64

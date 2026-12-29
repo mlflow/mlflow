@@ -1371,6 +1371,14 @@ def _enforce_pyspark_dataframe_schema(
     return new_pf_input.drop(*columns_to_drop)
 
 
+def _is_utf8_encodable(value: str) -> bool:
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _enforce_datatype(data: Any, dtype: DataType, required=True):
     if not required and _is_none_or_nan(data):
         return None
@@ -1385,9 +1393,11 @@ def _enforce_datatype(data: Any, dtype: DataType, required=True):
         return np.int64(data)
     if dtype == DataType.double and type(data) in (float, np.float64):
         return np.float64(data)
-    if (dtype == DataType.string and type(data) is str and data.isascii()) or (
-        dtype == DataType.binary and type(data) is bytes
-    ):
+    if (
+        dtype == DataType.string
+        and type(data) is str
+        and (data.isascii() or _is_utf8_encodable(data))
+    ) or (dtype == DataType.binary and type(data) is bytes):
         return data
     # Reuse logic in _enforce_mlflow_datatype for type conversion
     pd_series = pd.Series(data)
