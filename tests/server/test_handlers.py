@@ -1,5 +1,6 @@
 import hashlib
 import json
+import sys
 import urllib.parse
 import uuid
 from dataclasses import asdict
@@ -235,6 +236,7 @@ from mlflow.server.handlers import (
     _get_dataset_handler,
     _get_dataset_records_handler,
     _get_gateway_endpoint,
+    _get_graphql_auth_middleware,
     _get_issue,
     _get_latest_versions,
     _get_model_version,
@@ -303,6 +305,7 @@ from mlflow.server.handlers import (
     get_ui_telemetry_handler,
     initialize_workspace_store,
     post_ui_telemetry_handler,
+    search_runs_impl,
     upload_artifact_handler,
 )
 from mlflow.store._unity_catalog.registry.rest_store import UcModelRegistryStore
@@ -1128,6 +1131,44 @@ def test_search_runs_default_view_type(mock_get_request_message, mock_tracking_s
     _search_runs()
     _, kwargs = mock_tracking_store.search_runs.call_args
     assert kwargs["run_view_type"] == ViewType.ACTIVE_ONLY
+
+
+@pytest.fixture
+def auth_import_attempts(monkeypatch):
+    # Importing the auth module per request is not thread-safe when the import fails (no Flask-WTF):
+    # concurrent requests can see the partially initialized module.
+    import_attempts = []
+
+    class ImportRecorder:
+        @staticmethod
+        def find_spec(name, path=None, target=None):
+            if name == "mlflow.server.auth":
+                import_attempts.append(name)
+                raise ImportError(name)
+
+    monkeypatch.delitem(sys.modules, "mlflow.server.auth", raising=False)
+    monkeypatch.delattr(mlflow.server, "auth", raising=False)
+    monkeypatch.setattr(sys, "meta_path", [ImportRecorder, *sys.meta_path])
+    return import_attempts
+
+
+def test_search_runs_does_not_import_auth_module_when_auth_disabled(
+    mock_tracking_store, auth_import_attempts
+):
+    mock_tracking_store.search_runs.return_value = PagedList([], None)
+
+    search_runs_impl(SearchRuns(experiment_ids=["0"]))
+
+    assert auth_import_attempts == []
+    mock_tracking_store.search_runs.assert_called_once()
+    assert mock_tracking_store.search_runs.call_args.kwargs["experiment_ids"] == ["0"]
+
+
+def test_graphql_auth_middleware_does_not_import_auth_module_when_auth_disabled(
+    auth_import_attempts,
+):
+    assert _get_graphql_auth_middleware() == []
+    assert auth_import_attempts == []
 
 
 def test_search_runs_empty_page_token(mock_get_request_message, mock_tracking_store):

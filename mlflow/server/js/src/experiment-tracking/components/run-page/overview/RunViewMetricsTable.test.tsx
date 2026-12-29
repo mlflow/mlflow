@@ -1,5 +1,6 @@
 import { jest, describe, test, expect, beforeEach } from '@jest/globals';
 import { keyBy } from 'lodash';
+import userEvent from '@testing-library/user-event';
 import { renderWithIntl, fastFillInput, act, screen, within } from '@mlflow/mlflow/src/common/utils/TestUtils.react18';
 import type { LoggedModelProto, MetricEntitiesByName, RunInfoEntity } from '../../../types';
 import { RunViewMetricsTable } from './RunViewMetricsTable';
@@ -121,5 +122,21 @@ describe('RunViewMetricsTable', () => {
       'href',
       expect.stringMatching(/models\/m-c1/),
     );
+  });
+  test('Lists each logged model once when it has several entries for a metric', async () => {
+    const createModel = (name: string): LoggedModelProto => ({
+      data: {
+        metrics: [0, 1, 2].map((step) => ({ key: 'metric_a1', value: step, step, timestamp: step })),
+      },
+      info: { name, model_id: `m-${name}` },
+    });
+    renderComponent(sampleLatestMetrics, [createModel('model_1'), createModel('model_2')]);
+
+    const row = screen.getByRole('row', { name: /metric_a1/ });
+    expect(within(row).getByRole('link', { name: 'model_1' })).toBeInTheDocument();
+
+    await userEvent.click(within(row).getByText('+1'));
+    expect(await screen.findAllByRole('link', { name: 'model_2' })).toHaveLength(1);
+    expect(screen.getAllByRole('link', { name: 'model_1' })).toHaveLength(1);
   });
 });

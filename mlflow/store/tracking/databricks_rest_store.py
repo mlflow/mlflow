@@ -890,7 +890,7 @@ class DatabricksTracingRestStore(RestStore):
                 assessment.rationale = rationale
                 mask.paths.append("rationale")
             if metadata is not None:
-                assessment.metadata.update(metadata)
+                assessment.metadata.update({k: str(v) for k, v in metadata.items()})
                 mask.paths.append("metadata")
 
             endpoint = get_single_assessment_endpoint_v4(location, parsed_trace_id, assessment_id)

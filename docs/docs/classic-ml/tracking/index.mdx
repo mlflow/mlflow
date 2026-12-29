@@ -217,7 +217,13 @@ ranked_models = mlflow.search_logged_models(
 # Get the best performing model
 best_model = ranked_models[0]
 print(f"Best model: {best_model.name}")
-print(f"Accuracy: {best_model.metrics[0].value}")
+
+# `metrics` has the full history of each metric, so pick the latest entry
+accuracy_metric = max(
+    (metric for metric in best_model.metrics if metric.key == "accuracy"),
+    key=lambda metric: (metric.step, metric.timestamp),
+)
+print(f"Accuracy: {accuracy_metric.value}")
 
 # Load the best model for inference
 loaded_model = mlflow.pyfunc.load_model(f"models:/{best_model.model_id}")

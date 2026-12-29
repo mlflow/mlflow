@@ -7,6 +7,8 @@ export const MLFLOW_TRACE_SOURCE_SCORER_NAME_TAG = 'mlflow.trace.sourceScorer';
 export const MLFLOW_ASSESSMENT_SOURCE_RUN_ID = 'mlflow.assessment.sourceRunId';
 export const MLFLOW_ASSESSMENT_SCORER_TRACE_ID = 'mlflow.assessment.scorerTraceId';
 export const MLFLOW_ASSESSMENT_JUDGE_COST = 'mlflow.assessment.judgeCost';
+// Set on feedback that an eval run left out of its metrics because it's named after another scorer.
+export const MLFLOW_ASSESSMENT_EXCLUDED_FROM_METRICS = 'mlflow.assessment.excludedFromMetrics';
 
 // Various metadata keys used in traces
 export const SESSION_ID_METADATA_KEY = 'mlflow.trace.session';

@@ -125,7 +125,7 @@ class Guardrail(abc.ABC):
         Args:
             request: The chat request payload as a dict.
             auth_headers: Optional HTTP headers to forward when making
-                internal calls (e.g. sanitization via the gateway).
+                internal calls (a ``gateway:/`` judge, or sanitization).
             usage_tracking: If True, emit MLflow tracing spans for this
                 guardrail execution.
 
@@ -150,7 +150,7 @@ class Guardrail(abc.ABC):
             request: The original request payload.
             response: The chat response payload as a dict.
             auth_headers: Optional HTTP headers to forward when making
-                internal calls (e.g. sanitization via the gateway).
+                internal calls (a ``gateway:/`` judge, or sanitization).
             usage_tracking: If True, emit MLflow tracing spans for this
                 guardrail execution.
 
@@ -209,6 +209,7 @@ class JudgeGuardrail(Guardrail):
         *,
         inputs: dict[str, Any] | None = None,
         outputs: dict[str, Any] | None = None,
+        auth_headers: dict[str, str] | None = None,
     ) -> ScorerResult:
         kwargs: dict[str, Any] = {}
         if inputs is not None:
@@ -217,15 +218,20 @@ class JudgeGuardrail(Guardrail):
             kwargs["outputs"] = outputs
         # A judge on a gateway:/ model calls that endpoint over HTTP, which traces the call
         # under its own tracing mode (see `_sanitize` for why exclusion isn't propagated).
-        with server_gateway_uri(self.gateway_uri):
+        with server_gateway_uri(self.gateway_uri, auth_headers):
             return self.scorer(**kwargs)
 
     async def _invoke_traced_judge(
-        self, inputs: dict[str, Any], outputs: dict[str, Any] | None = None
+        self,
+        inputs: dict[str, Any],
+        outputs: dict[str, Any] | None = None,
+        auth_headers: dict[str, str] | None = None,
     ) -> ScorerResult:
         with _guardrail_span("judge", SpanType.EVALUATOR) as span:
             result = await run_tracked_call_in_thread(
-                lambda: self._invoke_judge(inputs=inputs, outputs=outputs)
+                lambda: self._invoke_judge(
+                    inputs=inputs, outputs=outputs, auth_headers=auth_headers
+                )
             )
             passed = self._is_passing(result)
             span.set_outputs({"passed": passed, "rationale": self._get_rationale(result)})
@@ -457,12 +463,14 @@ class JudgeGuardrail(Guardrail):
             return request
 
         if not usage_tracking:
-            result = await asyncio.to_thread(self._invoke_judge, inputs=request)
+            result = await asyncio.to_thread(
+                self._invoke_judge, inputs=request, auth_headers=auth_headers
+            )
             return await self._enforce(request, result, auth_headers, payload_schema=payload_schema)
 
         with _guardrail_span(f"guardrail/{self.name}", SpanType.GUARDRAIL) as gspan:
             gspan.set_inputs(request)
-            result = await self._invoke_traced_judge(request)
+            result = await self._invoke_traced_judge(request, auth_headers=auth_headers)
             output = await self._enforce(
                 request,
                 result,
@@ -485,14 +493,16 @@ class JudgeGuardrail(Guardrail):
             return response
 
         if not usage_tracking:
-            result = await asyncio.to_thread(self._invoke_judge, inputs=request, outputs=response)
+            result = await asyncio.to_thread(
+                self._invoke_judge, inputs=request, outputs=response, auth_headers=auth_headers
+            )
             return await self._enforce(
                 response, result, auth_headers, payload_schema=payload_schema
             )
 
         with _guardrail_span(f"guardrail/{self.name}", SpanType.GUARDRAIL) as gspan:
             gspan.set_inputs({"request": request, "response": response})
-            result = await self._invoke_traced_judge(request, response)
+            result = await self._invoke_traced_judge(request, response, auth_headers=auth_headers)
             output = await self._enforce(
                 response,
                 result,

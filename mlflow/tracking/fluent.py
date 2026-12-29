@@ -3689,7 +3689,13 @@ def _get_experiment_id_from_env():
             else:
                 return exp.experiment_id
         else:
-            return MlflowClient().create_experiment(name=experiment_name)
+            try:
+                return MlflowClient().create_experiment(name=experiment_name)
+            except MlflowException as e:
+                # Another thread or process created the experiment after the lookup above.
+                if e.error_code != "RESOURCE_ALREADY_EXISTS":
+                    raise
+                return MlflowClient().get_experiment_by_name(experiment_name).experiment_id
     if experiment_id is not None:
         try:
             exp = MlflowClient().get_experiment(experiment_id)

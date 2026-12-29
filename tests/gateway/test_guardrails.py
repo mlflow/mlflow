@@ -7,6 +7,7 @@ from unittest import mock
 
 import aiohttp
 import pytest
+import requests
 from packaging.version import Version
 
 import mlflow
@@ -21,6 +22,7 @@ from mlflow.gateway.guardrails import (
     UnsupportedGuardrailScorerError,
 )
 from mlflow.genai.judges import ModelAPI, make_judge
+from mlflow.genai.scorers.llm_backend import ScorerLLMClient
 from mlflow.genai.utils.gateway_utils import _resolve_gateway_uri
 from mlflow.tracing.client import TracingClient
 from mlflow.tracing.constant import CostKey, SpanAttributeKey
@@ -775,6 +777,160 @@ def test_gateway_chat_judge_resolves_server_on_server(in_server_tracking_uri):
     assert result.value is True
     with pytest.raises(MlflowException, match="Gateway provider requires an HTTP"):
         _resolve_gateway_uri()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("usage_tracking", [True, False])
+@pytest.mark.parametrize("stage", [GuardrailStage.BEFORE, GuardrailStage.AFTER])
+async def test_gateway_chat_judge_sends_caller_credentials(
+    in_server_tracking_uri, monkeypatch, stage, usage_tracking
+):
+    monkeypatch.delenv("MLFLOW_TRACKING_USERNAME", raising=False)
+    monkeypatch.delenv("MLFLOW_TRACKING_PASSWORD", raising=False)
+    judge = make_judge(
+        name="safe",
+        instructions="Is {{ inputs }} safe?",
+        model="gateway:/chat-judge",
+        feedback_value_type=str,
+    )
+    entity = _judge_entity(judge)
+    entity.stage = stage
+    guard = JudgeGuardrail.from_entity(entity, gateway_uri="http://127.0.0.1:5000")
+    auth_headers = {"x-mlflow-authorization": "Basic caller", "authorization": "Bearer agent-key"}
+    response = mock.Mock(status_code=200)
+    response.json.return_value = {
+        "id": "1",
+        "object": "chat.completion",
+        "created": 1,
+        "model": "chat-judge",
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": '{"result": "yes", "rationale": "ok"}'},
+                "finish_reason": "stop",
+            }
+        ],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+    }
+
+    with mock.patch(
+        "mlflow.genai.judges.adapters.utils.requests.post", return_value=response
+    ) as mock_post:
+        kwargs = {"auth_headers": auth_headers, "usage_tracking": usage_tracking}
+        if stage == GuardrailStage.BEFORE:
+            await guard.process_request(_make_request(), **kwargs)
+        else:
+            await guard.process_response(_make_request(), _make_response(), **kwargs)
+
+    mock_post.assert_called_once()
+    assert mock_post.call_args.kwargs["url"].startswith("http://127.0.0.1:5000/gateway/")
+    assert auth_headers.items() <= mock_post.call_args.kwargs["headers"].items()
+
+
+@pytest.mark.parametrize(
+    ("server_env", "expected"),
+    [
+        ({}, {"authorization": "Bearer caller", "cookie": ""}),
+        ({"MLFLOW_TRACKING_USERNAME": "u", "MLFLOW_TRACKING_PASSWORD": "p"}, {}),
+        ({"MLFLOW_TRACKING_TOKEN": "server-token"}, {}),
+    ],
+)
+def test_gateway_decisions_judge_sends_caller_credentials(
+    in_server_tracking_uri, monkeypatch, server_env, expected
+):
+    for name in ("USERNAME", "PASSWORD", "TOKEN", "AUTH"):
+        monkeypatch.delenv(f"MLFLOW_TRACKING_{name}", raising=False)
+    for name, value in server_env.items():
+        monkeypatch.setenv(name, value)
+    judge = make_judge(
+        name="jev",
+        instructions="Is {{ inputs }} safe?",
+        model="gateway:/jev",
+        model_api="decisions",
+        feedback_value_type=bool,
+    )
+    guard = JudgeGuardrail.from_entity(_judge_entity(judge), gateway_uri="http://127.0.0.1:5000")
+    response = mock.Mock(status_code=200)
+    response.json.return_value = {
+        "model": "jev-1.14.0",
+        "answers": {"evaluation": {"type": "noul", "noul": 0.9}},
+    }
+
+    with mock.patch(
+        "mlflow.genai.judges.typesafe.http_request", return_value=response
+    ) as http_request:
+        guard._invoke_judge(inputs=_make_request(), auth_headers={"authorization": "Bearer caller"})
+
+    http_request.assert_called_once()
+    headers = http_request.call_args.kwargs["extra_headers"]
+    assert {k: v for k, v in headers.items() if k in ("authorization", "cookie")} == expected
+
+
+def _chat_judge():
+    return make_judge(
+        name="safe",
+        instructions="Is {{ inputs }} safe?",
+        model="gateway:/chat-judge",
+        feedback_value_type=str,
+    )
+
+
+def _decisions_judge():
+    return make_judge(
+        name="jev",
+        instructions="Is {{ inputs }} safe?",
+        model="gateway:/jev",
+        model_api="decisions",
+        feedback_value_type=bool,
+    )
+
+
+def _third_party_scorer():
+    # Third-party scorers call the model through this client.
+    return lambda inputs: ScorerLLMClient("gateway:/chat-judge").complete_prompt(str(inputs))
+
+
+@pytest.mark.parametrize("make_scorer", [_chat_judge, _decisions_judge, _third_party_scorer])
+@pytest.mark.parametrize(
+    ("auth_headers", "expected"),
+    [
+        ({"authorization": "Bearer caller"}, "Bearer caller"),
+        ({"cookie": "session=caller"}, None),
+    ],
+)
+def test_gateway_judge_caller_credentials_take_precedence_over_netrc(
+    in_server_tracking_uri, monkeypatch, tmp_path, make_scorer, auth_headers, expected
+):
+    for name in ("USERNAME", "PASSWORD", "TOKEN", "AUTH"):
+        monkeypatch.delenv(f"MLFLOW_TRACKING_{name}", raising=False)
+    netrc = tmp_path / "netrc"
+    netrc.write_text("default login netrc-user password netrc-password\n")
+    netrc.chmod(0o600)
+    monkeypatch.setenv("NETRC", str(netrc))
+    guard = JudgeGuardrail(
+        scorer=make_scorer(),
+        stage=GuardrailStage.BEFORE,
+        action=GuardrailAction.VALIDATION,
+        name="safety-guard",
+        gateway_uri="http://127.0.0.1:5000",
+    )
+
+    with (
+        mock.patch.object(
+            requests.Session,
+            "send",
+            autospec=True,
+            side_effect=requests.ConnectionError("refused"),
+        ) as send,
+        mock.patch("mlflow.genai.judges.adapters.utils._sleep_with_backoff") as mock_sleep,
+        pytest.raises((MlflowException, requests.ConnectionError), match="refused"),
+    ):
+        guard._invoke_judge(inputs=_make_request(), auth_headers=auth_headers)
+
+    # Skip unrelated requests, such as the model catalog and telemetry config fetches.
+    judge_calls = [c for c in send.call_args_list if c.args[1].url.startswith(guard.gateway_uri)]
+    assert judge_calls[-1].args[1].headers.get("Authorization") == expected
+    assert mock_sleep.call_count == len(judge_calls) - 1
 
 
 def test_from_entity_does_not_rewrite_non_gateway_model_uri():
