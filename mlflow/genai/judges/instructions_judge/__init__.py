@@ -1,6 +1,7 @@
 import functools
 import json
 import logging
+from collections import Counter
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlparse, urlunparse
@@ -232,8 +233,8 @@ class InstructionsJudge(Judge):
                     "tools must be a list of JudgeTool instances",
                     error_code=INVALID_PARAMETER_VALUE,
                 )
-            names = [t.name for t in tools]
-            if duplicates := sorted({n for n in names if names.count(n) > 1}):
+            counts = Counter(t.name for t in tools)
+            if duplicates := sorted(n for n, count in counts.items() if count > 1):
                 raise MlflowException(
                     f"tools must have unique names, got duplicates: {duplicates}",
                     error_code=INVALID_PARAMETER_VALUE,
@@ -734,7 +735,6 @@ class InstructionsJudge(Judge):
         }
 
         def _invoke_chat():
-            from mlflow.genai.judges.tools.registry import JudgeToolRegistry
             from mlflow.types.llm import ChatMessage
 
             messages = [
@@ -744,6 +744,11 @@ class InstructionsJudge(Judge):
                     content=self._build_user_message(inputs, outputs, expectations, conversation),
                 ),
             ]
+            tool_registry = None
+            if is_trace_based and self._tools is not None:
+                from mlflow.genai.judges.tools.registry import JudgeToolRegistry
+
+                tool_registry = JudgeToolRegistry(self._tools)
             return invoke_judge_model(
                 model_uri=self._model,
                 prompt=messages,
@@ -755,7 +760,7 @@ class InstructionsJudge(Judge):
                 base_url=self._base_url,
                 extra_headers=self._extra_headers,
                 max_iterations=self._max_iterations,
-                tool_registry=(None if self._tools is None else JudgeToolRegistry(self._tools)),
+                tool_registry=tool_registry,
             )
 
         if self._model_api_mode is ModelAPI.DECISIONS:

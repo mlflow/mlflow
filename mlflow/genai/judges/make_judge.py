@@ -227,7 +227,7 @@ def make_judge(
                         trace then, and a warning is logged at creation. ``tools`` has no
                         effect on a judge that does not read a trace. A judge with custom
                         ``tools`` is not serializable, so ``register`` and ``model_dump``
-                        raise.
+                        raise, and it gets no scorer definition digest.
 
     Returns:
         An InstructionsJudge instance configured with the provided parameters

@@ -310,10 +310,10 @@ def _invoke_litellm_and_handle_tools(
             api_base = None
             api_key = None
 
-    tool_definitions = []
+    tools = []
     if trace is not None:
         judge_tools = list_judge_tools() if tool_registry is None else tool_registry.list_tools()
-        tool_definitions = [tool.get_definition().to_dict() for tool in judge_tools]
+        tools = [tool.get_definition().to_dict() for tool in judge_tools]
 
     def _prune_messages_for_context_window() -> list[_LiteLLMMessage] | None:
         if provider == "gateway":
@@ -349,7 +349,7 @@ def _invoke_litellm_and_handle_tools(
                 response = _invoke_litellm(
                     litellm_model=model,
                     messages=messages,
-                    tools=tool_definitions,
+                    tools=tools,
                     num_retries=num_retries,
                     response_format=response_format,
                     include_response_format=include_response_format,

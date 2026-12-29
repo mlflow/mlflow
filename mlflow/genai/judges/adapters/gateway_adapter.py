@@ -651,15 +651,15 @@ class GatewayAdapter(BaseJudgeAdapter):
 
         judge_messages = [ChatMessage(role=msg.role, content=msg.content) for msg in messages]
 
-        tool_definitions = []
+        tools = []
         if trace is not None:
             judge_tools = (
                 list_judge_tools() if tool_registry is None else tool_registry.list_tools()
             )
-            tool_definitions = [tool.get_definition().to_dict() for tool in judge_tools]
+            tools = [tool.get_definition().to_dict() for tool in judge_tools]
 
         inference_params = _adapt_chat_params(
-            provider, model_name, inference_params, has_tools=bool(tool_definitions)
+            provider, model_name, inference_params, has_tools=bool(tools)
         )
 
         include_response_format = _MODEL_RESPONSE_FORMAT_CAPABILITIES.get(
@@ -681,7 +681,7 @@ class GatewayAdapter(BaseJudgeAdapter):
             try:
                 payload = _build_request(
                     messages=judge_messages,
-                    tools=tool_definitions or None,
+                    tools=tools or None,
                     response_format=response_format,
                     include_response_format=include_response_format,
                     inference_params=inference_params,

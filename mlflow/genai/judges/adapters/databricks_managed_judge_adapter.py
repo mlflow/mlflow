@@ -355,13 +355,13 @@ def _run_databricks_agentic_loop(
     Raises:
         MlflowException: If max iterations exceeded or other errors occur.
     """
-    tool_definitions = None
+    tools = None
     if trace is not None:
         from mlflow.genai.judges.tools import list_judge_tools
 
         judge_tools = list_judge_tools() if tool_registry is None else tool_registry.list_tools()
         # None, not [], when there are no tools, matching the LiteLLM and gateway adapters.
-        tool_definitions = [tool.get_definition() for tool in judge_tools] or None
+        tools = [tool.get_definition() for tool in judge_tools] or None
 
     if max_iterations is None:
         max_iterations = MLFLOW_JUDGE_MAX_ITERATIONS.get()
@@ -378,7 +378,7 @@ def _run_databricks_agentic_loop(
             llm_result = call_chat_completions(
                 user_prompt,
                 system_prompt or "",
-                tools=tool_definitions,
+                tools=tools,
                 model=_DATABRICKS_AGENTIC_JUDGE_MODEL,
                 use_case=use_case,
             )

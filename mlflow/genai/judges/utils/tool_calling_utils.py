@@ -40,8 +40,8 @@ def _raise_iteration_limit_exceeded(max_iterations: int) -> NoReturn:
         f"analyze the trace. Consider using a more intelligent/powerful model. "
         f"In rare cases, for very complex traces where a large number of completion "
         f"iterations might be required, you can increase the number of iterations by "
-        f"passing `max_iterations` to `make_judge` or by modifying the "
-        f"{MLFLOW_JUDGE_MAX_ITERATIONS.name} environment variable.",
+        f"modifying the {MLFLOW_JUDGE_MAX_ITERATIONS.name} environment variable "
+        f"(for a `make_judge` judge, you can pass `max_iterations` instead).",
         error_code=REQUEST_LIMIT_EXCEEDED,
     )
 
@@ -65,7 +65,8 @@ def _process_tool_calls(
     from mlflow.genai.judges.tools.get_span_image import SpanImageResult
     from mlflow.genai.judges.tools.registry import _judge_tool_registry
 
-    registry = registry or _judge_tool_registry
+    if registry is None:
+        registry = _judge_tool_registry
 
     # OpenAI requires every role="tool" response for an assistant turn's tool_calls to
     # be consecutive, immediately after the assistant message. So collect all tool
