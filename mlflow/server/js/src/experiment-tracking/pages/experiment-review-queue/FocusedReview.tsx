@@ -822,7 +822,9 @@ export const FocusedReview = ({
                         label={schema.name}
                         instruction={schema.instruction}
                       />
-                      {violation && <FormUI.Message type="error" message={violationMessage(violation)} />}
+                      {violation && !isDeclined && canReview && (
+                        <FormUI.Message type="error" message={violationMessage(violation)} />
+                      )}
                       {schema.enable_comment && (
                         <Input.TextArea
                           componentId={`${CID}.rationale`}

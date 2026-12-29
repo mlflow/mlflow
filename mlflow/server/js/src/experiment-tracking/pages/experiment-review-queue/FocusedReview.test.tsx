@@ -667,6 +667,18 @@ describe('FocusedReview with review queue managed parity on', () => {
     expect(submitButton()).toBeDisabled();
   });
 
+  it('hides validation errors on a declined trace, whose answers cannot be edited', () => {
+    mockPriorAnswersResult = {
+      priorAnswers: [{ name: 'Score', kind: 'feedback', value: 7, valid: true }],
+      isLoading: false,
+      isFetching: false,
+    };
+    renderFocused([scoreSchema], onSetStatus, { item: declinedItem });
+
+    expect(screen.getByRole('spinbutton')).toBeDisabled();
+    expect(screen.queryByText('Must be at most 5.')).not.toBeInTheDocument();
+  });
+
   it('flags a categorical answer that is not a listed option and keeps Submit disabled', () => {
     mockPriorAnswersResult = {
       priorAnswers: [{ name: 'Tone', kind: 'feedback', value: 'medium', valid: true }],
