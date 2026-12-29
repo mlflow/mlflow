@@ -10,6 +10,7 @@ from mlflow.genai.judges import ModelAPI, make_judge, meets_guidelines
 from mlflow.genai.judges.adapters import gateway_adapter
 from mlflow.genai.judges.adapters.gateway_adapter import _chat_payload_to_responses
 from mlflow.genai.scorers import ExpectationsGuidelines, Guidelines
+from mlflow.genai.scorers.base import Scorer
 from mlflow.tracing.constant import AssessmentMetadataKey
 
 
@@ -23,6 +24,7 @@ def test_responses_model_api_accepted_for_openai(model_api):
         feedback_value_type=bool,
     )
     assert judge.model_api is ModelAPI.RESPONSES
+    assert Scorer.model_validate(judge.model_dump()).model_api is ModelAPI.RESPONSES
 
 
 @pytest.mark.parametrize(
