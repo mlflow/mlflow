@@ -1,4 +1,4 @@
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect, jest } from '@jest/globals';
 
 import type { LabelSchema, LabelSchemaType } from '../../components/label-schemas';
 import {
@@ -9,6 +9,12 @@ import {
   validateAnswer,
   type RawTraceAssessment,
 } from './reviewAnswers';
+import { shouldEnableReviewQueueManagedParity } from '../../../common/utils/FeatureUtils';
+
+jest.mock('../../../common/utils/FeatureUtils', () => ({
+  ...jest.requireActual<typeof import('../../../common/utils/FeatureUtils')>('../../../common/utils/FeatureUtils'),
+  shouldEnableReviewQueueManagedParity: jest.fn(() => false),
+}));
 
 const schema = (name: string, type: LabelSchemaType): LabelSchema => ({
   schema_id: `ls-${name}`,
@@ -46,6 +52,26 @@ describe('extractPriorAnswers', () => {
     expect(extractPriorAnswers(raw)).toEqual([
       { name: 'expected', kind: 'expectation', value: '["a", "b"]', valid: true },
     ]);
+  });
+
+  it('with the managed-parity flag on, reads a serialized list as a list, so a saved multi-select answer stays valid', () => {
+    jest.mocked(shouldEnableReviewQueueManagedParity).mockReturnValue(true);
+    try {
+      const raw: RawTraceAssessment[] = [
+        { assessment_name: 'tags', expectation: { serialized_value: { value: '["low"]' } } },
+        { assessment_name: 'expected', expectation: { serialized_value: { value: '42' } } },
+      ];
+      const priors = extractPriorAnswers(raw);
+      expect(priors).toEqual([
+        { name: 'tags', kind: 'expectation', value: ['low'], valid: true },
+        { name: 'expected', kind: 'expectation', value: 42, valid: true },
+      ]);
+      expect(
+        validateAnswer({ categorical: { options: ['low', 'high'], multi_select: true } }, priors[0].value),
+      ).toBeUndefined();
+    } finally {
+      jest.mocked(shouldEnableReviewQueueManagedParity).mockReturnValue(false);
+    }
   });
 
   it('reads a serialized expectation number as a number, so it can prefill a numeric input', () => {

@@ -1,5 +1,6 @@
 import { getSerializedExpectationValue } from '@databricks/web-shared/model-trace-explorer';
 
+import { shouldEnableReviewQueueManagedParity } from '../../../common/utils/FeatureUtils';
 import type { LabelSchema, LabelSchemaInput } from '../../components/label-schemas';
 import type { LabelSchemaValue } from '../../components/label-schemas';
 import { isValidTraceSchemaValue } from '../../components/label-schemas/traceSchemaAnswers';
@@ -121,6 +122,19 @@ const assessmentTime = (assessment: RawTraceAssessment): number | undefined => {
 };
 
 /**
+ * A serialized JSON list of strings (how the server returns a multi-select
+ * expectation) as a `string[]`, or `undefined` for anything else.
+ */
+const parseSerializedStringList = (serializedValue: string): string[] | undefined => {
+  try {
+    const parsed: unknown = JSON.parse(serializedValue);
+    return Array.isArray(parsed) && parsed.every((item) => typeof item === 'string') ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
  * Normalize raw trace assessments into {@link PriorAnswer}s. Feedback and
  * expectation assessments carry their value in different places (and an
  * expectation may be serialized); this collapses them to a single `value`.
@@ -163,7 +177,9 @@ export const extractPriorAnswers = (assessments: RawTraceAssessment[], reviewerS
       if (assessment.expectation.value !== undefined) {
         value = assessment.expectation.value;
       } else if (serializedValue !== undefined) {
-        value = getSerializedExpectationValue(serializedValue);
+        value =
+          (shouldEnableReviewQueueManagedParity() && parseSerializedStringList(serializedValue)) ||
+          getSerializedExpectationValue(serializedValue);
       } else {
         value = undefined;
       }
