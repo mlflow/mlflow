@@ -326,6 +326,45 @@ def test_migrate_preserves_dataset_metric_steps_and_latest_value(
         assert client.get_run(run_id).data.metrics == {"accuracy": 0.9}
 
 
+@pytest.mark.parametrize("last_value", [3, math.nan])
+def test_logged_model_metric_history_matches_before_and_after_migration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, last_value: float
+) -> None:
+    monkeypatch.setenv("MLFLOW_ALLOW_FILE_STORE", "true")
+    source = tmp_path / "mlruns"
+    src = MlflowClient(tracking_uri=source.as_uri())
+    exp_id = src.create_experiment("exp")
+    run_id = src.create_run(exp_id).info.run_id
+    model_id = src.create_logged_model(exp_id, name="model").model_id
+    dataset = {"dataset_name": "ds", "dataset_digest": "abc"}
+    src.log_metric(run_id, "loss", 1.0, timestamp=1, step=0, model_id=model_id)
+    src.log_metric(run_id, "loss", 2.0, timestamp=2, step=1, model_id=model_id)
+    src.log_metric(run_id, "loss", 4.0, timestamp=4, step=0, model_id=model_id, **dataset)
+    src.log_metric(run_id, "loss", 5.0, timestamp=5, step=1, model_id=model_id, **dataset)
+    # The SQL store and the migration ignore exact duplicates, even if one is an int
+    for value in (last_value, float(last_value)):
+        src.log_metric(run_id, "loss", value, timestamp=3, step=2, model_id=model_id)
+
+    target_uri = f"sqlite:///{tmp_path / 'target.db'}"
+    migrate(source, target_uri, progress=False)
+
+    for client in (src, MlflowClient(tracking_uri=target_uri)):
+        for model in (
+            client.get_logged_model(model_id),
+            client.search_logged_models([exp_id])[0],
+        ):
+            # Compare values as strings because NaN != NaN
+            assert sorted(
+                (m.timestamp, m.step, str(m.value), m.dataset_name) for m in model.metrics
+            ) == [
+                (1, 0, "1.0", None),
+                (2, 1, "2.0", None),
+                (3, 2, str(float(last_value)), None),
+                (4, 0, "4.0", "ds"),
+                (5, 1, "5.0", "ds"),
+            ]
+
+
 def test_migrate_traces_truncates_legacy_promoted_dimensions(tmp_path: Path) -> None:
     exp_dir = tmp_path / "1"
     trace_dir = exp_dir / FileStore.TRACES_FOLDER_NAME / "tr-long-dimensions"

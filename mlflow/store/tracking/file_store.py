@@ -8,7 +8,6 @@ import shutil
 import sys
 import time
 import uuid
-from collections import defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict
 
@@ -2675,17 +2674,13 @@ class FileStore(AbstractStore):
         if len(metric_objs) == 0:
             raise ValueError(f"Metric '{metric_name}' is malformed. No data found.")
 
-        # Group metrics by (dataset_name, dataset_digest)
-        grouped_metrics = defaultdict(list)
-        for metric in metric_objs:
-            key = (metric.dataset_name, metric.dataset_digest)
-            grouped_metrics[key].append(metric)
-
-        # Compute the max for each group
-        return [
-            max(group, key=lambda m: (m.step, m.timestamp, m.value))
-            for group in grouped_metrics.values()
-        ]
+        # `log_model` can log the same metric again. Drop exact duplicates, as the SQLAlchemy store
+        # does. Compare values as strings because NaN != NaN.
+        unique_metrics = {
+            (m.timestamp, m.step, m.run_id, str(m.value), m.dataset_name, m.dataset_digest): m
+            for m in metric_objs
+        }
+        return list(unique_metrics.values())
 
     @staticmethod
     def _get_model_metric_from_line(model_id: str, metric_name: str, metric_line: str) -> Metric:

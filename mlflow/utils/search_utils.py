@@ -2751,8 +2751,8 @@ class SearchLoggedModelsUtils(SearchUtils):
         key: str,
         datasets: list[dict[str, Any]] | None = None,
     ) -> float | None:
-        # `model.metrics` has one entry per dataset for each key. Pick the latest one the same way
-        # as `_get_latest_logged_model_metrics_subquery` in the SQLAlchemy store.
+        # `model.metrics` has the full history for each key. Pick the latest entry the same way as
+        # `_get_latest_logged_model_metrics_subquery` in the SQLAlchemy store.
         latest_metric = max(
             (
                 metric
