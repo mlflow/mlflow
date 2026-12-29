@@ -251,7 +251,9 @@ def _await_subprocess_exit_any(procs):
         if pid in pids:
             exit_code = os.waitstatus_to_exitcode(status)
             # Use the shell convention for a child terminated by a signal.
-            return pids, exit_code if exit_code >= 0 else 128 - exit_code
+            exit_code = exit_code if exit_code >= 0 else 128 - exit_code
+            _logger.info("Serving process with PID %s exited with code %s.", pid, exit_code)
+            return pids, exit_code
 
 
 def _sigterm_handler(pids, exit_code=0):

@@ -391,7 +391,7 @@ def test_serve_pyfunc_inference_server_address(monkeypatch, disable_nginx, expec
     sys.platform == "win32", reason="Container supervision uses POSIX wait and signals"
 )
 @pytest.mark.parametrize("returncode", [0, 3, 17, "SIGTERM", "SIGKILL"])
-def test_await_subprocess_exit_any_preserves_status(returncode):
+def test_await_subprocess_exit_any_preserves_status(returncode, caplog):
     if isinstance(returncode, str):
         returncode = -getattr(signal, returncode)
     command = (
@@ -399,20 +399,28 @@ def test_await_subprocess_exit_any_preserves_status(returncode):
         if returncode >= 0
         else f"import os; os.kill(os.getpid(), {-returncode})"
     )
-    with subprocess.Popen([sys.executable, "-c", command]) as proc:
+    with (
+        subprocess.Popen([sys.executable, "-c", command]) as proc,
+        caplog.at_level("INFO", logger="mlflow.models.container"),
+    ):
         pids, exit_code = _await_subprocess_exit_any([proc])
 
     assert pids == [proc.pid]
     assert exit_code == (returncode if returncode >= 0 else 128 - returncode)
+    assert caplog.messages == [f"Serving process with PID {proc.pid} exited with code {exit_code}."]
 
 
 @pytest.mark.skipif(
     sys.platform == "win32", reason="Container supervision uses POSIX wait and signals"
 )
-def test_await_subprocess_exit_any_ignores_unrelated_children():
+def test_await_subprocess_exit_any_ignores_unrelated_children(caplog):
     procs = [mock.Mock(pid=101), mock.Mock(pid=102)]
-    with mock.patch("mlflow.models.container.os.wait", side_effect=[(103, 0), (102, 7 << 8)]):
+    with (
+        mock.patch("mlflow.models.container.os.wait", side_effect=[(103, 0), (102, 7 << 8)]),
+        caplog.at_level("INFO", logger="mlflow.models.container"),
+    ):
         assert _await_subprocess_exit_any(procs) == ([101, 102], 7)
+    assert caplog.messages == ["Serving process with PID 102 exited with code 7."]
 
 
 @pytest.mark.parametrize("exit_code", [0, 3, 137])
@@ -432,10 +440,9 @@ def test_serve_pyfunc_propagates_child_status(monkeypatch, exit_code):
         ),
         mock.patch("mlflow.models.container.os.kill") as kill,
     ):
-        with pytest.raises(SystemExit, match=f"^{exit_code}$") as exc:
+        with pytest.raises(SystemExit, match=f"^{exit_code}$"):
             _serve_pyfunc(model, em.LOCAL)
 
-    assert exc.value.code == exit_code
     assert kill.call_args_list == [mock.call(101, signal.SIGTERM), mock.call(102, signal.SIGTERM)]
 
 
@@ -443,8 +450,7 @@ def test_sigterm_handler_exits_gracefully_if_child_already_exited():
     with mock.patch(
         "mlflow.models.container.os.kill", side_effect=[ProcessLookupError(), None]
     ) as kill:
-        with pytest.raises(SystemExit, match="^0$") as exc:
+        with pytest.raises(SystemExit, match="^0$"):
             _sigterm_handler([101, 102])
 
-    assert exc.value.code == 0
     assert kill.call_args_list == [mock.call(101, signal.SIGTERM), mock.call(102, signal.SIGTERM)]
