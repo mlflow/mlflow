@@ -18,7 +18,7 @@ from mlflow.genai.label_schemas.validation import (
     DEFAULT_LABEL_SCHEMA_NAME,
     MAX_LABEL_SCHEMAS_PER_EXPERIMENT,
 )
-from mlflow.protos.databricks_pb2 import RESOURCE_EXHAUSTED, ErrorCode
+from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, ErrorCode
 from mlflow.store.tracking.dbmodels.models import SqlLabelSchema
 
 from tests.store.tracking.sqlalchemy_store.conftest import _create_experiments
@@ -399,7 +399,7 @@ def test_create_label_schema_rejects_schema_over_experiment_cap(store):
         store.create_label_schema(
             experiment_id=exp_id, name="one_too_many", type="feedback", input=InputText()
         )
-    assert exc.value.error_code == ErrorCode.Name(RESOURCE_EXHAUSTED)
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
     assert len(store.list_label_schemas(exp_id)) == MAX_LABEL_SCHEMAS_PER_EXPERIMENT + 1
 
 

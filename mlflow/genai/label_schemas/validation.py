@@ -51,7 +51,7 @@ CATEGORICAL_OPTION_MAX_LENGTH = 64
 TEXT_MAX_LENGTH_MIN = 1
 
 # Cap on an experiment's label schemas, not counting the default question; the store
-# rejects one more with RESOURCE_EXHAUSTED.
+# rejects one more with INVALID_PARAMETER_VALUE.
 MAX_LABEL_SCHEMAS_PER_EXPERIMENT = 60
 
 _SUPPORTED_INPUT_TYPE_NAMES = ("InputPassFail", "InputCategorical", "InputNumeric", "InputText")

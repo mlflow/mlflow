@@ -103,7 +103,6 @@ from mlflow.protos.databricks_pb2 import (
     PERMISSION_DENIED,
     RESOURCE_ALREADY_EXISTS,
     RESOURCE_DOES_NOT_EXIST,
-    RESOURCE_EXHAUSTED,
     TEMPORARILY_UNAVAILABLE,
     ErrorCode,
 )
@@ -6282,7 +6281,7 @@ class SqlAlchemyStore(
                 raise MlflowException(
                     f"An experiment can have at most {MAX_LABEL_SCHEMAS_PER_EXPERIMENT} "
                     "label schemas besides the default question. Delete one to add another.",
-                    error_code=RESOURCE_EXHAUSTED,
+                    error_code=INVALID_PARAMETER_VALUE,
                 )
 
             schema_id = f"{SqlLabelSchema.LABEL_SCHEMA_ID_PREFIX}{uuid.uuid4().hex}"
@@ -6727,7 +6726,7 @@ class SqlAlchemyStore(
                         f"Experiment '{experiment_id}' has reached the maximum of "
                         f"{MAX_CUSTOM_QUEUES_PER_EXPERIMENT} custom review queues. "
                         "Delete a queue to create another.",
-                        error_code=RESOURCE_EXHAUSTED,
+                        error_code=INVALID_PARAMETER_VALUE,
                     )
             try:
                 # SAVEPOINT around the add+flush so an IntegrityError rolls back
@@ -7035,7 +7034,7 @@ class SqlAlchemyStore(
             raise MlflowException(
                 f"A request can add at most {MAX_ITEM_IDS_PER_ADD_REQUEST} items to a review "
                 f"queue; got {len(normalized_item_ids)}. Send fewer items per request.",
-                error_code=RESOURCE_EXHAUSTED,
+                error_code=INVALID_PARAMETER_VALUE,
             )
 
         with self.ManagedSessionMaker(read_only=False) as session:
@@ -7063,7 +7062,7 @@ class SqlAlchemyStore(
                     raise MlflowException(
                         f"Review queue '{sql_queue.queue_id}' has {current_count} of at most "
                         f"{MAX_ITEMS_PER_QUEUE} items; cannot add {new_count} more.",
-                        error_code=RESOURCE_EXHAUSTED,
+                        error_code=INVALID_PARAMETER_VALUE,
                     )
 
             now_ms = get_current_time_millis()

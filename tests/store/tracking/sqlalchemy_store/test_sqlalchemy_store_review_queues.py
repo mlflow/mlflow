@@ -20,7 +20,6 @@ from mlflow.protos.databricks_pb2 import (
     PERMISSION_DENIED,
     RESOURCE_ALREADY_EXISTS,
     RESOURCE_DOES_NOT_EXIST,
-    RESOURCE_EXHAUSTED,
     ErrorCode,
 )
 from mlflow.store.tracking.dbmodels.models import SqlReviewQueue, SqlReviewQueueItem
@@ -309,7 +308,7 @@ def test_create_custom_queue_rejects_queue_over_experiment_cap(store):
 
     with pytest.raises(MlflowException, match="maximum of 25 custom review queues") as exc:
         store.create_review_queue(exp_id, name="one_too_many", queue_type="custom")
-    _assert_error_code(exc, RESOURCE_EXHAUSTED)
+    _assert_error_code(exc, INVALID_PARAMETER_VALUE)
     names = {q.name for q in store.list_review_queues(exp_id)}
     assert len(names) == MAX_CUSTOM_QUEUES_PER_EXPERIMENT
     assert "one_too_many" not in names
@@ -860,7 +859,7 @@ def test_add_traces_rejects_whole_batch_over_queue_item_cap(store):
 
     with pytest.raises(MlflowException, match="999 of at most 1000 items") as exc:
         store.add_items_to_review_queue(queue.queue_id, item_ids=["tr-a", "tr-b"])
-    _assert_error_code(exc, RESOURCE_EXHAUSTED)
+    _assert_error_code(exc, INVALID_PARAMETER_VALUE)
     assert _count_items(store, queue.queue_id) == MAX_ITEMS_PER_QUEUE - 1
 
     # The last free slot still fits, and re-adding items already in a full queue is a no-op.
@@ -876,7 +875,7 @@ def test_add_traces_rejects_request_over_item_id_cap(store):
 
     with pytest.raises(MlflowException, match="at most 100 items") as exc:
         store.add_items_to_review_queue(queue.queue_id, item_ids=item_ids)
-    _assert_error_code(exc, RESOURCE_EXHAUSTED)
+    _assert_error_code(exc, INVALID_PARAMETER_VALUE)
     assert _count_items(store, queue.queue_id) == 0
 
     store.add_items_to_review_queue(

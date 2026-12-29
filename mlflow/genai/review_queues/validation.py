@@ -46,7 +46,7 @@ RESERVED_QUEUE_NAME = "default"
 # which gates the picker so the cap isn't hit on submit.
 MAX_ASSIGNED_USERS = 16
 
-# Size caps enforced by the store; an over-cap write fails with RESOURCE_EXHAUSTED and
+# Size caps enforced by the store; an over-cap write fails with INVALID_PARAMETER_VALUE and
 # writes nothing. User queues are not counted: there is one per reviewer, and the
 # flag-for-review flow get-or-creates them.
 MAX_CUSTOM_QUEUES_PER_EXPERIMENT = 25
