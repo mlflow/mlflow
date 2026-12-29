@@ -1,3 +1,4 @@
+from pathlib import Path
 from unittest import mock
 from unittest.mock import Mock
 
@@ -186,3 +187,41 @@ def test_get_logged_model_artifact_repo_uses_models_uri():
             tracking_uri="http://test-tracking-server:5000",
             registry_uri="sqlite:///mlflow.db",
         )
+
+
+def _log_model_files(run_id, tmp_path):
+    model = mlflow.initialize_logged_model(name="model", source_run_id=run_id)
+    model_dir = tmp_path / "model_src"
+    (model_dir / "data").mkdir(parents=True)
+    (model_dir / "data" / "feature_spec.yaml").write_text("spec")
+    mlflow.MlflowClient().log_model_artifacts(model.model_id, str(model_dir))
+
+
+def test_download_artifacts_returns_model_files_when_run_has_no_artifacts(tmp_path):
+    with mlflow.start_run() as run:
+        pass
+    _log_model_files(run.info.run_id, tmp_path)
+    dst = tmp_path / "dst"
+    dst.mkdir()
+
+    runs_repo = RunsArtifactRepository(f"runs:/{run.info.run_id}/model")
+    out = runs_repo.download_artifacts(artifact_path="", dst_path=str(dst))
+
+    assert (Path(out) / "data" / "feature_spec.yaml").read_text() == "spec"
+
+
+def test_download_artifacts_returns_run_path_when_run_has_artifacts(tmp_path):
+    src = tmp_path / "run_src"
+    src.mkdir()
+    (src / "run_file.txt").write_text("run")
+    with mlflow.start_run() as run:
+        mlflow.log_artifacts(str(src), artifact_path="model")
+    _log_model_files(run.info.run_id, tmp_path)
+    dst = tmp_path / "dst"
+    dst.mkdir()
+
+    runs_repo = RunsArtifactRepository(f"runs:/{run.info.run_id}/model")
+    out = runs_repo.download_artifacts(artifact_path="", dst_path=str(dst))
+
+    assert out == str(dst)
+    assert (dst / "run_file.txt").read_text() == "run"
