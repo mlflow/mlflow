@@ -1,7 +1,9 @@
 import functools
+import inspect
 import json
 import logging
-from typing import Any, AsyncIterator, Iterator
+import weakref
+from typing import Any, AsyncIterator, Callable, Iterator
 
 import mlflow
 from mlflow.entities import SpanType
@@ -344,6 +346,11 @@ def _start_span(
     return span
 
 
+def _weak_method(method: Callable[..., Any]) -> Callable[[], Callable[..., Any] | None]:
+    # `WeakMethod` rejects plain functions, which `method` is if another library has patched it.
+    return weakref.WeakMethod(method) if inspect.ismethod(method) else lambda: method
+
+
 def _end_span_on_success(
     span: LiveSpan,
     inputs: dict[str, Any],
@@ -390,12 +397,24 @@ def _end_span_on_success(
                 _finish_stream(e)
                 raise
             finally:
+                # Release the SDK's iterator, which closes the response, before ending the span.
+                # A synchronous trace export can keep this frame, and so the iterator, alive.
+                del stream
                 _finish_stream()
 
-        @functools.wraps(original_close)
+        # The hooks below are stored on the stream and its response, so they must not own either
+        # object. Otherwise, a stream that is dropped without being closed keeps its connection
+        # open until the cyclic garbage collector runs. `functools.wraps` is not used because it
+        # stores the original bound method in `__wrapped__`.
+        response = result.response
+        close_ref = _weak_method(original_close)
+
         def _close():
+            # A caller can hold `stream.close` longer than the stream. `Stream.close()` closes the
+            # response, so do the same if the stream is gone.
+            close = close_ref() or response.close
             try:
-                close_result = original_close()
+                close_result = close()
             except BaseException as e:
                 _finish_stream(e)
                 raise
@@ -406,24 +425,33 @@ def _end_span_on_success(
         # underlying HTTP response directly instead of calling `Stream.close()`. The SDK also
         # closes the response while iterating (e.g. before re-raising a mid-stream error), so
         # only finish here when the close comes from outside the iteration.
-        original_response_close = result.response.close
+        response_close_ref = _weak_method(response.close)
+        byte_stream = response.stream
         logging_iterator = _stream_output_logging_hook(result._iterator)
+        logging_iterator_ref = weakref.ref(logging_iterator)
 
-        @functools.wraps(original_response_close)
+        def _is_iterating():
+            iterator = logging_iterator_ref()
+            return iterator is not None and iterator.gi_running
+
         def _response_close():
+            # The original method is gone if the caller kept only `response.close`, or if the cyclic
+            # garbage collector frees the stream, because it clears weak references before it
+            # finalizes the SDK's iterator. Close the byte stream to release the connection.
+            response_close = response_close_ref() or byte_stream.close
             try:
-                close_result = original_response_close()
+                close_result = response_close()
             except BaseException as e:
-                if not logging_iterator.gi_running:
+                if not _is_iterating():
                     _finish_stream(e)
                 raise
-            if not logging_iterator.gi_running:
+            if not _is_iterating():
                 _finish_stream()
             return close_result
 
         result._iterator = logging_iterator
         result.close = _close
-        result.response.close = _response_close
+        response.close = _response_close
     elif isinstance(result, AsyncStream):
         closing = False
 
