@@ -4874,6 +4874,8 @@ def test_search_logged_models_multiple_metric_filters_use_latest_values(
             ["same_step"],
         ),
         ([{"dataset_name": "test", "dataset_digest": "other"}], None, []),
+        # Only `None` means "any digest". An empty string is matched exactly.
+        ([{"dataset_name": "test", "dataset_digest": ""}], None, []),
         (
             [{"dataset_name": "test", "dataset_digest": "digest"}],
             "metrics.loss > 0.5",
