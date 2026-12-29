@@ -21,7 +21,7 @@ from mlflow.utils.providers import _lookup_model_info
 if TYPE_CHECKING:
     from mlflow.entities.trace import Trace
     from mlflow.gateway.providers.base import BaseProvider
-    from mlflow.genai.judges.tools.base import JudgeTool
+    from mlflow.genai.judges.tools.registry import JudgeToolRegistry
     from mlflow.types.llm import ChatMessage, ToolCall
 
 from mlflow.entities.assessment import Feedback
@@ -557,7 +557,7 @@ class GatewayAdapter(BaseJudgeAdapter):
             base_url=input_params.base_url,
             extra_headers=input_params.extra_headers,
             max_iterations=input_params.max_iterations,
-            tools=input_params.tools,
+            tool_registry=input_params.tool_registry,
         )
 
         cleaned_response = _strip_markdown_code_blocks(output.response)
@@ -621,7 +621,7 @@ class GatewayAdapter(BaseJudgeAdapter):
         base_url: str | None = None,
         extra_headers: dict[str, str] | None = None,
         max_iterations: int | None = None,
-        tools: list["JudgeTool"] | None = None,
+        tool_registry: "JudgeToolRegistry | None" = None,
     ) -> InvokeOutput:
         """Run the tool-calling loop using the provider infrastructure for HTTP calls."""
         # Lazy import: mlflow.types.llm pulls in numpy via mlflow.types.schema
@@ -653,7 +653,9 @@ class GatewayAdapter(BaseJudgeAdapter):
 
         tool_definitions = []
         if trace is not None:
-            judge_tools = list_judge_tools() if tools is None else tools
+            judge_tools = (
+                list_judge_tools() if tool_registry is None else tool_registry.list_tools()
+            )
             tool_definitions = [tool.get_definition().to_dict() for tool in judge_tools]
 
         inference_params = _adapt_chat_params(
@@ -769,7 +771,7 @@ class GatewayAdapter(BaseJudgeAdapter):
 
                 judge_messages.append(message)
                 tool_response_messages = _process_tool_calls(
-                    tool_calls=message.tool_calls, trace=trace, tools=tools
+                    tool_calls=message.tool_calls, trace=trace, registry=tool_registry
                 )
                 judge_messages.extend(tool_response_messages)
 

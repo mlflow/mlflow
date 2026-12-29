@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     import litellm
 
     from mlflow.entities.trace import Trace
-    from mlflow.genai.judges.tools.base import JudgeTool
+    from mlflow.genai.judges.tools.registry import JudgeToolRegistry
     from mlflow.types.llm import ChatMessage
 
     # A conversation message on the litellm path is either a litellm.Message or a plain
@@ -236,7 +236,7 @@ def _invoke_litellm_and_handle_tools(
     base_url: str | None = None,
     extra_headers: dict[str, str] | None = None,
     max_iterations: int | None = None,
-    tools: list["JudgeTool"] | None = None,
+    tool_registry: "JudgeToolRegistry | None" = None,
 ) -> InvokeLiteLLMOutput:
     """
     Invoke litellm with retry support and handle tool calling loop.
@@ -254,8 +254,8 @@ def _invoke_litellm_and_handle_tools(
                        to the model (e.g., temperature, top_p, max_tokens).
         max_iterations: Optional cap on the tool-calling loop. None uses
                        MLFLOW_JUDGE_MAX_ITERATIONS.
-        tools: Optional tools offered (and invoked) when a trace is passed. None uses
-                       every tool in the global registry; an empty list offers none.
+        tool_registry: Optional registry whose tools are offered (and invoked) when a
+                       trace is passed. None uses the global registry.
 
     Returns:
         InvokeLiteLLMOutput containing:
@@ -312,7 +312,7 @@ def _invoke_litellm_and_handle_tools(
 
     tool_definitions = []
     if trace is not None:
-        judge_tools = list_judge_tools() if tools is None else tools
+        judge_tools = list_judge_tools() if tool_registry is None else tool_registry.list_tools()
         tool_definitions = [tool.get_definition().to_dict() for tool in judge_tools]
 
     def _prune_messages_for_context_window() -> list[_LiteLLMMessage] | None:
@@ -429,7 +429,7 @@ def _invoke_litellm_and_handle_tools(
                 for tc in message.tool_calls
             ]
             tool_response_messages = _process_tool_calls(
-                tool_calls=mlflow_tool_calls, trace=trace, tools=tools
+                tool_calls=mlflow_tool_calls, trace=trace, registry=tool_registry
             )
             litellm_tool_messages: list[_LiteLLMMessage] = []
             for msg in tool_response_messages:
@@ -634,7 +634,7 @@ class LiteLLMAdapter(BaseJudgeAdapter):
             base_url=input_params.base_url,
             extra_headers=input_params.extra_headers,
             max_iterations=input_params.max_iterations,
-            tools=input_params.tools,
+            tool_registry=input_params.tool_registry,
         )
 
         cleaned_response = _strip_markdown_code_blocks(output.response)

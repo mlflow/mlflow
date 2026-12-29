@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, NoReturn
 
 if TYPE_CHECKING:
     from mlflow.entities.trace import Trace
-    from mlflow.genai.judges.tools.base import JudgeTool
+    from mlflow.genai.judges.tools.registry import JudgeToolRegistry
     from mlflow.types.llm import ChatMessage, ToolCall
 
 from mlflow.environment_variables import MLFLOW_JUDGE_MAX_ITERATIONS
@@ -49,7 +49,7 @@ def _raise_iteration_limit_exceeded(max_iterations: int) -> NoReturn:
 def _process_tool_calls(
     tool_calls: list[ToolCall],
     trace: Trace | None,
-    tools: list[JudgeTool] | None = None,
+    registry: JudgeToolRegistry | None = None,
 ) -> list[ChatMessage]:
     """
     Process tool calls and return tool response messages.
@@ -57,20 +57,15 @@ def _process_tool_calls(
     Args:
         tool_calls: List of ToolCall objects from the model response.
         trace: Optional trace object for context.
-        tools: If set, tool calls are dispatched only to these tools instead of the
-            global registry.
+        registry: Registry to dispatch tool calls to. None uses the global registry.
 
     Returns:
         List of ChatMessage objects containing tool responses.
     """
     from mlflow.genai.judges.tools.get_span_image import SpanImageResult
-    from mlflow.genai.judges.tools.registry import JudgeToolRegistry, _judge_tool_registry
+    from mlflow.genai.judges.tools.registry import _judge_tool_registry
 
-    registry = _judge_tool_registry
-    if tools is not None:
-        registry = JudgeToolRegistry()
-        for tool in tools:
-            registry.register(tool)
+    registry = registry or _judge_tool_registry
 
     # OpenAI requires every role="tool" response for an assistant turn's tool_calls to
     # be consecutive, immediately after the assistant message. So collect all tool

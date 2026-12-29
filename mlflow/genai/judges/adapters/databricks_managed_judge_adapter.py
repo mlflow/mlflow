@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Callable, TypeVar
 
 if TYPE_CHECKING:
     from mlflow.entities.trace import Trace
-    from mlflow.genai.judges.tools.base import JudgeTool
+    from mlflow.genai.judges.tools.registry import JudgeToolRegistry
     from mlflow.types.llm import ChatMessage, ToolDefinition
 
 T = TypeVar("T")  # Generic type for agentic loop return value
@@ -330,7 +330,7 @@ def _run_databricks_agentic_loop(
     on_final_answer: Callable[[str | None], T],
     use_case: str | None = None,
     max_iterations: int | None = None,
-    judge_tools: list["JudgeTool"] | None = None,
+    tool_registry: "JudgeToolRegistry | None" = None,
 ) -> T:
     """
     Run an agentic loop with Databricks chat completions.
@@ -346,7 +346,8 @@ def _run_databricks_agentic_loop(
             Receives the content string (or None if empty) and should return
             the appropriate result type or raise an exception.
         max_iterations: Optional cap on the loop. None uses MLFLOW_JUDGE_MAX_ITERATIONS.
-        judge_tools: Optional tools offered (and invoked) instead of the global registry.
+        tool_registry: Optional registry to offer and invoke tools from. None uses the
+            global registry.
 
     Returns:
         Result from on_final_answer callback.
@@ -354,12 +355,13 @@ def _run_databricks_agentic_loop(
     Raises:
         MlflowException: If max iterations exceeded or other errors occur.
     """
-    tools = None
+    tool_definitions = None
     if trace is not None:
         from mlflow.genai.judges.tools import list_judge_tools
 
-        offered = list_judge_tools() if judge_tools is None else judge_tools
-        tools = [tool.get_definition() for tool in offered]
+        judge_tools = list_judge_tools() if tool_registry is None else tool_registry.list_tools()
+        # None, not [], when there are no tools, matching the LiteLLM and gateway adapters.
+        tool_definitions = [tool.get_definition() for tool in judge_tools] or None
 
     if max_iterations is None:
         max_iterations = MLFLOW_JUDGE_MAX_ITERATIONS.get()
@@ -376,7 +378,7 @@ def _run_databricks_agentic_loop(
             llm_result = call_chat_completions(
                 user_prompt,
                 system_prompt or "",
-                tools=tools,
+                tools=tool_definitions,
                 model=_DATABRICKS_AGENTIC_JUDGE_MODEL,
                 use_case=use_case,
             )
@@ -405,7 +407,7 @@ def _run_databricks_agentic_loop(
             tool_response_messages = _process_tool_calls(
                 tool_calls=message.tool_calls,
                 trace=trace,
-                tools=judge_tools,
+                registry=tool_registry,
             )
             messages.extend(tool_response_messages)
         except Exception:
@@ -419,7 +421,7 @@ def _invoke_databricks_default_judge(
     trace: "Trace | None" = None,
     use_case: str | None = None,
     max_iterations: int | None = None,
-    tools: list["JudgeTool"] | None = None,
+    tool_registry: "JudgeToolRegistry | None" = None,
 ) -> Feedback:
     """
     Invoke the Databricks default judge with agentic tool calling support.
@@ -458,7 +460,7 @@ def _invoke_databricks_default_judge(
             parse_judge_response,
             use_case,
             max_iterations=max_iterations,
-            judge_tools=tools,
+            tool_registry=tool_registry,
         )
 
     except Exception as e:
@@ -499,6 +501,6 @@ class DatabricksManagedJudgeAdapter(BaseJudgeAdapter):
             trace=input_params.trace,
             use_case=input_params.use_case,
             max_iterations=input_params.max_iterations,
-            tools=input_params.tools,
+            tool_registry=input_params.tool_registry,
         )
         return AdapterInvocationOutput(feedback=feedback)
