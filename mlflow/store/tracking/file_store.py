@@ -8,7 +8,6 @@ import shutil
 import sys
 import time
 import uuid
-from collections import defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict
 
@@ -2675,17 +2674,21 @@ class FileStore(AbstractStore):
         if len(metric_objs) == 0:
             raise ValueError(f"Metric '{metric_name}' is malformed. No data found.")
 
-        # Group metrics by (dataset_name, dataset_digest)
-        grouped_metrics = defaultdict(list)
+        # `log_model` can log the same metric again. The SQLAlchemy store has one value per run,
+        # timestamp, and step, so keep the largest one, as `mlflow migrate-filestore` does.
+        unique_metrics: dict[tuple[int, int, str, str | None, str | None], Metric] = {}
         for metric in metric_objs:
-            key = (metric.dataset_name, metric.dataset_digest)
-            grouped_metrics[key].append(metric)
-
-        # Compute the max for each group
-        return [
-            max(group, key=lambda m: (m.step, m.timestamp, m.value))
-            for group in grouped_metrics.values()
-        ]
+            key = (
+                metric.timestamp,
+                metric.step,
+                metric.run_id,
+                metric.dataset_name,
+                metric.dataset_digest,
+            )
+            existing = unique_metrics.setdefault(key, metric)
+            if metric.value > existing.value:
+                unique_metrics[key] = metric
+        return list(unique_metrics.values())
 
     @staticmethod
     def _get_model_metric_from_line(model_id: str, metric_name: str, metric_line: str) -> Metric:

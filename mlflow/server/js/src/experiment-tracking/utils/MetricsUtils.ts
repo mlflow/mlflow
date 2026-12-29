@@ -1,8 +1,10 @@
+import { sortBy } from 'lodash';
 import type { MessageDescriptor } from 'react-intl';
 import { defineMessages } from 'react-intl';
 // @ts-expect-error TS(7016): Could not find a declaration file for module 'date... Remove this comment to see the full error message
 import dateFormat from 'dateformat';
 import { MLFLOW_SYSTEM_METRIC_PREFIX } from '../constants';
+import type { LoggedModelMetricProto } from '../types';
 
 interface MetricHistoryEntry {
   key: string;
@@ -357,3 +359,15 @@ const systemMetricPrefix = new RegExp(`^${MLFLOW_SYSTEM_METRIC_PREFIX}`);
 export const isSystemMetricKey = (metricKey: string) => metricKey.match(systemMetricPrefix);
 
 export const EXPERIMENT_RUNS_SAMPLE_METRIC_AUTO_REFRESH_INTERVAL = 30000;
+
+/**
+ * Sorts logged model metrics from the oldest to the latest. A logged model contains the full history
+ * of each metric in no particular order. The latest entry is picked in the same way as on the server.
+ */
+export const sortLoggedModelMetricsByRecency = (metrics: LoggedModelMetricProto[] = []) =>
+  sortBy(
+    metrics,
+    ({ step }) => Number(step ?? 0),
+    ({ timestamp }) => Number(timestamp ?? 0),
+    ({ value }) => value,
+  );
