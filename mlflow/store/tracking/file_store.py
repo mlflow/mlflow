@@ -2674,12 +2674,20 @@ class FileStore(AbstractStore):
         if len(metric_objs) == 0:
             raise ValueError(f"Metric '{metric_name}' is malformed. No data found.")
 
-        # `log_model` can log the same metric again. Drop exact duplicates, as the SQLAlchemy store
-        # does. Compare values as strings because NaN != NaN.
-        unique_metrics = {
-            (m.timestamp, m.step, m.run_id, str(m.value), m.dataset_name, m.dataset_digest): m
-            for m in metric_objs
-        }
+        # `log_model` can log the same metric again. The SQLAlchemy store has one value per run,
+        # timestamp, and step, so keep the largest one, as `mlflow migrate-filestore` does.
+        unique_metrics: dict[tuple[int, int, str, str | None, str | None], Metric] = {}
+        for metric in metric_objs:
+            key = (
+                metric.timestamp,
+                metric.step,
+                metric.run_id,
+                metric.dataset_name,
+                metric.dataset_digest,
+            )
+            existing = unique_metrics.setdefault(key, metric)
+            if metric.value > existing.value:
+                unique_metrics[key] = metric
         return list(unique_metrics.values())
 
     @staticmethod
