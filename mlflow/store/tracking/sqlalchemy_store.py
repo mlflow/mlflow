@@ -7488,9 +7488,9 @@ def _get_logged_model_metric_datasets_filter(
     dataset_filters = []
     for dataset in datasets:
         dataset_filter = SqlLoggedModelMetric.dataset_name == dataset["dataset_name"]
-        if "dataset_digest" in dataset:
+        if (dataset_digest := dataset.get("dataset_digest")) is not None:
             dataset_filter = dataset_filter & (
-                SqlLoggedModelMetric.dataset_digest == dataset["dataset_digest"]
+                SqlLoggedModelMetric.dataset_digest == dataset_digest
             )
         dataset_filters.append(dataset_filter)
     return sqlalchemy.or_(*dataset_filters)

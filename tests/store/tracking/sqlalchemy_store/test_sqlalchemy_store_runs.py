@@ -4862,6 +4862,20 @@ def test_search_logged_models_multiple_metric_filters_use_latest_values(
         # train_step_2 = 0.9, and train_only has no "test" metric.
         ([{"dataset_name": "test"}], None, ["same_step", "train_step_2"]),
         ([{"dataset_name": "test"}], "metrics.loss < 0.5", ["same_step"]),
+        # The REST handler passes `dataset_digest=None` when the client omits the digest.
+        (
+            [{"dataset_name": "test", "dataset_digest": None}],
+            None,
+            ["same_step", "train_step_2"],
+        ),
+        (
+            [{"dataset_name": "test", "dataset_digest": None}],
+            "metrics.loss < 0.5",
+            ["same_step"],
+        ),
+        ([{"dataset_name": "test", "dataset_digest": "other"}], None, []),
+        # Only `None` means "any digest". An empty string is matched exactly.
+        ([{"dataset_name": "test", "dataset_digest": ""}], None, []),
         (
             [{"dataset_name": "test", "dataset_digest": "digest"}],
             "metrics.loss > 0.5",
