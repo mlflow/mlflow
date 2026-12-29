@@ -4810,3 +4810,30 @@ def test_multiclass_per_class_metrics_with_missing_class_failure():
     assert class_c_metrics["false_positives"] == 0  # No false positives
     assert class_c_metrics["false_negatives"] == 0  # No false negatives
     assert class_c_metrics["true_positives"] == 0  # No true positives
+
+
+def test_shap_evaluator_passes_explicit_rng_to_summary_plot(
+    linear_regressor_model_uri,
+    diabetes_dataset,
+):
+    import inspect
+    import warnings
+
+    import shap
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", FutureWarning)
+        with mlflow.start_run():
+            result = evaluate(
+                linear_regressor_model_uri,
+                diabetes_dataset._constructor_args["data"],
+                model_type="regressor",
+                targets=diabetes_dataset._constructor_args["targets"],
+                evaluators=["shap"],
+                evaluator_config={"shap": {"shap_plot_seed": 123}},
+            )
+
+    assert "shap_summary_plot" in result.artifacts
+    if "rng" in inspect.signature(shap.summary_plot).parameters:
+        rng_warnings = [w for w in caught if "np.random.seed" in str(w.message)]
+        assert rng_warnings == []
