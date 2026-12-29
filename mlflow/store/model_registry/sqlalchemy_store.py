@@ -1306,6 +1306,11 @@ class SqlAlchemyStore(AbstractStore):
             sql_model_version = self._get_sql_model_version(session, name, version)
             return sql_model_version.storage_location or sql_model_version.source
 
+    def _get_model_version_and_location(self, name, version):
+        with self.ManagedSessionMaker() as session:
+            mv = self._get_sql_model_version(session, name, version)
+            return mv.to_mlflow_entity(), mv.storage_location or mv.source
+
     def search_model_versions(
         self,
         filter_string=None,

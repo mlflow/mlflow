@@ -327,7 +327,13 @@ class _TrackingStore:
         )
 
     def get_run(self, run_id: str):
-        return SimpleNamespace(info=SimpleNamespace(experiment_id=self._run_experiments[run_id]))
+        return SimpleNamespace(
+            info=SimpleNamespace(
+                run_id=run_id,
+                experiment_id=self._run_experiments[run_id],
+                artifact_uri=f"s3://bucket/{run_id}/artifacts",
+            )
+        )
 
     def get_trace_info(self, request_id: str):
         return SimpleNamespace(experiment_id=self._trace_experiments[request_id])
@@ -481,6 +487,10 @@ class _RegistryStore:
             workspace=self._model_workspaces[name],
             _is_prompt=lambda: is_prompt,
         )
+
+    def _get_model_version_and_location(self, name: str, version: str):
+        source = "s3://bucket/run-1/artifacts/model"
+        return SimpleNamespace(source=source, run_id="run-1", model_id=None), source
 
 
 @pytest.fixture

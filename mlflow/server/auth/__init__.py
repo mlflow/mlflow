@@ -20,6 +20,7 @@ import itertools
 import json
 import logging
 import os
+import pathlib
 import re
 import secrets
 import threading
@@ -478,6 +479,8 @@ from mlflow.server.handlers import (
     _get_scorer_tag_update,
     _get_tracking_store,
     _get_validated_flask_request_json,
+    _is_mlflow_artifact_source,
+    _iteratively_unquote,
     _raw_request_has_field,
     catch_mlflow_exception,
     get_endpoints,
@@ -527,6 +530,7 @@ from mlflow.server.workspace_helpers import (
     _get_workspace_store,
     resolve_workspace_for_request_if_enabled,
 )
+from mlflow.store.artifact.runs_artifact_repo import RunsArtifactRepository
 from mlflow.store.artifact.utils.models import _parse_model_uri
 from mlflow.store.entities import PagedList
 from mlflow.store.model_registry import SEARCH_REGISTERED_MODEL_MAX_RESULTS_THRESHOLD
@@ -556,6 +560,7 @@ from mlflow.utils.crypto import (
     _encrypt_with_aes_gcm,
     decrypt_with_aes_gcm,
 )
+from mlflow.utils.file_utils import local_file_uri_to_path
 from mlflow.utils.mlflow_tags import (
     MLFLOW_ISSUE_DETECTION_SCHEDULE,
     MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER,
@@ -569,7 +574,14 @@ from mlflow.utils.search_utils import (
     SearchMCPServerUtils,
     SearchModelUtils,
 )
-from mlflow.utils.uri import _decode, get_uri_scheme, is_models_uri, validate_path_is_safe
+from mlflow.utils.uri import (
+    _decode,
+    append_to_uri_path,
+    get_uri_scheme,
+    is_local_uri,
+    is_models_uri,
+    validate_path_is_safe,
+)
 from mlflow.utils.validation import (
     _MAX_BULK_REGISTER_SKILLS,
     _parse_experiment_id,
@@ -2994,7 +3006,116 @@ def validate_can_create_model_version():
     source_model_id = _model_id_from_source_uri(msg.source)
     if source_model_id and not _authorize_logged_model_id(source_model_id, "read"):
         return False
+    # With only a model_id, the store records that model's source run on the version. Require READ
+    # on that run if it, and not the model, is what would make the source downloadable.
+    if msg.model_id and not msg.run_id and not is_models_uri(msg.source):
+        store = _get_tracking_store()
+        model = store.get_logged_model(msg.model_id)
+        run = _fetch_or_none(store.get_run, model.source_run_id) if model.source_run_id else None
+        if (
+            run
+            and not _is_uri_within_artifact_root(msg.source, model.artifact_location)
+            and _locate_in_run(run, msg.source)
+        ):
+            return _authorize_run_id(model.source_run_id, "read")
     return True
+
+
+def _is_uri_within_artifact_root(uri: str, root: str) -> bool:
+    if is_local_uri(uri) != is_local_uri(root):
+        return False
+    if is_local_uri(uri):
+        path = pathlib.Path(local_file_uri_to_path(uri)).resolve()
+        return path.is_relative_to(pathlib.Path(local_file_uri_to_path(root)).resolve())
+    parsed = urllib.parse.urlsplit(uri)
+    parsed_root = urllib.parse.urlsplit(root)
+    host = parsed.netloc
+    root_host = parsed_root.netloc
+    if _is_mlflow_artifact_source(uri):
+        # A bucket name is literal, but the host of an artifact server ignores case.
+        host = host.lower()
+        root_host = root_host.lower()
+    # Object keys are literal, also behind an artifact server: `%31` and `1` name different
+    # objects, so compare undecoded paths.
+    root_path = parsed_root.path.rstrip("/")
+    return (
+        bool(root_path)
+        and (parsed.scheme, host) == (parsed_root.scheme, root_host)
+        and f"{parsed.path}/".startswith(f"{root_path}/")
+        and ".." not in _iteratively_unquote(parsed.path).split("/")
+    )
+
+
+def _locate_in_run(run, uri: str, presigned: bool = False):
+    """
+    The location `uri` names and the logged model holding it, if any. None when that is outside both
+    `run`'s artifact root and the logged models the run produced in its own experiment.
+    """
+    store = _get_tracking_store()
+    root = run.info.artifact_uri
+    if RunsArtifactRepository.is_runs_uri(uri):
+        run_id, path = RunsArtifactRepository.parse_runs_uri(uri)
+        if run_id != run.info.run_id or urllib.parse.urlsplit(uri).netloc:
+            return None
+        # Signing decodes this path, while the byte stream reads it as written.
+        path = validate_path_is_safe(path or "") if presigned else path or ""
+        uri = append_to_uri_path(root, path)
+    if _is_uri_within_artifact_root(uri, root):
+        return uri, None
+    # The server puts the model ID in every logged model's artifact location.
+    get_model = functools.partial(store.get_logged_model, allow_deleted=True)
+    for model_id in re.findall(r"m-[0-9a-f]{32}", _iteratively_unquote(uri)):
+        model = _fetch_or_none(get_model, model_id)
+        if (
+            model
+            and model.source_run_id == run.info.run_id
+            and model.experiment_id == run.info.experiment_id
+            and _is_uri_within_artifact_root(uri, model.artifact_location)
+        ):
+            return uri, model
+    return None
+
+
+def _authorized_model_version_uri(name: str, version: str, presigned: bool) -> str | None:
+    """
+    The location to serve for a model version, or None unless it is inside the artifact root of the
+    run or logged model recorded on the version. Everything comes from one read of the version, so a
+    concurrent rename cannot swap in another version's location.
+    """
+    store = _get_tracking_store()
+    mv, source = _get_model_registry_store()._get_model_version_and_location(name, version)
+    if not source:
+        return None
+
+    source_model_id = _model_id_from_source_uri(mv.source)
+    if model_id := source_model_id or mv.model_id:
+        # A recorded model is the narrower root: the store may have filled in its run on its own.
+        get_model = functools.partial(store.get_logged_model, allow_deleted=True)
+        if (model := _fetch_or_none(get_model, model_id)) is None:
+            return None
+        uri = model.artifact_location if source_model_id else source
+        if not _is_uri_within_artifact_root(uri, model.artifact_location):
+            return None
+    else:
+        run = _fetch_or_none(store.get_run, mv.run_id) if mv.run_id else None
+        if run is None or (located := _locate_in_run(run, source, presigned)) is None:
+            return None
+        uri, model = located
+        if model is None and (presigned or not RunsArtifactRepository.is_runs_uri(source)):
+            return uri
+
+    # Logged models need no READ of their own here, but an explicit denial still applies.
+    experiment_id = model.experiment_id if model else run.info.experiment_id
+    not_denied = authorize(
+        authenticate_request().username,
+        (RESOURCE_TYPE_EXPERIMENT, experiment_id),
+        [Requirement(RESOURCE_TYPE_LOGGED_MODEL, "*", ACTION_NOT_DENIED)],
+    )
+    if model:
+        return uri if not_denied else None
+    # The byte stream of a `runs:/` source reads the run's folder, checked above, and the logged
+    # models that run produced in its experiment. Without those, only the folder is left.
+    return source if not_denied else uri
 
 
 def _create_not_denied(username: str, created_type: str, resource_id: str = "*") -> bool:
@@ -4984,7 +5105,7 @@ def validate_can_read_model_version_artifact():
         else RESOURCE_TYPE_REGISTERED_MODEL_VERSION
     )
     container = (container_type, name)
-    return authorize(
+    if not authorize(
         authenticate_request().username,
         container,
         [
@@ -4995,7 +5116,14 @@ def validate_can_read_model_version_artifact():
                 fallback_if_no_grant=(container,),
             )
         ],
+    ):
+        return False
+    g.authorized_model_version_uri = _authorized_model_version_uri(
+        request.args["name"],
+        request.args.get("version"),
+        presigned=request.args.get("presigned") == "true",
     )
+    return g.authorized_model_version_uri is not None
 
 
 def validate_can_read_trace_artifact():
