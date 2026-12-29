@@ -347,7 +347,7 @@ def align(
     seed: int,
     output: Literal["table", "json"],
 ) -> None:
-    """Align a registered scorer with human feedback from review queues.
+    """[Experimental] Align a registered scorer with human feedback from review queues.
 
     Register the scorer first with ``mlflow scorers register-llm-judge``.
 
@@ -358,6 +358,11 @@ def align(
 
         mlflow scorers align -x 123 --scorer-name relevance --optimizer gepa
     """
+    click.secho(
+        "[Experimental] `mlflow scorers align` is experimental and may change without notice.",
+        fg="yellow",
+        err=True,
+    )
     from mlflow.cli.scorer_alignment import align_scorer
 
     with redirect_stdout(sys.stderr):
@@ -419,7 +424,7 @@ def evaluate(
     max_traces: int,
     output: Literal["table", "json"],
 ) -> None:
-    """Measure a scorer's agreement with human feedback on traces.
+    """[Experimental] Measure a scorer's agreement with human feedback on traces.
 
     Scores all labeled traces, including ones used to align the scorer.
 
@@ -430,6 +435,11 @@ def evaluate(
 
         mlflow scorers evaluate -x 123 --scorer-name relevance --output json
     """
+    click.secho(
+        "[Experimental] `mlflow scorers evaluate` is experimental and may change without notice.",
+        fg="yellow",
+        err=True,
+    )
     from mlflow.cli.scorer_alignment import evaluate_scorer
 
     with redirect_stdout(sys.stderr):
