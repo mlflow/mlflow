@@ -326,6 +326,23 @@ def test_migrate_preserves_dataset_metric_steps_and_latest_value(
         assert client.get_run(run_id).data.metrics == {"accuracy": 0.9}
 
 
+def test_migrate_logged_model_metrics_from_run_in_another_experiment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MLFLOW_ALLOW_FILE_STORE", "true")
+    source = tmp_path / "mlruns"
+    src = MlflowClient(tracking_uri=source.as_uri())
+    model = src.create_logged_model(src.create_experiment("train"), name="model")
+    run_id = src.create_run(src.create_experiment("eval")).info.run_id
+    src.log_metric(run_id, "accuracy", 0.9, timestamp=1, step=0, model_id=model.model_id)
+
+    target_uri = f"sqlite:///{tmp_path / 'target.db'}"
+    migrate(source, target_uri, progress=False)
+
+    [metric] = MlflowClient(tracking_uri=target_uri).get_logged_model(model.model_id).metrics
+    assert (metric.key, metric.value, metric.run_id) == ("accuracy", 0.9, run_id)
+
+
 def test_migrate_traces_truncates_legacy_promoted_dimensions(tmp_path: Path) -> None:
     exp_dir = tmp_path / "1"
     trace_dir = exp_dir / FileStore.TRACES_FOLDER_NAME / "tr-long-dimensions"
