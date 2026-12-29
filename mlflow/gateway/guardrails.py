@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import abc
 import asyncio
+import functools
 import json
 import logging
+import math
 import urllib.parse
 from contextlib import contextmanager, nullcontext
 from typing import TYPE_CHECKING, Any
 
 import aiohttp
+import anyio
 from fastapi import HTTPException
 from packaging.version import Version
 
@@ -162,6 +165,16 @@ class Guardrail(abc.ABC):
         """
 
 
+# A ``gateway:/`` judge blocks its thread on a call back into this server. Serving that call can
+# need asyncio's default thread pool (authentication, DNS) and, when the judge's endpoint has a
+# guardrail of its own, another judge thread. Any pool that judges could fill would deadlock, so
+# they run in AnyIO worker threads without a limit, at most one per guardrail being evaluated.
+# Created lazily because anyio < 4.2 can't create a CapacityLimiter outside an event loop.
+@functools.cache
+def _get_judge_limiter() -> anyio.CapacityLimiter:
+    return anyio.CapacityLimiter(math.inf)
+
+
 class JudgeGuardrail(Guardrail):
     """Guardrail backed by an MLflow scorer/judge.
 
@@ -221,6 +234,20 @@ class JudgeGuardrail(Guardrail):
         with server_gateway_uri(self.gateway_uri, auth_headers):
             return self.scorer(**kwargs)
 
+    async def _invoke_untraced_judge(
+        self,
+        inputs: dict[str, Any],
+        outputs: dict[str, Any] | None = None,
+        auth_headers: dict[str, str] | None = None,
+    ) -> ScorerResult:
+        call = functools.partial(
+            self._invoke_judge, inputs=inputs, outputs=outputs, auth_headers=auth_headers
+        )
+        # A separate task keeps AnyIO from shielding the wait, so cancellation returns at once.
+        return await asyncio.create_task(
+            anyio.to_thread.run_sync(call, limiter=_get_judge_limiter())
+        )
+
     async def _invoke_traced_judge(
         self,
         inputs: dict[str, Any],
@@ -231,7 +258,8 @@ class JudgeGuardrail(Guardrail):
             result = await run_tracked_call_in_thread(
                 lambda: self._invoke_judge(
                     inputs=inputs, outputs=outputs, auth_headers=auth_headers
-                )
+                ),
+                limiter=_get_judge_limiter(),
             )
             passed = self._is_passing(result)
             span.set_outputs({"passed": passed, "rationale": self._get_rationale(result)})
@@ -463,9 +491,7 @@ class JudgeGuardrail(Guardrail):
             return request
 
         if not usage_tracking:
-            result = await asyncio.to_thread(
-                self._invoke_judge, inputs=request, auth_headers=auth_headers
-            )
+            result = await self._invoke_untraced_judge(request, auth_headers=auth_headers)
             return await self._enforce(request, result, auth_headers, payload_schema=payload_schema)
 
         with _guardrail_span(f"guardrail/{self.name}", SpanType.GUARDRAIL) as gspan:
@@ -493,9 +519,7 @@ class JudgeGuardrail(Guardrail):
             return response
 
         if not usage_tracking:
-            result = await asyncio.to_thread(
-                self._invoke_judge, inputs=request, outputs=response, auth_headers=auth_headers
-            )
+            result = await self._invoke_untraced_judge(request, response, auth_headers=auth_headers)
             return await self._enforce(
                 response, result, auth_headers, payload_schema=payload_schema
             )
