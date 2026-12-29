@@ -423,8 +423,10 @@ describe('validateAnswer', () => {
   it('flags an answer whose type does not match the question', () => {
     expect(validateAnswer({ numeric: { min_value: 1, max_value: 5 } }, 'good')).toEqual({ kind: 'invalidType' });
     expect(validateAnswer({ text: { max_length: 10 } }, 3)).toEqual({ kind: 'invalidType' });
-    expect(validateAnswer({ pass_fail: {} }, 'yes')).toEqual({ kind: 'invalidType' });
-    expect(validateAnswer({ pass_fail: {} }, true)).toBeUndefined();
+    expect(validateAnswer({ pass_fail: { positive_label: 'Yes', negative_label: 'No' } }, 'yes')).toEqual({
+      kind: 'invalidType',
+    });
+    expect(validateAnswer({ pass_fail: { positive_label: 'Yes', negative_label: 'No' } }, true)).toBeUndefined();
     expect(validateAnswer({ categorical: { options: ['low'] } }, 3)).toEqual({ kind: 'invalidOption' });
   });
 
