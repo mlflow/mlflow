@@ -281,7 +281,11 @@ def test_chat_payload_to_responses_converts_image_turn():
             "role": "user",
             "content": [
                 {"type": "input_text", "text": "Fetched image:"},
-                {"type": "input_image", "image_url": "data:image/png;base64,AA=="},
+                {
+                    "type": "input_image",
+                    "image_url": "data:image/png;base64,AA==",
+                    "detail": "auto",
+                },
             ],
         }
     ]
@@ -405,7 +409,15 @@ def test_chat_payload_to_responses_flattens_named_tool_choice():
                 "status": "incomplete",
                 "incomplete_details": {"reason": "max_output_tokens"},
             },
-            r"incomplete response with no answer \(reason: max_output_tokens\)",
+            r"incomplete response \(reason: max_output_tokens\)",
+        ),
+        (
+            {
+                **_response([_message_output('{"result": true, "rationale": "Cor')]),
+                "status": "incomplete",
+                "incomplete_details": {"reason": "max_output_tokens"},
+            },
+            r"incomplete response \(reason: max_output_tokens\)",
         ),
     ],
 )
@@ -459,3 +471,60 @@ def test_responses_response_format_fallback_is_cached_per_api(monkeypatch):
     first, second = (call.kwargs["json"] for call in post.call_args_list)
     assert "text" in first
     assert "text" not in second
+
+
+def test_chat_payload_to_responses_merges_user_text_params():
+    request = _chat_payload_to_responses(
+        _payload(
+            response_format={"type": "json_schema", "json_schema": {"name": "R", "schema": {}}},
+            text={"verbosity": "low"},
+        ),
+        "m",
+    )
+    assert request["text"] == {
+        "verbosity": "low",
+        "format": {"type": "json_schema", "name": "R", "schema": {}},
+    }
+
+
+def test_chat_payload_to_responses_accepts_null_reasoning():
+    request = _chat_payload_to_responses(_payload(reasoning=None, reasoning_effort="low"), "m")
+    assert request["reasoning"] == {"effort": "low"}
+
+
+@pytest.mark.parametrize(
+    ("inference_params", "expected_effort", "expected_max_output_tokens"),
+    [
+        (None, None, None),
+        ({"temperature": 0.0}, "none", None),
+        ({"max_tokens": 100}, "none", 100),
+        ({"temperature": 0.0, "reasoning_effort": "low"}, "low", None),
+    ],
+)
+def test_responses_trace_judge_keeps_luna_sampling_rule(
+    send_request, agent_trace, inference_params, expected_effort, expected_max_output_tokens
+):
+    send_request.side_effect = [
+        _response([
+            {"type": "function_call", "call_id": "c1", "name": "get_trace_info", "arguments": "{}"}
+        ]),
+        _response([_message_output(json.dumps({"result": True, "rationale": "ok"}))]),
+    ]
+    judge = make_judge(
+        name="quality",
+        instructions="Is the agent in {{ trace }} correct?",
+        model="openai:/gpt-6-luna",
+        model_api="responses",
+        inference_params=inference_params,
+        feedback_value_type=bool,
+    )
+    assert judge(trace=agent_trace).value is True
+    for call in send_request.call_args_list:
+        payload = call.kwargs["payload"]
+        assert payload["tools"]
+        # Tools alone do not turn reasoning off on the Responses API.
+        assert payload.get("reasoning", {}).get("effort") == expected_effort
+        assert payload.get("max_output_tokens") == expected_max_output_tokens
+        assert payload.get("temperature") == (inference_params or {}).get("temperature")
+        assert "reasoning_effort" not in payload
+        assert "max_completion_tokens" not in payload

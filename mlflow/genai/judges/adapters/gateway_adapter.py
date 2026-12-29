@@ -200,7 +200,11 @@ def _to_responses_content(content: Any) -> Any:
         if part.get("type") == "text":
             parts.append({"type": "input_text", "text": part["text"]})
         elif part.get("type") == "image_url":
-            parts.append({"type": "input_image", "image_url": part["image_url"]["url"]})
+            parts.append({
+                "type": "input_image",
+                "image_url": part["image_url"]["url"],
+                "detail": part["image_url"].get("detail", "auto"),
+            })
         else:
             parts.append(part)
     return parts
@@ -248,10 +252,13 @@ def _chat_payload_to_responses(payload: dict[str, Any], model_name: str) -> dict
     if params.get("n") == 1:
         params.pop("n")
     if (effort := params.pop("reasoning_effort", None)) is not None:
-        request["reasoning"] = {**params.pop("reasoning", {}), "effort": effort}
+        request["reasoning"] = {**(params.pop("reasoning", None) or {}), "effort": effort}
     for key in ("max_completion_tokens", "max_tokens"):
         if (max_tokens := params.pop(key, None)) is not None:
             params.setdefault("max_output_tokens", max_tokens)
+    # Merge a user ``text`` (e.g. ``verbosity``) rather than letting it drop ``text.format``.
+    if text := params.pop("text", None):
+        request["text"] = {**text, **request.get("text", {})}
     request.update(params)
     return request
 
@@ -284,7 +291,7 @@ def _parse_responses_message(
         for item in output
         if item.get("type") == "function_call"
     ]
-    if not content and not tool_calls:
+    if not tool_calls:
         refusal = " ".join(
             part["refusal"]
             for item in output
@@ -292,12 +299,13 @@ def _parse_responses_message(
             for part in item.get("content") or []
             if part.get("type") == "refusal"
         )
-        if refusal:
+        if refusal and not content:
             raise MlflowException(f"The judge model refused to answer: {refusal}")
+        # A truncated answer is not valid JSON, so name the reason instead of a parse error.
         if response_data.get("status") == "incomplete":
             reason = (response_data.get("incomplete_details") or {}).get("reason", "unknown")
             raise MlflowException(
-                f"The judge model returned an incomplete response with no answer (reason: "
+                f"The judge model returned an incomplete response (reason: "
                 f"{reason}). If the reason is max_output_tokens, raise max_tokens or lower "
                 "reasoning_effort."
             )
@@ -792,11 +800,10 @@ class GatewayAdapter(BaseJudgeAdapter):
             judge_tools = list_judge_tools()
             tools = [tool.get_definition().to_dict() for tool in judge_tools]
 
-        if not use_responses_api:
-            # Chat Completions restrictions; the Responses API accepts tools with reasoning.
-            inference_params = _adapt_chat_params(
-                provider, model_name, inference_params, has_tools=bool(tools)
-            )
+        # The tools rule is Chat Completions only: the Responses API accepts tools with reasoning.
+        inference_params = _adapt_chat_params(
+            provider, model_name, inference_params, has_tools=bool(tools) and not use_responses_api
+        )
 
         # Each API rejects structured output on its own terms, so cache them separately.
         capability_key = f"{provider}/{model_name}" + ("/responses" if use_responses_api else "")
