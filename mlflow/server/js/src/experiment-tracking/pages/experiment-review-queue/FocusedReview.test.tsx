@@ -679,6 +679,27 @@ describe('FocusedReview with review queue managed parity on', () => {
     expect(submitButton()).toBeDisabled();
   });
 
+  it('drops a removed multi-select option once the reviewer edits the answer, then submits', async () => {
+    mockPriorAnswersResult = {
+      priorAnswers: [{ name: 'Tags', kind: 'feedback', value: ['medium'], valid: true }],
+      isLoading: false,
+      isFetching: false,
+    };
+    renderFocused([multiSelectSchema('s1', 'Tags', ['low', 'high'])], onSetStatus);
+
+    expect(screen.getByText('Select a valid option.')).toBeInTheDocument();
+    expect(submitButton()).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('combobox'));
+    fireEvent.click(within(screen.getByRole('listbox')).getByText('low'));
+
+    expect(screen.queryByText('Select a valid option.')).not.toBeInTheDocument();
+    expect(submitButton()).not.toBeDisabled();
+    fireEvent.click(screen.getByText('Submit'));
+    await waitFor(() => expect(onSetStatus).toHaveBeenCalledWith('COMPLETE'));
+    expect(mockCreateAssessment).toHaveBeenCalledWith(expect.objectContaining({ name: 'Tags', value: ['low'] }));
+  });
+
   it('replaces Exit review with a Close review button that leaves the review', () => {
     const onBack = jest.fn();
     renderFocused([passFailSchema()], onSetStatus, { onBack });

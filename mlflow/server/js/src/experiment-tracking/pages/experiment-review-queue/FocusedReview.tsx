@@ -793,7 +793,14 @@ export const FocusedReview = ({
                       <LabelSchemaInputRenderer
                         input={schema.input}
                         value={valueFor(schema.name)}
-                        onChange={(value) => {
+                        onChange={(changed) => {
+                          // The multi-select widget keeps selections it has no option for, so a
+                          // prior answer with a removed option could never be deselected.
+                          const categorical = schema.input.categorical;
+                          const value =
+                            isManagedParityEnabled && categorical?.multi_select && Array.isArray(changed)
+                              ? changed.filter((option) => categorical.options.includes(option))
+                              : changed;
                           setAnswer(schema.name, value);
                           if (
                             canReview &&
