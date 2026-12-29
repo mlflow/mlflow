@@ -331,3 +331,78 @@ def test_responses_context_window_error_prunes_and_retries(monkeypatch, agent_tr
     retried_input = post.call_args_list[2].kwargs["json"]["input"]
     assert not any(item.get("type") == "function_call" for item in retried_input)
     assert not any(item.get("type") == "function_call_output" for item in retried_input)
+
+
+def _payload(**params):
+    return {"messages": [{"role": "user", "content": "hi"}], **params}
+
+
+def test_chat_payload_to_responses_does_not_store_by_default():
+    assert _chat_payload_to_responses(_payload(), "gpt-5")["store"] is False
+    assert _chat_payload_to_responses(_payload(store=True), "gpt-5")["store"] is True
+
+
+def test_chat_payload_to_responses_maps_json_object_format():
+    request = _chat_payload_to_responses(_payload(response_format={"type": "json_object"}), "m")
+    assert request["text"] == {"format": {"type": "json_object"}}
+    assert "response_format" not in request
+
+
+@pytest.mark.parametrize(("n", "expected"), [(1, None), (2, 2)])
+def test_chat_payload_to_responses_drops_default_n(n, expected):
+    assert _chat_payload_to_responses(_payload(n=n), "m").get("n") == expected
+
+
+def test_chat_payload_to_responses_flattens_named_tool_choice():
+    tool = {
+        "type": "function",
+        "function": {"name": "get_trace_info", "parameters": {}, "strict": True},
+    }
+    request = _chat_payload_to_responses(
+        _payload(
+            tools=[tool],
+            tool_choice={"type": "function", "function": {"name": "get_trace_info"}},
+        ),
+        "m",
+    )
+    assert request["tool_choice"] == {"type": "function", "name": "get_trace_info"}
+    # A tool's own strict flag wins over the non-strict default.
+    assert request["tools"] == [
+        {"type": "function", "name": "get_trace_info", "parameters": {}, "strict": True}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("response", "error"),
+    [
+        (
+            _response([
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "refusal", "refusal": "I can't help with that."}],
+                }
+            ]),
+            "refused to answer: I can't help with that.",
+        ),
+        (
+            {
+                **_response([{"type": "reasoning", "id": "rs_1", "summary": []}]),
+                "status": "incomplete",
+                "incomplete_details": {"reason": "max_output_tokens"},
+            },
+            r"incomplete response with no answer \(reason: max_output_tokens\)",
+        ),
+    ],
+)
+def test_responses_judge_surfaces_empty_answer_reason(send_request, response, error):
+    send_request.return_value = response
+    judge = make_judge(
+        name="quality",
+        instructions="Is {{ outputs }} good?",
+        model="openai:/gpt-5",
+        model_api="responses",
+        feedback_value_type=bool,
+    )
+    with pytest.raises(MlflowException, match=error):
+        judge(outputs="4")

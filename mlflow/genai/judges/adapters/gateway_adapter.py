@@ -209,7 +209,8 @@ def _to_responses_content(content: Any) -> Any:
 def _chat_payload_to_responses(payload: dict[str, Any], model_name: str) -> dict[str, Any]:
     """Convert a payload from ``_build_request`` into an OpenAI Responses API request."""
     params = dict(payload)
-    request: dict[str, Any] = {"model": model_name, "input": []}
+    # Chat Completions does not store requests; keep that unless the caller sets ``store``.
+    request: dict[str, Any] = {"model": model_name, "input": [], "store": False}
     for msg in params.pop("messages"):
         if msg["role"] == "tool":
             request["input"].append({
@@ -235,10 +236,17 @@ def _chat_payload_to_responses(payload: dict[str, Any], model_name: str) -> dict
     if tools := params.pop("tools", None):
         # MLflow's judge tool schemas are not valid strict schemas.
         request["tools"] = [
-            {**tool["function"], "type": "function", "strict": False} for tool in tools
+            {"strict": False, **tool["function"], "type": "function"} for tool in tools
         ]
+    if isinstance(tool_choice := params.get("tool_choice"), dict) and "function" in tool_choice:
+        params["tool_choice"] = {"type": "function", "name": tool_choice["function"]["name"]}
     if response_format := params.pop("response_format", None):
-        request["text"] = {"format": {"type": "json_schema", **response_format["json_schema"]}}
+        request["text"] = {
+            "format": {"type": response_format["type"], **response_format.get("json_schema", {})}
+        }
+    # Chat Completions' default; the Responses API has no ``n``.
+    if params.get("n") == 1:
+        params.pop("n")
     if (effort := params.pop("reasoning_effort", None)) is not None:
         request["reasoning"] = {**params.pop("reasoning", {}), "effort": effort}
     for key in ("max_completion_tokens", "max_tokens"):
@@ -258,7 +266,7 @@ def _parse_responses_message(
     from mlflow.types.llm import ChatMessage
 
     output = response_data.get("output") or []
-    content = response_data.get("output_text") or "".join(
+    content = "".join(
         part.get("text", "")
         for item in output
         if item.get("type") == "message"
@@ -276,6 +284,23 @@ def _parse_responses_message(
         for item in output
         if item.get("type") == "function_call"
     ]
+    if not content and not tool_calls:
+        refusal = " ".join(
+            part["refusal"]
+            for item in output
+            if item.get("type") == "message"
+            for part in item.get("content") or []
+            if part.get("type") == "refusal"
+        )
+        if refusal:
+            raise MlflowException(f"The judge model refused to answer: {refusal}")
+        if response_data.get("status") == "incomplete":
+            reason = (response_data.get("incomplete_details") or {}).get("reason", "unknown")
+            raise MlflowException(
+                f"The judge model returned an incomplete response with no answer (reason: "
+                f"{reason}). If the reason is max_output_tokens, raise max_tokens or lower "
+                "reasoning_effort."
+            )
     usage = response_data.get("usage") or {}
     return ChatMessage(
         role="assistant",
