@@ -152,6 +152,47 @@ describe('useExperimentLoggedModelListPageTableColumns', () => {
       ]);
     });
 
+    it.each([
+      [
+        'step',
+        [
+          { step: 2, timestamp: 1 },
+          { step: 0, timestamp: 3 },
+          { step: 1, timestamp: 2 },
+        ],
+      ],
+      [
+        'timestamp for the same step',
+        [
+          { step: 0, timestamp: 3 },
+          { step: 0, timestamp: 1 },
+          { step: 0, timestamp: 2 },
+        ],
+      ],
+    ])('should display the latest metric value by %s', (_, [latest, ...older]) => {
+      const loggedModel: LoggedModelProto = {
+        info: { model_id: 'test-model-id' },
+        data: {
+          metrics: [
+            { ...createTestMetric('metric-1', 0.9, 'dataset-1'), ...older[0] },
+            { ...createTestMetric('metric-1', 0.5, 'dataset-1'), ...latest },
+            { ...createTestMetric('metric-1', 0.8, 'dataset-1'), ...older[1] },
+            // Later entry on another dataset
+            { ...createTestMetric('metric-1', 0.1, 'dataset-2'), step: 10, timestamp: 10 },
+          ],
+        },
+      };
+
+      const { columnDefs } = renderHook(
+        () => useExperimentLoggedModelListPageTableColumns({ loggedModels: [loggedModel] }),
+        { wrapper: ({ children }) => <IntlProvider locale="en">{children}</IntlProvider> },
+      ).result.current;
+
+      const datasetGroup = columnDefs.find(({ headerName }) => headerName === 'dataset-1 (#123)') as ColGroupDef;
+      const [metricColumn] = datasetGroup.children as ColDef[];
+      expect((metricColumn.valueGetter as any)({ data: loggedModel })).toBe(0.5);
+    });
+
     it('should render clickable column headers', async () => {
       const hookResult = renderTestHook();
       const onDatasetClicked = jest.fn();
