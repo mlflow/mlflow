@@ -178,10 +178,12 @@ class InstructionsJudge(Judge):
                            provider's usual route and detects System One Gateway endpoints.
             max_iterations: Optional cap on this judge's tool-calling loop. None uses the
                            ``MLFLOW_JUDGE_MAX_ITERATIONS`` environment variable. Must be a
-                           positive integer.
+                           positive integer. A registered judge stores this value, so it also
+                           replaces the environment limit when the judge runs server-side.
             tools: Optional tools offered to a ``{{ trace }}`` judge. None offers every
-                           registered tool; an empty list offers none. A judge with custom
-                           tools cannot be serialized or registered.
+                           registered tool; an empty list offers none (including when a
+                           judge falls back to trace mode). A judge with custom tools cannot be
+                           serialized or registered.
             kwargs: Additional configuration parameters
         """
         aggregations = kwargs.pop("aggregations", None)
@@ -718,6 +720,12 @@ class InstructionsJudge(Judge):
 
         if is_fallback_to_trace_mode:
             _logger.debug("Using trace-based (agentic) judge mode via fallback.")
+            if self._tools == []:
+                _logger.warning(
+                    f"Judge '{self.name}' fell back to trace-based mode but has `tools=[]`. "
+                    "The trace can only be read through tools, so the judge will not be able "
+                    "to inspect it."
+                )
         elif is_trace_based:
             _logger.debug("Using trace-based (agentic) judge mode.")
         else:
@@ -759,7 +767,7 @@ class InstructionsJudge(Judge):
                 inference_params=self._inference_params,
                 base_url=self._base_url,
                 extra_headers=self._extra_headers,
-                max_iterations=self._max_iterations,
+                max_iterations=self._max_iterations if is_trace_based else None,
                 tool_registry=tool_registry,
             )
 

@@ -2339,6 +2339,20 @@ def test_no_fallback_when_trace_has_root_data(mock_invoke_judge_model):
     assert captured["trace"] is None
 
 
+def test_fallback_with_empty_tools_warns(mock_invoke_judge_model):
+    judge = make_judge(
+        name="test_judge",
+        instructions="Evaluate if {{ inputs }} matches {{ outputs }}",
+        feedback_value_type=str,
+        model="openai:/gpt-4",
+        tools=[],
+    )
+    with mock.patch("mlflow.genai.judges.instructions_judge._logger") as mock_logger:
+        judge(trace=_create_otel_trace_without_root_inputs_outputs())
+    mock_logger.warning.assert_called_once()
+    assert "tools=[]" in mock_logger.warning.call_args.args[0]
+
+
 def test_fallback_still_validates_expectations():
     judge = make_judge(
         name="test_judge",
