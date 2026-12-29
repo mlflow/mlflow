@@ -336,9 +336,13 @@ def test_batch_update_label_schemas_rejects_entry_missing_a_field(update):
     request_message = BatchUpdateLabelSchemas(experiment_id="1", updates=[update])
     with (
         mock.patch(f"{_BASE_PATCH}._get_tracking_store") as mock_store,
-        mock.patch(f"{_BASE_PATCH}._get_request_message", return_value=request_message),
+        mock.patch(
+            f"{_BASE_PATCH}._get_request_message", return_value=request_message
+        ) as mock_request,
     ):
         response = _batch_update_label_schemas()
+        mock_request.assert_called_once()
+        mock_store.assert_not_called()
         assert response.status_code == 400
         assert json.loads(response.get_data())["error_code"] == "INVALID_PARAMETER_VALUE"
         mock_store.return_value.batch_update_label_schemas.assert_not_called()
@@ -353,11 +357,15 @@ def test_batch_update_label_schemas_maps_concurrent_change_to_conflict():
         "changed concurrently", error_code=ABORTED
     )
     with (
-        mock.patch(f"{_BASE_PATCH}._get_tracking_store", return_value=store),
-        mock.patch(f"{_BASE_PATCH}._get_request_message", return_value=request_message),
+        mock.patch(f"{_BASE_PATCH}._get_tracking_store", return_value=store) as mock_get_store,
+        mock.patch(
+            f"{_BASE_PATCH}._get_request_message", return_value=request_message
+        ) as mock_request,
     ):
         response = _batch_update_label_schemas()
 
+    mock_get_store.assert_called_once()
+    mock_request.assert_called_once()
     store.batch_update_label_schemas.assert_called_once()
     assert response.status_code == 409
     assert json.loads(response.get_data())["error_code"] == "ABORTED"
