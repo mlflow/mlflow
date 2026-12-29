@@ -3498,6 +3498,15 @@ def test_search_logged_models(mlflow_client: MlflowClient):
 
     assert [m.name for m in models] == [model_1.name]
 
+    # datasets without the optional digest
+    for filter_string in (None, "metrics.metric > 0"):
+        models = mlflow_client.search_logged_models(
+            experiment_ids=[exp_id],
+            filter_string=filter_string,
+            datasets=[{"dataset_name": "dataset"}],
+        )
+        assert [m.name for m in models] == [model_1.name]
+
     # order_by
     models = mlflow_client.search_logged_models(
         experiment_ids=[exp_id],
