@@ -79,10 +79,13 @@ def _checked_feedback_outcomes(
         if scorer_name is None:
             continue
         if feedback := a.get("feedback"):
+            error = feedback.get("error") or {}
             outcomes.setdefault(a["assessment_name"], []).append(
                 _FeedbackOutcome(
                     value=feedback.get("value"),
-                    error_message=(feedback.get("error") or {}).get("error_message"),
+                    # The message is optional and empty for exceptions such as TimeoutError(), so
+                    # fall back to the code to keep the error distinct from an unscored row.
+                    error_message=error.get("error_message") or error.get("error_code"),
                     rationale=a.get("rationale"),
                     scorer_name=scorer_name,
                 )

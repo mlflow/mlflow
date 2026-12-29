@@ -21,6 +21,7 @@ import pytest
 import mlflow
 from mlflow.entities import Document
 from mlflow.entities.assessment import Expectation, Feedback
+from mlflow.entities.assessment_error import AssessmentError
 from mlflow.entities.assessment_source import AssessmentSource, AssessmentSourceType
 from mlflow.entities.dataset_record_source import DatasetRecordSource
 from mlflow.entities.span import SpanType
@@ -756,6 +757,40 @@ def test_evaluate_errored_scorer_fails_not_silently_passes(server_config):
     assert not result.passed
     assert "boom" in result.reason
     assert "kaboom" in result.reason
+
+
+def _raise_error_without_message():
+    raise TimeoutError
+
+
+def _return_error_without_message():
+    return Feedback(error=AssessmentError(error_code="JUDGE_TIMEOUT"))
+
+
+@pytest.mark.parametrize(
+    ("fail", "expected_reason"),
+    [
+        (_raise_error_without_message, "flaky: SCORER_ERROR"),
+        (_return_error_without_message, "flaky: JUDGE_TIMEOUT"),
+    ],
+)
+def test_evaluate_scorer_error_without_message_on_one_row_does_not_pass(
+    server_config, fail, expected_reason
+):
+    @scorer
+    def flaky(outputs):
+        return True if outputs == "good" else fail()
+
+    result = mlflow.genai.evaluate(
+        data=[
+            {"inputs": {"q": "x"}, "outputs": "good"},
+            {"inputs": {"q": "y"}, "outputs": "slow"},
+        ],
+        scorers=[flaky],
+    )
+    assert result.metrics["flaky/error_count"] == 1
+    assert not result.passed
+    assert result.reason == expected_reason
 
 
 @pytest.mark.parametrize("unscored_value", [None, float("nan")])
