@@ -773,6 +773,7 @@ def _migrate_logged_model_metrics(
     session: Session, metrics_dir: Path, model_id: str, exp_id: int, stats: MigrationStats
 ) -> None:
     all_metrics = read_metric_lines(metrics_dir)
+    run_exp_ids: dict[str, int] = {}
 
     for key, lines in all_metrics.items():
         seen: set[tuple[Any, ...]] = set()
@@ -797,6 +798,12 @@ def _migrate_logged_model_metrics(
                 continue
             seen.add(metric_id)
 
+            # Like `SqlAlchemyStore`, store the experiment of the run that logged the metric, which
+            # can differ from the model's. Fall back to the model's if the run wasn't migrated.
+            if run_id not in run_exp_ids:
+                run_exp_id = session.query(SqlRun.experiment_id).filter_by(run_uuid=run_id).scalar()
+                run_exp_ids[run_id] = exp_id if run_exp_id is None else run_exp_id
+
             session.add(
                 SqlLoggedModelMetric(
                     model_id=model_id,
@@ -804,7 +811,7 @@ def _migrate_logged_model_metrics(
                     metric_timestamp_ms=int(ts),
                     metric_step=int(step),
                     metric_value=value,
-                    experiment_id=exp_id,
+                    experiment_id=run_exp_ids[run_id],
                     run_id=run_id,
                     dataset_uuid=None,
                     dataset_name=dataset_name,

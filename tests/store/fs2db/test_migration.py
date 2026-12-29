@@ -332,15 +332,29 @@ def test_migrate_logged_model_metrics_from_run_in_another_experiment(
     monkeypatch.setenv("MLFLOW_ALLOW_FILE_STORE", "true")
     source = tmp_path / "mlruns"
     src = MlflowClient(tracking_uri=source.as_uri())
-    model = src.create_logged_model(src.create_experiment("train"), name="model")
-    run_id = src.create_run(src.create_experiment("eval")).info.run_id
-    src.log_metric(run_id, "accuracy", 0.9, timestamp=1, step=0, model_id=model.model_id)
+    exp_ids = [FileStore.DEFAULT_EXPERIMENT_ID, src.create_experiment("exp")]
+    # Log in both directions so that one of the runs belongs to an experiment that is migrated
+    # after the model's, whatever order the experiments are migrated in
+    expected = {}
+    for model_exp_id, run_exp_id in (exp_ids, reversed(exp_ids)):
+        model_id = src.create_logged_model(model_exp_id, name="model").model_id
+        run_id = src.create_run(run_exp_id).info.run_id
+        src.log_metric(run_id, "accuracy", 0.9, timestamp=1, step=0, model_id=model_id)
+        expected[model_id] = (run_id, int(run_exp_id))
 
     target_uri = f"sqlite:///{tmp_path / 'target.db'}"
     migrate(source, target_uri, progress=False)
 
-    [metric] = MlflowClient(tracking_uri=target_uri).get_logged_model(model.model_id).metrics
-    assert (metric.key, metric.value, metric.run_id) == ("accuracy", 0.9, run_id)
+    dst = MlflowClient(tracking_uri=target_uri)
+    for model_id, (run_id, _) in expected.items():
+        [metric] = dst.get_logged_model(model_id).metrics
+        assert (metric.key, metric.value, metric.run_id) == ("accuracy", 0.9, run_id)
+    with create_engine(target_uri).connect() as conn:
+        rows = conn.execute(
+            text("SELECT model_id, run_id, experiment_id FROM logged_model_metrics")
+        ).all()
+    # Like `SqlAlchemyStore`, store the experiment of the run rather than the model's
+    assert {model_id: (run_id, exp_id) for model_id, run_id, exp_id in rows} == expected
 
 
 def test_migrate_traces_truncates_legacy_promoted_dimensions(tmp_path: Path) -> None:
