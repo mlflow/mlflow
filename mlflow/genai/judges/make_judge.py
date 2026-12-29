@@ -1,12 +1,14 @@
 import types
-from typing import Any, Literal, Union, get_args, get_origin
+from typing import TYPE_CHECKING, Any, Literal, Union, get_args, get_origin
 
 from mlflow.genai.judges.base import Judge
 from mlflow.genai.judges.instructions_judge import InstructionsJudge
 from mlflow.genai.judges.model_api import ModelAPI
-from mlflow.genai.judges.tools.base import JudgeTool
 from mlflow.telemetry.events import MakeJudgeEvent
 from mlflow.telemetry.track import record_usage_event
+
+if TYPE_CHECKING:
+    from mlflow.genai.judges.tools.base import JudgeTool
 
 
 def _is_optional_pb_value_type(t: Any, pb_value_types: tuple[type, ...]) -> bool:
@@ -126,7 +128,7 @@ def make_judge(
     session_level: str | None = None,
     model_api: ModelAPI | str = ModelAPI.DEFAULT,
     max_iterations: int | None = None,
-    tools: list[JudgeTool] | None = None,
+    tools: list["JudgeTool"] | None = None,
 ) -> Judge:
     """
     Create a custom MLflow judge instance.
@@ -219,10 +221,13 @@ def make_judge(
                         ``None`` (default) offers every tool in the global registry: the
                         built-in tools plus any added with ``register_judge_tool``. A list
                         offers exactly those tools, and the judge invokes them from that list
-                        rather than the global registry. An empty list offers no tools; since
-                        the trace can only be read through tools, such a judge cannot inspect
-                        its trace and a warning is logged. A judge with custom ``tools`` is
-                        not serializable, so ``register`` and ``model_dump`` raise.
+                        rather than the global registry. Tool names must be unique. An empty
+                        list offers no tools; since the trace can only be read through tools,
+                        a judge whose instructions contain ``{{ trace }}`` cannot inspect its
+                        trace then, and a warning is logged at creation. ``tools`` has no
+                        effect on a judge that does not read a trace. A judge with custom
+                        ``tools`` is not serializable, so ``register`` and ``model_dump``
+                        raise.
 
     Returns:
         An InstructionsJudge instance configured with the provided parameters
