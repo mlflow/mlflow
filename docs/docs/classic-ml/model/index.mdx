@@ -130,9 +130,14 @@ inference:
     format_version: 1
     backend: onnxruntime
     path: model.onnx
+    requires:
+      onnx_ir_version: 8
+      onnx_opset: 17
 ```
 
-The serving system may use this file instead of the Python model, but only for a batchable model.
+`requires` records the ONNX IR version and the opsets the file uses (`onnx_ml_opset` appears when
+the model imports `ai.onnx.ml`). The serving system may use this file instead of the Python model,
+but only for a batchable model and only when its onnxruntime supports those versions.
 
 `inference` is different from `model_config`, which holds settings that the model reads at runtime
 and that can be overridden when the model is loaded. It is also separate from `metadata`, which is

@@ -10,7 +10,12 @@ from mlflow.models import Model
 from mlflow.onnx._triton import native_form_problem
 
 W = numpy_helper.from_array(np.ones((8, 4), dtype=np.float32), "w")
-FORM = {"format_version": 1, "backend": "onnxruntime", "path": "model.onnx"}
+FORM = {
+    "format_version": 1,
+    "backend": "onnxruntime",
+    "path": "model.onnx",
+    "requires": {"onnx_ir_version": onnx.IR_VERSION, "onnx_opset": 17},
+}
 
 
 def _model(
@@ -87,6 +92,26 @@ def test_form_is_recorded_for_a_domain_defined_by_a_local_function():
     )
     onnx.checker.check_model(model)
     assert native_form_problem(model) is None
+
+
+def test_requires_records_the_ml_opset_when_the_model_imports_it(tmp_path):
+    model = _model(opsets=(("", 17), ("ai.onnx.ml", 3)))
+    assert _saved_inference(model, tmp_path)["triton"]["requires"] == {
+        "onnx_ir_version": onnx.IR_VERSION,
+        "onnx_opset": 17,
+        "onnx_ml_opset": 3,
+    }
+
+
+def test_requires_reads_the_default_opset_written_as_ai_onnx(tmp_path):
+    model = _model(opsets=(("ai.onnx", 15),))
+    assert _saved_inference(model, tmp_path)["triton"]["requires"]["onnx_opset"] == 15
+
+
+def test_requires_records_the_ir_version_the_file_was_written_with(tmp_path):
+    model = _model()
+    model.ir_version = 8
+    assert _saved_inference(model, tmp_path)["triton"]["requires"]["onnx_ir_version"] == 8
 
 
 def test_declared_but_unused_domain_does_not_block_the_form():

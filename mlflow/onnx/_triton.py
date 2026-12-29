@@ -9,6 +9,9 @@ The form is written only when the file itself can be served by Triton with dynam
 - every graph input and output is a tensor of a type Triton supports, with a known rank and a
   variable first dimension, which Triton uses as the batch dimension.
 
+The form also records, under ``requires``, the ONNX IR version and opsets the file was written
+with, so that a serving system can keep a file its onnxruntime is too old for off the native path.
+
 What the form doesn't decide is left to the serving system, which reads the MLmodel file: whether
 the model is batchable (``inference.batchable``) and whether the python path would give the same
 answers (pyfunc code, ``onnx_session_options``, execution providers, column-based signatures).
@@ -23,6 +26,7 @@ from mlflow.models.inference import (
     TRITON_FORMAT_VERSION,
     TRITON_FORMAT_VERSION_KEY,
     TRITON_PATH,
+    TRITON_REQUIRES,
 )
 
 _logger = logging.getLogger(__name__)
@@ -111,6 +115,18 @@ def native_form_problem(onnx_model):
     return None
 
 
+def _requires(onnx_model):
+    """The ONNX IR version and opsets the runtime must support to load ``onnx_model``."""
+    opsets = {o.domain: o.version for o in onnx_model.opset_import}
+    requires = {"onnx_ir_version": int(onnx_model.ir_version)}
+    # The default domain is written as "" or, less often, "ai.onnx".
+    if (default := opsets.get("", opsets.get("ai.onnx"))) is not None:
+        requires["onnx_opset"] = int(default)
+    if (ml := opsets.get("ai.onnx.ml")) is not None:
+        requires["onnx_ml_opset"] = int(ml)
+    return requires
+
+
 def _maybe_record_triton_form(mlflow_model, onnx_model, model_data_subpath):
     """
     Record ``inference.triton`` for the saved ONNX file when Triton can run it natively. Never
@@ -138,6 +154,7 @@ def _maybe_record_triton_form(mlflow_model, onnx_model, model_data_subpath):
         TRITON_FORMAT_VERSION_KEY: TRITON_FORMAT_VERSION,
         TRITON_BACKEND: TRITON_BACKEND_ONNXRUNTIME,
         TRITON_PATH: model_data_subpath,
+        TRITON_REQUIRES: _requires(onnx_model),
     }
     try:
         mlflow_model.inference = {**inference, TRITON: form}
