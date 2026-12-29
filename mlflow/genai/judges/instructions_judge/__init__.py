@@ -43,6 +43,7 @@ from mlflow.genai.judges.utils import (
     invoke_judge_model,
     validate_judge_model,
 )
+from mlflow.genai.judges.utils.prompt_utils import is_pydantic_model_type
 from mlflow.genai.scorers.base import (
     _SERIALIZATION_VERSION,
     ScorerKind,
@@ -82,10 +83,6 @@ def _attribute_gateway_calls(call):
             return call(self, *args, **kwargs)
 
     return wrapper
-
-
-def _is_pydantic_model_type(t: Any) -> bool:
-    return isinstance(t, type) and issubclass(t, pydantic.BaseModel)
 
 
 class InstructionsJudge(Judge):
@@ -788,15 +785,17 @@ class InstructionsJudge(Judge):
         else:
             feedback = _invoke_chat()
 
-        if _is_pydantic_model_type(self._feedback_value_type) and feedback.error is None:
+        if is_pydantic_model_type(self._feedback_value_type) and feedback.error is None:
             try:
                 answer = self._feedback_value_type.model_validate(feedback.value)
-            except pydantic.ValidationError as e:
+            except Exception as e:
+                # Also wraps errors a user validator raises that pydantic doesn't (e.g. TypeError).
                 raise MlflowException(
                     f"Judge answer does not match {self._feedback_value_type.__name__}: {e}"
                 ) from e
-            # Feedback values are logged as JSON, so keep the plain dict, not the model.
-            feedback.value = answer.model_dump(mode="json")
+            # Feedback values are logged as JSON, so keep the plain dict, not the model. Use the
+            # aliases so the keys match the schema the model was asked to answer in.
+            feedback.value = answer.model_dump(mode="json", by_alias=True)
 
         # Surface the judge instructions in assessment metadata so the UI can
         # show the criterion that was evaluated alongside each result.
@@ -1072,7 +1071,7 @@ class InstructionsJudge(Judge):
             "instructions": self._instructions,
             "model": self._model,
         }
-        if _is_pydantic_model_type(self._feedback_value_type):
+        if is_pydantic_model_type(self._feedback_value_type):
             raise MlflowException.invalid_parameter_value(
                 f"Judge '{self.name}' uses a pydantic BaseModel feedback_value_type "
                 f"({self._feedback_value_type.__name__}) and cannot be serialized or registered. "

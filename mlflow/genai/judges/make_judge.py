@@ -2,8 +2,9 @@ import types
 from typing import Any, Literal, Union, get_args, get_origin
 
 from mlflow.genai.judges.base import Judge
-from mlflow.genai.judges.instructions_judge import InstructionsJudge, _is_pydantic_model_type
+from mlflow.genai.judges.instructions_judge import InstructionsJudge
 from mlflow.genai.judges.model_api import ModelAPI
+from mlflow.genai.judges.utils.prompt_utils import is_pydantic_model_type
 from mlflow.telemetry.events import MakeJudgeEvent
 from mlflow.telemetry.track import record_usage_event
 
@@ -38,7 +39,16 @@ def _validate_feedback_value_type(feedback_value_type: Any) -> None:
 
     from mlflow.entities.assessment import PbValueType
 
-    if _is_pydantic_model_type(feedback_value_type):
+    if is_pydantic_model_type(feedback_value_type):
+        try:
+            feedback_value_type.model_json_schema()
+        except Exception as e:
+            from mlflow.exceptions import MlflowException
+
+            raise MlflowException.invalid_parameter_value(
+                f"feedback_value_type {feedback_value_type.__name__} has no JSON schema, so the "
+                f"judge can't ask the model for it: {e}"
+            ) from e
         return
 
     # Check for basic PbValueType (float, int, str, bool)
@@ -163,8 +173,11 @@ def make_judge(
                           validated answer as a JSON-compatible dict
                           (``model_dump(mode="json")``). Use it to answer several items in
                           one call, e.g. a model with a ``units: list[Answer]`` field. An answer
-                          that fails validation raises an ``MlflowException``. Judges with a
-                          BaseModel type cannot be serialized or registered.
+                          that fails validation raises an ``MlflowException``. Keys follow
+                          field aliases where set. The bare ``BaseModel`` class is rejected.
+                          A judge with a BaseModel type cannot be serialized or registered:
+                          ``evaluate()`` records no scorer definition digest for it, and
+                          ensembles or optimizers that serialize their judges raise.
         inference_params: Optional dictionary of inference parameters to pass to the model
                         (e.g., temperature, top_p, max_tokens). These parameters allow
                         fine-grained control over the model's behavior during evaluation.
