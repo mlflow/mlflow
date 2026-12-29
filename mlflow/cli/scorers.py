@@ -1,4 +1,6 @@
 import json
+import sys
+from contextlib import redirect_stdout
 from typing import Any, Literal
 
 import click
@@ -286,3 +288,171 @@ def register_llm_judge(
         f"Successfully created and registered judge scorer '{registered_judge.name}' "
         f"in experiment {experiment_id}"
     )
+
+
+@commands.command("align")
+@mlflow_mcp(tool_name="align_scorer")
+@click.option(
+    "--experiment-id",
+    "-x",
+    envvar=MLFLOW_EXPERIMENT_ID.name,
+    required=True,
+    help="Experiment containing the traces. Can be set via MLFLOW_EXPERIMENT_ID env var.",
+)
+@click.option("--scorer-name", "-n", required=True, help="Name of the registered scorer to align.")
+@click.option("--model", "-m", default=None, help="Model URI for the alignment optimizer.")
+@click.option(
+    "--embedding-model",
+    default=None,
+    help="Embedding model URI for MemAlign. Defaults to MemAlign's default.",
+)
+@click.option(
+    "--optimizer",
+    type=click.Choice(["memalign", "gepa", "simba"]),
+    default="memalign",
+    help="Alignment optimizer to use.",
+)
+@click.option("--max-traces", type=click.INT, default=50, help="Maximum recent traces to review.")
+@click.option("--filter-string", default=None, help="Trace search filter.")
+@click.option(
+    "--test-fraction",
+    type=click.FLOAT,
+    default=0.3,
+    help="Fraction of labeled traces held out for testing.",
+)
+@click.option(
+    "--seed",
+    type=int,
+    default=0,
+    help=(
+        "Seed for the train/test split; keep it fixed across reruns so traces stay on the "
+        "same side."
+    ),
+)
+@click.option(
+    "--output",
+    type=click.Choice(["table", "json"]),
+    default="table",
+    help="Output format: 'table' for formatted table (default) or 'json' for JSON format",
+)
+def align(
+    experiment_id: str,
+    scorer_name: str,
+    model: str | None,
+    embedding_model: str | None,
+    optimizer: Literal["memalign", "gepa", "simba"],
+    max_traces: int,
+    filter_string: str | None,
+    test_fraction: float,
+    seed: int,
+    output: Literal["table", "json"],
+) -> None:
+    """Align a registered scorer with human feedback from review queues.
+
+    Register the scorer first with ``mlflow scorers register-llm-judge``.
+
+    \b
+    Examples:
+
+    .. code-block:: bash
+
+        mlflow scorers align -x 123 --scorer-name relevance --optimizer gepa
+    """
+    from mlflow.cli.scorer_alignment import align_scorer
+
+    with redirect_stdout(sys.stderr):
+        result = align_scorer(
+            experiment_id=experiment_id,
+            scorer_name=scorer_name,
+            model=model,
+            embedding_model=embedding_model,
+            optimizer=optimizer,
+            max_traces=max_traces,
+            filter_string=filter_string,
+            test_fraction=test_fraction,
+            seed=seed,
+        )
+    if output == "json":
+        click.echo(json.dumps(result, indent=2))
+    elif result["status"] == "awaiting_labels":
+        click.echo(result["message"])
+    else:
+        rows = [
+            [
+                key,
+                f"{result[key]['agreement']:.3f}",
+                str(result[key]["n_scored"]),
+                str(result[key]["n_errored"]),
+            ]
+            for key in ("baseline", "aligned")
+        ]
+        click.echo(_create_table(rows, headers=["Scorer", "Test agreement", "Traces", "Errors"]))
+        click.echo(result["message"])
+
+
+@commands.command("evaluate")
+@mlflow_mcp(tool_name="evaluate_scorer")
+@click.option(
+    "--experiment-id",
+    "-x",
+    envvar=MLFLOW_EXPERIMENT_ID.name,
+    required=True,
+    help=(
+        "Experiment containing the traces to evaluate. Can be set via MLFLOW_EXPERIMENT_ID env var."
+    ),
+)
+@click.option(
+    "--scorer-name", "-n", required=True, help="Name of the registered scorer to evaluate."
+)
+@click.option("--repeats", type=click.INT, default=5, help="Scorer runs per trace.")
+@click.option("--max-traces", type=click.INT, default=50, help="Maximum human-labeled traces.")
+@click.option(
+    "--output",
+    type=click.Choice(["table", "json"]),
+    default="table",
+    help="Output format: 'table' for formatted table (default) or 'json' for JSON format",
+)
+def evaluate(
+    experiment_id: str,
+    scorer_name: str,
+    repeats: int,
+    max_traces: int,
+    output: Literal["table", "json"],
+) -> None:
+    """Measure a scorer's agreement with human feedback on traces.
+
+    Scores all labeled traces, including ones used to align the scorer.
+
+    \b
+    Examples:
+
+    .. code-block:: bash
+
+        mlflow scorers evaluate -x 123 --scorer-name relevance --output json
+    """
+    from mlflow.cli.scorer_alignment import evaluate_scorer
+
+    with redirect_stdout(sys.stderr):
+        summary = evaluate_scorer(
+            experiment_id=experiment_id,
+            scorer_name=scorer_name,
+            repeats=repeats,
+            max_traces=max_traces,
+        )
+    if output == "json":
+        click.echo(json.dumps(summary, indent=2))
+        return
+    rows = [
+        [
+            key.replace("_", " "),
+            f"{value:.3f}"
+            if isinstance(value, float)
+            else str(value if value is not None else "n/a"),
+        ]
+        for key, value in summary.items()
+        if key != "per_class"
+    ]
+    for label, metrics in summary.get("per_class", {}).items():
+        for metric, value in metrics.items():
+            rows.append([f"class {label!r} {metric}", f"{value:.3f}"])
+    click.echo(_create_table(rows, headers=["metric", "value"]))
