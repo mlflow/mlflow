@@ -207,8 +207,12 @@ def make_judge(
                         Decision models return probabilities but no rationale and do not support
                         ``{{ trace }}`` tool calling. ``ModelAPI.CHAT_COMPLETIONS`` requires
                         the chat route. ``ModelAPI.RESPONSES`` uses OpenAI's Responses API
-                        (``openai:/`` models only), including for ``{{ trace }}`` tool calling.
-                        String values are also accepted.
+                        (``openai:/`` models only), including for ``{{ trace }}`` tool calling,
+                        for reasoning models that accept tools with ``reasoning_effort`` only
+                        there. With ``RESPONSES``, a ``base_url`` ending in
+                        ``/chat/completions`` has that suffix replaced by ``/responses``, and any
+                        other ``base_url`` not ending in ``/responses`` gets ``/responses``
+                        appended. String values are also accepted.
 
     Returns:
         An InstructionsJudge instance configured with the provided parameters
