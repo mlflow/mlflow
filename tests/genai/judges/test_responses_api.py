@@ -9,6 +9,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.genai.judges import ModelAPI, make_judge, meets_guidelines
 from mlflow.genai.judges.adapters import gateway_adapter
 from mlflow.genai.judges.adapters.gateway_adapter import _chat_payload_to_responses
+from mlflow.genai.judges.adapters.utils import is_context_window_error
 from mlflow.genai.scorers import ExpectationsGuidelines, Guidelines
 from mlflow.genai.scorers.base import Scorer
 from mlflow.tracing.constant import AssessmentMetadataKey
@@ -528,3 +529,14 @@ def test_responses_trace_judge_keeps_luna_sampling_rule(
         assert payload.get("temperature") == (inference_params or {}).get("temperature")
         assert "reasoning_effort" not in payload
         assert "max_completion_tokens" not in payload
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("Your input exceeds the context window of this model.", True),
+        ("Set a context window size in your request settings.", False),
+    ],
+)
+def test_context_window_match_is_specific(message, expected):
+    assert is_context_window_error(message) is expected
