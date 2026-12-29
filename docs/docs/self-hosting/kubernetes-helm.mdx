@@ -36,6 +36,8 @@ helm install mlflow oci://ghcr.io/mlflow/charts/mlflow \
   --create-namespace
 ```
 
+> These commands need a backend store. Set `mlflow.backendStoreUri` or `mlflow.backendStoreUriFrom`, or the install fails. For a working example, see Quick Start.
+
 Available versions are listed under the [mlflow organization packages](https://github.com/orgs/mlflow/packages).
 Each stable MLflow release publishes a chart after its Docker images succeed;
 release candidates do not publish charts. Chart version and `appVersion` both
@@ -68,7 +70,8 @@ The simplest path — no external database or object store required. MLflow stor
 ### 1. Install the chart
 
 ```bash
-helm install mlflow ./charts \
+helm install mlflow oci://ghcr.io/mlflow/charts/mlflow \
+  --version <version> \
   --namespace mlflow \
   --create-namespace \
   --set storage.enabled=true \

@@ -33,6 +33,8 @@ helm install mlflow oci://ghcr.io/mlflow/charts/mlflow \
   --create-namespace
 ```
 
+> These commands need a backend store. Set `mlflow.backendStoreUri` or `mlflow.backendStoreUriFrom`, or the install fails. For a working example, see Quick Start.
+
 Available versions are listed under the [mlflow organization packages](https://github.com/orgs/mlflow/packages).
 Each stable MLflow release publishes its chart after the Docker images succeed.
 Chart version and `appVersion` both match the MLflow version: chart `X.Y.Z`
@@ -63,7 +65,8 @@ helm install mlflow ./charts \
 The simplest way to get a shared MLflow instance running on a cluster — no external database or object store required. MLflow stores metadata in SQLite and artifacts on a PersistentVolumeClaim:
 
 ```bash
-helm install mlflow ./charts \
+helm install mlflow oci://ghcr.io/mlflow/charts/mlflow \
+  --version <version> \
   --namespace mlflow \
   --create-namespace \
   --set storage.enabled=true \
