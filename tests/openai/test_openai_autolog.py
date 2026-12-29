@@ -2,6 +2,7 @@ import asyncio
 import json
 import re
 import sys
+import weakref
 from unittest import mock
 
 import openai
@@ -562,6 +563,64 @@ async def test_completions_streaming_close(client, use_context_manager, num_chun
             span.outputs["choices"][0]["message"]["content"] if api == "chat" else span.outputs
         )
         assert content == ("Hello" if num_chunks == 1 else "Hello world")
+
+
+@pytest.mark.parametrize("client", [True], indirect=True)
+def test_chat_completions_streaming_close_on_drop(client):
+    mlflow.openai.autolog()
+    chunk = ChatCompletionChunk.model_validate({
+        "id": "chatcmpl-123",
+        "object": "chat.completion.chunk",
+        "created": 1677652288,
+        "model": "gpt-4o-mini",
+        "choices": [{"index": 0, "delta": {"content": "Hello"}, "finish_reason": None}],
+    })
+    is_closed = []
+
+    # In openai < 3.74.1, the iterator owns the stream, so the stream is in a reference cycle even
+    # without autologging. Use an iterator that owns only the response, as newer versions do.
+    def chunks(response):
+        try:
+            yield chunk
+            yield chunk
+        finally:
+            response.close()
+            is_closed.append(response.is_closed)
+
+    with mock.patch.object(openai.Stream, "__stream__", lambda self: chunks(self.response)):
+        stream = client.chat.completions.create(
+            messages=[{"role": "user", "content": "test"}], model="gpt-4o-mini", stream=True
+        )
+        next(stream)
+
+    stream_ref = weakref.ref(stream)
+    del stream
+    assert is_closed == [True]
+    assert stream_ref() is None
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "OK"
+    span = traces[0].data.spans[0]
+    assert len(span.events) == 1
+    assert span.outputs["choices"][0]["message"]["content"] == "Hello"
+
+
+@pytest.mark.parametrize("client", [True], indirect=True)
+def test_chat_completions_streaming_close_after_drop(client):
+    mlflow.openai.autolog()
+    stream = client.chat.completions.create(
+        messages=[{"role": "user", "content": "test"}], model="gpt-4o-mini", stream=True
+    )
+    response = stream.response
+    close = stream.close
+    del stream
+    close()
+
+    assert response.is_closed
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "OK"
 
 
 @pytest.mark.asyncio
