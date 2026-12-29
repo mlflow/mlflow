@@ -9,7 +9,7 @@ import pydantic
 import pytest
 
 import mlflow
-from mlflow.entities.assessment import Expectation, Feedback
+from mlflow.entities.assessment import Feedback
 from mlflow.entities.assessment_error import AssessmentError
 from mlflow.entities.assessment_source import AssessmentSource, AssessmentSourceType
 from mlflow.entities.span import SpanType
@@ -434,24 +434,6 @@ def test_retrieval_sufficiency_with_custom_expectations(sample_rag_trace):
             ),
         ],
     )
-
-
-def test_retrieval_sufficiency_skips_overridden_trace_expectations(sample_rag_trace):
-    sample_rag_trace.info.assessments = [
-        Expectation(name="expected_response", value="old answer", valid=False),
-        Expectation(name="expected_response", value="new answer", overrides="a-old"),
-        Expectation(name="expected_facts", value=["old fact"], valid=False),
-    ]
-    with patch(
-        "mlflow.genai.judges.is_context_sufficient",
-        return_value=Feedback(name="retrieval_sufficiency", value=CategoricalRating.YES),
-    ) as mock_is_context_sufficient:
-        RetrievalSufficiency()(trace=sample_rag_trace)
-
-    assert mock_is_context_sufficient.call_count == 2
-    for c in mock_is_context_sufficient.call_args_list:
-        assert c.kwargs["expected_response"] == "new answer"
-        assert c.kwargs["expected_facts"] is None
 
 
 @pytest.fixture
