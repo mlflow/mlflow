@@ -380,7 +380,7 @@ def align(
         rows = [
             [
                 key,
-                f"{result[key]['agreement']:.3f}",
+                f"{result[key]['agreement']:.3f}" if "agreement" in result[key] else "n/a",
                 str(result[key]["n_scored"]),
                 str(result[key]["n_errored"]),
             ]

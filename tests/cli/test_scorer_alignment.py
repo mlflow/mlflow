@@ -137,12 +137,11 @@ def test_align_uses_labeled_traces_outside_recent_window(
     candidate_text,
     registered,
 ):
-    monkeypatch.setattr("mlflow.cli.scorer_alignment._MIN_TEST_TRACES", 1)
     _register_scorer(experiment, instructions=baseline_text)
-    old = [_trace(i, human="YES", tag="keep") for i in range(3, 6)]
-    excluded = _trace(6, human="YES", tag="other")
-    recent = [_trace(i, tag="keep") for i in range(7, 10)]
-    seed = _seed_splitting(old)
+    old = [_trace(i, human="YES", tag="keep") for i in range(3, 33)]
+    excluded = _trace(33, human="YES", tag="other")
+    recent = [_trace(i, tag="keep") for i in range(34, 37)]
+    seed = _seed_splitting(old, min_test=10)
     _IdentityOptimizer.calls.clear()
     monkeypatch.setattr(optimizers, class_name, _IdentityOptimizer)
     if candidate_text:
@@ -242,6 +241,7 @@ def test_integer_literal_review_input(experiment, monkeypatch):
     )
     schema = label_schemas.get_label_schema(name="quality", experiment_id=experiment)
     assert isinstance(schema.input, label_schemas.InputNumeric)
+    assert (schema.input.min_value, schema.input.max_value) == (1, 2)
     queue = review_queues.get_review_queue(name="align-quality", experiment_id=experiment)
     assert {
         item.item_id for item in review_queues.list_review_queue_items(queue.queue_id)
@@ -332,6 +332,154 @@ def test_aligned_scorer_with_more_errors_is_not_registered(experiment, monkeypat
     )
     current = get_scorer(name="quality", experiment_id=experiment)
     assert current.instructions == "Evaluate {{ outputs }}"
+
+
+def test_candidate_erroring_on_every_test_trace_is_kept(experiment, monkeypatch):
+    _register_scorer(experiment)
+    trace_ids = [_trace(index, human="YES") for index in range(3, 33)]
+    seed = _seed_splitting(trace_ids, min_test=10)
+    test_count = len(_test_side(trace_ids, seed=seed, test_fraction=0.3))
+
+    def invoke_model(**kwargs):
+        if "FLAKY" in str(kwargs["prompt"]):
+            raise ValueError("scorer failed")
+        return Feedback(name=kwargs["assessment_name"], value=" yes ")
+
+    monkeypatch.setattr("mlflow.genai.judges.instructions_judge.invoke_judge_model", invoke_model)
+    candidate = make_judge(
+        name="quality",
+        instructions="Evaluate {{ outputs }} FLAKY",
+        model="openai:/test",
+        feedback_value_type=str,
+    )
+    _IdentityOptimizer.calls.clear()
+    monkeypatch.setattr(optimizers, "MemAlignOptimizer", _IdentityOptimizer)
+    monkeypatch.setattr(_IdentityOptimizer, "candidate", candidate)
+    result = align_scorer(experiment_id=experiment, scorer_name="quality", seed=seed)
+    assert result["status"] == "aligned"
+    assert result["baseline"]["agreement"] == 1
+    assert result["aligned"]["n_errored"] == test_count
+    assert "agreement" not in result["aligned"]
+    assert result["p_value"] is None
+    assert result["message"] == (
+        "Baseline scorer 'quality' was kept; aligned scorer errored on more test traces."
+    )
+    assert get_scorer(name="quality", experiment_id=experiment).instructions == (
+        "Evaluate {{ outputs }}"
+    )
+
+    _IdentityOptimizer.calls.clear()
+    monkeypatch.setattr(optimizers, "MemAlignOptimizer", _IdentityOptimizer)
+    monkeypatch.setattr(_IdentityOptimizer, "candidate", candidate)
+    runner = CliRunner(catch_exceptions=False)
+    args = f"align -x {experiment} -n quality --seed {seed}"
+    result = runner.invoke(commands, args.split())
+    assert result.exit_code == 0
+    assert "n/a" in result.stdout
+    assert "errored on more test traces" in result.stdout
+
+
+def test_significant_improvement_registers(experiment, model_calls, monkeypatch):
+    _register_scorer(experiment, instructions="REJECT {{ outputs }}")
+    trace_ids = [_trace(index, human="YES") for index in range(3, 33)]
+    seed = _seed_splitting(trace_ids, min_test=10)
+    candidate = make_judge(
+        name="quality",
+        instructions="Evaluate {{ outputs }}",
+        model="openai:/test",
+        feedback_value_type=str,
+    )
+    _IdentityOptimizer.calls.clear()
+    monkeypatch.setattr(optimizers, "MemAlignOptimizer", _IdentityOptimizer)
+    monkeypatch.setattr(_IdentityOptimizer, "candidate", candidate)
+    result = align_scorer(experiment_id=experiment, scorer_name="quality", seed=seed)
+    assert result["status"] == "aligned"
+    assert result["message"] == "Registered aligned scorer 'quality' as a new version."
+    assert result["p_value"] < 0.05
+    assert get_scorer(name="quality", experiment_id=experiment).instructions == (
+        "Evaluate {{ outputs }}"
+    )
+
+
+def test_one_trace_improvement_is_not_registered(experiment, monkeypatch):
+    _register_scorer(experiment, instructions="REJECT {{ outputs }}")
+    # Indices are two digits so that "trace-N" matches exactly one trace in the prompts.
+    trace_ids = [_trace(index, human="YES") for index in range(10, 40)]
+    seed = _seed_splitting(trace_ids, min_test=10)
+    test_ids = _test_side(trace_ids, seed=seed, test_fraction=0.3)
+    lucky = next(index for index, trace_id in zip(range(10, 40), trace_ids) if trace_id in test_ids)
+
+    def invoke_model(**kwargs):
+        text = str(kwargs["prompt"])
+        verdict = "yes" if "REJECT" not in text and f"trace-{lucky}" in text else "no"
+        return Feedback(name=kwargs["assessment_name"], value=verdict)
+
+    monkeypatch.setattr("mlflow.genai.judges.instructions_judge.invoke_judge_model", invoke_model)
+    candidate = make_judge(
+        name="quality",
+        instructions="Evaluate {{ outputs }}",
+        model="openai:/test",
+        feedback_value_type=str,
+    )
+    _IdentityOptimizer.calls.clear()
+    monkeypatch.setattr(optimizers, "MemAlignOptimizer", _IdentityOptimizer)
+    monkeypatch.setattr(_IdentityOptimizer, "candidate", candidate)
+    result = align_scorer(experiment_id=experiment, scorer_name="quality", seed=seed)
+    assert result["status"] == "aligned"
+    assert result["aligned"]["agreement"] - result["baseline"]["agreement"] == pytest.approx(
+        1 / len(test_ids)
+    )
+    assert result["p_value"] > 0.05
+    assert result["message"] == (
+        "Baseline scorer 'quality' was kept; aligned scorer was not significantly better "
+        f"on {len(test_ids)} test traces."
+    )
+    assert get_scorer(name="quality", experiment_id=experiment).instructions == (
+        "REJECT {{ outputs }}"
+    )
+
+
+def test_numeric_scorer_with_worse_error_is_not_registered(experiment, monkeypatch):
+    _register_scorer(experiment, value_type=int)
+    # Indices are two digits so that "trace-N" matches exactly one trace in the prompts.
+    trace_ids = [_trace(index, human=5) for index in range(10, 40)]
+    seed = _seed_splitting(trace_ids, min_test=10)
+    test_ids = _test_side(trace_ids, seed=seed, test_fraction=0.3)
+    exact = [
+        f"trace-{index}"
+        for index, trace_id in zip(range(10, 40), trace_ids)
+        if trace_id in test_ids
+    ][:2]
+
+    def invoke_model(**kwargs):
+        text = str(kwargs["prompt"])
+        if "CANDIDATE" not in text:
+            value = 4
+        else:
+            value = 5 if any(output in text for output in exact) else 9
+        return Feedback(name=kwargs["assessment_name"], value=value)
+
+    monkeypatch.setattr("mlflow.genai.judges.instructions_judge.invoke_judge_model", invoke_model)
+    candidate = make_judge(
+        name="quality",
+        instructions="Evaluate {{ outputs }} CANDIDATE",
+        model="openai:/test",
+        feedback_value_type=int,
+    )
+    _IdentityOptimizer.calls.clear()
+    monkeypatch.setattr(optimizers, "MemAlignOptimizer", _IdentityOptimizer)
+    monkeypatch.setattr(_IdentityOptimizer, "candidate", candidate)
+    result = align_scorer(experiment_id=experiment, scorer_name="quality", seed=seed)
+    assert result["status"] == "aligned"
+    assert result["aligned"]["agreement"] > result["baseline"]["agreement"]
+    assert result["aligned"]["mae"] > result["baseline"]["mae"]
+    assert result["message"] == (
+        "Baseline scorer 'quality' was kept; aligned scorer was not significantly better "
+        f"on {len(test_ids)} test traces."
+    )
+    assert get_scorer(name="quality", experiment_id=experiment).instructions == (
+        "Evaluate {{ outputs }}"
+    )
 
 
 @pytest.mark.parametrize("command", [align_scorer, evaluate_scorer])
@@ -464,7 +612,7 @@ def test_mcp_numeric_options_with_real_scorer(experiment, model_calls, monkeypat
     ("value_type", "input_field", "input_value"),
     [
         (bool, "pass_fail", {}),
-        (Literal[1, 2], "numeric", {}),
+        (Literal[1, 2], "numeric", {"min_value": 1, "max_value": 2}),
     ],
 )
 def test_databricks_queue_at_http_boundary(

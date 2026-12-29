@@ -14,6 +14,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.genai import label_schemas, review_queues
 from mlflow.genai.databricks import review_queues as db_review_queues
 from mlflow.genai.evaluation import evaluate
+from mlflow.genai.evaluation.comparison.paired_comparison import _compare_paired_values
 from mlflow.genai.evaluation.comparison.significance_tests import _bootstrap_mean_ci
 from mlflow.genai.judges.base import Judge
 from mlflow.genai.scorers.registry import get_scorer
@@ -28,6 +29,7 @@ from mlflow.utils.uri import is_databricks_uri
 
 # Fewer test traces make the baseline-vs-aligned comparison too noisy to register on.
 _MIN_TEST_TRACES = 10
+_SIGNIFICANCE_LEVEL = 0.05
 
 
 def _review_input(value_type: Any, inputs: ModuleType) -> Any:
@@ -37,7 +39,7 @@ def _review_input(value_type: Any, inputs: ModuleType) -> Any:
             value_type = non_none[0]
     options = get_args(value_type) if get_origin(value_type) is Literal else ()
     if options and all(type(option) in (int, float) for option in options):
-        return inputs.InputNumeric()
+        return inputs.InputNumeric(min_value=min(options), max_value=max(options))
     if value_type is bool:
         if inputs is db_review_queues:
             return inputs.InputPassFail()
@@ -137,19 +139,18 @@ def _labeled_traces(
     if filter_string:
         feedback_filter = f"{feedback_filter} AND {filter_string}"
 
-    def page(size: int, token: str | None) -> PagedList[str]:
+    def page(size: int, token: str | None) -> PagedList[Trace]:
         result = client.search_traces(
             locations=[experiment_id],
             filter_string=feedback_filter,
-            include_spans=False,
+            include_spans=True,
             max_results=SEARCH_TRACES_DEFAULT_MAX_RESULTS,
             page_token=token,
         )
-        trace_ids = [t.info.trace_id for t in result if _label(t, scorer_name) is not None]
-        return PagedList(trace_ids[:size], result.token)
+        labeled = [t for t in result if _label(t, scorer_name) is not None]
+        return PagedList(labeled[:size], result.token)
 
-    trace_ids = get_results_from_paginated_fn(page, SEARCH_TRACES_DEFAULT_MAX_RESULTS, max_traces)
-    return [client.get_trace(trace_id, display=False) for trace_id in trace_ids]
+    return get_results_from_paginated_fn(page, SEARCH_TRACES_DEFAULT_MAX_RESULTS, max_traces)
 
 
 def _label(trace: Trace, scorer_name: str) -> Any:
@@ -172,7 +173,7 @@ def _label(trace: Trace, scorer_name: str) -> Any:
 
 def _summarize(
     human: dict[str, Any], outputs: dict[str, list[Any]], numeric: bool
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], dict[str, float]]:
     # scikit-learn is optional and only needed to calculate agreement statistics.
     from sklearn.metrics import (
         cohen_kappa_score,
@@ -180,15 +181,15 @@ def _summarize(
         precision_recall_fscore_support,
     )
 
-    paired = [(human[trace_id], values) for trace_id, values in outputs.items() if values]
+    paired = [(trace_id, human[trace_id], values) for trace_id, values in outputs.items() if values]
     if not numeric:
         paired = [
-            (str(label).lower().strip(), [str(v).lower().strip() for v in values])
-            for label, values in paired
+            (trace_id, str(label).lower().strip(), [str(v).lower().strip() for v in values])
+            for trace_id, label, values in paired
         ]
 
     trace_agreement = np.array([
-        sum(label == value for value in values) / len(values) for label, values in paired
+        sum(label == value for value in values) / len(values) for _, label, values in paired
     ])
     agreement = float(trace_agreement.mean())
     interval = (
@@ -196,13 +197,20 @@ def _summarize(
         if np.all(trace_agreement == trace_agreement[0])
         else _bootstrap_mean_ci(trace_agreement, 0.95)
     )
-    labels = [label for label, values in paired for _ in values]
-    predictions = [value for _, values in paired for value in values]
+    labels = [label for _, label, values in paired for _ in values]
+    predictions = [value for _, _, values in paired for value in values]
     consistency = [
         Counter(values).most_common(1)[0][1] / len(values)
-        for _, values in paired
+        for _, _, values in paired
         if len(values) >= 2
     ]
+    # Per-trace values that the paired comparison works on: the error for numeric scorers.
+    trace_values = (
+        [float(np.mean([abs(label - value) for value in values])) for _, label, values in paired]
+        if numeric
+        else trace_agreement.tolist()
+    )
+    per_trace = {trace_id: value for (trace_id, _, _), value in zip(paired, trace_values)}
     summary = {
         "agreement": agreement,
         "agreement_ci": interval,
@@ -221,10 +229,12 @@ def _summarize(
             str(label): {"precision": float(p), "recall": float(r)}
             for label, p, r in zip(classes, precision, recall)
         }
-    return summary
+    return summary, per_trace
 
 
-def _evaluate_traces(scorer: Judge, traces: list[Trace], repeats: int = 1) -> dict[str, Any]:
+def _evaluate_traces(
+    scorer: Judge, traces: list[Trace], repeats: int = 1, *, allow_unscored: bool = False
+) -> tuple[dict[str, Any], dict[str, float]]:
     human = {
         t.info.trace_id: label for t in traces if (label := _label(t, scorer.name)) is not None
     }
@@ -249,19 +259,27 @@ def _evaluate_traces(scorer: Judge, traces: list[Trace], repeats: int = 1) -> di
                     elif assessment.result is not None:
                         outputs[row.trace_id].append(assessment.result)
     if not any(outputs.values()):
-        raise MlflowException.invalid_parameter_value(
-            f"No successful scorer assessments found: {len(human)} labeled, "
-            f"0 scored, {n_errored} errored."
-        )
+        if not allow_unscored:
+            raise MlflowException.invalid_parameter_value(
+                f"No successful scorer assessments found: {len(human)} labeled, "
+                f"0 scored, {n_errored} errored."
+            )
+        return {
+            "n_repeats": repeats,
+            "n_labeled": len(human),
+            "n_scored": 0,
+            "n_errored": n_errored,
+        }, {}
     numeric = isinstance(
         _review_input(scorer.feedback_value_type, label_schemas), label_schemas.InputNumeric
     )
-    return _summarize(human, outputs, numeric) | {
+    summary, per_trace = _summarize(human, outputs, numeric)
+    return summary | {
         "n_repeats": repeats,
         "n_labeled": len(human),
         "n_scored": sum(map(len, outputs.values())),
         "n_errored": n_errored,
-    }
+    }, per_trace
 
 
 def _is_test_trace(*, trace_id: str, seed: int, test_fraction: float) -> bool:
@@ -364,22 +382,46 @@ def align_scorer(
     if embedding_model is not None:
         kwargs["embedding_model"] = embedding_model
     aligned = scorer.align(train, optimizer_class(**kwargs))
-    baseline = _evaluate_traces(scorer, test)
-    candidate = _evaluate_traces(aligned, test)
+    baseline, baseline_values = _evaluate_traces(scorer, test)
+    candidate, candidate_values = _evaluate_traces(aligned, test, allow_unscored=True)
+    p_value = None
     if aligned.model_dump() == scorer.model_dump():
         message = f"Baseline scorer {scorer_name!r} was kept; alignment did not change it."
     elif candidate["n_errored"] > baseline["n_errored"]:
         message = (
             f"Baseline scorer {scorer_name!r} was kept; aligned scorer errored on more test traces."
         )
-    elif candidate["agreement"] > baseline["agreement"]:
-        aligned.register(name=scorer_name, experiment_id=experiment_id)
-        message = f"Registered aligned scorer {scorer_name!r} as a new version."
     else:
-        message = (
-            f"Baseline scorer {scorer_name!r} was kept; aligned test agreement did not improve."
+        # Numeric scorers are compared on absolute error, where lower is better.
+        numeric = "mae" in baseline
+        trace_ids = sorted(baseline_values.keys() & candidate_values.keys())
+        comparison = _compare_paired_values(
+            scorer_name,
+            np.array([baseline_values[trace_id] for trace_id in trace_ids], dtype=float),
+            np.array([candidate_values[trace_id] for trace_id in trace_ids], dtype=float),
+            value_type="numeric" if numeric else "binary",
+            greater_is_better=not numeric,
         )
-    return {"status": "aligned", "baseline": baseline, "aligned": candidate, "message": message}
+        p_value = comparison.p_value
+        if (
+            comparison.status == "ok"
+            and comparison.p_value < _SIGNIFICANCE_LEVEL
+            and (comparison.diff < 0 if numeric else comparison.diff > 0)
+        ):
+            aligned.register(name=scorer_name, experiment_id=experiment_id)
+            message = f"Registered aligned scorer {scorer_name!r} as a new version."
+        else:
+            message = (
+                f"Baseline scorer {scorer_name!r} was kept; aligned scorer was not significantly "
+                f"better on {comparison.n_paired} test traces."
+            )
+    return {
+        "status": "aligned",
+        "baseline": baseline,
+        "aligned": candidate,
+        "message": message,
+        "p_value": p_value,
+    }
 
 
 def evaluate_scorer(
@@ -404,4 +446,4 @@ def evaluate_scorer(
     traces = _labeled_traces(
         experiment_id=experiment_id, scorer_name=scorer_name, max_traces=max_traces
     )
-    return _evaluate_traces(scorer, traces, repeats)
+    return _evaluate_traces(scorer, traces, repeats)[0]
