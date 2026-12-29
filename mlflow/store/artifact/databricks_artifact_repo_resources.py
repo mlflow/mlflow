@@ -263,9 +263,6 @@ class _Run(_Resource):
 
 
 class _Trace(_Resource):
-    def get_artifact_root(self) -> str:
-        return None
-
     def get_credentials(
         self,
         cred_type: _CredentialType,
