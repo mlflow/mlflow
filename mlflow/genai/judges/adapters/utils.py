@@ -365,7 +365,7 @@ def is_context_window_error(error_message: str) -> bool:
         or "too many tokens" in lower
         or "maximum context" in lower
         # OpenAI Responses API: "Your input exceeds the context window of this model."
-        or "context window" in lower
+        or "exceeds the context window" in lower
     )
 
 
