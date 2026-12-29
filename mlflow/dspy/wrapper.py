@@ -182,13 +182,15 @@ class DspyChatModelWrapper(DspyModelWrapper):
         elif isinstance(outputs, dspy.Prediction):
             choices.append(self._construct_chat_message("assistant", json.dumps(outputs.toDict())))
         elif isinstance(outputs, list):
-            for output in outputs:
+            for index, output in enumerate(outputs):
                 if isinstance(output, dict):
                     role = output.get("role", "assistant")
-                    choices.append(self._construct_chat_message(role, json.dumps(outputs)))
+                    choices.append(self._construct_chat_message(role, json.dumps(output), index))
                 elif isinstance(output, dspy.Prediction):
                     role = output.get("role", "assistant")
-                    choices.append(self._construct_chat_message(role, json.dumps(outputs.toDict())))
+                    choices.append(
+                        self._construct_chat_message(role, json.dumps(output.toDict()), index)
+                    )
                 else:
                     raise MlflowException(
                         f"Unsupported output type: {type(output)}. To log a DSPy model with task "
@@ -225,9 +227,9 @@ class DspyChatModelWrapper(DspyModelWrapper):
             INVALID_PARAMETER_VALUE,
         )
 
-    def _construct_chat_message(self, role: str, content: str) -> dict[str, Any]:
+    def _construct_chat_message(self, role: str, content: str, index: int = 0) -> dict[str, Any]:
         return {
-            "index": 0,
+            "index": index,
             "message": {
                 "role": role,
                 "content": content,
