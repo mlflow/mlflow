@@ -272,6 +272,7 @@ def test_load_guardrails_converts_real_entity():
     assert mock_from_entity.call_args.kwargs == {
         "gateway_uri": "http://127.0.0.1:5000",
         "host_header": "mlflow.example.com",
+        "endpoint_id": "ep-1",
     }
     assert called_guardrail.scorer is resolved_scorer
     assert called_guardrail.guardrail_id == config.guardrail.guardrail_id
@@ -293,7 +294,10 @@ def test_load_guardrails_self_calls_use_server_address_and_inbound_host():
         load_guardrails(store, endpoint_config, request)
 
     assert mock_from_entity.call_args == mock.call(
-        mock.ANY, gateway_uri="http://127.0.0.1:5000", host_header="proxy.example"
+        mock.ANY,
+        gateway_uri="http://127.0.0.1:5000",
+        host_header="proxy.example",
+        endpoint_id="ep-1",
     )
 
 
@@ -369,7 +373,7 @@ def test_load_guardrails_skips_failed_conversion():
 
     good_judge = _make_judge("BEFORE")
 
-    def from_entity_side_effect(entity, *, gateway_uri=None, host_header=None):
+    def from_entity_side_effect(entity, *, gateway_uri=None, host_header=None, endpoint_id=None):
         if entity.stage == GuardrailStage.AFTER:
             raise ValueError("bad scorer")
         return good_judge

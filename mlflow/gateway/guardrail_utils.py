@@ -56,7 +56,10 @@ def load_guardrails(
             guardrail = dataclasses.replace(config.guardrail, scorer=resolved_scorer)
             guardrails.append(
                 JudgeGuardrail.from_entity(
-                    guardrail, gateway_uri=gateway_uri, host_header=host_header
+                    guardrail,
+                    gateway_uri=gateway_uri,
+                    host_header=host_header,
+                    endpoint_id=endpoint_config.endpoint_id,
                 )
             )
         except UnsupportedGuardrailScorerError:

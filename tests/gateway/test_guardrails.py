@@ -2,6 +2,7 @@ import asyncio
 import json
 import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from unittest import mock
 
@@ -68,6 +69,23 @@ def _feedback(value, rationale="some rationale"):
 # ---------------------------------------------------------------------------
 # BEFORE / VALIDATION
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("usage_tracking", [False, True])
+async def test_judge_leaves_default_executor_available(usage_tracking):
+    loop = asyncio.get_running_loop()
+    loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+
+    def judge(**kwargs):
+        # Simulate the nested gateway request needing a worker for authentication.
+        request = asyncio.run_coroutine_threadsafe(asyncio.to_thread(lambda: True), loop)
+        return request.result(timeout=2)
+
+    guard = JudgeGuardrail(
+        mock.Mock(side_effect=judge), GuardrailStage.BEFORE, GuardrailAction.VALIDATION, "test"
+    )
+    await guard.process_request(_make_request(), usage_tracking=usage_tracking)
 
 
 @pytest.mark.asyncio

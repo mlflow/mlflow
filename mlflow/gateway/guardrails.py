@@ -4,7 +4,10 @@ import abc
 import asyncio
 import json
 import logging
+import threading
 import urllib.parse
+import weakref
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from typing import TYPE_CHECKING, Any
 
@@ -21,7 +24,7 @@ from mlflow.entities.gateway_guardrail import (
     GuardrailStage,
 )
 from mlflow.exceptions import MlflowException
-from mlflow.gateway.providers.utils import run_tracked_call_in_thread, send_request
+from mlflow.gateway.providers.utils import run_in_thread, run_tracked_call_in_thread, send_request
 from mlflow.genai.judges.utils import CategoricalRating
 from mlflow.genai.utils.gateway_utils import server_gateway_uri
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, INVALID_STATE
@@ -32,6 +35,22 @@ if TYPE_CHECKING:
     from mlflow.genai.scorers import Scorer
 
 _logger = logging.getLogger(__name__)
+
+# A judge can call another guarded endpoint. Keep its workers separate from both
+# the caller's judges and the default executor used for authentication and DNS.
+_judge_executors = weakref.WeakValueDictionary[str | None, ThreadPoolExecutor]()
+_judge_executors_lock = threading.Lock()
+
+
+def _judge_executor(endpoint_id: str | None) -> ThreadPoolExecutor:
+    # Guardrails are loaded per request. Share workers across overlapping requests
+    # and release the pool when the endpoint has no active guardrails.
+    with _judge_executors_lock:
+        if (executor := _judge_executors.get(endpoint_id)) is None:
+            executor = ThreadPoolExecutor(thread_name_prefix="mlflow-judge")
+            _judge_executors[endpoint_id] = executor
+        return executor
+
 
 # In practice scorers return bool or str (e.g. "yes"/"no"), but Feedback and
 # list[Feedback] are also supported for richer structured output.
@@ -194,7 +213,9 @@ class JudgeGuardrail(Guardrail):
         action_endpoint_name: str | None = None,
         gateway_uri: str | None = None,
         host_header: str | None = None,
+        endpoint_id: str | None = None,
     ) -> None:
+        self._executor = _judge_executor(endpoint_id)
         self.scorer = scorer
         self.stage = stage
         self.action = action
@@ -231,7 +252,8 @@ class JudgeGuardrail(Guardrail):
             result = await run_tracked_call_in_thread(
                 lambda: self._invoke_judge(
                     inputs=inputs, outputs=outputs, auth_headers=auth_headers
-                )
+                ),
+                executor=self._executor,
             )
             passed = self._is_passing(result)
             span.set_outputs({"passed": passed, "rationale": self._get_rationale(result)})
@@ -463,8 +485,9 @@ class JudgeGuardrail(Guardrail):
             return request
 
         if not usage_tracking:
-            result = await asyncio.to_thread(
-                self._invoke_judge, inputs=request, auth_headers=auth_headers
+            result = await run_in_thread(
+                lambda: self._invoke_judge(inputs=request, auth_headers=auth_headers),
+                self._executor,
             )
             return await self._enforce(request, result, auth_headers, payload_schema=payload_schema)
 
@@ -493,8 +516,11 @@ class JudgeGuardrail(Guardrail):
             return response
 
         if not usage_tracking:
-            result = await asyncio.to_thread(
-                self._invoke_judge, inputs=request, outputs=response, auth_headers=auth_headers
+            result = await run_in_thread(
+                lambda: self._invoke_judge(
+                    inputs=request, outputs=response, auth_headers=auth_headers
+                ),
+                self._executor,
             )
             return await self._enforce(
                 response, result, auth_headers, payload_schema=payload_schema
@@ -520,6 +546,7 @@ class JudgeGuardrail(Guardrail):
         *,
         gateway_uri: str | None = None,
         host_header: str | None = None,
+        endpoint_id: str | None = None,
     ) -> JudgeGuardrail:
         """Convert a ``GatewayGuardrail`` entity into a callable ``JudgeGuardrail``.
 
@@ -556,4 +583,5 @@ class JudgeGuardrail(Guardrail):
             action_endpoint_name=entity.action_endpoint_name,
             gateway_uri=gateway_uri,
             host_header=host_header,
+            endpoint_id=endpoint_id,
         )

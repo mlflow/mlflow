@@ -3,8 +3,9 @@ import re
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import Executor
 from contextlib import asynccontextmanager, suppress
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from typing import Any, AsyncGenerator, TypeVar
 from urllib.parse import unquote, urlparse, urlunparse
 
@@ -45,8 +46,15 @@ provider_call_duration_ms: ContextVar[float] = ContextVar("provider_call_duratio
 SUPPORTED_ACCEPT_ENCODING = "gzip, deflate, identity"
 
 
+async def run_in_thread(call: Callable[[], _T], executor: Executor | None = None) -> _T:
+    return await asyncio.get_running_loop().run_in_executor(executor, copy_context().run, call)
+
+
 async def run_tracked_call_in_thread(
-    call: Callable[[], _T], *, on_cancel: Callable[[_T | None], None] | None = None
+    call: Callable[[], _T],
+    *,
+    executor: Executor | None = None,
+    on_cancel: Callable[[_T | None], None] | None = None,
 ) -> _T:
     """Skip queued calls on cancellation, but let running calls finish recording usage."""
     lock = threading.Lock()
@@ -62,7 +70,7 @@ async def run_tracked_call_in_thread(
             started = True
         return call()
 
-    task = asyncio.create_task(asyncio.to_thread(run))
+    task = asyncio.create_task(run_in_thread(run, executor))
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
