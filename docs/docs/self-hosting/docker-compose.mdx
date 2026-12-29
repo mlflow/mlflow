@@ -70,11 +70,7 @@ The stack publishes the MLflow server on `MLFLOW_PORT` (default 5000), PostgreSQ
 
 The bundle is intended for local use: the MLflow server starts without authentication, and every published port is bound to `127.0.0.1`, so the stack is reachable only from the machine running it. Before exposing the stack to anything beyond your local machine, change the PostgreSQL and storage credentials in `.env` and enable authentication on the MLflow server (for example, [basic HTTP auth](/self-hosting/security/basic-http-auth)), then remove the `127.0.0.1:` prefix from the relevant `ports` entry in `docker-compose.yml`.
 
-:::warning[Applying new credentials deletes all stored data]
-
-PostgreSQL applies credentials from `.env` only when its volume is first initialized. On a stack that has already run, you need to reset the volumes with `docker compose down -v` to apply new credentials. This deletes all experiments, runs, traces, and artifacts.
-
-:::
+Set the PostgreSQL credentials before you start the stack for the first time if you can. PostgreSQL reads them from `.env` only when its volume is first initialized, so changing the password later takes an extra step; see [Change Credentials](#change-credentials).
 
 ## Start the Stack
 
@@ -102,23 +98,7 @@ The client and the server work best on the same version (see [Compatibility betw
 MLFLOW_VERSION=vX.Y.Z
 ```
 
-On a stack that has already run:
-
-- **Same release:** run `docker compose up -d` to apply the change.
-- **Older release:** the older server may not start on the newer database schema. Reset the stack with `docker compose down -v` first, which deletes all stored data.
-- **Newer release:** the database may need a [migration](/self-hosting/migration#migrating-the-database), and the server may not start until you run it. Stop the server and back up the database before you change `MLFLOW_VERSION`:
-
-  ```bash
-  docker compose stop mlflow
-  docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > backup.sql
-  ```
-
-  Then set the new version in `.env`, migrate the database, and start the server:
-
-  ```bash
-  docker compose run --rm --no-deps mlflow bash -c 'pip install "psycopg[binary]" psycopg2-binary && mlflow db upgrade "$MLFLOW_BACKEND_STORE_URI"'
-  docker compose up -d
-  ```
+If the stack has already run, see [Change the MLflow Version](#change-the-mlflow-version) first.
 
 Install the same version of the client, without the `v` prefix:
 
@@ -142,6 +122,46 @@ with mlflow.start_run():
 
 Metadata goes to PostgreSQL and artifacts to the S3-compatible store, so your data survives container restarts.
 
+## Change an Existing Stack
+
+These steps keep the data in a stack that has already run, unless noted otherwise.
+
+### Change Credentials
+
+**PostgreSQL password.** Set the new password in the running database. If you changed `POSTGRES_USER` or `POSTGRES_DB`, use those values in place of `mlflow`:
+
+```bash
+docker compose exec postgres psql -U mlflow -d mlflow -c "ALTER USER mlflow WITH PASSWORD 'new-password'"
+```
+
+Then set `POSTGRES_PASSWORD` to the same value in `.env` and apply it:
+
+```bash
+docker compose up -d
+```
+
+**Storage credentials.** Change `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in `.env`, then run `docker compose up -d`.
+
+### Change the MLflow Version
+
+The steps depend on how the new release compares with the one the stack was running:
+
+- **Same release** (such as pinning what `latest` already runs): set `MLFLOW_VERSION` in `.env` and run `docker compose up -d`.
+- **Older release:** the older server may not start on the newer database schema. Reset the stack with `docker compose down -v`, which deletes all stored data, then set `MLFLOW_VERSION` in `.env` and run `docker compose up -d`.
+- **Newer release:** the database may need a [migration](/self-hosting/migration#migrating-the-database), and the server may not start until you run it. Stop the server and back up the database before you change `MLFLOW_VERSION`:
+
+  ```bash
+  docker compose stop mlflow
+  docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > backup.sql
+  ```
+
+  Then set the new version in `.env`, migrate the database, and start the server:
+
+  ```bash
+  docker compose run --rm --no-deps mlflow bash -c 'pip install "psycopg[binary]" psycopg2-binary && mlflow db upgrade "$MLFLOW_BACKEND_STORE_URI"'
+  docker compose up -d
+  ```
+
 ## Stop or Reset
 
 ```bash
@@ -151,6 +171,12 @@ docker compose down
 # Stop the stack and delete all experiments, runs, traces, and artifacts
 docker compose down -v
 ```
+
+:::warning
+
+`docker compose down -v` permanently deletes all stored data. You don't need it to change credentials or move to a newer MLflow release; see [Change an Existing Stack](#change-an-existing-stack).
+
+:::
 
 ## Troubleshooting
 
