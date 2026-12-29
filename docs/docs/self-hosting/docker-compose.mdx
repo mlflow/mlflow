@@ -96,13 +96,29 @@ Open [http://127.0.0.1:5000](http://127.0.0.1:5000) to use the MLflow UI. On mac
 
 ## Log Runs to the Server
 
-The client and the server work best on the same version (see [Compatibility between MLflow SDK and the Server](/self-hosting/migration#compatibility-between-mlflow-sdk-and-the-server)). To keep them aligned, replace `latest` with a [release](https://github.com/mlflow/mlflow/releases) in `.env`, then run `docker compose up -d` again:
+The client and the server work best on the same version (see [Compatibility between MLflow SDK and the Server](/self-hosting/migration#compatibility-between-mlflow-sdk-and-the-server)). To keep them aligned, replace `latest` with a [release](https://github.com/mlflow/mlflow/releases) in `.env`, preferably before you start the stack for the first time:
 
 ```bash
 MLFLOW_VERSION=vX.Y.Z
 ```
 
-On a stack that has already run, don't pin a release older than the one it was running. The older server may not start on the newer database schema. To use an older release, set `MLFLOW_VERSION` before you start the stack for the first time, or reset the stack with `docker compose down -v`, which deletes all stored data.
+On a stack that has already run:
+
+- **Same release:** run `docker compose up -d` to apply the change.
+- **Older release:** the older server may not start on the newer database schema. Reset the stack with `docker compose down -v` first, which deletes all stored data.
+- **Newer release:** the database may need a [migration](/self-hosting/migration#migrating-the-database), and the server may not start until you run it. Stop the server and back up the database before you change `MLFLOW_VERSION`:
+
+  ```bash
+  docker compose stop mlflow
+  docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > backup.sql
+  ```
+
+  Then set the new version in `.env`, migrate the database, and start the server:
+
+  ```bash
+  docker compose run --rm --no-deps mlflow bash -c 'pip install "psycopg[binary]" psycopg2-binary && mlflow db upgrade "$MLFLOW_BACKEND_STORE_URI"'
+  docker compose up -d
+  ```
 
 Install the same version of the client, without the `v` prefix:
 
