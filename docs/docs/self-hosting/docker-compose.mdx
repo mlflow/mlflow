@@ -102,6 +102,8 @@ The client and the server work best on the same version (see [Compatibility betw
 MLFLOW_VERSION=vX.Y.Z
 ```
 
+On a stack that has already run, don't pin a release older than the one it was running. The older server may not start on the newer database schema. To use an older release, set `MLFLOW_VERSION` before you start the stack for the first time, or reset the stack with `docker compose down -v`, which deletes all stored data.
+
 Install the same version of the client, without the `v` prefix:
 
 ```bash
