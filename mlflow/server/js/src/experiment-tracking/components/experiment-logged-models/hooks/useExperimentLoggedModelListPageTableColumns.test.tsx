@@ -52,8 +52,8 @@ describe('useExperimentLoggedModelListPageTableColumns', () => {
       },
     }));
 
-    const renderTestHook = () => {
-      const { columnDefs } = renderHook(() => useExperimentLoggedModelListPageTableColumns({ loggedModels }), {
+    const renderTestHook = (models = loggedModels) => {
+      const { columnDefs } = renderHook(() => useExperimentLoggedModelListPageTableColumns({ loggedModels: models }), {
         wrapper: ({ children }) => <IntlProvider locale="en">{children}</IntlProvider>,
       }).result.current;
 
@@ -150,6 +150,64 @@ describe('useExperimentLoggedModelListPageTableColumns', () => {
           },
         },
       ]);
+    });
+
+    it('should match metric values by dataset name and digest', () => {
+      const models: LoggedModelProto[] = [
+        {
+          data: {
+            metrics: [
+              { ...createTestMetric('accuracy', 0.8, 'evaluation'), dataset_digest: 'v1' },
+              { ...createTestMetric('accuracy', 0.9, 'evaluation'), dataset_digest: 'v2' },
+            ],
+          },
+        },
+        {
+          data: {
+            metrics: [
+              { ...createTestMetric('accuracy', 0.7, 'evaluation'), dataset_digest: 'v2' },
+              { ...createTestMetric('accuracy', 0.6, 'evaluation'), dataset_digest: 'v1' },
+            ],
+          },
+        },
+        {
+          data: {
+            metrics: [{ ...createTestMetric('accuracy', 0.5, 'evaluation'), dataset_digest: 'v2' }],
+          },
+        },
+      ];
+      const columns = renderTestHook(models);
+      const valuesForDataset = (digest: string) => {
+        const group = columns.find((column) => column.headerName === `evaluation (#${digest})`) as ColGroupDef;
+        const column = group.children[0] as ColDef;
+        if (typeof column.valueGetter !== 'function') {
+          throw new Error('Expected a metric value getter');
+        }
+        const valueGetter = column.valueGetter;
+        return models.map((data) => valueGetter({ data } as any));
+      };
+
+      expect(valuesForDataset('v1')).toEqual([0.8, 0.6, undefined]);
+      expect(valuesForDataset('v2')).toEqual([0.9, 0.7, 0.5]);
+    });
+
+    it.each([
+      [undefined, '', '123'],
+      ['123', undefined, ''],
+    ])('should preserve ungrouped metrics with mixed digests (%j)', (...digests) => {
+      const models: LoggedModelProto[] = digests.map((digest, index) => ({
+        data: {
+          metrics: [{ ...createTestMetric('accuracy', index + 1), dataset_digest: digest }],
+        },
+      }));
+      const group = renderTestHook(models).find((column) => column.headerName === '') as ColGroupDef;
+      const column = group.children[0] as ColDef;
+      if (typeof column.valueGetter !== 'function') {
+        throw new Error('Expected a metric value getter');
+      }
+      const valueGetter = column.valueGetter;
+
+      expect(models.map((data) => valueGetter({ data } as any))).toEqual([1, 2, 3]);
     });
 
     it('should render clickable column headers', async () => {
