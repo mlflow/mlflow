@@ -706,11 +706,7 @@ class InstructionsJudge(Judge):
                 inference_params=self._inference_params,
                 base_url=self._base_url,
                 extra_headers=self._extra_headers,
-                **(
-                    {"model_api": self._model_api_mode}
-                    if self._model_api_mode is ModelAPI.RESPONSES
-                    else {}
-                ),
+                model_api=self._model_api_mode,
             )
 
         if self._model_api_mode is ModelAPI.DECISIONS:
