@@ -8,7 +8,6 @@ import shutil
 import sys
 import time
 import uuid
-from collections import defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict
 
@@ -1139,7 +1138,9 @@ class FileStore(AbstractStore):
         self._log_run_metric(run_info, metric)
         if metric.model_id is not None:
             self._log_model_metric(
-                experiment_id=run_info.experiment_id,
+                experiment_id=self._get_model_experiment_id(
+                    metric.model_id, run_info.experiment_id
+                ),
                 model_id=metric.model_id,
                 run_id=run_id,
                 metric=metric,
@@ -1314,6 +1315,10 @@ class FileStore(AbstractStore):
                 _validate_file_store_key(entity.key, f"{name}[{idx}]")
         run_info = self._get_run_info(run_id)
         check_run_is_active(run_info)
+        model_experiment_ids = {
+            model_id: self._get_model_experiment_id(model_id, run_info.experiment_id)
+            for model_id in {m.model_id for m in metrics if m.model_id is not None}
+        }
         try:
             for param in params:
                 self._log_run_param(run_info, param)
@@ -1321,7 +1326,7 @@ class FileStore(AbstractStore):
                 self._log_run_metric(run_info, metric)
                 if metric.model_id is not None:
                     self._log_model_metric(
-                        experiment_id=run_info.experiment_id,
+                        experiment_id=model_experiment_ids[metric.model_id],
                         model_id=metric.model_id,
                         run_id=run_id,
                         metric=metric,
@@ -2615,6 +2620,19 @@ class FileStore(AbstractStore):
             model_id,
         )
 
+    def _get_model_experiment_id(self, model_id: str, run_experiment_id: str) -> str:
+        """
+        Return the ID of the experiment that contains the model, which can differ from the
+        experiment of the run logging to it. Falls back to the run's experiment if the model
+        does not exist.
+        """
+        model_dir = self._get_model_dir(run_experiment_id, model_id)
+        # Avoid scanning every experiment in the common case
+        if exists(os.path.join(model_dir, FileStore.META_DATA_FILE_NAME)):
+            return run_experiment_id
+        model_experiment_id, _ = self._find_model_root(model_id)
+        return model_experiment_id or run_experiment_id
+
     def _find_model_root(self, model_id):
         self._check_root_dir()
         all_experiments = self._get_active_experiments(False) + self._get_deleted_experiments(False)
@@ -2626,6 +2644,10 @@ class FileStore(AbstractStore):
                 continue
             models = find(models_dir_path, model_id, full_path=True)
             if len(models) == 0:
+                continue
+            # Older versions wrote metrics logged from another experiment's run to a
+            # `models/<model_id>` directory without metadata in that experiment
+            if not exists(os.path.join(models[0], FileStore.META_DATA_FILE_NAME)):
                 continue
             return os.path.basename(os.path.dirname(os.path.abspath(models_dir_path))), models[0]
         return None, None
@@ -2675,17 +2697,21 @@ class FileStore(AbstractStore):
         if len(metric_objs) == 0:
             raise ValueError(f"Metric '{metric_name}' is malformed. No data found.")
 
-        # Group metrics by (dataset_name, dataset_digest)
-        grouped_metrics = defaultdict(list)
+        # `log_model` can log the same metric again. The SQLAlchemy store has one value per run,
+        # timestamp, and step, so keep the largest one, as `mlflow migrate-filestore` does.
+        unique_metrics: dict[tuple[int, int, str, str | None, str | None], Metric] = {}
         for metric in metric_objs:
-            key = (metric.dataset_name, metric.dataset_digest)
-            grouped_metrics[key].append(metric)
-
-        # Compute the max for each group
-        return [
-            max(group, key=lambda m: (m.step, m.timestamp, m.value))
-            for group in grouped_metrics.values()
-        ]
+            key = (
+                metric.timestamp,
+                metric.step,
+                metric.run_id,
+                metric.dataset_name,
+                metric.dataset_digest,
+            )
+            existing = unique_metrics.setdefault(key, metric)
+            if metric.value > existing.value:
+                unique_metrics[key] = metric
+        return list(unique_metrics.values())
 
     @staticmethod
     def _get_model_metric_from_line(model_id: str, metric_name: str, metric_line: str) -> Metric:

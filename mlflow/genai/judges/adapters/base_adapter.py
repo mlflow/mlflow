@@ -9,6 +9,7 @@ import pydantic
 
 if TYPE_CHECKING:
     from mlflow.entities.trace import Trace
+    from mlflow.genai.judges.tools.registry import JudgeToolRegistry
     from mlflow.types.llm import ChatMessage
 
 from mlflow.entities.assessment import Feedback
@@ -41,6 +42,10 @@ class AdapterInvocationInput:
             requests to the LLM provider.
         model_api: Optional API route. ``ModelAPI.RESPONSES`` makes the gateway adapter call
             the OpenAI Responses API instead of Chat Completions.
+        max_iterations: Optional cap on the tool-calling loop. None uses the
+            MLFLOW_JUDGE_MAX_ITERATIONS environment variable.
+        tool_registry: Optional registry whose tools are offered to (and invoked for) the
+            model when a trace is passed. None uses the global registry.
     """
 
     model_uri: str
@@ -54,6 +59,8 @@ class AdapterInvocationInput:
     base_url: str | None = None
     extra_headers: dict[str, str] | None = None
     model_api: ModelAPI | None = None
+    max_iterations: int | None = None
+    tool_registry: "JudgeToolRegistry | None" = None
 
     def __post_init__(self):
         self._model_provider: str | None = None

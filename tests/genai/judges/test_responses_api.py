@@ -10,9 +10,11 @@ from mlflow.genai.judges import ModelAPI, make_judge, meets_guidelines
 from mlflow.genai.judges.adapters import gateway_adapter
 from mlflow.genai.judges.adapters.gateway_adapter import _chat_payload_to_responses
 from mlflow.genai.judges.adapters.utils import is_context_window_error
+from mlflow.genai.judges.tools.base import JudgeTool
 from mlflow.genai.scorers import ExpectationsGuidelines, Guidelines
 from mlflow.genai.scorers.base import Scorer
 from mlflow.tracing.constant import AssessmentMetadataKey
+from mlflow.types.llm import ToolDefinition
 
 
 @pytest.mark.parametrize("model_api", ["responses", ModelAPI.RESPONSES])
@@ -234,6 +236,68 @@ def test_responses_trace_judge_respects_max_iterations(send_request, monkeypatch
         judge(trace=trace)
 
     assert send_request.call_count == 2
+
+
+class _CustomJudgeTool(JudgeTool):
+    calls = 0
+
+    @property
+    def name(self) -> str:
+        return "custom_tool"
+
+    def get_definition(self) -> ToolDefinition:
+        return ToolDefinition(
+            function={
+                "name": "custom_tool",
+                "description": "A custom tool",
+                "parameters": {"type": "object", "properties": {}},
+            },
+            type="function",
+        )
+
+    def invoke(self, trace, **kwargs) -> str:
+        type(self).calls += 1
+        return "custom_result"
+
+
+def test_responses_trace_judge_composes_custom_tools_and_max_iterations(send_request, monkeypatch):
+    monkeypatch.setenv("MLFLOW_JUDGE_MAX_ITERATIONS", "10")
+    _CustomJudgeTool.calls = 0
+
+    @mlflow.trace
+    def agent(question):
+        return "4"
+
+    agent("2+2")
+    trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
+    send_request.return_value = _response([
+        {"type": "function_call", "call_id": "c", "name": "custom_tool", "arguments": "{}"}
+    ])
+    judge = make_judge(
+        name="trace_quality",
+        instructions="Did the agent in {{ trace }} answer correctly?",
+        model="openai:/gpt-5",
+        model_api="responses",
+        feedback_value_type=str,
+        tools=[_CustomJudgeTool()],
+        max_iterations=2,
+    )
+
+    with pytest.raises(MlflowException, match="iteration limit of 2 exceeded"):
+        judge(trace=trace)
+
+    assert send_request.call_count == 2
+    assert _CustomJudgeTool.calls == 2
+    tools = send_request.call_args.kwargs["payload"]["tools"]
+    assert tools == [
+        {
+            "type": "function",
+            "strict": False,
+            "name": "custom_tool",
+            "description": "A custom tool",
+            "parameters": {"type": "object", "properties": {}},
+        }
+    ]
 
 
 def test_default_model_api_still_uses_chat_completions(send_request):

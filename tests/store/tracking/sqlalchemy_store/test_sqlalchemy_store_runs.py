@@ -4288,6 +4288,63 @@ def test_search_logged_models_quoted_value_that_looks_like_a_tuple(store: SqlAlc
 
 
 @pytest.mark.parametrize(
+    "path",
+    [
+        r"D:\new\train",
+        r"C:\Users\Public\data",
+        r"\\server\share",
+        "D:\\data\\",
+    ],
+)
+def test_search_logged_models_in_list_matches_backslashes_like_equality(
+    store: SqlAlchemyStore, path: str
+):
+    exp_id = store.create_experiment(f"exp-{uuid.uuid4()}")
+    for name, value in (("match", path), ("other", "shared")):
+        store.create_logged_model(
+            experiment_id=exp_id, name=name, params=[LoggedModelParameter("data_dir", value)]
+        )
+
+    def search(condition: str) -> list[str]:
+        models = store.search_logged_models(
+            experiment_ids=[exp_id], filter_string=f"params.data_dir {condition}"
+        )
+        return [m.name for m in models]
+
+    assert search(f"= '{path}'") == ["match"]
+    assert search(f"IN ('archive', '{path}')") == ["match"]
+    assert search(f"NOT IN ('archive', '{path}')") == ["other"]
+
+
+@pytest.mark.parametrize(
+    ("value", "quoted"),
+    [
+        ("it's", r"'it\'s'"),
+        ("5'10\" tall", r"""'5\'10" tall'"""),
+        ("5'10\" tall", r'''"5'10\" tall"'''),
+        (r"D:\new\bob's", r"'D:\new\bob\'s'"),
+    ],
+)
+def test_search_logged_models_in_list_decodes_escaped_quotes(
+    store: SqlAlchemyStore, value: str, quoted: str
+):
+    exp_id = store.create_experiment(f"exp-{uuid.uuid4()}")
+    for name, param in (("match", value), ("other", "shared")):
+        store.create_logged_model(
+            experiment_id=exp_id, name=name, params=[LoggedModelParameter("p", param)]
+        )
+
+    def search(condition: str) -> list[str]:
+        models = store.search_logged_models(
+            experiment_ids=[exp_id], filter_string=f"params.p {condition}"
+        )
+        return [m.name for m in models]
+
+    assert search(f"IN ({quoted}, 'zz')") == ["match"]
+    assert search(f"NOT IN ({quoted}, 'zz')") == ["other"]
+
+
+@pytest.mark.parametrize(
     ("filter_string", "expected_names"),
     [
         ("status = 'READY'", ["ready"]),
@@ -4862,6 +4919,20 @@ def test_search_logged_models_multiple_metric_filters_use_latest_values(
         # train_step_2 = 0.9, and train_only has no "test" metric.
         ([{"dataset_name": "test"}], None, ["same_step", "train_step_2"]),
         ([{"dataset_name": "test"}], "metrics.loss < 0.5", ["same_step"]),
+        # The REST handler passes `dataset_digest=None` when the client omits the digest.
+        (
+            [{"dataset_name": "test", "dataset_digest": None}],
+            None,
+            ["same_step", "train_step_2"],
+        ),
+        (
+            [{"dataset_name": "test", "dataset_digest": None}],
+            "metrics.loss < 0.5",
+            ["same_step"],
+        ),
+        ([{"dataset_name": "test", "dataset_digest": "other"}], None, []),
+        # Only `None` means "any digest". An empty string is matched exactly.
+        ([{"dataset_name": "test", "dataset_digest": ""}], None, []),
         (
             [{"dataset_name": "test", "dataset_digest": "digest"}],
             "metrics.loss > 0.5",
