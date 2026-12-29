@@ -426,6 +426,7 @@ def _end_span_on_success(
         # closes the response while iterating (e.g. before re-raising a mid-stream error), so
         # only finish here when the close comes from outside the iteration.
         response_close_ref = _weak_method(response.close)
+        byte_stream = response.stream
         logging_iterator = _stream_output_logging_hook(result._iterator)
         logging_iterator_ref = weakref.ref(logging_iterator)
 
@@ -434,9 +435,12 @@ def _end_span_on_success(
             return iterator is not None and iterator.gi_running
 
         def _response_close():
-            response_close = response_close_ref()
+            # The original method is gone if the caller kept only `response.close`, or if the cyclic
+            # garbage collector frees the stream, because it clears weak references before it
+            # finalizes the SDK's iterator. Close the byte stream to release the connection.
+            response_close = response_close_ref() or byte_stream.close
             try:
-                close_result = response_close() if response_close else None
+                close_result = response_close()
             except BaseException as e:
                 if not _is_iterating():
                     _finish_stream(e)

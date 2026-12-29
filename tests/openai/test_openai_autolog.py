@@ -1,4 +1,5 @@
 import asyncio
+import gc
 import json
 import re
 import sys
@@ -606,18 +607,53 @@ def test_chat_completions_streaming_close_on_drop(client):
     assert span.outputs["choices"][0]["message"]["content"] == "Hello"
 
 
+def _record_byte_stream_close(stream):
+    # Do not hold the stream or its response, so that the caller can drop them.
+    byte_stream = stream.response.stream
+    original_close = byte_stream.close
+    calls = []
+
+    def close():
+        calls.append("close")
+        original_close()
+
+    byte_stream.close = close
+    return calls
+
+
 @pytest.mark.parametrize("client", [True], indirect=True)
-def test_chat_completions_streaming_close_after_drop(client):
+def test_chat_completions_streaming_close_on_gc(client):
     mlflow.openai.autolog()
     stream = client.chat.completions.create(
         messages=[{"role": "user", "content": "test"}], model="gpt-4o-mini", stream=True
     )
-    response = stream.response
-    close = stream.close
+    next(stream)
+    close_calls = _record_byte_stream_close(stream)
+
+    stream.cycle = stream
+    del stream
+    gc.collect()
+
+    assert close_calls
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "OK"
+    assert len(traces[0].data.spans[0].events) == 1
+
+
+@pytest.mark.parametrize("client", [True], indirect=True)
+@pytest.mark.parametrize("owner", ["stream", "response"])
+def test_chat_completions_streaming_close_after_drop(client, owner):
+    mlflow.openai.autolog()
+    stream = client.chat.completions.create(
+        messages=[{"role": "user", "content": "test"}], model="gpt-4o-mini", stream=True
+    )
+    close_calls = _record_byte_stream_close(stream)
+    close = stream.close if owner == "stream" else stream.response.close
     del stream
     close()
 
-    assert response.is_closed
+    assert close_calls == ["close"]
     traces = get_traces()
     assert len(traces) == 1
     assert traces[0].info.status == "OK"
