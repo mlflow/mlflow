@@ -106,6 +106,8 @@ class SqlAlchemyMCPServerRegistryMixin:
     - _with_workspace_field: Set default workspace on new entities
     """
 
+    SET_MCP_SERVER_ALIAS_RETRIES = 3
+
     # --- MCPServer operations ---
 
     def create_mcp_server(
@@ -534,6 +536,10 @@ class SqlAlchemyMCPServerRegistryMixin:
                     f"MCP server version '{name}' version '{version}' not found",
                     error_code=RESOURCE_DOES_NOT_EXIST,
                 )
+            _validate_status_transition(MCPStatus(sv.status), MCPStatus.DELETED)
+            sv.status = MCPStatus.DELETED.value
+            sv.last_updated_at = get_current_time_millis()
+            session.flush()
             alias_rows = (
                 self
                 ._get_query(session, SqlMCPServerAlias)
@@ -541,6 +547,7 @@ class SqlAlchemyMCPServerRegistryMixin:
                     SqlMCPServerAlias.name == name,
                     SqlMCPServerAlias.version == version,
                 )
+                .with_for_update()
                 .all()
             )
             if alias_names := [a.alias for a in alias_rows]:
@@ -564,10 +571,6 @@ class SqlAlchemyMCPServerRegistryMixin:
                 )
                 .delete(synchronize_session=False)
             )
-            _validate_status_transition(MCPStatus(sv.status), MCPStatus.DELETED)
-            sv.status = MCPStatus.DELETED.value
-            sv.last_updated_at = get_current_time_millis()
-            session.flush()
             self._delete_latest_alias_endpoints_if_unresolvable(session, name)
 
     # --- MCPAccessEndpoint operations ---
@@ -939,6 +942,17 @@ class SqlAlchemyMCPServerRegistryMixin:
                 "The alias name 'latest' is reserved for automatic resolution",
                 error_code=INVALID_PARAMETER_VALUE,
             )
+        for attempt in range(self.SET_MCP_SERVER_ALIAS_RETRIES):
+            try:
+                self._set_mcp_server_alias(name, alias, version)
+                return
+            except MlflowException as e:
+                if not isinstance(e.__cause__, IntegrityError):
+                    raise
+                if attempt == self.SET_MCP_SERVER_ALIAS_RETRIES - 1:
+                    raise
+
+    def _set_mcp_server_alias(self, name: str, alias: str, version: str) -> None:
         with self.ManagedSessionMaker(read_only=False) as session:
             self._get_entity_or_raise(session, SqlMCPServer, {"name": name}, "MCPServer")
             sv = (
@@ -961,6 +975,26 @@ class SqlAlchemyMCPServerRegistryMixin:
                     f"'{name}' version '{version}'",
                     error_code=INVALID_PARAMETER_VALUE,
                 )
+            # Recheck the status under a write lock, including on SQLite.
+            locked = (
+                self
+                ._get_query(session, SqlMCPServerVersion)
+                .filter(
+                    SqlMCPServerVersion.name == name,
+                    SqlMCPServerVersion.version == version,
+                    SqlMCPServerVersion.status != MCPStatus.DELETED.value,
+                )
+                .update(
+                    {SqlMCPServerVersion.status: SqlMCPServerVersion.status},
+                    synchronize_session=False,
+                )
+            )
+            if locked != 1:
+                raise MlflowException(
+                    f"Cannot set alias '{alias}' to deleted MCP server version "
+                    f"'{name}' version '{version}'",
+                    error_code=INVALID_PARAMETER_VALUE,
+                )
             existing = (
                 self
                 ._get_query(session, SqlMCPServerAlias)
@@ -978,6 +1012,7 @@ class SqlAlchemyMCPServerRegistryMixin:
                         SqlMCPServerAlias(name=name, alias=alias, version=version)
                     )
                 )
+            session.flush()
 
     def delete_mcp_server_alias(self, name: str, alias: str) -> None:
         with self.ManagedSessionMaker(read_only=False) as session:

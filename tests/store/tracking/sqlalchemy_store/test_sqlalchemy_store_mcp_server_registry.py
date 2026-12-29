@@ -1,12 +1,18 @@
 from unittest import mock
 
 import pytest
-import sqlalchemy
+from sqlalchemy import event
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Query, Session
 
 from mlflow.entities.mcp_server import MCPRemoteTransportType, MCPStatus, MCPTool
 from mlflow.entities.mcp_server_version import ConnectOptionSettings
 from mlflow.exceptions import MlflowException
-from mlflow.store.tracking.dbmodels.models import SqlMCPAccessEndpoint
+from mlflow.store.tracking.dbmodels.models import (
+    SqlMCPAccessEndpoint,
+    SqlMCPServerAlias,
+    SqlMCPServerVersion,
+)
 from mlflow.store.tracking.mcp_server_registry.abstract_mixin import NOT_SET
 
 pytestmark = pytest.mark.notrackingurimock
@@ -1090,13 +1096,13 @@ def test_get_mcp_server_version_by_alias_holds_single_connection(store):
         nonlocal active_connections
         active_connections -= 1
 
-    sqlalchemy.event.listen(store.engine, "checkout", checkout)
-    sqlalchemy.event.listen(store.engine, "checkin", checkin)
+    event.listen(store.engine, "checkout", checkout)
+    event.listen(store.engine, "checkin", checkin)
     try:
         sv = store.get_mcp_server_version_by_alias("io.github.test/server", "stable")
     finally:
-        sqlalchemy.event.remove(store.engine, "checkout", checkout)
-        sqlalchemy.event.remove(store.engine, "checkin", checkin)
+        event.remove(store.engine, "checkout", checkout)
+        event.remove(store.engine, "checkin", checkin)
 
     assert sv.version == "1.0.0"
     assert active_connections == 0
@@ -1586,6 +1592,50 @@ def test_set_and_resolve_mcp_server_alias(store):
     store.set_mcp_server_alias("io.github.test/server", "stable", "1.0.0")
     sv = store.get_mcp_server_version_by_alias("io.github.test/server", "stable")
     assert sv.version == "1.0.0"
+
+
+def test_set_mcp_server_alias_after_concurrent_delete(store, monkeypatch):
+    name = "io.github.test/server"
+    _create_version(store, name)
+    deleted = False
+    one_or_none = Query.one_or_none
+
+    def delete_after_read(query):
+        nonlocal deleted
+        row = one_or_none(query)
+        if not deleted and isinstance(row, SqlMCPServerVersion):
+            deleted = True
+            store.delete_mcp_server_version(name, "1.0.0")
+        return row
+
+    monkeypatch.setattr(Query, "one_or_none", delete_after_read)
+    with pytest.raises(MlflowException, match="deleted"):
+        store.set_mcp_server_alias(name, "stable", "1.0.0")
+
+    assert deleted
+    with store.ManagedSessionMaker() as session:
+        assert store._get_query(session, SqlMCPServerAlias).filter_by(name=name).count() == 0
+
+
+def test_set_mcp_server_alias_retries_integrity_error(store):
+    name = "io.github.test/server"
+    _create_version(store, name)
+    flushes = 0
+
+    def fail_first_flush(session, flush_context, instances):
+        nonlocal flushes
+        flushes += 1
+        if flushes == 1:
+            raise IntegrityError("forced alias conflict", None, None)
+
+    event.listen(Session, "before_flush", fail_first_flush)
+    try:
+        store.set_mcp_server_alias(name, "stable", "1.0.0")
+    finally:
+        event.remove(Session, "before_flush", fail_first_flush)
+
+    assert flushes == 2
+    assert store.get_mcp_server_version_by_alias(name, "stable").version == "1.0.0"
 
 
 def test_upsert_mcp_server_alias_retargets(store):
