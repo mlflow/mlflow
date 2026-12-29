@@ -2,6 +2,7 @@ import ast
 import re
 from dataclasses import dataclass
 from enum import Enum
+from typing import Any
 
 import sqlalchemy
 import sqlparse
@@ -77,6 +78,16 @@ class Comparison:
     value: str | float
 
 
+def _parse_in_list(token: sqlparse.sql.Token) -> Any:
+    # Re-quote each string with `repr` so that `literal_eval` returns its text unchanged. Otherwise
+    # backslashes would be read as Python escapes, unlike in `=` comparisons (e.g. 'D:\new').
+    literal = "".join(
+        repr(t.value[1:-1]) if t.ttype in sqlparse.tokens.String else t.value
+        for t in token.flatten()
+    )
+    return ast.literal_eval(literal)
+
+
 def parse_filter_string(filter_string: str | None) -> list[Comparison]:
     if not filter_string:
         return []
@@ -96,12 +107,13 @@ def parse_filter_string(filter_string: str | None) -> list[Comparison]:
     for stmt in _join_in_comparison_tokens(parsed[0].tokens):
         # while index < len(statements):
         if isinstance(stmt, sqlparse.sql.Comparison):
-            non_whitespace_tokens = [str(t) for t in stmt.tokens if not t.is_whitespace]
+            non_whitespace_tokens = [t for t in stmt.tokens if not t.is_whitespace]
             if len(non_whitespace_tokens) != 3:
                 raise MlflowException.invalid_parameter_value(
                     f"Invalid comparison: {stmt}. Expected a comparison with 3 tokens."
                 )
-            identifier, op, value = non_whitespace_tokens
+            value_token = non_whitespace_tokens[2]
+            identifier, op, value = map(str, non_whitespace_tokens)
             # SQL keywords are case-insensitive: accept `like`, `ilike` and `in` as well.
             op = op.upper()
             entity = Entity.from_str(identifier)
@@ -110,7 +122,7 @@ def parse_filter_string(filter_string: str | None) -> list[Comparison]:
                 value = float(value)
             else:
                 if value.startswith("(") and value.endswith(")"):
-                    value = ast.literal_eval(value)
+                    value = _parse_in_list(value_token)
                     value = (value,) if isinstance(value, str) else value
                 else:
                     value = value.strip("'")
