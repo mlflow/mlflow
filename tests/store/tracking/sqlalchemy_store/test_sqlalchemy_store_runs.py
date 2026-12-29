@@ -4288,6 +4288,63 @@ def test_search_logged_models_quoted_value_that_looks_like_a_tuple(store: SqlAlc
 
 
 @pytest.mark.parametrize(
+    "path",
+    [
+        r"D:\new\train",
+        r"C:\Users\Public\data",
+        r"\\server\share",
+        "D:\\data\\",
+    ],
+)
+def test_search_logged_models_in_list_matches_backslashes_like_equality(
+    store: SqlAlchemyStore, path: str
+):
+    exp_id = store.create_experiment(f"exp-{uuid.uuid4()}")
+    for name, value in (("match", path), ("other", "shared")):
+        store.create_logged_model(
+            experiment_id=exp_id, name=name, params=[LoggedModelParameter("data_dir", value)]
+        )
+
+    def search(condition: str) -> list[str]:
+        models = store.search_logged_models(
+            experiment_ids=[exp_id], filter_string=f"params.data_dir {condition}"
+        )
+        return [m.name for m in models]
+
+    assert search(f"= '{path}'") == ["match"]
+    assert search(f"IN ('archive', '{path}')") == ["match"]
+    assert search(f"NOT IN ('archive', '{path}')") == ["other"]
+
+
+@pytest.mark.parametrize(
+    ("value", "quoted"),
+    [
+        ("it's", r"'it\'s'"),
+        ("5'10\" tall", r"""'5\'10" tall'"""),
+        ("5'10\" tall", r'''"5'10\" tall"'''),
+        (r"D:\new\bob's", r"'D:\new\bob\'s'"),
+    ],
+)
+def test_search_logged_models_in_list_decodes_escaped_quotes(
+    store: SqlAlchemyStore, value: str, quoted: str
+):
+    exp_id = store.create_experiment(f"exp-{uuid.uuid4()}")
+    for name, param in (("match", value), ("other", "shared")):
+        store.create_logged_model(
+            experiment_id=exp_id, name=name, params=[LoggedModelParameter("p", param)]
+        )
+
+    def search(condition: str) -> list[str]:
+        models = store.search_logged_models(
+            experiment_ids=[exp_id], filter_string=f"params.p {condition}"
+        )
+        return [m.name for m in models]
+
+    assert search(f"IN ({quoted}, 'zz')") == ["match"]
+    assert search(f"NOT IN ({quoted}, 'zz')") == ["other"]
+
+
+@pytest.mark.parametrize(
     ("filter_string", "expected_names"),
     [
         ("status = 'READY'", ["ready"]),
