@@ -26,6 +26,7 @@ from mlflow.entities import (
     _DatasetSummary,
     trace_location,
 )
+from mlflow.entities.logged_model_input import LoggedModelInput
 from mlflow.entities.logged_model_output import LoggedModelOutput
 from mlflow.entities.logged_model_parameter import LoggedModelParameter
 from mlflow.entities.logged_model_tag import LoggedModelTag
@@ -5199,6 +5200,30 @@ def test_search_runs_returns_outputs(store: SqlAlchemyStore):
     run_without_model = next(r for r in result if r.info.run_id == run2.info.run_id)
     assert run_without_model.outputs is not None
     assert len(run_without_model.outputs.model_outputs) == 0
+
+
+def test_search_runs_returns_model_inputs(store: SqlAlchemyStore):
+    exp_id = store.create_experiment(f"exp-{uuid.uuid4()}")
+    model1 = store.create_logged_model(experiment_id=exp_id)
+    model2 = store.create_logged_model(experiment_id=exp_id)
+    model_ids_by_run_id = {}
+    for start_time, input_models in enumerate([[model1, model2], [model1], []]):
+        run = store.create_run(
+            experiment_id=exp_id, user_id="user", start_time=start_time, run_name="run", tags=[]
+        )
+        model_ids = {m.model_id for m in input_models}
+        store.log_inputs(run.info.run_id, models=[LoggedModelInput(m) for m in model_ids])
+        model_ids_by_run_id[run.info.run_id] = model_ids
+
+    result = store.search_runs(
+        experiment_ids=[exp_id],
+        filter_string="",
+        run_view_type=ViewType.ACTIVE_ONLY,
+    )
+
+    assert {
+        r.info.run_id: {m.model_id for m in r.inputs.model_inputs} for r in result
+    } == model_ids_by_run_id
 
 
 @pytest.mark.parametrize("tags_count", [0, 1, 2])
