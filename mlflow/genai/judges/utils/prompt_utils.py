@@ -46,8 +46,11 @@ def format_type(value_type: Any) -> str:
     elif is_pydantic_model_type(value_type):
         # Spell out the structure for models that don't get the schema as a response_format.
         # Use the strict schema so the prompt agrees with the response_format that is sent.
-        schema = pydantic_to_response_format(value_type)["json_schema"]["schema"]
-        return f"JSON value matching this schema: {json.dumps(schema)}"
+        # Wrap in an object: a recursive model's root is a bare $ref, and the strict-schema
+        # pass would drop the sibling $defs it points to.
+        wrapper = pydantic.create_model("ResponseFormat", result=(value_type, ...))
+        schema = pydantic_to_response_format(wrapper)["json_schema"]["schema"]
+        return f"JSON value matching the result property of this schema: {json.dumps(schema)}"
     # dict and list
     return str(value_type)
 
