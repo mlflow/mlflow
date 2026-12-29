@@ -280,7 +280,7 @@ def extract_index_urls_from_uv_lock(uv_lock_path: str | Path) -> list[str]:
         return []
 
     try:
-        content = uv_lock_path.read_text()
+        content = uv_lock_path.read_text(encoding="utf-8")
 
         # Extract registry URLs from uv.lock using regex
         # Format in uv.lock: source = { registry = "https://..." }

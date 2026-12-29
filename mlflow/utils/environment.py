@@ -663,7 +663,7 @@ def _lock_requirements(
             *(f"# {l}" for l in requirements),  # Preserve original requirements as comments
             "#",
             "# Locked requirements",
-            *out_file.read_text().splitlines(),
+            *out_file.read_text(encoding="utf-8").splitlines(),
         ]
 
 
@@ -1053,7 +1053,7 @@ def _get_pip_install_mlflow():
 def _get_requirements_from_file(
     file_path: pathlib.Path,
 ) -> list[Requirement]:
-    data = file_path.read_text()
+    data = file_path.read_text(encoding="utf-8")
     if file_path.name == _CONDA_ENV_FILE_NAME:
         conda_env = yaml.safe_load(data)
         reqs = _get_pip_deps(conda_env)
@@ -1067,12 +1067,12 @@ def _write_requirements_to_file(
     new_reqs: list[str],
 ) -> None:
     if file_path.name == _CONDA_ENV_FILE_NAME:
-        conda_env = yaml.safe_load(file_path.read_text())
+        conda_env = yaml.safe_load(file_path.read_text(encoding="utf-8"))
         conda_env = _overwrite_pip_deps(conda_env, new_reqs)
-        with file_path.open("w") as file:
+        with file_path.open("w", encoding="utf-8") as file:
             yaml.dump(conda_env, file)
     else:
-        file_path.write_text("\n".join(new_reqs))
+        file_path.write_text("\n".join(new_reqs), encoding="utf-8")
 
 
 def _add_or_overwrite_requirements(
