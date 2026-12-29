@@ -607,3 +607,31 @@ def test_batch_update_label_schema_position_aborts_on_concurrent_change_and_chan
     after = {s.name: s for s in store.list_label_schemas(exp_id)}
     assert after["a"] == next(s for s in before if s.name == "a")
     assert after["b"].position is None
+
+
+def test_batch_update_label_schema_position_aborts_on_same_millisecond_update(store):
+    exp_id = _create_experiments(store, "test_label_schema_position_same_ms")
+    _create_schemas_in_order(store, exp_id, ["a", "b"])
+    b = store.get_label_schema_by_name(exp_id, "b")
+    frozen_now = b.updated_at
+    interleaved = []
+
+    def update_b_within_the_same_millisecond():
+        if not interleaved:
+            interleaved.append(True)
+            store.update_label_schema(b.schema_id, instruction="changed")
+        return frozen_now
+
+    with mock.patch(
+        "mlflow.store.tracking.sqlalchemy_store.get_current_time_millis",
+        side_effect=update_b_within_the_same_millisecond,
+    ):
+        with pytest.raises(MlflowException, match="changed concurrently") as exc_info:
+            store.batch_update_label_schemas(exp_id, [("a", 1), ("b", 0)])
+
+    assert interleaved == [True]
+    assert exc_info.value.error_code == "ABORTED"
+    after = store.get_label_schema_by_name(exp_id, "b")
+    assert after.instruction == "changed"
+    assert after.updated_at > frozen_now
+    assert after.position is None

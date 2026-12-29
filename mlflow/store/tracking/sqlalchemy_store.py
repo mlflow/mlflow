@@ -6426,7 +6426,11 @@ class SqlAlchemyStore(
                 sql_schema.input_type = input_type
                 sql_schema.input_config = input_config
 
-            sql_schema.last_update_time = get_current_time_millis()
+            # Strictly increase the timestamp so batch_update_label_schemas' optimistic check
+            # sees this edit even when both happen within the same millisecond.
+            sql_schema.last_update_time = max(
+                get_current_time_millis(), sql_schema.last_update_time + 1
+            )
             try:
                 session.flush()
             except IntegrityError as e:
@@ -6467,7 +6471,10 @@ class SqlAlchemyStore(
                 )
 
             now = get_current_time_millis()
-            for name, position in positions.items():
+            # Lock rows in a consistent order so overlapping batches cannot deadlock.
+            for name, position in sorted(
+                positions.items(), key=lambda item: by_name[item[0]].schema_id
+            ):
                 sql_schema = by_name[name]
                 # Optimistic check: apply only if the row is unchanged since it was read above.
                 # The new timestamp always differs from the old one, so a concurrent writer is
@@ -6494,8 +6501,9 @@ class SqlAlchemyStore(
                     )
 
             # The core UPDATE bypassed the ORM objects, so reload them before building entities.
-            for sql_schema in by_name.values():
-                session.refresh(sql_schema)
+            self._label_schema_query(session).filter(
+                SqlLabelSchema.schema_id.in_([s.schema_id for s in sql_schemas])
+            ).populate_existing().all()
             return [by_name[name].to_mlflow_entity() for name in positions]
 
     def delete_label_schema(self, schema_id):
