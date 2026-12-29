@@ -892,18 +892,24 @@ def test_agentic_loop_default_offers_global_registry(mock_trace):
 
 def test_make_judge_max_iterations_and_tools_reach_databricks_adapter(mock_trace):
     tool = _CustomTool()
-    judge = make_judge(
-        name="trace_judge",
-        instructions="Evaluate {{ trace }}",
-        model="databricks",
-        max_iterations=2,
-        tools=[tool],
-    )
-    with mock.patch(
-        "mlflow.genai.judges.adapters.databricks_managed_judge_adapter"
-        "._invoke_databricks_default_judge",
-        return_value=Feedback(name="trace_judge", value="yes"),
-    ) as mock_invoke:
+    with (
+        mock.patch(
+            "mlflow.genai.judges.adapters.databricks_managed_judge_adapter"
+            "._check_databricks_agents_installed"
+        ),
+        mock.patch(
+            "mlflow.genai.judges.adapters.databricks_managed_judge_adapter"
+            "._invoke_databricks_default_judge",
+            return_value=Feedback(name="trace_judge", value="yes"),
+        ) as mock_invoke,
+    ):
+        judge = make_judge(
+            name="trace_judge",
+            instructions="Evaluate {{ trace }}",
+            model="databricks",
+            max_iterations=2,
+            tools=[tool],
+        )
         judge(trace=mock_trace)
 
     kwargs = mock_invoke.call_args.kwargs
