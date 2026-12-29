@@ -1719,6 +1719,21 @@ STREAM_TOKEN_USAGE_EDGE_CASES = [
             "total_tokens": 12,
         },
     },
+    {
+        "name": "llama_cumulative_token_counts",
+        "model_id": "meta.llama3-8b-instruct-v1:0",
+        "request": _META_LLAMA_REQUEST,
+        "chunks": [
+            {"generation": "Hello", "prompt_token_count": 2, "generation_token_count": 1},
+            {
+                "generation": "! How can I help you today?",
+                "prompt_token_count": None,
+                "generation_token_count": 12,
+                "stop_reason": "stop",
+            },
+        ],
+        "expected_usage": {"input_tokens": 2, "output_tokens": 12, "total_tokens": 14},
+    },
 ]
 
 
@@ -1731,7 +1746,7 @@ def test_bedrock_autolog_stream_token_usage_edge_cases(test_case):
     mlflow.bedrock.autolog()
 
     client = boto3.client("bedrock-runtime", region_name="us-west-2")
-    request_body = json.dumps(_ANTHROPIC_REQUEST)
+    request_body = json.dumps(test_case.get("request", _ANTHROPIC_REQUEST))
 
     # Mimic event stream
     def dummy_stream():
@@ -1743,7 +1758,7 @@ def test_bedrock_autolog_stream_token_usage_edge_cases(test_case):
         return_value={"body": dummy_stream()},
     ):
         response = client.invoke_model_with_response_stream(
-            body=request_body, modelId=_ANTHROPIC_MODEL_ID
+            body=request_body, modelId=test_case.get("model_id", _ANTHROPIC_MODEL_ID)
         )
 
         # Consume the stream

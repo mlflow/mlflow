@@ -83,10 +83,9 @@ def _extract_token_usage_from_chunk(chunk: dict[str, Any]) -> dict[str, int] | N
             case {"metadata": {"usage": usage}} | {"usage": usage}:
                 pass
             case _:
-                return None
-        if isinstance(usage, dict):
-            return parse_partial_token_usage_from_response(usage)
-        return None
+                usage = None
+        # Llama reports token counts at the root of each chunk.
+        return parse_partial_token_usage_from_response(usage if isinstance(usage, dict) else chunk)
     except (KeyError, TypeError, AttributeError) as e:
         _logger.debug(f"Failed to extract token usage from chunk: {e}")
         return None
