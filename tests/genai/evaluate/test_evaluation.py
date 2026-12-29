@@ -1326,6 +1326,30 @@ def test_evaluate_keeps_untagged_run_traces_when_eval_request_id_is_missing(serv
     assert all(not trace.info.assessments for trace in traces)
 
 
+def test_evaluate_cleans_up_scorer_traces_with_async_trace_logging(
+    monkeypatch: pytest.MonkeyPatch, server_config
+):
+    monkeypatch.setenv("MLFLOW_ENABLE_ASYNC_TRACE_LOGGING", "true")
+    # Keep spans queued until an explicit flush, so the scorer traces are still pending when
+    # the evaluation finishes.
+    monkeypatch.setenv("MLFLOW_ASYNC_TRACE_LOGGING_MAX_INTERVAL_MILLIS", "60000")
+    monkeypatch.setenv("MLFLOW_ASYNC_TRACE_LOGGING_MAX_SPAN_BATCH_SIZE", "512")
+
+    @mlflow.trace
+    def predict_fn(question: str) -> str:
+        return f"answer: {question}"
+
+    result = mlflow.genai.evaluate(
+        predict_fn=predict_fn,
+        data=[{"inputs": {"question": q}} for q in ["What is MLflow?", "What is Spark?"]],
+        scorers=[has_trace],
+    )
+    mlflow.flush_trace_async_logging(terminate=True)
+
+    traces = mlflow.search_traces(run_id=result.run_id, return_type="list")
+    assert [trace.data.spans[0].name for trace in traces] == ["predict_fn", "predict_fn"]
+
+
 @pytest.mark.parametrize("return_type", ["pandas", "list"])
 def test_evaluate_with_traces(monkeypatch: pytest.MonkeyPatch, server_config, return_type):
     questions = ["What is MLflow?", "What is Spark?"]
