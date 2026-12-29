@@ -8,7 +8,7 @@ import os
 import sys
 import threading
 import tokenize
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar, copy_context
 from dataclasses import asdict, dataclass, fields
 from enum import Enum
@@ -1107,7 +1107,16 @@ class Scorer(BaseModel):
         # Filter to only the parameters the function actually expects
         sig = inspect.signature(self.__call__)
         filtered = {k: v for k, v in merged.items() if k in sig.parameters}
-        result = _to_python_scalar(self(**filtered))
+        from mlflow.genai.judges.adapters.utils import disable_gateway_rate_limit_retries
+
+        # User code may catch judge errors before evaluation can retry them.
+        retry_context = (
+            disable_gateway_rate_limit_retries(disabled=False)
+            if self.kind in (ScorerKind.CLASS, ScorerKind.DECORATOR, ScorerKind.THIRD_PARTY)
+            else nullcontext()
+        )
+        with retry_context:
+            result = _to_python_scalar(self(**filtered))
         # Feedback values are JSON-serialized when logged, which fails for NumPy scalars
         for feedback in result if isinstance(result, list) else [result]:
             if isinstance(feedback, Feedback):
@@ -2138,8 +2147,21 @@ class EnsembleScorer(Scorer):
         # bad scorer doesn't abort the whole ensemble. Built-in ensemble fns still treat the
         # resulting None as fatal; custom fns can tolerate it. (Sub-scorers run sequentially;
         # parallel execution is future work.)
+        from mlflow.genai.evaluation.rate_limiter import _call_with_retry_in_current_context
+        from mlflow.genai.judges.adapters.utils import (
+            _should_propagate_gateway_rate_limit_error,
+        )
+
+        def run_sub_scorer():
+            try:
+                return sub_scorer.run(**kwargs)
+            except Exception as e:
+                if _should_propagate_gateway_rate_limit_error(e):
+                    raise
+                return Feedback(name=sub_scorer.name, error=e)
+
         try:
-            return sub_scorer.run(**kwargs)
+            return _call_with_retry_in_current_context(run_sub_scorer)
         except Exception as e:
             return Feedback(name=sub_scorer.name, error=e)
 
@@ -2224,7 +2246,9 @@ class EnsembleScorer(Scorer):
             # hides both which sub-scorer failed and why.
             failures = self._describe_failed_sub_scorers(sub_feedbacks)
             suffix = f" Failed sub-scorers -- {failures}." if failures else ""
-            raise MlflowException.invalid_parameter_value(
+            from mlflow.genai.evaluation.rate_limiter import _NonRetryableEvaluationError
+
+            raise _NonRetryableEvaluationError.invalid_parameter_value(
                 f"Ensemble scorer '{self.name}' failed to aggregate its sub-scorer "
                 f"results: {e}{suffix}"
             ) from e

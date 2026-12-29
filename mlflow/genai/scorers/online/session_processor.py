@@ -8,7 +8,10 @@ from typing import TYPE_CHECKING
 
 from mlflow.entities import AssessmentError, AssessmentSourceType, Trace
 from mlflow.entities.assessment import Assessment, Feedback
-from mlflow.environment_variables import MLFLOW_ONLINE_SCORING_MAX_WORKER_THREADS
+from mlflow.environment_variables import (
+    MLFLOW_GENAI_EVAL_MAX_RETRIES,
+    MLFLOW_ONLINE_SCORING_MAX_WORKER_THREADS,
+)
 from mlflow.genai.scorers.base import (
     Scorer,
     _UnexecutedDecoratorScorer,
@@ -480,6 +483,7 @@ class OnlineSessionScoringProcessor:
             session_id=session.session_id,
             session_items=session_items,
             multi_turn_scorers=task.scorers,
+            max_retries=MLFLOW_GENAI_EVAL_MAX_RETRIES.get(),
         )
 
         if result.assessments and (trace := result.eval_item.trace):

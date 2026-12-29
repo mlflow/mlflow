@@ -1,4 +1,6 @@
 import json
+from collections import Counter
+from functools import partial
 from typing import Any
 from unittest import mock
 
@@ -6,6 +8,7 @@ import pydantic
 import pytest
 import requests
 
+from mlflow.entities import Feedback, TraceData
 from mlflow.entities.trace import Trace
 from mlflow.entities.trace_info import TraceInfo
 from mlflow.entities.trace_location import TraceLocation
@@ -15,6 +18,12 @@ from mlflow.gateway.config import EndpointConfig
 from mlflow.gateway.constants import MLFLOW_GATEWAY_CALLER_HEADER, GatewayCaller
 from mlflow.gateway.providers.openai import OpenAIConfig
 from mlflow.gateway.providers.openai_compatible import OpenAICompatibleAdapter
+from mlflow.genai.evaluation.rate_limiter import (
+    NoOpRateLimiter,
+    call_with_retry,
+    eval_retry_context,
+)
+from mlflow.genai.judges import make_judge
 from mlflow.genai.judges.adapters.base_adapter import AdapterInvocationInput
 from mlflow.genai.judges.adapters.gateway_adapter import (
     GatewayAdapter,
@@ -28,8 +37,18 @@ from mlflow.genai.judges.adapters.gateway_adapter import (
 )
 from mlflow.genai.judges.adapters.utils import ChatCompletionError, is_context_window_error
 from mlflow.genai.judges.utils.tool_calling_utils import _remove_oldest_tool_call_pair
+from mlflow.genai.scorers import ConversationCompleteness, scorer
+from mlflow.genai.scorers.base import Scorer, make_scorer_ensemble
+from mlflow.genai.scorers.job import _score_session_traces
+from mlflow.genai.scorers.online.entities import CompletedSession
+from mlflow.genai.scorers.online.sampler import OnlineScorerSampler
+from mlflow.genai.scorers.online.session_processor import (
+    OnlineSessionScoringProcessor,
+    SessionScoringTask,
+)
 from mlflow.genai.utils.gateway_utils import GatewayConfig, gateway_caller
 from mlflow.metrics.genai.model_utils import _get_provider_instance, _MlflowGatewayProvider
+from mlflow.tracing.constant import TraceMetadataKey
 from mlflow.types.llm import ChatMessage
 
 
@@ -1869,3 +1888,422 @@ def test_invoke_and_handle_tools_attributes_calls_to_the_owning_feature(caller, 
         )
 
     assert captured_headers[MLFLOW_GATEWAY_CALLER_HEADER] == expected
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 429, 500, 503])
+def test_gateway_judge_retries_only_throttling(status):
+    failure = mock.Mock(status_code=status)
+    failure.json.return_value = {"error": {"message": "Temporarily unavailable"}}
+    success = mock.Mock(status_code=200)
+    success.json.return_value = _chat_response("yes")
+    sleeps = []
+    limiter = mock.Mock(wraps=NoOpRateLimiter())
+
+    def invoke():
+        return GatewayAdapter()._invoke_and_handle_tools(
+            provider="openai",
+            model_name="gpt-4",
+            messages=[ChatMessage(role="user", content="evaluate this")],
+            trace=None,
+            num_retries=10 if status == 429 else 0,
+        )
+
+    with (
+        eval_retry_context(),
+        mock.patch("mlflow.genai.judges.adapters.utils._sleep_with_backoff") as inner_sleep,
+        mock.patch(
+            "mlflow.genai.judges.adapters.gateway_adapter._get_provider_instance",
+            return_value=_mock_provider(),
+        ),
+        mock.patch(
+            "mlflow.genai.judges.adapters.utils.requests.post",
+            side_effect=[failure, success],
+        ) as post,
+    ):
+        if status == 429:
+            output = call_with_retry(invoke, limiter, max_retries=2, sleep=sleeps.append)
+            assert output.response == "yes"
+            assert post.call_count == 2
+            assert sleeps == [1]
+            inner_sleep.assert_not_called()
+            limiter.report_throttle.assert_called_once()
+            limiter.report_success.assert_called_once()
+        else:
+            with pytest.raises(
+                MlflowException, match="Failed to invoke judge model: Temporarily unavailable"
+            ) as exc:
+                call_with_retry(invoke, limiter, max_retries=2, sleep=sleeps.append)
+            assert exc.value.__cause__.status_code == status
+            assert post.call_count == 1
+            assert sleeps == []
+            limiter.report_throttle.assert_not_called()
+            limiter.report_success.assert_not_called()
+
+
+def test_gateway_judge_throttling_exhausts_retry_budget():
+    failure = mock.Mock(status_code=429)
+    failure.json.return_value = {"error": {"message": "Temporarily unavailable"}}
+    sleeps = []
+    with (
+        eval_retry_context(),
+        mock.patch("mlflow.genai.judges.adapters.utils._sleep_with_backoff") as inner_sleep,
+        mock.patch(
+            "mlflow.genai.judges.adapters.gateway_adapter._get_provider_instance",
+            return_value=_mock_provider(),
+        ),
+        mock.patch(
+            "mlflow.genai.judges.adapters.utils.requests.post", return_value=failure
+        ) as post,
+    ):
+
+        def invoke():
+            return GatewayAdapter()._invoke_and_handle_tools(
+                provider="openai",
+                model_name="gpt-4",
+                messages=[ChatMessage(role="user", content="evaluate this")],
+                trace=None,
+                num_retries=10,
+            )
+
+        with pytest.raises(
+            MlflowException, match="Failed to invoke judge model: Temporarily unavailable"
+        ) as exc:
+            call_with_retry(invoke, NoOpRateLimiter(), max_retries=2, sleep=sleeps.append)
+    assert exc.value.__cause__.status_code == 429
+    assert post.call_count == 3
+    inner_sleep.assert_not_called()
+    assert sleeps == [1, 2]
+
+
+@pytest.mark.parametrize("decorated", [False, True])
+@pytest.mark.parametrize("recovers", [False, True])
+def test_custom_scorer_catching_gateway_errors_keeps_native_retries(decorated, recovers):
+    failure = mock.Mock(status_code=429)
+    failure.json.return_value = {"error": {"message": "Temporarily unavailable"}}
+    success = mock.Mock(status_code=200)
+    success.json.return_value = _chat_response("yes")
+
+    def judge(outputs):
+        try:
+            result = GatewayAdapter()._invoke_and_handle_tools(
+                provider="openai",
+                model_name="gpt-4",
+                messages=[ChatMessage(role="user", content=outputs)],
+                trace=None,
+                num_retries=2,
+            )
+            return result.response == "yes"
+        except Exception as e:
+            return Feedback(name="custom", error=e)
+
+    class CustomScorer(Scorer):
+        name: str = "custom"
+
+        def __call__(self, outputs):
+            return judge(outputs)
+
+    custom = scorer(judge) if decorated else CustomScorer()
+    with (
+        eval_retry_context(),
+        mock.patch("mlflow.genai.judges.adapters.utils._sleep_with_backoff") as inner_sleep,
+        mock.patch(
+            "mlflow.genai.judges.adapters.gateway_adapter._get_provider_instance",
+            return_value=_mock_provider(),
+        ),
+        mock.patch(
+            "mlflow.genai.judges.adapters.utils.requests.post",
+            side_effect=[failure, success] if recovers else [failure] * 3,
+        ) as post,
+    ):
+        result = call_with_retry(
+            lambda: custom.run(outputs="evaluate this"), NoOpRateLimiter(), max_retries=2
+        )
+        if recovers:
+            assert result is True
+        else:
+            assert isinstance(result, Feedback)
+            assert "Temporarily unavailable" in result.error.error_message
+        assert post.call_count == (2 if recovers else 3)
+        assert inner_sleep.call_count == (1 if recovers else 2)
+
+
+@pytest.mark.parametrize("decorated", [False, True])
+@pytest.mark.parametrize("ensemble", [False, True])
+@pytest.mark.parametrize("recovers", [False, True])
+def test_custom_scorer_uncaught_gateway_error_uses_single_retry_budget(
+    decorated, ensemble, recovers
+):
+    failure = mock.Mock(status_code=429)
+    failure.json.return_value = {"error": {"message": "Temporarily unavailable"}}
+    success = mock.Mock(status_code=200)
+    success.json.return_value = _chat_response("yes")
+
+    def judge(outputs):
+        result = GatewayAdapter()._invoke_and_handle_tools(
+            provider="openai",
+            model_name="gpt-4",
+            messages=[ChatMessage(role="user", content=outputs)],
+            trace=None,
+            num_retries=2,
+        )
+        return result.response == "yes"
+
+    class CustomScorer(Scorer):
+        name: str = "custom"
+
+        def __call__(self, outputs):
+            return judge(outputs)
+
+    reduced_feedbacks = []
+
+    def tolerant(feedbacks):
+        reduced_feedbacks.extend(feedbacks)
+        return any(feedback.value is True for feedback in feedbacks)
+
+    custom = scorer(judge) if decorated else CustomScorer()
+    if ensemble:
+        custom = make_scorer_ensemble(name="tolerant", scorers=[custom], ensemble_fn=tolerant)
+    sleeps = []
+    with (
+        eval_retry_context(),
+        mock.patch("mlflow.genai.judges.adapters.utils._sleep_with_backoff") as inner_sleep,
+        mock.patch(
+            "mlflow.genai.judges.adapters.gateway_adapter._get_provider_instance",
+            return_value=_mock_provider(),
+        ),
+        mock.patch(
+            "mlflow.genai.judges.adapters.utils.requests.post",
+            side_effect=[failure, failure, success] if recovers else [failure] * 9,
+        ) as post,
+    ):
+        if recovers or ensemble:
+            result = call_with_retry(
+                lambda: custom.run(outputs="evaluate this"),
+                NoOpRateLimiter(),
+                max_retries=2,
+                sleep=sleeps.append,
+            )
+            assert (result.value if ensemble else result) is recovers
+        else:
+            with pytest.raises(MlflowException, match="Temporarily unavailable"):
+                call_with_retry(
+                    lambda: custom.run(outputs="evaluate this"),
+                    NoOpRateLimiter(),
+                    max_retries=2,
+                    sleep=sleeps.append,
+                )
+    assert post.call_count == 3
+    assert inner_sleep.call_count == 2
+    assert sleeps == []
+    if ensemble:
+        assert len(reduced_feedbacks) == 1
+        if recovers:
+            assert reduced_feedbacks[0].value is True
+        else:
+            assert "Temporarily unavailable" in reduced_feedbacks[0].error.error_message
+
+
+@pytest.mark.parametrize("entry_point", ["job", "online"])
+@pytest.mark.parametrize("max_retries", [0, 2])
+@pytest.mark.parametrize("recovers", [False, True])
+def test_gateway_session_scoring_uses_evaluation_retry_budget(
+    entry_point, max_retries, recovers, monkeypatch
+):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("MLFLOW_GENAI_EVAL_MAX_RETRIES", str(max_retries))
+    sleeps = []
+    monkeypatch.setattr(
+        "mlflow.genai.evaluation.session_utils.call_with_retry",
+        partial(call_with_retry, sleep=sleeps.append),
+    )
+    failure = mock.Mock(status_code=429)
+    failure.json.return_value = {"error": {"message": "Temporarily unavailable"}}
+    success = mock.Mock(status_code=200)
+    success.json.return_value = _chat_response('{"result": "yes", "rationale": "Complete"}')
+    trace = Trace(
+        info=TraceInfo(
+            trace_id="tr-session",
+            trace_location=TraceLocation.from_experiment_id("0"),
+            request_time=1000,
+            state=TraceState.OK,
+            trace_metadata={TraceMetadataKey.TRACE_SESSION: "session-1"},
+        ),
+        data=TraceData(spans=[]),
+    )
+    judge = ConversationCompleteness(model="openai:/gpt-4o")
+
+    with (
+        mock.patch(
+            "mlflow.genai.judges.adapters.utils.requests.post",
+            side_effect=[failure, success] if recovers else None,
+            return_value=failure,
+        ) as post,
+        mock.patch("mlflow.genai.judges.adapters.utils._sleep_with_backoff") as inner_sleep,
+        mock.patch("mlflow.genai.evaluation.harness._log_assessments") as log_assessments,
+    ):
+        if entry_point == "job":
+            result = _score_session_traces(judge, [trace], log_assessments=False)
+            assessment = result[trace.info.trace_id].assessments[0]["feedback"]
+            value = assessment.get("value")
+            error = assessment.get("error")
+        else:
+            loader = mock.Mock()
+            loader.fetch_trace_infos_in_range.return_value = [trace.info]
+            loader.fetch_traces.return_value = [trace]
+            processor = OnlineSessionScoringProcessor(
+                trace_loader=loader,
+                checkpoint_manager=mock.Mock(),
+                sampler=OnlineScorerSampler([]),
+                experiment_id="0",
+                tracking_store=mock.Mock(),
+            )
+            processor._score_session(
+                SessionScoringTask(
+                    session=CompletedSession("session-1", 1000, 1000), scorers=[judge]
+                )
+            )
+            feedback = log_assessments.call_args.kwargs["assessments"][0]
+            value = feedback.value
+            error = feedback.error
+
+    recovered = recovers and max_retries > 0
+    assert value == ("yes" if recovered else None)
+    assert (error is None) is recovered
+    assert post.call_count == (2 if recovered else max_retries + 1)
+    assert sleeps == ([1] if recovered else [2**i for i in range(max_retries)])
+    inner_sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("reducer", ["tolerant", "majority_vote", "nested"])
+@pytest.mark.parametrize("throttled_models", [("b",), ("b", "c")])
+@pytest.mark.parametrize("max_retries", [0, 2])
+@pytest.mark.parametrize("recovers", [False, True])
+def test_gateway_ensemble_retries_only_throttled_member(
+    reducer, throttled_models, max_retries, recovers, monkeypatch
+):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    attempts = Counter()
+    reduced_feedbacks = []
+    failure = mock.Mock(status_code=429)
+    message = "HTTP 429" if reducer == "majority_vote" else "Temporarily unavailable"
+    failure.json.return_value = {"error": {"message": message}}
+    success = mock.Mock(status_code=200)
+    success.json.return_value = _chat_response('{"result": true, "rationale": "Supported"}')
+
+    def request(*args, **kwargs):
+        model = kwargs["json"]["model"]
+        attempts[model] += 1
+        if model in throttled_models and (not recovers or attempts[model] == 1):
+            return failure
+        return success
+
+    def tolerant(feedbacks):
+        reduced_feedbacks.extend(feedbacks)
+        return any(feedback.value is True for feedback in feedbacks)
+
+    judges = [
+        make_judge(
+            name=name,
+            instructions="Check {{ outputs }}",
+            model=f"openai:/{name}",
+            feedback_value_type=bool,
+        )
+        for name in ["a", "b", "c"]
+    ]
+    ensemble = make_scorer_ensemble(
+        name="ensemble",
+        scorers=judges,
+        ensemble_fn="majority_vote" if reducer == "majority_vote" else tolerant,
+    )
+    if reducer == "nested":
+        ensemble = make_scorer_ensemble(
+            name="outer", scorers=[ensemble], ensemble_fn="majority_vote"
+        )
+
+    sleeps = []
+    limiter = mock.Mock(wraps=NoOpRateLimiter())
+    recovered = recovers and max_retries > 0
+    with (
+        eval_retry_context(),
+        mock.patch("mlflow.genai.judges.adapters.utils.requests.post", side_effect=request),
+        mock.patch("mlflow.genai.judges.adapters.utils._sleep_with_backoff") as inner_sleep,
+    ):
+        if reducer == "majority_vote" and not recovered:
+            with pytest.raises(MlflowException, match="HTTP 429"):
+                call_with_retry(
+                    lambda: ensemble.run(outputs="answer"),
+                    limiter,
+                    max_retries,
+                    sleep=sleeps.append,
+                )
+        else:
+            result = call_with_retry(
+                lambda: ensemble.run(outputs="answer"),
+                limiter,
+                max_retries,
+                sleep=sleeps.append,
+            )
+            assert result.value is True
+
+    assert attempts == {
+        name: (2 if recovered else max_retries + 1) if name in throttled_models else 1
+        for name in ["a", "b", "c"]
+    }
+    assert sleeps == ([1] if recovered else [2**i for i in range(max_retries)]) * len(
+        throttled_models
+    )
+    assert limiter.acquire.call_count == sum(attempts.values())
+    assert limiter.report_throttle.call_count == sum(
+        attempts[name] - int(recovered) for name in throttled_models
+    )
+    assert limiter.report_success.call_count == 3 - (0 if recovered else len(throttled_models))
+    inner_sleep.assert_not_called()
+    if reducer != "majority_vote":
+        assert [feedback.value for feedback in reduced_feedbacks] == [
+            True if recovered or name not in throttled_models else None for name in ["a", "b", "c"]
+        ]
+        assert (reduced_feedbacks[1].error is None) is recovered
+
+
+@pytest.mark.parametrize("recovers", [False, True])
+def test_gateway_ensemble_retry_budget_does_not_leak_after_invocation(recovers, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    failure = mock.Mock(status_code=429)
+    failure.json.return_value = {"error": {"message": "Temporarily unavailable"}}
+    success = mock.Mock(status_code=200)
+    success.json.return_value = _chat_response('{"result": true, "rationale": "Supported"}')
+    judge = make_judge(
+        name="judge",
+        instructions="Check {{ outputs }}",
+        model="openai:/gpt-4o",
+        feedback_value_type=bool,
+    )
+    ensemble = make_scorer_ensemble(name="ensemble", scorers=[judge], ensemble_fn="majority_vote")
+    sleeps = []
+    with (
+        eval_retry_context(),
+        mock.patch(
+            "mlflow.genai.judges.adapters.utils.requests.post",
+            side_effect=[failure, success, failure] if recovers else None,
+            return_value=failure,
+        ) as post,
+    ):
+        if recovers:
+            result = call_with_retry(
+                lambda: ensemble.run(outputs="answer"), NoOpRateLimiter(), 2, sleep=sleeps.append
+            )
+            assert result.value is True
+        else:
+            with pytest.raises(MlflowException, match="Temporarily unavailable"):
+                call_with_retry(
+                    lambda: ensemble.run(outputs="answer"),
+                    NoOpRateLimiter(),
+                    2,
+                    sleep=sleeps.append,
+                )
+        completed_attempts = post.call_count
+        with pytest.raises(MlflowException, match="Temporarily unavailable"):
+            ensemble.run(outputs="another answer")
+        assert post.call_count == completed_attempts + 1
+
+    assert sleeps == ([1] if recovers else [1, 2])
