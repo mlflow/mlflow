@@ -140,6 +140,13 @@ def migrate(source: Path, target_uri: str, *, progress: bool = True) -> None:
                 _migrate_traces_for_experiment(session, exp_dir, int(exp_id), stats)
                 session.flush()
                 _migrate_assessments_for_experiment(session, exp_dir, int(exp_id), stats)
+                session.flush()
+                session.expunge_all()
+
+            # Logged model metrics reference the runs that logged them, which can belong to any
+            # experiment, so migrate logged models after the runs of all experiments
+            for i, (exp_dir, exp_id) in enumerate(experiments, 1):
+                log(f"[{i}/{total}] Migrating logged models in experiment {exp_id}...")
                 _migrate_logged_models_for_experiment(session, exp_dir, int(exp_id), stats)
                 session.flush()
                 session.expunge_all()
