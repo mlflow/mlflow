@@ -4795,7 +4795,10 @@ def test_make_judge_pydantic_feedback_value_type_wraps_non_validation_errors():
             raise TypeError("bad x")
 
     judge = make_judge(
-        name="j", instructions="Rate {{ inputs }}", feedback_value_type=Strict, model="together_ai:/m"
+        name="j",
+        instructions="Rate {{ inputs }}",
+        feedback_value_type=Strict,
+        model="together_ai:/m",
     )
     content = json.dumps({"result": {"x": 1}, "rationale": "r"})
     with (
@@ -4820,7 +4823,10 @@ def test_make_judge_rejects_bare_base_model_and_models_without_schema():
 
     with pytest.raises(MlflowException, match="NoSchema has no JSON schema"):
         make_judge(
-            name="j", instructions="Rate {{ inputs }}", feedback_value_type=NoSchema, model="openai:/gpt-4"
+            name="j",
+            instructions="Rate {{ inputs }}",
+            feedback_value_type=NoSchema,
+            model="openai:/gpt-4",
         )
 
 
