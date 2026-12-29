@@ -113,10 +113,7 @@ def test_max_iterations_not_forwarded_for_non_trace_judge():
     judge = make_judge(
         name="j", instructions="Check {{ inputs }}", model="openai:/gpt-4", max_iterations=1
     )
-    with mock.patch(
-        "mlflow.genai.judges.instructions_judge.invoke_judge_model",
-        return_value=mock.MagicMock(),
-    ) as mock_invoke:
+    with mock.patch("mlflow.genai.judges.instructions_judge.invoke_judge_model") as mock_invoke:
         judge(inputs="q")
     assert mock_invoke.call_args.kwargs["max_iterations"] is None
 
