@@ -1,4 +1,5 @@
 import json
+import threading
 from unittest import mock
 
 import pytest
@@ -204,8 +205,6 @@ def test_tools_list_is_copied():
 
 
 def test_register_rejects_custom_tools_before_copying_judge():
-    import threading
-
     tool = _CustomTool()
     tool.lock = threading.Lock()  # not picklable, so deep-copying the judge would fail
     with pytest.raises(MlflowException, match="custom `tools`"):
