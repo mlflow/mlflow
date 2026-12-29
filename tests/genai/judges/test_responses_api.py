@@ -420,6 +420,21 @@ def test_chat_payload_to_responses_flattens_named_tool_choice():
             },
             r"incomplete response \(reason: max_output_tokens\)",
         ),
+        (
+            {
+                **_response([
+                    {
+                        "type": "function_call",
+                        "call_id": "c1",
+                        "name": "get_trace_info",
+                        "arguments": '{"trace_',
+                    }
+                ]),
+                "status": "incomplete",
+                "incomplete_details": {"reason": "max_output_tokens"},
+            },
+            r"incomplete response \(reason: max_output_tokens\)",
+        ),
     ],
 )
 def test_responses_judge_surfaces_empty_answer_reason(send_request, response, error):
@@ -500,6 +515,7 @@ def test_chat_payload_to_responses_accepts_null_reasoning():
         ({"temperature": 0.0}, "none", None),
         ({"max_tokens": 100}, "none", 100),
         ({"temperature": 0.0, "reasoning_effort": "low"}, "low", None),
+        ({"reasoning": {"effort": "medium"}, "max_tokens": 100}, "medium", 100),
     ],
 )
 def test_responses_trace_judge_keeps_luna_sampling_rule(

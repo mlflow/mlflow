@@ -301,14 +301,14 @@ def _parse_responses_message(
         )
         if refusal and not content:
             raise MlflowException(f"The judge model refused to answer: {refusal}")
-        # A truncated answer is not valid JSON, so name the reason instead of a parse error.
-        if response_data.get("status") == "incomplete":
-            reason = (response_data.get("incomplete_details") or {}).get("reason", "unknown")
-            raise MlflowException(
-                f"The judge model returned an incomplete response (reason: "
-                f"{reason}). If the reason is max_output_tokens, raise max_tokens or lower "
-                "reasoning_effort."
-            )
+    # A truncated answer or tool call is not valid JSON; name the reason.
+    if response_data.get("status") == "incomplete":
+        reason = (response_data.get("incomplete_details") or {}).get("reason", "unknown")
+        raise MlflowException(
+            f"The judge model returned an incomplete response (reason: "
+            f"{reason}). If the reason is max_output_tokens, raise max_tokens or lower "
+            "reasoning_effort."
+        )
     usage = response_data.get("usage") or {}
     return ChatMessage(
         role="assistant",
@@ -800,6 +800,11 @@ class GatewayAdapter(BaseJudgeAdapter):
             judge_tools = list_judge_tools()
             tools = [tool.get_definition().to_dict() for tool in judge_tools]
 
+        # Native ``reasoning.effort`` must not be overwritten by the adapter's ``reasoning_effort``.
+        if use_responses_api and (
+            effort := ((inference_params or {}).get("reasoning") or {}).get("effort")
+        ):
+            inference_params = {"reasoning_effort": effort, **inference_params}
         # The tools rule is Chat Completions only: the Responses API accepts tools with reasoning.
         inference_params = _adapt_chat_params(
             provider, model_name, inference_params, has_tools=bool(tools) and not use_responses_api
