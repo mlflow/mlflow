@@ -4,6 +4,9 @@ from typing import Any
 
 from pydantic import BaseModel
 
+# Keywords whose values are literal data, not schemas.
+_JSON_SCHEMA_LITERAL_KEYWORDS = {"enum", "const", "examples", "default"}
+
 _JSON_SCHEMA_MAP_KEYWORDS = {
     "$defs",
     "definitions",
@@ -116,6 +119,9 @@ def _enforce_strict_json_schema(node: Any) -> None:
     node.pop("default", None)
 
     for key, value in node.items():
+        if key in _JSON_SCHEMA_LITERAL_KEYWORDS:
+            # Literal data, not schemas; rewriting it would change the values.
+            continue
         if key in _JSON_SCHEMA_MAP_KEYWORDS and isinstance(value, dict):
             # These values are name-to-schema maps, not schema nodes themselves.
             for schema in value.values():

@@ -288,6 +288,24 @@ def test_enforce_strict_json_schema_does_not_modify_schema_maps():
     assert schema["properties"]["properties"]["type"] == "string"
 
 
+def test_enforce_strict_json_schema_leaves_literal_data_unchanged():
+    literal = {"default": 1, "properties": {"x": 1}}
+    schema = {
+        "type": "object",
+        "properties": {
+            "a": {"type": "object", "const": literal, "examples": [literal], "enum": [literal]},
+        },
+    }
+
+    _enforce_strict_json_schema(schema)
+
+    assert schema["additionalProperties"] is False
+    prop = schema["properties"]["a"]
+    assert prop["const"] == literal
+    assert prop["examples"] == [literal]
+    assert prop["enum"] == [literal]
+
+
 def test_enforce_strict_json_schema_requires_all_properties_in_nested_defs():
     class Inner(pydantic.BaseModel):
         a: int
