@@ -139,7 +139,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2026-12-28",
+      "last_updated_at": "2026-12-10"
     },
     "zai-org/GLM-5.3": {
       "mode": "chat",
@@ -180,6 +181,26 @@
         "response_schema": true
       },
       "last_updated_at": "2026-10-27"
+    },
+    "zai-org/GLM-5.4": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.4,
+        "output_per_million_tokens": 4.4,
+        "cache_read_per_million_tokens": 0.26
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-22"
     }
   }
 }

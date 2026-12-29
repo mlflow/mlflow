@@ -76,7 +76,10 @@ const LocationSpy = () => {
   return null;
 };
 
-export const renderPage = ({ initialUrl = URL }: { initialUrl?: string } = {}) => {
+export const renderPage = ({
+  initialUrl = URL,
+  sessionHierarchy,
+}: { initialUrl?: string; sessionHierarchy?: string } = {}) => {
   env.lastSearch = '';
   return renderTracesV4Page({
     initialUrl,
@@ -86,7 +89,7 @@ export const renderPage = ({ initialUrl = URL }: { initialUrl?: string } = {}) =
         element: (
           <>
             <LocationSpy />
-            <TracesV4PageContent experimentId={EXPERIMENT_ID} />
+            <TracesV4PageContent experimentId={EXPERIMENT_ID} sessionHierarchy={sessionHierarchy} />
           </>
         ),
       },

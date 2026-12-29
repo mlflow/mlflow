@@ -5,7 +5,9 @@ A schedule lives in experiment tags, the way the experiment's detection prioriti
 time is read in and the paused flag, ``mlflow.issueDetection.scheduleTraceFilter`` the optional
 clauses narrowing which traces a run analyzes, and ``mlflow.issueDetection.scheduleState`` what the
 server has dispatched. The first two are written by whoever edits the schedule, the last only by
-the server, so neither can clobber the other.
+the server, so neither can clobber the other. On a server with authentication,
+``mlflow.issueDetection.scheduleOwner`` also records which user a schedule's runs call its AI
+Gateway endpoint as; the server writes that one too.
 
 This module owns the storage contract and the timing arithmetic; dispatching and running are
 separate.
@@ -27,6 +29,7 @@ from mlflow.entities.experiment_tag import ExperimentTag
 from mlflow.store.tracking.abstract_store import AbstractStore
 from mlflow.utils.mlflow_tags import (
     MLFLOW_ISSUE_DETECTION_SCHEDULE,
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER,
     MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE,
     MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER,
 )
@@ -287,6 +290,33 @@ class DetectionScheduleState:
         return json.dumps(payload)
 
 
+@dataclass(frozen=True)
+class DetectionScheduleOwner:
+    """
+    The user a schedule's runs call its AI Gateway endpoint as. Written only by the server.
+
+    A scheduled run has no request to take an identity from, and a server with authentication
+    lets nobody call an endpoint anonymously. So the server records who saved the schedule, and
+    each run calls the endpoint as that user, with the permissions they hold at that moment.
+
+    Args:
+        username: The user the runs are made as.
+        endpoint_name: The endpoint this was recorded for. The record speaks for that endpoint
+            only: a schedule that has since been pointed at another one has no owner until it
+            is saved again, so nobody's identity is used for an endpoint they did not choose.
+    """
+
+    username: str
+    endpoint_name: str
+
+    def to_json(self) -> str:
+        return json.dumps({
+            "version": SCHEDULE_VERSION,
+            "username": self.username,
+            "endpointName": self.endpoint_name,
+        })
+
+
 def _parse_envelope(raw_value: str | None) -> dict[str, Any] | None:
     if not raw_value:
         return None
@@ -534,6 +564,45 @@ def scheduled_detection_secret_id(raw_value: str | None) -> str:
     return schedule.model.credential_secret_id
 
 
+def scheduled_detection_endpoint_name(raw_value: str | None) -> str:
+    """
+    The AI Gateway endpoint a schedule tag value would have its runs call, or ``""``.
+
+    Read with the dispatcher's own parser, so the answer is the endpoint a run would call.
+    """
+    schedule = parse_detection_schedule(raw_value)
+    if schedule is None or schedule.model is None:
+        return ""
+    return schedule.model.endpoint_name
+
+
+def only_pauses_detection_schedule(stored_value: str | None, new_value: str | None) -> bool:
+    """
+    Whether writing ``new_value`` over ``stored_value`` does nothing but leave the schedule paused.
+
+    Compared as the dispatcher reads them, so a value that differs only in something no run acts
+    on still counts. A paused schedule starts no runs, which is why pausing one needs no access
+    to the model it names.
+    """
+    stored = parse_detection_schedule(stored_value)
+    new = parse_detection_schedule(new_value)
+    if stored is None or new is None or not new.paused:
+        return False
+    return new == replace(stored, paused=True)
+
+
+def parse_detection_schedule_owner(raw_value: str | None) -> DetectionScheduleOwner | None:
+    if (parsed := _parse_envelope(raw_value)) is None:
+        return None
+    username = parsed.get("username")
+    endpoint_name = parsed.get("endpointName")
+    if not (isinstance(username, str) and username):
+        return None
+    if not (isinstance(endpoint_name, str) and endpoint_name):
+        return None
+    return DetectionScheduleOwner(username=username, endpoint_name=endpoint_name)
+
+
 def parse_detection_schedule_state(raw_value: str | None) -> DetectionScheduleState | None:
     if (parsed := _parse_envelope(raw_value)) is None:
         return None
@@ -569,6 +638,28 @@ def read_detection_schedule_state(experiment: Experiment) -> DetectionScheduleSt
     )
 
 
+def read_detection_schedule_owner(experiment: Experiment) -> DetectionScheduleOwner | None:
+    return parse_detection_schedule_owner(
+        experiment.tags.get(MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER)
+    )
+
+
+def scheduled_run_username(experiment: Experiment, schedule: DetectionSchedule) -> str | None:
+    """
+    The user a run of ``schedule`` calls its AI Gateway endpoint as, or ``None``.
+
+    ``None`` when the schedule names no endpoint, so there is nothing to identify to, and when no
+    owner is recorded for the endpoint it names: one saved before owners were recorded, or on a
+    server without authentication, where the endpoint asks for no identity.
+    """
+    if schedule.model is None or not (endpoint_name := schedule.model.endpoint_name):
+        return None
+    owner = read_detection_schedule_owner(experiment)
+    if owner is None or owner.endpoint_name != endpoint_name:
+        return None
+    return owner.username
+
+
 def write_detection_schedule(
     store: AbstractStore, experiment_id: str, schedule: DetectionSchedule
 ) -> None:
@@ -593,6 +684,14 @@ def write_detection_schedule(
     )
     store.set_experiment_tag(
         experiment_id, ExperimentTag(MLFLOW_ISSUE_DETECTION_SCHEDULE, schedule.to_json())
+    )
+
+
+def write_detection_schedule_owner(
+    store: AbstractStore, experiment_id: str, owner: DetectionScheduleOwner
+) -> None:
+    store.set_experiment_tag(
+        experiment_id, ExperimentTag(MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER, owner.to_json())
     )
 
 

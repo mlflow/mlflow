@@ -1,16 +1,23 @@
 import importlib
 import json
 import linecache
+from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
 
 import mlflow
 import mlflow.genai
-from mlflow.entities import GatewayEndpointModelConfig, GatewayModelLinkageType, LifecycleStage
+from mlflow.entities import (
+    Feedback,
+    GatewayEndpointModelConfig,
+    GatewayModelLinkageType,
+    LifecycleStage,
+)
 from mlflow.entities.gateway_endpoint import GatewayEndpoint
 from mlflow.entities.scorer import ScorerVersion
 from mlflow.exceptions import MlflowException
+from mlflow.genai.judges import make_judge
 from mlflow.genai.scorers import Guidelines, Scorer, scorer
 from mlflow.genai.scorers.base import (
     SCORER_BACKEND_DATABRICKS,
@@ -35,6 +42,7 @@ from mlflow.protos.databricks_pb2 import (
     RESOURCE_DOES_NOT_EXIST,
     ErrorCode,
 )
+from mlflow.store.tracking.dbmodels.models import SqlOnlineScoringConfig
 from mlflow.tracking._tracking_service.utils import _get_store
 
 
@@ -1022,6 +1030,121 @@ def test_mlflow_backend_online_scoring_config_chained_update():
         assert retrieved_after_restart.status == ScorerStatus.STARTED
 
 
+@pytest.fixture
+def filtered_scorer():
+    """A scorer started on the MLflow backend with a sample rate of 0.5 and a filter."""
+    with patch(
+        "mlflow.store.tracking.sqlalchemy_store.SqlAlchemyStore.get_gateway_endpoint",
+        return_value=_mock_gateway_endpoint(),
+    ) as mock_get_endpoint:
+        mlflow.set_experiment("test_partial_update_experiment")
+        started = (
+            Guidelines(
+                name="partial_update_scorer",
+                guidelines=["Be helpful"],
+                model="gateway:/test-endpoint",
+            )
+            .register()
+            .start(
+                sampling_config=ScorerSamplingConfig(
+                    sample_rate=0.5, filter_string="tags.env = 'prod'"
+                )
+            )
+        )
+        mock_get_endpoint.assert_any_call(name="test-endpoint")
+        yield started
+
+
+@pytest.mark.parametrize(
+    ("sampling_config", "expected"),
+    [
+        (ScorerSamplingConfig(sample_rate=0.3), (0.3, "tags.env = 'prod'")),
+        (ScorerSamplingConfig(sample_rate=0.0), (0.0, "tags.env = 'prod'")),
+        (ScorerSamplingConfig(filter_string="status = 'OK'"), (0.5, "status = 'OK'")),
+        (ScorerSamplingConfig(filter_string=""), (0.5, "")),
+        (ScorerSamplingConfig(), (0.5, "tags.env = 'prod'")),
+    ],
+)
+def test_mlflow_backend_update_keeps_omitted_fields(filtered_scorer, sampling_config, expected):
+    updated = filtered_scorer.update(sampling_config=sampling_config)
+    assert (updated.sample_rate, updated.filter_string) == expected
+
+    [stored] = list_scorers()
+    assert (stored.sample_rate, stored.filter_string) == expected
+
+
+def test_mlflow_backend_stop_keeps_filter(filtered_scorer):
+    stopped = filtered_scorer.stop()
+    assert (stopped.sample_rate, stopped.filter_string) == (0.0, "tags.env = 'prod'")
+
+    resumed = stopped.update(sampling_config=ScorerSamplingConfig(sample_rate=0.7))
+    assert (resumed.sample_rate, resumed.filter_string) == (0.7, "tags.env = 'prod'")
+
+    [online_scorer] = _get_store().get_active_online_scorers()
+    assert online_scorer.online_config.sample_rate == 0.7
+    assert online_scorer.online_config.filter_string == "tags.env = 'prod'"
+
+
+def test_mlflow_backend_stop_works_when_stored_filter_no_longer_parses(filtered_scorer):
+    # MLflow 3.18 accepted this filter, so an upgraded database can contain it
+    legacy_filter = "span.attributes.model != 'gpt-4o'"
+    with _get_store().ManagedSessionMaker(read_only=False) as session:
+        session.query(SqlOnlineScoringConfig).update({"filter_string": legacy_filter})
+
+    stopped = filtered_scorer.stop()
+    assert (stopped.sample_rate, stopped.filter_string) == (0.0, legacy_filter)
+    assert stopped.status == ScorerStatus.STOPPED
+    assert _get_store().get_active_online_scorers() == []
+
+
+def test_mlflow_backend_update_reads_stored_config_not_stale_scorer(filtered_scorer):
+    filtered_scorer.update(
+        sampling_config=ScorerSamplingConfig(sample_rate=0.8, filter_string="status = 'OK'")
+    )
+
+    # `filtered_scorer` still carries the config from before the update above
+    updated = filtered_scorer.update(sampling_config=ScorerSamplingConfig(sample_rate=0.2))
+    assert (updated.sample_rate, updated.filter_string) == (0.2, "status = 'OK'")
+
+
+@pytest.mark.parametrize("same_experiment", [True, False])
+def test_mlflow_backend_update_finds_config_when_loaded_scorer_id_does_not_apply(
+    filtered_scorer, same_experiment
+):
+    if same_experiment:
+        experiment_id = filtered_scorer._experiment_id
+        # Registering again after deleting every version assigns a new scorer ID
+        delete_scorer(name=filtered_scorer.name, experiment_id=experiment_id, version="all")
+    else:
+        experiment_id = mlflow.create_experiment("test_partial_update_other_experiment")
+    filtered_scorer.register(experiment_id=experiment_id).start(
+        sampling_config=ScorerSamplingConfig(sample_rate=0.8, filter_string="status = 'OK'")
+    )
+
+    updated = filtered_scorer.update(
+        experiment_id=experiment_id, sampling_config=ScorerSamplingConfig(sample_rate=0.2)
+    )
+    assert (updated.sample_rate, updated.filter_string) == (0.2, "status = 'OK'")
+
+
+def test_mlflow_backend_filter_only_update_leaves_never_started_scorer_stopped():
+    mlflow.set_experiment("test_never_started_experiment")
+    with patch(
+        "mlflow.store.tracking.sqlalchemy_store.SqlAlchemyStore.get_gateway_endpoint",
+        return_value=_mock_gateway_endpoint(),
+    ) as mock_get_endpoint:
+        registered = Guidelines(
+            name="never_started", guidelines=["Be helpful"], model="gateway:/test-endpoint"
+        ).register()
+        updated = registered.update(
+            sampling_config=ScorerSamplingConfig(filter_string="status = 'OK'")
+        )
+        mock_get_endpoint.assert_any_call(name="test-endpoint")
+
+    assert (updated.sample_rate, updated.filter_string) == (0.0, "status = 'OK'")
+    assert updated.status == ScorerStatus.STOPPED
+
+
 def _setup_gateway_endpoint(store):
     secret = store.create_gateway_secret(
         secret_name="test-binding-secret",
@@ -1046,6 +1169,31 @@ def _setup_gateway_endpoint(store):
             ),
         ],
     )
+
+
+def test_mlflow_backend_stop_disables_judge_whose_endpoint_was_deleted(monkeypatch):
+    monkeypatch.setenv("MLFLOW_CRYPTO_KEK_PASSPHRASE", "test-passphrase-for-binding-tests")
+    mlflow.set_experiment("test_deleted_endpoint_experiment")
+    store = _get_store()
+    endpoint = _setup_gateway_endpoint(store)
+    started = (
+        make_judge(
+            name="deleted_endpoint_judge",
+            instructions="Is {{ outputs }} polite?",
+            model=f"gateway:/{endpoint.name}",
+        )
+        .register()
+        .start(sampling_config=ScorerSamplingConfig(sample_rate=0.5, filter_string="status = 'OK'"))
+    )
+    scorer_id = store.get_scorer(started._experiment_id, started.name).scorer_id
+    store.delete_gateway_endpoint(endpoint.endpoint_id)
+
+    # Loading the updated judge to return it fails, but only after the new config is stored
+    with pytest.raises(MlflowException, match="model"):
+        started.stop()
+
+    [config] = store.get_online_scoring_configs([scorer_id])
+    assert (config.sample_rate, config.filter_string) == (0.0, "status = 'OK'")
 
 
 def test_register_scorer_creates_endpoint_binding(monkeypatch):
@@ -1193,6 +1341,100 @@ def test_register_reports_disabled_custom_scorers_before_missing_source(monkeypa
         _exec_scorer().register(experiment_id=experiment_id)
 
 
+_MIN_WORDS = 3
+
+
+def _count_words(text):
+    return len(text.split())
+
+
+def _scorer_using_outside_names():
+    max_words = 50
+
+    @scorer
+    def word_range(outputs) -> bool:
+        counts = [_count_words(json.dumps(output)) for output in outputs]
+        return all(_MIN_WORDS <= count <= max_words for count in counts)
+
+    return word_range
+
+
+@pytest.mark.parametrize(
+    ("make_scorer", "name"),
+    [
+        (_scorer_using_outside_names, "scorer"),
+        (
+            lambda: make_scorer_ensemble(
+                name="ensemble", scorers=[_scorer_using_outside_names()], ensemble_fn="maximum"
+            ),
+            "ensemble",
+        ),
+    ],
+    ids=["scorer", "ensemble"],
+)
+def test_register_warns_about_names_defined_outside_the_scorer_function(
+    monkeypatch, make_scorer, name
+):
+    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS", "true")
+    experiment_id = mlflow.create_experiment(f"test_undefined_names_{name}")
+
+    with patch("mlflow.genai.scorers.base._logger.warning") as mock_warning:
+        registered = make_scorer().register(experiment_id=experiment_id)
+
+    mock_warning.assert_called_once()
+    message = mock_warning.call_args[0][0] % mock_warning.call_args[0][1:]
+    assert message.startswith(
+        "Scorer 'word_range' uses names defined outside its function: "
+        "_MIN_WORDS, _count_words, json, max_words."
+    )
+    assert [s.name for s in list_scorers(experiment_id=experiment_id)] == [registered.name]
+
+
+def test_register_does_not_warn_about_names_a_scorer_function_defines(monkeypatch):
+    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS", "true")
+    experiment_id = mlflow.create_experiment("test_self_contained_scorer")
+
+    # Type hints may name things defined outside, because the stored function doesn't evaluate them
+    @scorer
+    def long_words(inputs: dict[str, Any], outputs: str) -> Feedback:
+        import re  # clint: disable=lazy-import
+
+        min_length = 6
+
+        def words(text: str) -> list[Any]:
+            return re.findall(r"\w+", text)
+
+        found = sorted({w.lower() for w in words(outputs) if len(w) >= min_length}, key=len)
+        return Feedback(
+            value=bool(found),
+            rationale=", ".join(found),
+            source=mlflow.entities.AssessmentSource(source_type="CODE"),
+        )
+
+    with patch("mlflow.genai.scorers.base._logger.warning") as mock_warning:
+        long_words.register(experiment_id=experiment_id)
+
+    mock_warning.assert_not_called()
+    rebuilt = Scorer.model_validate(long_words.model_dump())
+    assert rebuilt(inputs={}, outputs="Hello wonderful world").rationale == "wonderful"
+
+
+def test_register_skips_the_name_check_when_the_body_cannot_be_rebuilt(monkeypatch):
+    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS", "true")
+    experiment_id = mlflow.create_experiment("test_name_check_unrebuildable")
+
+    # The stored signature, `(outputs, marker=<object object at 0x...>)`, can't be parsed back
+    @scorer
+    def not_marker(outputs, marker=object()) -> bool:
+        return outputs is not marker
+
+    with patch("mlflow.genai.scorers.base._logger.warning") as mock_warning:
+        registered = not_marker.register(experiment_id=experiment_id)
+
+    mock_warning.assert_not_called()
+    assert registered.name == "not_marker"
+
+
 def test_register_keeps_changes_made_to_a_scorer_after_registering_it(monkeypatch):
     monkeypatch.setenv("MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS", "true")
     experiment_id = mlflow.create_experiment("test_register_after_change")
@@ -1207,3 +1449,52 @@ def test_register_keeps_changes_made_to_a_scorer_after_registering_it(monkeypatc
 
     stored = json.loads(_get_store().get_scorer(experiment_id, "second")._serialized_scorer)
     assert stored["description"] == "Counts characters"
+
+
+def test_scorer_source_returns_registered_body(monkeypatch):
+    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS", "true")
+    experiment_id = mlflow.create_experiment("test_scorer_source")
+
+    @scorer
+    def has_outputs(outputs) -> bool:
+        return outputs is not None
+
+    assert has_outputs.source is None
+
+    registered = has_outputs.register(experiment_id=experiment_id)
+    assert registered.source == "return outputs is not None"
+
+    @scorer(name="has_outputs")
+    def has_outputs_v2(outputs) -> bool:
+        return bool(outputs)
+
+    has_outputs_v2.register(experiment_id=experiment_id)
+
+    latest = get_scorer(name="has_outputs", experiment_id=experiment_id)
+    assert latest.source == "return bool(outputs)"
+    first = get_scorer(name="has_outputs", experiment_id=experiment_id, version=1)
+    assert first.source == "return outputs is not None"
+    listed = list_scorers(experiment_id=experiment_id)
+    assert [s.source for s in listed] == ["return bool(outputs)"]
+
+
+def test_scorer_source_is_none_for_non_code_scorers():
+    from mlflow.genai.judges import make_judge
+    from mlflow.genai.scorers import Safety
+
+    judge = make_judge(name="tone", instructions="Is {{ outputs }} polite?", model="openai:/gpt-4")
+    for s in [Guidelines(guidelines="Be polite"), judge, Safety()]:
+        assert s.source is None
+        # Simulate a scorer returned by the registry; non-code scorers have no stored code
+        s._set_registration_metadata(backend="tracking", experiment_id="0", sampling_config=None)
+        s.model_dump()  # populates the stored dump, as a registry load does
+        assert s.source is None
+
+
+def test_scorer_source_is_read_only():
+    @scorer
+    def f(outputs) -> bool:
+        return True
+
+    with pytest.raises(AttributeError, match="has no setter"):
+        f.source = "return False"

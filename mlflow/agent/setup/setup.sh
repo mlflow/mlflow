@@ -1564,6 +1564,12 @@ configure_local() {
 	printf '%b○%b  %bStart a local MLflow server%b\n' "$BLUE" "$RESET" "$BOLD" "$RESET" >&2
 	primary_detail "Run this command in another terminal:"
 	printf '%b│%b  %bmlflow server --port %s%b\n' "$LINE" "$RESET" "$YELLOW" "$local_port" "$RESET" >&2
+	if command -v uvx >/dev/null 2>&1; then
+		primary_detail "If mlflow is not found, activate the Python environment where it is installed, or run:"
+		printf '%b│%b  %buvx mlflow server --port %s%b\n' "$LINE" "$RESET" "$YELLOW" "$local_port" "$RESET" >&2
+	else
+		primary_detail "If mlflow is not found, install it in a Python environment and activate that environment first."
+	fi
 	primary_detail "This setup will continue when the server is ready. Press Ctrl+C to stop waiting."
 	printf '%b│%b\n' "$LINE" "$RESET" >&2
 	run_with_spinner "Waiting for the local MLflow server…" wait_for_local_server

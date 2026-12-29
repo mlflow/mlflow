@@ -41,7 +41,7 @@ export function useTraceCostOverTimeChartData(
   dimension: CostDimension = 'model',
   { enabled = true }: { enabled?: boolean } = {},
 ): UseTraceCostOverTimeChartDataResult {
-  const { experimentIds, startTimeMs, endTimeMs, timeIntervalSeconds, timeBuckets, filters } =
+  const { experimentIds, startTimeMs, timeSeriesStartTimeMs, endTimeMs, timeIntervalSeconds, timeBuckets, filters } =
     useOverviewChartContext();
 
   const dimensionKey = dimension === 'model' ? SpanDimensionKey.MODEL_NAME : SpanDimensionKey.MODEL_PROVIDER;
@@ -49,7 +49,7 @@ export function useTraceCostOverTimeChartData(
   // Fetch total cost grouped by dimension and time
   const { data, isLoading, error } = useTraceMetricsQuery({
     experimentIds,
-    startTimeMs,
+    startTimeMs: timeSeriesStartTimeMs,
     endTimeMs,
     viewType: MetricViewType.SPANS,
     metricName: SpanMetricKey.TOTAL_COST,
@@ -58,6 +58,26 @@ export function useTraceCostOverTimeChartData(
     timeIntervalSeconds,
     filters,
     enabled,
+  });
+
+  // The series can start before the selected range (aligned to the oldest bucket), so the header
+  // total comes from a whole-range query. Same params as in useTraceCostBreakdownChartData, so
+  // React Query deduplicates it.
+  const hasAlignedSeriesStart = timeSeriesStartTimeMs !== startTimeMs;
+  const {
+    data: wholeRangeData,
+    isLoading: isLoadingWholeRange,
+    error: wholeRangeError,
+  } = useTraceMetricsQuery({
+    experimentIds,
+    startTimeMs,
+    endTimeMs,
+    viewType: MetricViewType.SPANS,
+    metricName: SpanMetricKey.TOTAL_COST,
+    aggregations: [{ aggregation_type: AggregationType.SUM }],
+    dimensions: [dimensionKey],
+    filters,
+    enabled: enabled && hasAlignedSeriesStart,
   });
 
   const dataPoints = useMemo(() => data?.data_points || [], [data?.data_points]);
@@ -113,15 +133,16 @@ export function useTraceCostOverTimeChartData(
 
   // Calculate total cost across all dimension values
   const totalCost = useMemo(() => {
-    return dataPoints.reduce((sum, dp) => sum + (dp.values?.[AggregationType.SUM] || 0), 0);
-  }, [dataPoints]);
+    const points = hasAlignedSeriesStart ? wholeRangeData?.data_points || [] : dataPoints;
+    return points.reduce((sum, dp) => sum + (dp.values?.[AggregationType.SUM] || 0), 0);
+  }, [hasAlignedSeriesStart, wholeRangeData?.data_points, dataPoints]);
 
   return {
     chartData,
     dimensionValues,
     totalCost,
-    isLoading,
-    error,
+    isLoading: isLoading || isLoadingWholeRange,
+    error: error || wholeRangeError,
     hasData: dataPoints.length > 0,
   };
 }

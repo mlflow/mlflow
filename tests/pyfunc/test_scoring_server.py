@@ -17,6 +17,8 @@ import pandas as pd
 import pydantic
 import pytest
 import sklearn.linear_model as logreg_module
+from fastapi.testclient import TestClient
+from opentelemetry.sdk._logs import LoggerProvider
 from packaging.version import Version
 from sklearn import datasets
 
@@ -210,6 +212,27 @@ def keras_model():
 @pytest.fixture
 def model_path(tmp_path):
     return os.path.join(tmp_path, "model")
+
+
+def test_scoring_server_ping_with_keyword_only_otel_get_logger(
+    sklearn_model, model_path, monkeypatch
+):
+    # Mimics the keyword-only signature introduced in opentelemetry-api 1.46.0
+    def get_logger(name, *, version=None, logger_provider=None, schema_url=None, attributes=None):
+        pass
+
+    # `init` sets this env var; setenv makes monkeypatch restore its original state after the test
+    monkeypatch.setenv("_MLFLOW_IS_IN_SERVING_ENVIRONMENT", "false")
+    mlflow.sklearn.save_model(sk_model=sklearn_model.model, path=model_path)
+    model = mlflow.pyfunc.load_model(model_path)
+    with (
+        mock.patch("opentelemetry._logs.get_logger_provider", return_value=LoggerProvider()),
+        mock.patch("opentelemetry._logs.get_logger", autospec=get_logger) as mock_get_logger,
+    ):
+        app = pyfunc_scoring_server.init(model)
+        response = TestClient(app).get("/ping")
+    assert response.status_code == 200
+    mock_get_logger.assert_not_called()
 
 
 def test_scoring_server_responds_to_malformed_json_input_with_error_code_and_message(
@@ -982,43 +1005,95 @@ def test_parse_with_schema(pandas_df_with_all_types):
     df = pyfunc_scoring_server.infer_and_parse_data(json_str, schema=schema)
     assert schema == infer_signature(df[schema.input_names()]).inputs
 
-    # The current behavior with pandas json parse with type hints is weird. In some cases, the
-    # types are forced ignoring overflow and loss of precision:
+    # String columns keep the parsed JSON values
+    data = {"dataframe_split": {"columns": ["a"], "data": [[1], [2], [3]]}}
+    df = pyfunc_scoring_server.infer_and_parse_data(data, schema=Schema([ColSpec("string", "a")]))
+    assert df["a"].tolist() == [1, 2, 3]
 
-    bad_df = """
-    {
-      "dataframe_split": {
-        "columns":["bad_integer", "bad_float", "bad_string", "bad_boolean"],
-        "data":[
-          [9007199254740991.0, 1.1,                1, 1.5],
-          [9007199254740992.0, 9007199254740992.0, 2, 0],
-          [9007199254740994.0, 3.3,                3, "some arbitrary string"]
-        ]
-      }
-    }
-    """
-    schema = Schema([
-        ColSpec("integer", "bad_integer"),
-        ColSpec("float", "bad_float"),
-        ColSpec("string", "bad_string"),
-        ColSpec("boolean", "bad_boolean"),
-    ])
-    bad_df, _ = pyfunc_scoring_server._split_data_and_params(bad_df)
-    df = pyfunc_scoring_server.infer_and_parse_data(bad_df, schema=schema)
-    # Unfortunately, the current behavior of pandas parse is to force numbers to int32 even if
-    # they don't fit:
-    assert df["bad_integer"].dtype == np.int32
-    assert all(df["bad_integer"] == [-2147483648, -2147483648, -2147483648])
 
-    # The same goes for floats:
-    assert df["bad_float"].dtype == np.float32
-    assert all(df["bad_float"] == np.array([1.1, 9007199254740992, 3.3], dtype=np.float32))
-    # However bad string is recognized as int64:
-    assert all(df["bad_string"] == np.array([1, 2, 3], dtype=object))
+def _parse_json_column(input_format, values, spec):
+    match input_format:
+        case "dataframe_split":
+            data = {"columns": ["a"], "data": [[v] for v in values]}
+        case "inputs":
+            data = {"a": values}
+        case _:
+            data = [{"a": v} for v in values]
+    return pyfunc_scoring_server.infer_and_parse_data({input_format: data}, Schema([spec]))["a"]
 
-    # Boolean is forced - zero and empty string is false, everything else is true:
-    assert df["bad_boolean"].dtype == bool
-    assert all(df["bad_boolean"] == [True, False, True])
+
+@pytest.mark.parametrize(
+    "input_format", ["dataframe_split", "dataframe_records", "inputs", "instances"]
+)
+@pytest.mark.parametrize(
+    ("data_type", "values", "expected"),
+    [
+        ("boolean", ["false", "False", "0", "true", "TRUE", "1.0"], [False] * 3 + [True] * 3),
+        ("boolean", [True, "false"], [True, False]),
+        ("boolean", [0, 1.0], [False, True]),
+        ("long", [30.0, 1e18], [30, 10**18]),
+        ("long", ["30", 2], [30, 2]),
+        ("long", [2**63 - 1, -(2**63)], [2**63 - 1, -(2**63)]),
+        ("long", [2**63 - 1, 1.0], [2**63 - 1, 1]),
+        ("long", [2**53 + 1, 1.0], [2**53 + 1, 1]),
+        ("integer", [2**31 - 1, -(2**31)], [2**31 - 1, -(2**31)]),
+        ("float", [0.1, 1], [np.float32(0.1), 1]),
+        ("float", [float("inf"), 1.5], [float("inf"), 1.5]),
+        ("float", ["1.5", "-Infinity"], [1.5, float("-inf")]),
+        ("double", ["1e300", "inf"], [1e300, float("inf")]),
+        ("double", [float("inf"), 1.5], [float("inf"), 1.5]),
+    ],
+)
+def test_parse_json_with_col_spec_schema_keeps_values(input_format, data_type, values, expected):
+    result = _parse_json_column(input_format, values, ColSpec(data_type, "a"))
+    assert result.dtype == DataType[data_type].to_numpy()
+    assert result.tolist() == expected
+
+
+@pytest.mark.parametrize(
+    "input_format", ["dataframe_split", "dataframe_records", "inputs", "instances"]
+)
+@pytest.mark.parametrize(
+    ("data_type", "values"),
+    [
+        ("boolean", ["no"]),
+        ("boolean", [""]),
+        ("boolean", [1.5]),
+        ("boolean", [2]),
+        ("long", [30.7]),
+        ("long", [True, 1.5]),
+        ("long", ["1", 30.7]),
+        ("long", [2**63]),
+        ("long", [2.0**63]),
+        ("long", [2**63 - 1, 1.5]),
+        ("long", [2**63, 1.0]),
+        ("integer", [3000000000]),
+        ("integer", [-3000000000.0]),
+        ("integer", ["3000000000"]),
+        ("float", [1e300]),
+        ("float", ["1e39"]),
+        ("float", ["1e400"]),
+        ("double", ["1e400"]),
+        ("double", ["-1e400", 1.5]),
+    ],
+)
+def test_parse_json_with_col_spec_schema_rejects_lossy_values(input_format, data_type, values):
+    with pytest.raises(MlflowException, match="Invalid input") as e:
+        _parse_json_column(input_format, values, ColSpec(data_type, "a"))
+    assert e.value.error_code == ErrorCode.Name(BAD_REQUEST)
+
+
+@pytest.mark.parametrize(
+    "input_format", ["dataframe_split", "dataframe_records", "inputs", "instances"]
+)
+def test_parse_json_with_optional_boolean_schema_validates_non_missing_values(input_format):
+    spec = ColSpec("boolean", "a", required=False)
+    first, missing, last = _parse_json_column(input_format, ["false", None, "true"], spec).tolist()
+    assert (first, last) == (False, True)
+    assert pd.isna(missing)
+    for value in (1.5, "no"):
+        with pytest.raises(MlflowException, match="Invalid boolean value"):
+            _parse_json_column(input_format, [value, None], spec)
 
 
 def test_serving_model_with_schema(pandas_df_with_all_types):

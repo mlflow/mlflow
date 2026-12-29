@@ -86,7 +86,7 @@
       "mode": "chat",
       "context_window": {
         "max_input": 1048576,
-        "max_output": 1048576
+        "max_output": 384000
       },
       "pricing": {
         "input_per_million_tokens": 0.09,
@@ -96,7 +96,7 @@
           "flex": {
             "input_per_million_tokens": 0.05,
             "output_per_million_tokens": 0.15,
-            "cache_read_per_million_tokens": 0.004
+            "cache_read_per_million_tokens": 0
           }
         }
       },
@@ -107,7 +107,61 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-17"
+    },
+    "deepseek-ai/DeepSeek-V4.1-Flash-1017": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 384000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.09,
+        "output_per_million_tokens": 0.3,
+        "cache_read_per_million_tokens": 0.006,
+        "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.05,
+            "output_per_million_tokens": 0.15,
+            "cache_read_per_million_tokens": 0
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-17"
+    },
+    "deepseek-ai/DeepSeek-V4.1-Flash-1214": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 384000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.09,
+        "output_per_million_tokens": 0.3,
+        "cache_read_per_million_tokens": 0.006,
+        "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.05,
+            "output_per_million_tokens": 0.15,
+            "cache_read_per_million_tokens": 0
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-17"
     },
     "google/gemma-4-12B-it": {
       "mode": "chat",
@@ -197,14 +251,14 @@
         "max_output": 1048576
       },
       "pricing": {
-        "input_per_million_tokens": 2.5,
-        "output_per_million_tokens": 12.5,
-        "cache_read_per_million_tokens": 0.25,
+        "input_per_million_tokens": 1.5,
+        "output_per_million_tokens": 10.0,
+        "cache_read_per_million_tokens": 0.2,
         "service_tiers": {
           "flex": {
-            "input_per_million_tokens": 1.25,
-            "output_per_million_tokens": 6.25,
-            "cache_read_per_million_tokens": 0.15
+            "input_per_million_tokens": 0.7,
+            "output_per_million_tokens": 6.0,
+            "cache_read_per_million_tokens": 0.1
           }
         }
       },
@@ -215,7 +269,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-17"
     },
     "nvidia/Gemma-4-31B-IT-NVFP4": {
       "mode": "chat",
@@ -268,7 +322,7 @@
       "mode": "chat",
       "context_window": {
         "max_input": 1048576,
-        "max_output": 1048576
+        "max_output": 131072
       },
       "pricing": {
         "input_per_million_tokens": 0.98,
@@ -289,22 +343,22 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-17"
     },
     "zai-org/GLM-5.3-Flash": {
       "mode": "chat",
       "context_window": {
         "max_input": 1048576,
-        "max_output": 1048576
+        "max_output": 131072
       },
       "pricing": {
         "input_per_million_tokens": 0.11,
-        "output_per_million_tokens": 0.35,
+        "output_per_million_tokens": 0.5,
         "cache_read_per_million_tokens": 0.02,
         "service_tiers": {
           "flex": {
-            "input_per_million_tokens": 0.05,
-            "output_per_million_tokens": 0.18,
+            "input_per_million_tokens": 0.07,
+            "output_per_million_tokens": 0.5,
             "cache_read_per_million_tokens": 0.01
           }
         }
@@ -316,7 +370,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-17"
     }
   }
 }

@@ -35,7 +35,7 @@ export type ExperimentTableColumnDef = ColumnDef<ExperimentEntity>;
 
 export type ExperimentTableMetadata = { onEditTags: (editedEntity: ExperimentEntity) => void };
 
-const useExperimentsTableColumns = () => {
+const useExperimentsTableColumns = (renderActions?: (experiment: ExperimentEntity) => React.ReactNode) => {
   const intl = useIntl();
   return useMemo(() => {
     const resultColumns: ExperimentTableColumnDef[] = [
@@ -103,8 +103,19 @@ const useExperimentsTableColumns = () => {
       },
     ];
 
+    if (renderActions) {
+      resultColumns.push({
+        header: intl.formatMessage({
+          defaultMessage: 'Actions',
+          description: 'Header for the experiment list row actions column',
+        }),
+        id: 'actions',
+        cell: ({ row: { original } }) => renderActions(original),
+        enableSorting: false,
+      });
+    }
     return resultColumns;
-  }, [intl]);
+  }, [intl, renderActions]);
 };
 
 export const ExperimentListTable = ({
@@ -117,6 +128,7 @@ export const ExperimentListTable = ({
   sortingProps: { sorting, setSorting },
   onEditTags,
   onCreateExperiment,
+  renderActions,
 }: {
   experiments?: ExperimentEntity[];
   isFiltered?: boolean;
@@ -127,9 +139,10 @@ export const ExperimentListTable = ({
   sortingProps: { sorting: SortingState; setSorting: OnChangeFn<SortingState> };
   onEditTags: (editedEntity: ExperimentEntity) => void;
   onCreateExperiment?: () => void;
+  renderActions?: (experiment: ExperimentEntity) => React.ReactNode;
 }) => {
   const { theme } = useDesignSystemTheme();
-  const columns = useExperimentsTableColumns();
+  const columns = useExperimentsTableColumns(renderActions);
 
   const table = useReactTable('mlflow/server/js/src/experiment-tracking/components/ExperimentListTable.tsx', {
     data: experiments ?? [],
@@ -218,7 +231,10 @@ export const ExperimentListTable = ({
     return null;
   };
 
-  const selectColumnStyles = { flex: 'none', height: theme.general.heightBase };
+  const compactColumnStyles = {
+    select: { flex: 'none', height: theme.general.heightBase },
+    actions: { flex: '0 0 80px' },
+  };
 
   return (
     <Table
@@ -235,7 +251,7 @@ export const ExperimentListTable = ({
           <TableHeader
             componentId="mlflow.experiment_list_view.table.header"
             key={header.id}
-            css={header.column.id === 'select' ? selectColumnStyles : undefined}
+            css={compactColumnStyles[header.column.id as keyof typeof compactColumnStyles]}
             sortable={header.column.getCanSort()}
             sortDirection={header.column.getIsSorted() || 'none'}
             onToggleSort={header.column.getToggleSortingHandler()}
@@ -252,7 +268,10 @@ export const ExperimentListTable = ({
             {row.getAllCells().map((cell) => (
               <TableCell
                 key={cell.id}
-                css={{ alignItems: 'center', ...(cell.column.id === 'select' ? selectColumnStyles : undefined) }}
+                css={{
+                  alignItems: 'center',
+                  ...compactColumnStyles[cell.column.id as keyof typeof compactColumnStyles],
+                }}
               >
                 {flexRender(cell.column.columnDef.cell, cell.getContext())}
               </TableCell>

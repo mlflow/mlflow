@@ -1,6 +1,7 @@
 import { jest, describe, it, expect } from '@jest/globals';
 import { render, screen } from '@testing-library/react';
 import React from 'react';
+import userEvent from '@testing-library/user-event';
 
 import { DesignSystemProvider } from '@databricks/design-system';
 import { IntlProvider } from '@databricks/i18n';
@@ -9,7 +10,7 @@ import { AssessmentCell } from './rendererFunctions';
 import { GenAITracesTableContext } from '../GenAITracesTableContext';
 import { ModelTraceExplorerRunJudgesContextProvider } from '../../model-trace-explorer/contexts/RunJudgesContext';
 import { createTestAssessmentInfo, createTestTraceInfoV3 } from '../test-fixtures/EvaluatedTraceTestUtils';
-import type { EvalTraceComparisonEntry } from '../types';
+import type { EvalTraceComparisonEntry, RunEvaluationResultAssessment } from '../types';
 import { applyTraceInfoV3ToEvalEntry } from '../utils/TraceUtils';
 
 jest.mock('../../model-trace-explorer/FeatureUtils', () => ({
@@ -43,9 +44,13 @@ const renderCell = (
   traceId: string,
   assessmentName: string,
   evaluations: React.ComponentProps<typeof ModelTraceExplorerRunJudgesContextProvider>['evaluations'] = {},
+  assessments: RunEvaluationResultAssessment[] = [],
 ) => {
   const assessmentInfo = createTestAssessmentInfo(assessmentName, assessmentName, 'pass-fail');
   const comparisonEntry = makeComparisonEntry(traceId);
+  if (comparisonEntry.currentRunValue) {
+    comparisonEntry.currentRunValue.responseAssessmentsByName[assessmentName] = assessments;
+  }
 
   render(
     <IntlProvider locale="en">
@@ -119,5 +124,29 @@ describe('AssessmentCell — judge running spinner', () => {
     });
 
     expect(querySpinner()).not.toBeInTheDocument();
+  });
+});
+
+describe('AssessmentCell error preview', () => {
+  it('shows every distinct failure when hovering the grouped error tag', async () => {
+    renderCell(TRACE_ID, JUDGE_NAME, {}, [
+      { name: JUDGE_NAME, errorMessage: 'Judge timed out', timestamp: 100 },
+      { name: JUDGE_NAME, errorMessage: 'Judge rate limited', timestamp: 300 },
+      { name: JUDGE_NAME, errorMessage: 'Judge timed out', timestamp: 200 },
+    ]);
+
+    await userEvent.hover(screen.getByText('Error (3)'));
+
+    expect(await screen.findByText('Judge rate limited')).toBeVisible();
+    expect(await screen.findByText('Judge timed out')).toBeVisible();
+    expect(screen.getAllByText('Judge timed out')).toHaveLength(1);
+  });
+
+  it('preserves the single-error preview', async () => {
+    renderCell(TRACE_ID, JUDGE_NAME, {}, [{ name: JUDGE_NAME, errorMessage: 'Judge timed out' }]);
+
+    await userEvent.hover(screen.getByText('Error'));
+
+    expect(await screen.findByText('Judge timed out')).toBeVisible();
   });
 });

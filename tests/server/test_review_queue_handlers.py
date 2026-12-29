@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
+from flask import Flask
 
 from mlflow.genai.review_queues import (
     ReviewItemType,
@@ -33,6 +34,7 @@ from mlflow.protos.review_queues_pb2 import (
 )
 from mlflow.server.handlers import (
     _add_items_to_review_queue,
+    _auto_assign_review_queue_items,
     _create_review_queue,
     _delete_review_queue,
     _get_or_create_user_queue,
@@ -41,10 +43,12 @@ from mlflow.server.handlers import (
     _list_review_queue_items,
     _list_review_queues,
     _remove_items_from_review_queue,
+    _set_review_queue_item_assignees,
     _set_review_queue_item_status,
     _update_review_queue,
 )
 from mlflow.store.entities.paged_list import PagedList
+from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 
 _BASE_PATCH = "mlflow.server.handlers"
 
@@ -383,26 +387,48 @@ def test_remove_items_routes():
     assert response.status_code == 200
 
 
-def test_list_review_queue_items_filters_status():
-    request_message = ListReviewQueueItems(queue_id="rq-1", status=COMPLETE)
-    paged = PagedList([_item_entity("tr-1", ReviewStatus.COMPLETE, "bob")], token=None)
-    store, response = _run_handler(
-        _list_review_queue_items, request_message, "list_review_queue_items", paged
-    )
+@pytest.mark.parametrize("include_assignees", [None, "false", "true", "True", "TRUE"])
+def test_list_review_queue_items_filters_status(include_assignees):
+    assigned = _item_entity("tr-1", ReviewStatus.COMPLETE, "bob")
+    assigned.assignees = ["bob"]
+    unassigned = _item_entity("tr-2", ReviewStatus.COMPLETE, "alice")
+    unassigned.assignees = []
+    paged = PagedList([assigned, unassigned], token="next")
+    query = {"include_assignees": include_assignees} if include_assignees is not None else {}
+    with Flask(__name__).test_request_context(query_string=query):
+        store, response = _run_handler(
+            _list_review_queue_items,
+            ListReviewQueueItems(queue_id="rq-1", status=COMPLETE),
+            "list_review_queue_items",
+            paged,
+        )
     assert store.list_review_queue_items.call_args[1]["status"] == ReviewStatus.COMPLETE
-    body = json.loads(response.get_data())
+    body = response.get_json()
+    assert body["next_page_token"] == "next"
     assert body["items"][0]["status"] == "COMPLETE"
     assert body["items"][0]["completed_by"] == "bob"
+    if include_assignees and include_assignees.lower() == "true":
+        assert [result["assignees"] for result in body["items"]] == [["bob"], []]
+    else:
+        assert all("assignees" not in result for result in body["items"])
+
+
+def test_list_review_queue_items_rejects_invalid_include_assignees():
+    with Flask(__name__).test_request_context(query_string={"include_assignees": "1"}):
+        response = _list_review_queue_items()
+    assert response.status_code == 400
+    assert response.get_json()["error_code"] == "INVALID_PARAMETER_VALUE"
 
 
 def test_list_review_queue_items_no_status_filter():
     request_message = ListReviewQueueItems(queue_id="rq-1")
-    store, _ = _run_handler(
-        _list_review_queue_items,
-        request_message,
-        "list_review_queue_items",
-        PagedList([], token=None),
-    )
+    with Flask(__name__).test_request_context():
+        store, _ = _run_handler(
+            _list_review_queue_items,
+            request_message,
+            "list_review_queue_items",
+            PagedList([], token=None),
+        )
     assert store.list_review_queue_items.call_args[1]["status"] is None
 
 
@@ -451,3 +477,131 @@ def test_set_status_rejects_unspecified_status():
         assert response.status_code == 400
         assert json.loads(response.get_data())["error_code"] == "INVALID_PARAMETER_VALUE"
         mock_store.return_value.set_review_queue_item_status.assert_not_called()
+
+
+@pytest.mark.parametrize("assignees", [["bob"], []])
+def test_set_item_assignees_allows_replace_and_clear(assignees):
+    with (
+        Flask(__name__).test_request_context(
+            method="POST", json={"queue_id": "rq-1", "item_id": "tr-1", "assignees": assignees}
+        ),
+        mock.patch(f"{_BASE_PATCH}._get_tracking_store") as mock_store,
+    ):
+        writer = mock_store.return_value.set_review_queue_item_assignees
+        writer.return_value.assignees = assignees
+        response = _set_review_queue_item_assignees()
+
+    writer.assert_called_once_with("rq-1", item_id="tr-1", assignees=assignees)
+    assert response.get_json() == {"assignees": assignees}
+
+
+@pytest.mark.parametrize("operation", ["add", "remove", None])
+def test_set_item_assignees_rejects_operation_for_single_item(operation):
+    with (
+        Flask(__name__).test_request_context(
+            method="POST",
+            json={
+                "queue_id": "rq-1",
+                "item_id": "tr-1",
+                "assignees": ["bob"],
+                "operation": operation,
+            },
+        ),
+        mock.patch(f"{_BASE_PATCH}._get_tracking_store") as mock_store,
+    ):
+        response = _set_review_queue_item_assignees()
+
+    assert response.status_code == 400
+    assert response.get_json()["message"] == "operation requires item_ids."
+    mock_store.assert_not_called()
+
+
+def test_set_item_assignees_requires_explicit_assignees():
+    with (
+        Flask(__name__).test_request_context(
+            method="POST", json={"queue_id": "rq-1", "item_id": "tr-1"}
+        ),
+        mock.patch(f"{_BASE_PATCH}._get_tracking_store") as mock_store,
+    ):
+        response = _set_review_queue_item_assignees()
+
+    assert response.status_code == 400
+    mock_store.assert_not_called()
+
+
+def test_item_assignee_status_uses_authenticated_reviewer():
+    store = mock.Mock(spec=SqlAlchemyStore)
+    store.set_review_queue_item_status.return_value = _item_entity(
+        status=ReviewStatus.COMPLETE, completed_by="alice"
+    )
+    with (
+        mock.patch(f"{_BASE_PATCH}._get_tracking_store", return_value=store),
+        mock.patch(f"{_BASE_PATCH}._get_request_username", return_value="alice"),
+        mock.patch(
+            f"{_BASE_PATCH}._get_request_message",
+            return_value=SetReviewQueueItemStatus(
+                queue_id="rq-1", item_id="tr-1", status=COMPLETE, completed_by="bob"
+            ),
+        ),
+    ):
+        _set_review_queue_item_status()
+
+    store.set_review_queue_item_status.assert_called_once_with(
+        "rq-1", item_id="tr-1", status=ReviewStatus.COMPLETE, completed_by="alice", reviewer="alice"
+    )
+
+
+def test_auto_assign_review_queue_items_passes_preview_to_store():
+    body = {
+        "queue_id": "rq-1",
+        "strategy": "least_assigned",
+        "assignees_per_item": 2,
+        "validate_only": True,
+        "candidates": ["amy", "bob"],
+        "item_ids": ["tr-1"],
+    }
+    with (
+        Flask(__name__).test_request_context(method="POST", json=body),
+        mock.patch(f"{_BASE_PATCH}._get_tracking_store") as mock_store,
+    ):
+        item = _item_entity()
+        item.assignees = ["amy", "bob"]
+        mock_store.return_value.auto_assign_review_queue_items.return_value = [item]
+        response = _auto_assign_review_queue_items()
+
+    mock_store.return_value.auto_assign_review_queue_items.assert_called_once_with(
+        "rq-1",
+        strategy="least_assigned",
+        assignees_per_item=2,
+        validate_only=True,
+        expected_assignments=None,
+        candidates=["amy", "bob"],
+        item_ids=["tr-1"],
+    )
+    assert response.get_json() == {"items": [{"item_id": "tr-1", "assignees": ["amy", "bob"]}]}
+
+
+def test_modify_item_assignees_accepts_a_batch_and_operation():
+    body = {
+        "queue_id": "rq-1",
+        "item_ids": ["tr-1", "tr-2"],
+        "assignees": ["bob"],
+        "operation": "add",
+    }
+    items = [_item_entity(id) for id in body["item_ids"]]
+    for item in items:
+        item.assignees = ["bob"]
+    with (
+        Flask(__name__).test_request_context(method="POST", json=body),
+        mock.patch(f"{_BASE_PATCH}._get_tracking_store") as mock_store,
+    ):
+        writer = mock_store.return_value.modify_review_queue_item_assignees
+        writer.return_value = items
+        response = _set_review_queue_item_assignees()
+
+    writer.assert_called_once_with(
+        "rq-1", item_ids=["tr-1", "tr-2"], assignees=["bob"], operation="add"
+    )
+    assert response.get_json() == {
+        "items": [{"item_id": item.item_id, "assignees": ["bob"]} for item in items]
+    }

@@ -3,11 +3,13 @@ from unittest import mock
 
 import pytest
 
+from mlflow.entities.assessment import Feedback
 from mlflow.entities.trace import Trace
 from mlflow.entities.trace_info import TraceInfo
 from mlflow.entities.trace_location import TraceLocation
 from mlflow.entities.trace_state import TraceState
 from mlflow.exceptions import MlflowException
+from mlflow.genai import make_judge
 from mlflow.genai.judges.adapters.databricks_managed_judge_adapter import (
     DatabricksManagedJudgeAdapter,
     _create_message_from_databricks_response,
@@ -16,7 +18,10 @@ from mlflow.genai.judges.adapters.databricks_managed_judge_adapter import (
     call_chat_completions,
     serialize_messages_to_databricks_prompts,
 )
-from mlflow.types.llm import ChatMessage, FunctionToolCallArguments, ToolCall
+from mlflow.genai.judges.tools import list_judge_tools
+from mlflow.genai.judges.tools.base import JudgeTool
+from mlflow.genai.judges.tools.registry import JudgeToolRegistry
+from mlflow.types.llm import ChatMessage, FunctionToolCallArguments, ToolCall, ToolDefinition
 from mlflow.utils import AttrDict
 
 
@@ -775,3 +780,138 @@ def test_parse_databricks_judge_response_invalid_json_error(llm_output):
 
     assert feedback.value is None
     assert "Invalid JSON response from Databricks judge" in feedback.error.error_message
+
+
+class _CustomTool(JudgeTool):
+    def __init__(self):
+        self.calls = 0
+
+    @property
+    def name(self) -> str:
+        return "custom_tool"
+
+    def get_definition(self) -> ToolDefinition:
+        return ToolDefinition(
+            function={
+                "name": "custom_tool",
+                "description": "A custom tool",
+                "parameters": {"type": "object", "properties": {}, "required": []},
+            },
+            type="function",
+        )
+
+    def invoke(self, trace, **kwargs) -> str:
+        self.calls += 1
+        return "custom_result"
+
+
+def _llm_result(message):
+    return AttrDict({"output_json": json.dumps({"choices": [{"message": message}]})})
+
+
+def _custom_tool_call_result():
+    return _llm_result({
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [
+            {
+                "id": "call_1",
+                "type": "function",
+                "function": {"name": "custom_tool", "arguments": "{}"},
+            }
+        ],
+    })
+
+
+_CALL_CHAT = "mlflow.genai.judges.adapters.databricks_managed_judge_adapter.call_chat_completions"
+
+
+def test_agentic_loop_max_iterations_argument_overrides_env_var(mock_trace, monkeypatch):
+    monkeypatch.setenv("MLFLOW_JUDGE_MAX_ITERATIONS", "10")
+    with mock.patch(_CALL_CHAT, return_value=_custom_tool_call_result()) as mock_call:
+        with pytest.raises(MlflowException, match="iteration limit of 2 exceeded"):
+            _run_databricks_agentic_loop(
+                messages=[ChatMessage(role="user", content="go")],
+                trace=mock_trace,
+                on_final_answer=lambda content: content,
+                max_iterations=2,
+                tool_registry=JudgeToolRegistry([_CustomTool()]),
+            )
+    assert mock_call.call_count == 2
+
+
+def test_agentic_loop_custom_tools_offered_and_invoked(mock_trace):
+    tool = _CustomTool()
+    with mock.patch(
+        _CALL_CHAT,
+        side_effect=[
+            _custom_tool_call_result(),
+            _llm_result({"role": "assistant", "content": "done"}),
+        ],
+    ) as mock_call:
+        result = _run_databricks_agentic_loop(
+            messages=[ChatMessage(role="user", content="go")],
+            trace=mock_trace,
+            on_final_answer=lambda content: content,
+            tool_registry=JudgeToolRegistry([tool]),
+        )
+
+    assert result == "done"
+    assert tool.calls == 1
+    offered = mock_call.call_args_list[0].kwargs["tools"]
+    assert [t.function.name for t in offered] == ["custom_tool"]
+
+
+def test_agentic_loop_empty_tool_registry_sends_none(mock_trace):
+    with mock.patch(
+        _CALL_CHAT, return_value=_llm_result({"role": "assistant", "content": "done"})
+    ) as mock_call:
+        _run_databricks_agentic_loop(
+            messages=[ChatMessage(role="user", content="go")],
+            trace=mock_trace,
+            on_final_answer=lambda content: content,
+            tool_registry=JudgeToolRegistry(),
+        )
+
+    assert mock_call.call_args.kwargs["tools"] is None
+
+
+def test_agentic_loop_default_offers_global_registry(mock_trace):
+    with mock.patch(
+        _CALL_CHAT, return_value=_llm_result({"role": "assistant", "content": "done"})
+    ) as mock_call:
+        _run_databricks_agentic_loop(
+            messages=[ChatMessage(role="user", content="go")],
+            trace=mock_trace,
+            on_final_answer=lambda content: content,
+        )
+
+    offered = {t.function.name for t in mock_call.call_args.kwargs["tools"]}
+    assert offered == {t.name for t in list_judge_tools()}
+
+
+def test_make_judge_max_iterations_and_tools_reach_databricks_adapter(mock_trace):
+    tool = _CustomTool()
+    with (
+        mock.patch(
+            "mlflow.genai.judges.adapters.databricks_managed_judge_adapter"
+            "._check_databricks_agents_installed"
+        ),
+        mock.patch(
+            "mlflow.genai.judges.adapters.databricks_managed_judge_adapter"
+            "._invoke_databricks_default_judge",
+            return_value=Feedback(name="trace_judge", value="yes"),
+        ) as mock_invoke,
+    ):
+        judge = make_judge(
+            name="trace_judge",
+            instructions="Evaluate {{ trace }}",
+            model="databricks",
+            max_iterations=2,
+            tools=[tool],
+        )
+        judge(trace=mock_trace)
+
+    kwargs = mock_invoke.call_args.kwargs
+    assert kwargs["max_iterations"] == 2
+    assert [t.name for t in kwargs["tool_registry"].list_tools()] == ["custom_tool"]

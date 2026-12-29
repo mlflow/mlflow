@@ -142,6 +142,16 @@ export const ExperimentLoggedModelDetailsMetricsTable = ({
         cell: ExperimentLoggedModelDetailsTableRunCellRenderer as MetricTableCellRenderer,
       },
       {
+        id: 'step',
+        header: intl.formatMessage({
+          defaultMessage: 'Step',
+          description: 'Label for the step column in the logged model details metrics table',
+        }),
+        accessorKey: 'step',
+        enableResizing: true,
+        size: 80,
+      },
+      {
         id: 'value',
         header: intl.formatMessage({
           defaultMessage: 'Value',
@@ -166,7 +176,8 @@ export const ExperimentLoggedModelDetailsMetricsTable = ({
       data: filteredMetrics,
       getCoreRowModel: getCoreRowModel(),
       getExpandedRowModel: getExpandedRowModel(),
-      getRowId: (row) => [row.key, row.dataset_digest, row.run_id].join('.') ?? '',
+      getRowId: (row) =>
+        [row.key, row.dataset_name, row.dataset_digest, row.run_id, row.step, row.timestamp, row.value].join('.'),
       enableColumnResizing: true,
       columnResizeMode: 'onChange',
       columns,
@@ -285,7 +296,7 @@ export const ExperimentLoggedModelDetailsMetricsTable = ({
         css={{
           padding: theme.spacing.sm,
           border: `1px solid ${theme.colors.border}`,
-          borderRadius: theme.general.borderRadiusBase,
+          borderRadius: theme.borders.borderRadiusMd,
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',

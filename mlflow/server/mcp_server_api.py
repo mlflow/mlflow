@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING, Any, Literal
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import Response
 from pydantic import (
@@ -24,13 +25,20 @@ from mlflow.entities.mcp_server import (
 )
 from mlflow.entities.mcp_server_version import ConnectOptionSettings, MCPServerVersion
 from mlflow.exceptions import MlflowException
-from mlflow.protos.databricks_pb2 import PERMISSION_DENIED, RESOURCE_ALREADY_EXISTS, ErrorCode
+from mlflow.protos.databricks_pb2 import (
+    PERMISSION_DENIED,
+    RESOURCE_ALREADY_EXISTS,
+    TEMPORARILY_UNAVAILABLE,
+    ErrorCode,
+)
 from mlflow.server._request_keys import (
     MCP_SERVER_ALLOWED_ACTIONS,
+    MCP_SERVER_DESCRIPTION_SOURCES,
     SCOPED_MCP_ACCESS_ENDPOINT_FILTER,
     SCOPED_MCP_SERVER_FILTER,
 )
 from mlflow.server._search_limits import scoped_search_limit_error
+from mlflow.server.constants import ARTIFACTS_ONLY_ENV_VAR
 from mlflow.server.mlflow_response import mlflow_exception_response
 from mlflow.utils.validation import (
     _MAX_MCP_TOOLS_PER_LIST,
@@ -383,6 +391,8 @@ class MCPServerResponse(BaseModel):
 def _mcp_server_response_with_actions(server: MCPServer, request: Request) -> MCPServerResponse:
     resolver = getattr(request.state, MCP_SERVER_ALLOWED_ACTIONS, None)
     actions = resolver(server.name) if resolver else ["USE", "UPDATE", "DELETE", "MANAGE"]
+    if (sources := getattr(request.state, MCP_SERVER_DESCRIPTION_SOURCES, None)) is not None:
+        sources[server.name] = server.description_source
     return MCPServerResponse.from_entity(server).model_copy(update={"allowed_actions": actions})
 
 
@@ -595,7 +605,20 @@ def _update_mcp_access_endpoint_kwargs(
     return kwargs
 
 
-mcp_server_router = APIRouter(tags=["MCP Server Registry"])
+def _ensure_tracking_server_enabled() -> None:
+    if os.environ.get(ARTIFACTS_ONLY_ENV_VAR):
+        raise MlflowException(
+            "MCP Server Registry endpoints are disabled when the MLflow server is running in "
+            "`--artifacts-only` mode. To enable tracking server functionality, run "
+            "`mlflow server` without `--artifacts-only`.",
+            error_code=TEMPORARILY_UNAVAILABLE,
+        )
+
+
+mcp_server_router = APIRouter(
+    tags=["MCP Server Registry"],
+    dependencies=[Depends(_ensure_tracking_server_enabled)],
+)
 
 
 @mcp_server_router.post("", response_model=MCPServerResponse)
@@ -700,9 +723,13 @@ def update_mcp_server_version(
     from mlflow.server.handlers import _get_tracking_store
 
     username = getattr(request.state, "username", None)
-    ver = _get_tracking_store().update_mcp_server_version(
-        **_update_mcp_server_version_kwargs(name, version, body), last_updated_by=username
-    )
+    kwargs = _update_mcp_server_version_kwargs(name, version, body)
+    if kwargs.get("status") == MCPStatus.DELETED:
+        # Set by the auth validator; absent when auth is disabled or the user is an admin.
+        can_delete = getattr(request.state, "mcp_server_version_can_delete_recheck", None)
+        if can_delete is not None and not can_delete():
+            raise MlflowException("Permission denied.", error_code=PERMISSION_DENIED)
+    ver = _get_tracking_store().update_mcp_server_version(**kwargs, last_updated_by=username)
     return MCPServerVersionResponse.from_entity(ver)
 
 

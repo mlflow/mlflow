@@ -8,7 +8,6 @@ import sqlalchemy
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from mlflow.entities.model_registry import ModelVersion
 from mlflow.entities.model_registry.model_version_stages import (
     ALL_STAGES,
     DEFAULT_STAGES_FOR_GET_LATEST_VERSIONS,
@@ -420,7 +419,10 @@ class SqlAlchemyStore(AbstractStore):
                 session.flush()
                 return registered_model.to_mlflow_entity()
             except sqlalchemy.exc.IntegrityError:
-                existing_model = self.get_registered_model(name)
+                session.rollback()
+                existing_model = self._get_registered_model(
+                    session, name, eager=True
+                ).to_mlflow_entity()
                 handle_resource_already_exist_error(
                     name, has_prompt_tag(existing_model._tags), has_prompt_tag(tags)
                 )
@@ -1303,14 +1305,6 @@ class SqlAlchemyStore(AbstractStore):
         with self.ManagedSessionMaker() as session:
             sql_model_version = self._get_sql_model_version(session, name, version)
             return sql_model_version.storage_location or sql_model_version.source
-
-    def _get_model_version_and_download_uri(self, name, version) -> tuple[ModelVersion, str]:
-        with self.ManagedSessionMaker() as session:
-            sql_model_version = self._get_sql_model_version(session, name, version, eager=True)
-            model_version = self._populate_model_version_aliases(
-                session, name, sql_model_version.to_mlflow_entity()
-            )
-            return model_version, sql_model_version.storage_location or sql_model_version.source
 
     def search_model_versions(
         self,

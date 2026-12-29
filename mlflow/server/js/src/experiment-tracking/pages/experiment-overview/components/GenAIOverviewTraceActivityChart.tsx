@@ -3,7 +3,11 @@ import { SparkleIcon, TableIcon, useDesignSystemTheme } from '@databricks/design
 import { useIntl } from 'react-intl';
 import { Bar, Cell, ReferenceArea, XAxis } from 'recharts';
 import type { GenAIOverviewActivityPoint, GenAIOverviewChartContext } from '../genAIOverview.types';
-import { GENAI_OVERVIEW_TIME_INTERVAL_SECONDS } from '../hooks/useGenAIOverviewState';
+import {
+  GENAI_OVERVIEW_TIME_INTERVAL_SECONDS,
+  GENAI_OVERVIEW_YEAR_INTERVAL_SECONDS,
+} from '../hooks/useGenAIOverviewState';
+import type { GenAIOverviewTimeRange } from '../utils/timeUtils';
 import { useNavigate } from '../../../../common/utils/RoutingUtils';
 import { getTracesFilteredUrl } from './OverviewChartComponents';
 import { TraceRequestsBarChart } from './TraceRequestsBarChart';
@@ -17,41 +21,55 @@ import {
 export interface GenAIOverviewTraceActivityChartProps {
   activity: GenAIOverviewActivityPoint[];
   experimentId: string;
+  yearRange?: GenAIOverviewTimeRange;
   onAskAssistant?: (context: GenAIOverviewChartContext) => void;
 }
 
 export const GenAIOverviewTraceActivityChart = ({
   activity,
   experimentId,
+  yearRange,
   onAskAssistant,
 }: GenAIOverviewTraceActivityChartProps) => {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const navigate = useNavigate();
+  const intervalMs = (yearRange ? GENAI_OVERVIEW_YEAR_INTERVAL_SECONDS : GENAI_OVERVIEW_TIME_INTERVAL_SECONDS) * 1000;
+  const dateOptions = useMemo<Intl.DateTimeFormatOptions>(
+    () => ({
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'UTC',
+      ...(yearRange ? { year: 'numeric' } : {}),
+    }),
+    [yearRange],
+  );
   const chartData = useMemo(
     () =>
       activity.map(({ timestampMs, count }) => ({
-        name: intl.formatDate(timestampMs, { month: 'short', day: 'numeric', timeZone: 'UTC' }),
+        name: intl.formatDate(timestampMs, dateOptions),
+        startTimeMs: Math.max(timestampMs, yearRange?.startTimeMs ?? timestampMs),
+        endTimeMsExclusive: Math.min(timestampMs + intervalMs, (yearRange?.endTimeMs ?? Infinity) + 1),
         count,
         timestampMs,
       })),
-    [activity, intl],
+    [activity, dateOptions, intervalMs, intl, yearRange],
   );
   const interaction = useGenAIOverviewChartInteraction(chartData.length);
   const formatHeading = (startIndex: number, endIndex: number) => {
     const start = chartData[startIndex];
     const end = chartData[endIndex];
     if (!start || !end) return '';
-    return startIndex === endIndex
-      ? intl.formatDate(start.timestampMs, { month: 'short', day: 'numeric', timeZone: 'UTC' })
+    return startIndex === endIndex && !yearRange
+      ? intl.formatDate(start.startTimeMs, dateOptions)
       : intl.formatMessage(
           {
             defaultMessage: '{start} – {end}',
             description: 'Selected date range in the trace activity chart',
           },
           {
-            start: intl.formatDate(start.timestampMs, { month: 'short', day: 'numeric', timeZone: 'UTC' }),
-            end: intl.formatDate(end.timestampMs, { month: 'short', day: 'numeric', timeZone: 'UTC' }),
+            start: intl.formatDate(start.startTimeMs, dateOptions),
+            end: intl.formatDate(yearRange ? end.endTimeMsExclusive - 1 : end.timestampMs, dateOptions),
           },
         );
   };
@@ -97,11 +115,7 @@ export const GenAIOverviewTraceActivityChart = ({
             if (!firstPoint || !lastPoint) return;
             const baseRoute = getTracesFilteredUrl(experimentId);
             void navigate(
-              getGenAIOverviewChartRangeUrl(
-                baseRoute,
-                firstPoint.timestampMs,
-                lastPoint.timestampMs + GENAI_OVERVIEW_TIME_INTERVAL_SECONDS * 1000,
-              ),
+              getGenAIOverviewChartRangeUrl(baseRoute, firstPoint.startTimeMs, lastPoint.endTimeMsExclusive),
             );
           },
         },
@@ -129,8 +143,8 @@ export const GenAIOverviewTraceActivityChart = ({
                       },
                       { range: formatHeading(startIndex, endIndex) },
                     ),
-                    startTimeMs: firstPoint.timestampMs,
-                    endTimeMsExclusive: lastPoint.timestampMs + GENAI_OVERVIEW_TIME_INTERVAL_SECONDS * 1000,
+                    startTimeMs: firstPoint.startTimeMs,
+                    endTimeMsExclusive: lastPoint.endTimeMsExclusive,
                     traceCount: chartData
                       .slice(startIndex, endIndex + 1)
                       .reduce((total, point) => total + point.count, 0),
@@ -152,10 +166,17 @@ export const GenAIOverviewTraceActivityChart = ({
   return (
     <GenAIOverviewChartInteractionContainer
       interaction={interaction}
-      ariaLabel={intl.formatMessage({
-        defaultMessage: 'Trace activity. Use arrow keys to select a day.',
-        description: 'Accessible label for the interactive trace activity chart',
-      })}
+      ariaLabel={
+        yearRange
+          ? intl.formatMessage({
+              defaultMessage: 'Trace activity. Use arrow keys to select a period.',
+              description: 'Accessible label for the interactive year chart',
+            })
+          : intl.formatMessage({
+              defaultMessage: 'Trace activity. Use arrow keys to select a day.',
+              description: 'Accessible label for the interactive trace activity chart',
+            })
+      }
       hoverContent={hoverContent}
       selectionContent={selectionContent}
       selectionActions={selectionActions}

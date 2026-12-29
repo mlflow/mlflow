@@ -19,6 +19,7 @@ from mlflow.genai.discovery.entities import (
     _IdentifiedIssue,
 )
 from mlflow.genai.scorers.base import Scorer
+from mlflow.genai.utils.trace_utils import get_trace_start_sort_key
 from mlflow.tracing.constant import TraceMetadataKey, TraceTagKey
 from mlflow.tracing.provider import trace_disabled
 
@@ -102,7 +103,7 @@ def group_traces_by_session(
     Group traces by session ID.
 
     Traces without a session become standalone single-trace "sessions"
-    keyed by their trace_id. Each group is sorted by timestamp_ms.
+    keyed by their trace_id. Each group is sorted by trace start time.
 
     Note: mlflow.genai.evaluation.session_utils has a similar function, but it
     operates on EvalItem objects and drops traces without sessions. This version
@@ -115,7 +116,7 @@ def group_traces_by_session(
         groups[session_id].append(trace)
 
     for traces_in_group in groups.values():
-        traces_in_group.sort(key=lambda trace: trace.info.timestamp_ms)
+        traces_in_group.sort(key=get_trace_start_sort_key)
 
     return dict(groups)
 

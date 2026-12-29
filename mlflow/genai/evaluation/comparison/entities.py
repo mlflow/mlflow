@@ -4,10 +4,14 @@ from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from mlflow.exceptions import MlflowException
+from mlflow.genai.evaluation.comparison.significance_tests import (
+    _paired_deltas,
+    _signed_rank_sum,
+)
 from mlflow.utils.annotations import experimental
 
-# This module is imported by `import mlflow`, which must work on `mlflow-skinny`, so pandas is
-# only imported inside the method that uses it.
+# This module is imported by `import mlflow`, which must work on `mlflow-skinny`, so the data
+# science libraries are only imported inside the methods that use them.
 if TYPE_CHECKING:
     import pandas as pd
 
@@ -20,16 +24,19 @@ class ScorerComparison:
 
     Args:
         scorer: Name of the scorer.
-        status: ``"ok"``; ``"scorer_errors"`` when the scorer errored on some paired rows
-            in either run, see ``n_baseline_errors`` and ``n_candidate_errors``; or
+        status: ``"ok"``; ``"scorer_errors"`` when the scorer or ``predict_fn`` errored
+            on some rows in either run, see ``n_baseline_errors`` and ``n_candidate_errors``; or
             ``"insufficient_pairs"`` when fewer than six rows have a value for this scorer in
             both runs. All statistics are ``None`` when fewer than six rows have a value,
             including for ``"scorer_errors"``; otherwise they are computed over those rows.
         n_paired: Number of paired rows with a value for this scorer in both runs.
-        n_baseline_errors: Number of paired rows excluded because the scorer errored in the
-            baseline run.
-        n_candidate_errors: Number of paired rows excluded because the scorer errored in the
-            candidate run. A row on which the scorer errored in both runs is counted in both.
+        n_baseline_errors: Number of paired rows excluded because the scorer or ``predict_fn``
+            errored in the baseline run, plus the other failed predictions of that run, e.g.
+            those without a trace or whose trace ended before ``predict_fn`` raised.
+        n_candidate_errors: Number of paired rows excluded because the scorer or ``predict_fn``
+            errored in the candidate run, plus the other failed predictions of that run, e.g.
+            those without a trace or whose trace ended before ``predict_fn`` raised. A paired row
+            with an error in both runs is counted in both.
         greater_is_better: Whether a higher value of this scorer is better.
         value_type: ``"binary"`` when every feedback of the scorer is a boolean or a yes/no
             rating, ``"numeric"`` otherwise. Describes the feedback, not the test: that is
@@ -115,9 +122,11 @@ class ComparisonResult:
     def assert_improved(self, scorers: list[str] | None = None, alpha: float = 0.05) -> None:
         """
         Raise ``AssertionError`` unless every listed scorer improved significantly, i.e. moved
-        in its better direction with ``p_value < alpha``. The confidence interval is not
-        consulted. A scorer with insufficient pairs or scorer errors is treated as not
-        improved.
+        in its better direction with ``p_value < alpha``. For the signed-rank test, both the
+        mean difference and the signed ranks must point in the better direction, since a few
+        large improvements can outweigh many small regressions in the mean only. The confidence
+        interval is not consulted. A scorer with insufficient pairs or scorer errors is treated
+        as not improved.
 
         Args:
             scorers: Names of the scorers to check. Defaults to all compared scorers, in which
@@ -153,11 +162,17 @@ class ComparisonResult:
                 failures.append(f"{name}: {comparison.status} ({counts})")
                 continue
             direction = 1 if comparison.greater_is_better else -1
+            details = (
+                f"{name}: diff={comparison.diff:+.4g} "
+                f"(greater_is_better={comparison.greater_is_better}), "
+                f"p_value={comparison.p_value:.4g}, n_paired={comparison.n_paired}"
+            )
             if direction * comparison.diff <= 0 or not comparison.p_value < alpha:
+                failures.append(details)
+            elif self._signed_ranks_oppose(name, direction):
                 failures.append(
-                    f"{name}: diff={comparison.diff:+.4g} "
-                    f"(greater_is_better={comparison.greater_is_better}), "
-                    f"p_value={comparison.p_value:.4g}, n_paired={comparison.n_paired}"
+                    f"{details}; the mean improved, but the signed-rank test is significant in "
+                    "the worse direction"
                 )
         if failures:
             raise AssertionError(
@@ -165,3 +180,16 @@ class ComparisonResult:
                 f"baseline run {self.baseline_run_id} at alpha={alpha}:\n"
                 + "\n".join(f"  - {failure}" for failure in failures)
             )
+
+    def _signed_ranks_oppose(self, name: str, direction: int) -> bool:
+        # The two-sided p-value does not carry the direction of the test, so it is recomputed
+        # from the paired values. McNemar's test needs no check: its discordant counts always
+        # agree with the sign of the mean difference.
+        if self.scorers[name].method not in ("wilcoxon_exact", "wilcoxon_asymptotic"):
+            return False
+        import numpy as np
+
+        scores = [row["scores"][name] for row in self.paired_rows if name in row["scores"]]
+        baseline = np.array([score["baseline"] for score in scores], dtype=float)
+        candidate = np.array([score["candidate"] for score in scores], dtype=float)
+        return direction * _signed_rank_sum(_paired_deltas(baseline, candidate)) < 0

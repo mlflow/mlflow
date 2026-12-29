@@ -9,6 +9,7 @@ import React, { useState, useEffect } from 'react';
 import { ArtifactViewSkeleton } from './ArtifactViewSkeleton';
 import { ArtifactViewErrorState } from './ArtifactViewErrorState';
 import { getArtifactBytesContent } from '../../../common/utils/ArtifactUtils';
+import { readSvgAsDataUrl } from '../../../common/utils/SvgUtils';
 import { ImagePreviewGroup, Image } from '../../../shared/building_blocks/Image';
 import type { LoggedModelArtifactViewerProps } from './ArtifactViewComponents.types';
 import { fetchArtifactUnified } from './utils/fetchArtifactUnified';
@@ -49,10 +50,16 @@ const ShowArtifactImageView = ({
       getArtifact,
     )
       .then((result: any) => {
+        if (cancelled) return undefined;
+        if (path.toLowerCase().endsWith('.svg')) {
+          return readSvgAsDataUrl(new Uint8Array(result));
+        }
+        objectUrl = URL.createObjectURL(new Blob([new Uint8Array(result)]));
+        return objectUrl;
+      })
+      .then((url) => {
         if (cancelled) return;
-        const options = path.toLowerCase().endsWith('.svg') ? { type: 'image/svg+xml' } : undefined;
-        objectUrl = URL.createObjectURL(new Blob([new Uint8Array(result)], options));
-        setImageUrl(objectUrl);
+        setImageUrl(url);
         setIsLoading(false);
       })
       .catch((error: Error) => {

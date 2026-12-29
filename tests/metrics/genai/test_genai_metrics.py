@@ -1105,7 +1105,9 @@ def test_make_custom_judge_prompt_genai_metric():
             output=pd.Series(outputs),
         )
         assert mock_predict_function.call_count == 2
-        assert mock_predict_function.call_args_list[0][0][1] == (
+        # Rows are scored in a thread pool, so the calls can arrive in either order.
+        calls = sorted(mock_predict_function.call_args_list, key=lambda c: c.args[1])
+        assert calls[0][0][1] == (
             "This is a custom judge prompt that uses What is MLflow? and "
             "MLflow is an open-source platform"
             "\n\nYou must return the following fields in your response in two "
@@ -1114,8 +1116,8 @@ def test_make_custom_judge_prompt_genai_metric():
             "\njustification: Your reasoning for giving this score"
             "\n\nDo not add additional new lines. Do not add any other fields."
         )
-        assert mock_predict_function.call_args_list[0][0][2] == {"temperature": 0.0}
-        assert mock_predict_function.call_args_list[1][0][1] == (
+        assert calls[0][0][2] == {"temperature": 0.0}
+        assert calls[1][0][1] == (
             "This is a custom judge prompt that uses What is Spark? and "
             "Apache Spark is an open-source distributed framework"
             "\n\nYou must return the following fields in your response in two "

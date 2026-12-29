@@ -1,11 +1,12 @@
-import { Button, HistoryIcon, Input, SearchIcon, Tooltip, useDesignSystemTheme } from '@databricks/design-system';
+import { Button, HistoryIcon, Input, SearchIcon, Tooltip } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { DetectIssuesButton } from '@databricks/web-shared/genai-traces-table/components/DetectIssuesButton';
 import { useNavigate } from '../../../common/utils/RoutingUtils';
 import Routes from '../../routes';
 import { CancelIssueDetectionButton } from './CancelIssueDetectionButton';
 import { IssueDetectionSettingsControl } from './IssueDetectionSettingsControl';
-import { ExperimentIssuesScheduleControl } from './ExperimentIssuesScheduleControl';
+import { ExperimentIssuesScheduleControl, type LastDetectionRun } from './ExperimentIssuesScheduleControl';
+import { ExperimentIssuesNextSteps } from './ExperimentIssuesNextSteps';
 import { ExperimentIssuesFilterControl } from './ExperimentIssuesToolbar';
 import type { ExperimentIssuesToolbarControls } from './useExperimentIssuesListControls';
 
@@ -13,6 +14,7 @@ const COMPONENT_ID = 'mlflow.experiment-issues.action-bar';
 
 export interface ExperimentIssuesActionBarProps {
   experimentId: string;
+  showNextSteps: boolean;
   controls: ExperimentIssuesToolbarControls;
   /** The search box's text as typed, which may not have been committed to the search yet. */
   searchInput: string;
@@ -23,6 +25,7 @@ export interface ExperimentIssuesActionBarProps {
   /** Loading state comes from the OSS job lifecycle. */
   isDetecting: boolean;
   detectionEnabled: boolean;
+  lastRun: LastDetectionRun;
 
   onRunDetection: () => void;
   /**
@@ -39,6 +42,7 @@ export interface ExperimentIssuesActionBarProps {
  */
 export const ExperimentIssuesActionBar = ({
   experimentId,
+  showNextSteps,
   controls,
   searchInput,
   onSearchInputChange,
@@ -46,12 +50,20 @@ export const ExperimentIssuesActionBar = ({
   onSearchClear,
   isDetecting,
   detectionEnabled,
+  lastRun,
   onRunDetection,
   onCancelDetection,
 }: ExperimentIssuesActionBarProps) => {
-  const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const navigate = useNavigate();
+  const renderNextSteps = (openSchedule?: () => void) =>
+    showNextSteps && (
+      <ExperimentIssuesNextSteps
+        experimentId={experimentId}
+        onOpenSchedule={openSchedule}
+        onFilterOpenIssues={() => controls.setStatuses(['pending'])}
+      />
+    );
   return (
     <div
       role="toolbar"
@@ -60,7 +72,7 @@ export const ExperimentIssuesActionBar = ({
         description:
           'Experiment issues tab > Accessible label of the row with the search, filters and detection actions',
       })}
-      css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.sm }}
+      css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-2)' }}
     >
       {/* Sized by its wrapper, so the box shrinks before the actions on the right wrap. */}
       <div css={{ flex: '0 1 400px', minWidth: 0 }}>
@@ -106,11 +118,17 @@ export const ExperimentIssuesActionBar = ({
           onClick={() => navigate(Routes.getIssueDetectionRunsRoute(experimentId))}
         />
       </Tooltip>
-      {detectionEnabled && (
+      {detectionEnabled ? (
         <>
           <IssueDetectionSettingsControl experimentId={experimentId} />
-          <ExperimentIssuesScheduleControl experimentId={experimentId} />
+          <ExperimentIssuesScheduleControl
+            experimentId={experimentId}
+            lastRun={lastRun}
+            renderNextSteps={renderNextSteps}
+          />
         </>
+      ) : (
+        renderNextSteps()
       )}
       {detectionEnabled &&
         // A run that exists can be cancelled, so the action becomes that rather than a disabled

@@ -13,7 +13,7 @@ import {
 import { FormattedMessage } from '@databricks/i18n';
 import { getUser } from '../../../global-settings/getUser';
 
-import { AssessmentCreateNameTypeahead } from './AssessmentCreateNameTypeahead';
+import { AssessmentCreateNameTypeahead } from '../../assessments-pane/AssessmentCreateNameTypeahead';
 import type { AssessmentFormInputDataType } from '../../assessments-pane/AssessmentsPane.utils';
 import { getCreateAssessmentPayloadValue } from '../../assessments-pane/AssessmentsPane.utils';
 import { BooleanInput } from '../../assessments-pane/components/BooleanInput';

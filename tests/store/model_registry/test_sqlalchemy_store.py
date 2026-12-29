@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+import sqlalchemy
 from sqlalchemy import create_engine, text
 
 from mlflow.entities.model_registry import (
@@ -795,34 +796,6 @@ def test_get_model_version_download_uri(store):
         match=rf"Model Version \(name={mv.name}, version={mv.version}\) not found",
     ) as exception_context:
         store.get_model_version_download_uri(name=mv.name, version=mv.version)
-    assert exception_context.value.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)
-
-
-def test_get_model_version_and_download_uri(store):
-    name = "test_for_MV_and_download_uri"
-    _rm_maker(store, name)
-    run_id = uuid.uuid4().hex
-    mv = _mv_maker(store, name, source="path/to/source", run_id=run_id)
-    copy = store.copy_model_version(mv, f"{name}_copy")
-
-    model_version, download_uri = store._get_model_version_and_download_uri(mv.name, mv.version)
-    assert (model_version.name, model_version.version) == (mv.name, mv.version)
-    assert model_version.source == "path/to/source"
-    assert model_version.run_id == run_id
-    assert download_uri == "path/to/source"
-
-    # A copy's source names the copied version, while its download location is that version's.
-    model_version, download_uri = store._get_model_version_and_download_uri(copy.name, copy.version)
-    assert model_version.source == f"models:/{mv.name}/{mv.version}"
-    assert model_version.run_id == run_id
-    assert download_uri == "path/to/source"
-
-    store.delete_model_version(name=mv.name, version=mv.version)
-    with pytest.raises(
-        MlflowException,
-        match=rf"Model Version \(name={mv.name}, version={mv.version}\) not found",
-    ) as exception_context:
-        store._get_model_version_and_download_uri(mv.name, mv.version)
     assert exception_context.value.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)
 
 
@@ -2305,6 +2278,35 @@ def test_search_prompt_versions(store):
     store.create_registered_model("a_model")
     with pytest.raises(MlflowException, match="registered as a model, not a prompt"):
         store.search_prompt_versions("a_model")
+
+
+def test_create_registered_model_duplicate_holds_single_connection(store):
+    name = random_str()
+    _rm_maker(store, name)
+    active_connections = 0
+    peak_connections = 0
+
+    def checkout(*_args):
+        nonlocal active_connections, peak_connections
+        active_connections += 1
+        peak_connections = max(peak_connections, active_connections)
+
+    def checkin(*_args):
+        nonlocal active_connections
+        active_connections -= 1
+
+    sqlalchemy.event.listen(store.engine, "checkout", checkout)
+    sqlalchemy.event.listen(store.engine, "checkin", checkin)
+    try:
+        with pytest.raises(MlflowException, match="already exists") as exception_context:
+            _rm_maker(store, name)
+    finally:
+        sqlalchemy.event.remove(store.engine, "checkout", checkout)
+        sqlalchemy.event.remove(store.engine, "checkin", checkin)
+
+    assert exception_context.value.error_code == ErrorCode.Name(RESOURCE_ALREADY_EXISTS)
+    assert active_connections == 0
+    assert peak_connections == 1
 
 
 def test_create_registered_model_handle_prompt_properly(store):

@@ -649,6 +649,27 @@ export interface SerializedSpan {
   links?: SerializedSpanLink[];
 }
 
+// Keys of the attributes that MLflow JSON-encoded, per OTel span. Spans can also carry raw
+// attributes from plain OTel instrumentation, which must not be JSON-decoded on export.
+const jsonEncodedAttributeKeys = new WeakMap<object, Set<string>>();
+
+function markJsonEncodedAttribute(otelSpan: OTelSpan, key: string): void {
+  let keys = jsonEncodedAttributeKeys.get(otelSpan);
+  if (!keys) {
+    keys = new Set();
+    jsonEncodedAttributeKeys.set(otelSpan, keys);
+  }
+  keys.add(key);
+}
+
+/**
+ * Whether the attribute `key` of `otelSpan` was set through MLflow, which
+ * JSON-encodes every value.
+ */
+export function isJsonEncodedAttribute(otelSpan: object, key: string): boolean {
+  return jsonEncodedAttributeKeys.get(otelSpan)?.has(key) ?? false;
+}
+
 /**
  * A utility class to manage the span attributes.
  * In MLflow users can add arbitrary key-value pairs to the span attributes, however,
@@ -707,13 +728,19 @@ class SpanAttributesRegistry {
     if (allowMutatingEndedSpan && this._span.ended) {
       // Directly set the attribute value to bypass the isSpanEnded check.
       this._span.attributes[key] = safeJsonStringify(value);
+      markJsonEncodedAttribute(this._span, key);
       return;
     }
 
     // NB: OpenTelemetry attribute can store not only string but also a few primitives like
     // int, float, bool, and list of them. However, we serialize all into JSON string here
     // for the simplicity in deserialization process.
-    this._span.setAttribute(key, safeJsonStringify(value));
+    const encoded = safeJsonStringify(value);
+    this._span.setAttribute(key, encoded);
+    // OTel ignores the write on an ended span or past the attribute count limit.
+    if (this._span.attributes?.[key] === encoded) {
+      markJsonEncodedAttribute(this._span, key);
+    }
   }
 }
 

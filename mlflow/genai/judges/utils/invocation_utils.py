@@ -10,6 +10,7 @@ import pydantic
 
 if TYPE_CHECKING:
     from mlflow.entities.trace import Trace
+    from mlflow.genai.judges.tools.registry import JudgeToolRegistry
     from mlflow.types.llm import ChatMessage
 
 from mlflow.entities.assessment import Feedback
@@ -46,6 +47,8 @@ def invoke_judge_model(
     inference_params: dict[str, Any] | None = None,
     base_url: str | None = None,
     extra_headers: dict[str, str] | None = None,
+    max_iterations: int | None = None,
+    tool_registry: "JudgeToolRegistry | None" = None,
 ) -> Feedback:
     """
     Invoke the judge model.
@@ -74,6 +77,10 @@ def invoke_judge_model(
             requests to the LLM provider will be routed through this URL.
         extra_headers: Optional dictionary of additional HTTP headers to include in
             requests to the LLM provider.
+        max_iterations: Optional cap on the tool-calling loop. None uses the
+            MLFLOW_JUDGE_MAX_ITERATIONS environment variable.
+        tool_registry: Optional registry whose tools are offered and invoked when a trace is
+            passed. None uses the global registry.
 
     Returns:
         Feedback object with the judge's assessment.
@@ -94,6 +101,8 @@ def invoke_judge_model(
         inference_params=inference_params,
         base_url=base_url,
         extra_headers=extra_headers,
+        max_iterations=max_iterations,
+        tool_registry=tool_registry,
     )
 
     output = adapter.invoke(input_params)

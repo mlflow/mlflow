@@ -10,7 +10,6 @@ from mlflow.utils.logging_utils import suppress_logs
 
 from tests.helper_functions import flaky
 from tests.transformers.version import (
-    IS_NEW_FEATURE_EXTRACTION_API,
     IS_TRANSFORMERS_V5_OR_LATER,
     transformers_version,
 )
@@ -49,20 +48,12 @@ def load_small_vision_model():
     model = transformers.MobileNetV2ForImageClassification.from_pretrained(
         architecture, low_cpu_mem_usage=True
     )
-    if IS_NEW_FEATURE_EXTRACTION_API:
-        image_processor = transformers.AutoImageProcessor.from_pretrained(
-            architecture, low_cpu_mem_usage=True
-        )
-        return transformers.pipeline(
-            task="image-classification", model=model, image_processor=image_processor
-        )
-    else:
-        feature_extractor = transformers.AutoFeatureExtractor.from_pretrained(
-            architecture, low_cpu_mem_usage=True
-        )
-        return transformers.pipeline(
-            task="image-classification", model=model, feature_extractor=feature_extractor
-        )
+    image_processor = transformers.AutoImageProcessor.from_pretrained(
+        architecture, low_cpu_mem_usage=True
+    )
+    return transformers.pipeline(
+        task="image-classification", model=model, image_processor=image_processor
+    )
 
 
 @prefetch
@@ -85,19 +76,13 @@ def load_component_multi_modal():
         return None
     architecture = "dandelin/vilt-b32-finetuned-vqa"
     tokenizer = transformers.BertTokenizerFast.from_pretrained(architecture, low_cpu_mem_usage=True)
-    processor = transformers.ViltProcessor.from_pretrained(architecture, low_cpu_mem_usage=True)
     image_processor = transformers.ViltImageProcessor.from_pretrained(
         architecture, low_cpu_mem_usage=True
     )
     model = transformers.ViltForQuestionAnswering.from_pretrained(
         architecture, low_cpu_mem_usage=True
     )
-    transformers_model = {"model": model, "tokenizer": tokenizer}
-    if IS_NEW_FEATURE_EXTRACTION_API:
-        transformers_model["image_processor"] = image_processor
-    else:
-        transformers_model["feature_extractor"] = processor
-    return transformers_model
+    return {"model": model, "tokenizer": tokenizer, "image_processor": image_processor}
 
 
 @prefetch
@@ -149,28 +134,10 @@ def load_text_generation_pipeline():
 
 @prefetch
 @flaky()
-def load_translation_pipeline():
-    if IS_TRANSFORMERS_V5_OR_LATER:
-        _logger.info("Skipping translation pipeline prefetch: removed in transformers 5.x")
-        return None
-    return transformers.pipeline(
-        task="translation_en_to_de",
-        model=transformers.T5ForConditionalGeneration.from_pretrained("t5-small"),
-        tokenizer=transformers.T5TokenizerFast.from_pretrained("t5-small", model_max_length=100),
-    )
-
-
-@prefetch
-@flaky()
-def load_summarizer_pipeline():
-    if IS_TRANSFORMERS_V5_OR_LATER:
-        _logger.info("Skipping summarizer pipeline prefetch: removed in transformers 5.x")
-        return None
-    task = "summarization"
-    architecture = "sshleifer/distilbart-cnn-6-6"
-    model = transformers.BartForConditionalGeneration.from_pretrained(architecture)
-    tokenizer = transformers.AutoTokenizer.from_pretrained(architecture)
-    return transformers.pipeline(task=task, tokenizer=tokenizer, model=model)
+def prefetch_t5():
+    if not IS_TRANSFORMERS_V5_OR_LATER:
+        transformers.T5ForConditionalGeneration.from_pretrained("t5-small")
+        transformers.T5TokenizerFast.from_pretrained("t5-small", model_max_length=100)
 
 
 @prefetch

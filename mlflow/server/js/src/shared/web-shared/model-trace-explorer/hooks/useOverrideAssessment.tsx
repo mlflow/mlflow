@@ -7,7 +7,7 @@ import { useMutation, useQueryClient } from '../../query-client/queryClient';
 import { invalidateMlflowSearchTracesCache } from './invalidateMlflowSearchTracesCache';
 import { useTraceCachedActions } from './useTraceCachedActions';
 import { shouldUseTracesV4API } from '../FeatureUtils';
-import type { Assessment, Expectation, Feedback } from '../ModelTrace.types';
+import type { Assessment, AssessmentSource, Expectation, Feedback } from '../ModelTrace.types';
 import {
   displayErrorNotification,
   doesTraceSupportV4API,
@@ -41,16 +41,21 @@ export const useOverrideAssessment = ({
       oldAssessment,
       value,
       rationale,
+      source,
+      metadata,
     }: {
       oldAssessment: Assessment;
       value: { feedback: Feedback } | { expectation: Expectation };
       rationale?: string;
+      source?: AssessmentSource;
+      metadata?: Record<string, string>;
     }): Promise<CreateAssessmentV4Response | CreateAssessmentV3Response> => {
       const newAssessment: Assessment = {
         ...oldAssessment,
         ...value,
         rationale,
-        source: {
+        metadata: source ? metadata : oldAssessment.metadata,
+        source: source ?? {
           source_id: getUser() ?? '',
           source_type: 'HUMAN',
         },

@@ -19,7 +19,8 @@ catboost
 # Required by mlflow.statsmodels
 statsmodels
 # Required by mlflow.h2o
-h2o
+# h2o 3.48 refuses to start its server without a license
+h2o<3.48
 # Required by mlflow.onnx
 onnx>=1.17.0
 onnxruntime

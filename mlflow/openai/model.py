@@ -12,7 +12,6 @@ import mlflow
 from mlflow import pyfunc
 from mlflow.entities.model_registry.prompt import Prompt
 from mlflow.environment_variables import MLFLOW_OPENAI_SECRET_SCOPE
-from mlflow.exceptions import MlflowException
 from mlflow.models import Model, ModelInputExample, ModelSignature
 from mlflow.models.model import MLMODEL_FILE_NAME, _update_active_model_id_based_on_mlflow_model
 from mlflow.models.signature import _infer_signature_from_input_example
@@ -112,14 +111,8 @@ def _get_obj_to_task_mapping():
 
 
 def _get_model_name(model):
-    import openai
-
     if isinstance(model, str):
         return model
-
-    openai_version = get_installed_version("openai")
-    if openai_version is not None and openai_version.major < 1 and isinstance(model, openai.Model):
-        return model.id
 
     raise mlflow.MlflowException(
         f"Unsupported model type: {type(model)}", error_code=INVALID_PARAMETER_VALUE
@@ -309,10 +302,6 @@ def save_model(
             path="model",
         )
     """
-    openai_version = get_installed_version("openai")
-    if openai_version is not None and openai_version.major < 1:
-        raise MlflowException("Only openai>=1.0 is supported.")
-
     import numpy as np
 
     _validate_env_arguments(conda_env, pip_requirements, extra_pip_requirements)
@@ -463,8 +452,7 @@ def log_model(
     Log an OpenAI model as an MLflow artifact for the current run.
 
     Args:
-        model: The OpenAI model name or reference instance, e.g.,
-            ``openai.Model.retrieve("gpt-4o-mini")``.
+        model: The OpenAI model name, e.g., ``"gpt-4o-mini"``.
         task: The task the model is performing, e.g., ``openai.chat.completions`` or
             ``'chat.completions'``.
         artifact_path: Deprecated. Use `name` instead.

@@ -16,7 +16,7 @@ export const useExperimentContainsTraces = ({
   experimentId?: string;
   enabled?: boolean;
 }) => {
-  const { data, isLoading } = useQuery(
+  const { data, error, isLoading, refetch } = useQuery(
     [QUERY_KEY, experimentId],
     async () => {
       invariant(experimentId, 'experimentId is required');
@@ -33,6 +33,8 @@ export const useExperimentContainsTraces = ({
   const containsTraces = !isLoading && !isEmpty(data?.traces);
   return {
     containsTraces,
+    error,
+    refetch,
     isLoading: isLoading && enabled && Boolean(experimentId),
   };
 };

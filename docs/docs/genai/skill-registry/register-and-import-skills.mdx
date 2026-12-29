@@ -50,7 +50,7 @@ Use <APILink fn="mlflow.genai.register_skill" /> to upload a directory containin
 
 If the parent skill does not exist, registration creates it automatically. Registering again with the same name and organization adds a new version.
 
-Registration requires an explicit `source`; it does not default to the current directory. Pass `source="."` to select it. Use an HTTP tracking server with artifact serving enabled for local uploads. MLflow chooses the artifact location and records an `mlflow` source on the returned version.
+Registration requires an explicit `source`; it does not default to the current directory. Pass `source="."` to select it. Use an HTTP MLflow server with artifact serving enabled for local uploads. MLflow chooses the artifact location and records an `mlflow` source on the returned version.
 
 To choose a registry name different from the manifest name, pass `name="team-code-review"`. This does not modify the files. The manifest's original name must still be valid.
 

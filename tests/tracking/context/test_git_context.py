@@ -9,6 +9,7 @@ from mlflow.utils.mlflow_tags import (
     MLFLOW_GIT_COMMIT,
     MLFLOW_GIT_REPO_URL,
 )
+from mlflow.utils.os import is_windows
 
 MOCK_SCRIPT_NAME = "/path/to/script.py"
 MOCK_COMMIT_HASH = "commit-hash"
@@ -147,6 +148,10 @@ def test_git_run_context_prefers_main_file_repo_over_cwd(git_repo, tmp_path_fact
     }
 
 
+@pytest.mark.skipif(
+    is_windows(),
+    reason="ntpath.realpath, which GitPython calls to resolve HEAD, always calls os.getcwd()",
+)
 def test_git_run_context_does_not_need_cwd_when_main_file_resolves(git_repo, monkeypatch):
     script = git_repo.working_tree_dir + "/script.py"
     open(script, "w").close()

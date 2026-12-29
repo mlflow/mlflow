@@ -127,7 +127,7 @@ def model_version_from_uc_native_proto(uc_proto: ModelVersionInfo) -> ModelVersi
         status=uc_model_version_status_to_string(uc_proto.status),
         aliases=[alias.alias_name for alias in (uc_proto.aliases or [])],
         tags=[ModelVersionTag(key=tag.key, value=tag.value) for tag in (uc_proto.tags or [])],
-        model_id=uc_proto.model_id,
+        model_id=uc_proto.model_id or None,
         params=[
             ModelParam(key=param.name, value=param.value) for param in (uc_proto.model_params or [])
         ],

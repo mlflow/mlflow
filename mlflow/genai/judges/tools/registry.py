@@ -6,7 +6,7 @@ This module provides a registry system for managing and invoking JudgeTool insta
 
 import json
 import logging
-from typing import Any
+from typing import Any, Iterable
 
 import mlflow
 from mlflow.entities import SpanType, Trace
@@ -21,8 +21,10 @@ _logger = logging.getLogger(__name__)
 class JudgeToolRegistry:
     """Registry for managing and invoking JudgeTool instances."""
 
-    def __init__(self):
+    def __init__(self, tools: Iterable[JudgeTool] = ()):
         self._tools: dict[str, JudgeTool] = {}
+        for tool in tools:
+            self.register(tool)
 
     def register(self, tool: JudgeTool) -> None:
         """

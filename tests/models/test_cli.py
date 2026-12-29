@@ -813,6 +813,39 @@ def test_build_docker_python_api_rejects_uv_before_backend_selection():
     get_backend.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("opencv-python==4.8.0", ["opencv-python==4.8.0"]),
+        ("x==1.0,z==2.0", ["x==1.0", "z==2.0"]),
+        ("x==1.0, z==2.0,", ["x==1.0", "z==2.0"]),
+        ("x>=1,<2,z==2.0", ["x>=1,<2", "z==2.0"]),
+        ("x[a,b]==1.0,z", ["x[a,b]==1.0", "z"]),
+        (
+            'numpy; platform_machine in "x86_64,aarch64",packaging',
+            ['numpy; platform_machine in "x86_64,aarch64"', "packaging"],
+        ),
+        ("x; sys_platform in 'linux,darwin',z", ["x; sys_platform in 'linux,darwin'", "z"]),
+    ],
+)
+def test_predict_splits_pip_requirements_override(value, expected):
+    with mock.patch("mlflow.models.python_api.predict") as mock_predict:
+        CliRunner().invoke(
+            models_cli.predict,
+            ["--model-uri", "model", "--pip-requirements-override", value],
+            catch_exceptions=False,
+        )
+    mock_predict.assert_called_once()
+    assert mock_predict.call_args.kwargs["pip_requirements_override"] == expected
+
+
+def test_predict_without_pip_requirements_override():
+    with mock.patch("mlflow.models.python_api.predict") as mock_predict:
+        CliRunner().invoke(models_cli.predict, ["--model-uri", "model"], catch_exceptions=False)
+    mock_predict.assert_called_once()
+    assert mock_predict.call_args.kwargs["pip_requirements_override"] is None
+
+
 def test_host_invalid_value():
     class MyModel(mlflow.pyfunc.PythonModel):
         def predict(self, context, model_input):

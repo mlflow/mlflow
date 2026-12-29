@@ -15,7 +15,7 @@ from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.trace import SpanKind
 
 from mlflow.entities.span import SpanType
-from mlflow.tracing.constant import GenAiSemconvKey, SpanAttributeKey
+from mlflow.tracing.constant import GenAiSemconvKey, SpanAttributeKey, TokenUsageKey
 from mlflow.tracing.export.genai_semconv.converter import GenAiSemconvConverter
 from mlflow.tracing.utils import get_otel_attribute
 
@@ -40,6 +40,15 @@ _OPERATION_TO_SPAN_KIND: dict[str, SpanKind] = {
     "generate_content": SpanKind.CLIENT,
     "execute_tool": SpanKind.INTERNAL,
     "invoke_agent": SpanKind.INTERNAL,
+}
+
+# mlflow.chat.tokenUsage key → GenAI semconv usage attribute.
+# https://opentelemetry.io/docs/specs/semconv/registry/attributes/gen-ai/
+_TOKEN_USAGE_TO_GENAI_KEY: dict[str, str] = {
+    TokenUsageKey.INPUT_TOKENS: GenAiSemconvKey.USAGE_INPUT_TOKENS,
+    TokenUsageKey.OUTPUT_TOKENS: GenAiSemconvKey.USAGE_OUTPUT_TOKENS,
+    TokenUsageKey.CACHE_READ_INPUT_TOKENS: GenAiSemconvKey.USAGE_CACHE_READ_INPUT_TOKENS,
+    TokenUsageKey.CACHE_CREATION_INPUT_TOKENS: GenAiSemconvKey.USAGE_CACHE_WRITE_INPUT_TOKENS,
 }
 
 
@@ -119,10 +128,9 @@ def _translate_universal_attributes(span: ReadableSpan) -> dict[str, Any]:
 
     # 4. Token usage
     if isinstance(usage := get_otel_attribute(span, SpanAttributeKey.CHAT_USAGE), dict):
-        if (input_tokens := usage.get("input_tokens")) is not None:
-            genai_attrs[GenAiSemconvKey.USAGE_INPUT_TOKENS] = input_tokens
-        if (output_tokens := usage.get("output_tokens")) is not None:
-            genai_attrs[GenAiSemconvKey.USAGE_OUTPUT_TOKENS] = output_tokens
+        for usage_key, genai_key in _TOKEN_USAGE_TO_GENAI_KEY.items():
+            if (count := usage.get(usage_key)) is not None:
+                genai_attrs[genai_key] = count
 
     # 5. Tool attributes (for TOOL spans)
     if span_type == SpanType.TOOL:

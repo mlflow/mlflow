@@ -19,6 +19,7 @@ from mlflow.genai.judges.adapters.utils import ChatCompletionError
 from mlflow.genai.judges.model_api import ModelAPI, _parse_model_api, _select_model_api_mode
 from mlflow.genai.judges.typesafe import (
     _GATEWAY_PROVIDER,
+    _SUPPORTED_PROVIDERS,
     _GatewayEndpointNotSystemOne,
     _invoke_typesafe_judge,
     _is_typesafe_model,
@@ -40,10 +41,6 @@ _gateway_system_one_cache: set[tuple[str, str]] = set()
 def _is_gateway_model(model_uri: str) -> bool:
     provider, separator, _ = model_uri.partition(":/")
     return bool(separator) and provider == _GATEWAY_PROVIDER
-
-
-def _gateway_system_one_cache_key(model_uri: str) -> tuple[str, str]:
-    return (_resolve_gateway_uri(), model_uri)
 
 
 def _is_gateway_system_one_rejection(exc: BaseException) -> bool:
@@ -73,7 +70,7 @@ def _invoke_gateway_judge(model_uri: str, *, chat_invoker, **kwargs) -> Feedback
     regression. A System One endpoint rejects chat with a known 400; the judge then switches to
     the System One route and remembers the endpoint so later rows skip the chat attempt.
     """
-    cache_key = _gateway_system_one_cache_key(model_uri)
+    cache_key = (kwargs.get("base_url") or _resolve_gateway_uri(), model_uri)
     if cache_key in _gateway_system_one_cache:
         try:
             return _invoke_typesafe_judge(model_uri, **kwargs)
@@ -109,6 +106,12 @@ def _invoke_structured_builtin_judge(
     if model_api is not None:
         mode = _select_model_api_mode(model_uri, _parse_model_api(model_api))
         if mode is ModelAPI.DECISIONS:
+            provider = model_uri.partition(":/")[0]
+            if provider not in _SUPPORTED_PROVIDERS:
+                raise MlflowException.invalid_parameter_value(
+                    "Built-in judges support model_api='decisions' only for typesafe:/, "
+                    f"gateway:/, and databricks:/ models, got {model_uri!r}."
+                )
             return _invoke_typesafe_judge(model_uri, **params)
         if mode is ModelAPI.CHAT_COMPLETIONS:
             return chat_invoker()

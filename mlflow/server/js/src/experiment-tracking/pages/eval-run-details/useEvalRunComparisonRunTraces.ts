@@ -8,7 +8,7 @@ import {
 } from '@databricks/web-shared/genai-traces-table';
 // Not re-exported from the genai-traces-table barrel in OSS — import from its module.
 import { filterTracesByAssessmentSourceRunId } from '@databricks/web-shared/genai-traces-table/utils/TraceUtils';
-import type { EvalComparisonRunWithTraces } from './evalRunComparisonData';
+import { omitFeedbackExcludedFromMetrics, type EvalComparisonRunWithTraces } from './evalRunComparisonData';
 import { buildEvalRunTraceFilter } from './useEvalRunTracesV4Controller';
 import { useArrayMemo } from '../../../common/hooks/useArrayMemo';
 
@@ -57,8 +57,11 @@ export const useEvalRunComparisonRunTraces = ({
     () =>
       runUuids.map((runUuid, index) => ({
         runUuid,
-        // A trace linked to several runs keeps only the assessments this run produced.
-        traceInfos: filterTracesByAssessmentSourceRunId(traceData[index] ?? [], runUuid) ?? [],
+        // A trace linked to several runs keeps only the assessments this run produced. Excluded feedback is
+        // dropped first, while the feedback that an override points to is still on the trace.
+        traceInfos:
+          filterTracesByAssessmentSourceRunId((traceData[index] ?? []).map(omitFeedbackExcludedFromMetrics), runUuid) ??
+          [],
       })),
     [runUuids, traceData],
   );

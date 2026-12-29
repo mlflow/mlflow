@@ -16,32 +16,42 @@ export interface TracesV4ColumnOrder {
   reset: () => void;
 }
 
-/** Persists one order across fixed standard columns and page-dependent assessment columns. */
+/** Persists mixed columns; embedded tables may supply their own initial and reset order. */
 export const useTracesV4ColumnOrder = (
   experimentId: string,
   standardColumnOrder: TraceColumnId[],
   assessmentColumnIds: string[],
+  defaultColumnOrder?: string[],
 ): TracesV4ColumnOrder => {
   const normalizeColumnOrder = useCallback(
     (storedOrder: unknown): string[] => {
-      const candidateOrder = Array.isArray(storedOrder) ? storedOrder : [];
-      const seen = new Set<string>();
-      const normalized: string[] = [];
-      for (const id of [...candidateOrder, ...standardColumnOrder, ...assessmentColumnIds]) {
-        if (typeof id === 'string' && (isTraceColumnId(id) || isAssessmentColumnId(id)) && !seen.has(id)) {
-          normalized.push(id);
-          seen.add(id);
+      const isValidColumn = (id: unknown): id is string =>
+        typeof id === 'string' && (isTraceColumnId(id) || isAssessmentColumnId(id));
+      const candidateOrder = Array.isArray(storedOrder) ? storedOrder.filter(isValidColumn) : [];
+      const normalized = [...new Set(candidateOrder)];
+      let insertAt = 0;
+      for (const id of defaultColumnOrder ?? []) {
+        if (!isValidColumn(id)) {
+          continue;
+        }
+        const index = normalized.indexOf(id);
+        if (index < 0) {
+          normalized.splice(insertAt, 0, id);
+          insertAt += 1;
+        } else {
+          insertAt = index + 1;
         }
       }
-      return normalized;
+      return [...new Set([...normalized, ...standardColumnOrder, ...assessmentColumnIds.filter(isValidColumn)])];
     },
-    [standardColumnOrder, assessmentColumnIds],
+    [standardColumnOrder, assessmentColumnIds, defaultColumnOrder],
   );
 
   const [storedColumnOrder, setStoredColumnOrder] = useLocalStorage<unknown>({
     key: `${TRACE_COLUMN_ORDER_STORAGE_KEY_PREFIX}.${experimentId}`,
     version: COLUMN_ORDER_STORAGE_VERSION,
-    initialValue: [...standardColumnOrder, ...assessmentColumnIds],
+    // Evaluation scorers can arrive later; keep following defaults until the user saves an order.
+    initialValue: defaultColumnOrder ? null : [...standardColumnOrder, ...assessmentColumnIds],
   });
   const columnOrder = useMemo(() => normalizeColumnOrder(storedColumnOrder), [normalizeColumnOrder, storedColumnOrder]);
 
@@ -75,8 +85,11 @@ export const useTracesV4ColumnOrder = (
   );
 
   const reset = useCallback(
-    () => setStoredColumnOrder(normalizeColumnOrder([...TRACE_COLUMN_IDS, ...assessmentColumnIds])),
-    [assessmentColumnIds, normalizeColumnOrder, setStoredColumnOrder],
+    () =>
+      setStoredColumnOrder(
+        defaultColumnOrder ? null : normalizeColumnOrder([...TRACE_COLUMN_IDS, ...assessmentColumnIds]),
+      ),
+    [assessmentColumnIds, defaultColumnOrder, normalizeColumnOrder, setStoredColumnOrder],
   );
 
   return {

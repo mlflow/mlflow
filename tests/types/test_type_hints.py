@@ -2,13 +2,14 @@ import datetime
 import os
 import subprocess
 import sys
-from typing import Any, Dict, List, Optional, Union, get_args
+from typing import Annotated, Any, Dict, List, Literal, Optional, TypeVar, Union, get_args
 from unittest import mock
 
 import numpy as np
 import pandas as pd
 import pydantic
 import pytest
+from packaging.version import Version
 from scipy.sparse import csc_matrix, csr_matrix
 
 from mlflow.exceptions import MlflowException
@@ -396,6 +397,36 @@ def test_python_type_hints_validation(type_hint, example):
     assert _validate_data_against_type_hint(data=example, type_hint=type_hint) == example
 
 
+@pytest.mark.parametrize(
+    ("type_hint", "example", "expected"),
+    [
+        (float, 1, 1.0),
+        (float | None, 1, 1.0),
+        (list[float], [1, 2.5], [1.0, 2.5]),
+        (list[list[float]], [[1, 2.5]], [[1.0, 2.5]]),
+        (dict[str, float], {"a": 1}, {"a": 1.0}),
+    ],
+)
+def test_float_type_hint_converts_int(type_hint, example, expected):
+    result = _validate_data_against_type_hint(data=example, type_hint=type_hint)
+    # Compare reprs because `1 == 1.0`
+    assert repr(result) == repr(expected)
+
+
+@pytest.mark.parametrize(
+    ("type_hint", "example", "match"),
+    [
+        (float, True, r"Expected type float, but got bool"),
+        (float, "1", r"Expected type float, but got str"),
+        pytest.param(float, 10**400, r"int too large to convert to float", id="int-overflow"),
+        (int, 1.0, r"Expected type int, but got float"),
+    ],
+)
+def test_numeric_type_hint_rejects_invalid_data(type_hint, example, match):
+    with pytest.raises(MlflowException, match=match):
+        _validate_data_against_type_hint(data=example, type_hint=type_hint)
+
+
 def test_type_hints_validation_errors():
     with pytest.raises(MlflowException, match=r"Data doesn't match type hint"):
         _validate_data_against_type_hint({"long_field": 1, "str_field": "a"}, CustomModel)
@@ -463,6 +494,349 @@ def test_maybe_convert_data_for_type_hint(data, type_hint, expected_data):
         pd.testing.assert_frame_equal(_convert_data_to_type_hint(data, type_hint), expected_data)
     else:
         assert _convert_data_to_type_hint(data, type_hint) == expected_data
+
+
+@pytest.mark.parametrize(
+    ("field_type", "field", "value"),
+    [
+        (float, 0.5, 0.1),
+        (str, "default", "a"),
+        (bool, True, False),
+        (list[str], pydantic.Field(default_factory=list), ["a"]),
+        (list[Any], pydantic.Field(default_factory=list), ["a"]),
+        (dict[str, Any], pydantic.Field(default_factory=dict), {"k": 1}),
+        (list[type(None)], pydantic.Field(default_factory=list), [None]),
+        (Annotated[float, pydantic.Field(gt=0)], 0.5, 0.1),
+        (Literal["a", "b"], "a", "b"),
+        (datetime.datetime, datetime.datetime(2020, 1, 1), datetime.datetime(2025, 1, 1)),
+    ],
+)
+def test_dataframe_missing_value_uses_pydantic_field_default(field_type, field, value):
+    model = pydantic.create_model("Model", content=(str, ...), value=(field_type, field))
+    records = [{"content": "a"}, {"content": "b", "value": value}]
+
+    data = _convert_data_to_type_hint(pd.DataFrame(records), list[model])
+
+    assert data == records
+    assert _validate_data_against_type_hint(data, list[model]) == [model(**r) for r in records]
+
+
+def test_dataframe_missing_value_uses_default_for_nullable_int_dtype():
+    class Model(pydantic.BaseModel):
+        content: str
+        value: int = 1
+
+    df = pd.DataFrame({
+        "content": ["a", "b"],
+        "value": pd.array([None, 2], dtype="Int64"),
+    })
+
+    data = _convert_data_to_type_hint(df, list[Model])
+
+    assert data == [{"content": "a"}, {"content": "b", "value": 2}]
+    assert _validate_data_against_type_hint(data, list[Model]) == [
+        Model(content="a", value=1),
+        Model(content="b", value=2),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("field_type", "default", "value"),
+    [
+        # None is a valid value for these fields, so it must not be replaced with the default
+        (float | None, 0.5, 0.1),
+        (Optional[float], 0.5, 0.1),  # noqa: UP045
+        (Any, 0.5, 0.1),
+        (float | Any, 0.5, 0.1),
+        (object, 0.5, 0.1),
+        (TypeVar("T"), 0.5, 0.1),
+        (Literal[None, "a"], "a", "a"),
+        (Annotated[float | None, pydantic.Field(gt=0)], 0.5, 0.1),
+        (Annotated[None, "meta"] | float, 0.5, 0.1),
+        (Union[float, Annotated[Any, "meta"]], 0.5, 0.1),  # noqa: UP007
+        # Required field
+        (float, ..., 0.1),
+    ],
+)
+def test_dataframe_missing_value_is_kept_as_none(field_type, default, value):
+    model = pydantic.create_model("Model", content=(str, ...), value=(field_type, default))
+    df = pd.DataFrame([{"content": "a"}, {"content": "b", "value": value}])
+
+    assert _convert_data_to_type_hint(df, list[model]) == [
+        {"content": "a", "value": None},
+        {"content": "b", "value": value},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("field_kwargs", "col_name"),
+    [
+        ({"alias": "aliased"}, "aliased"),
+        ({"validation_alias": "aliased"}, "aliased"),
+        ({"validation_alias": pydantic.AliasChoices("alias_a", "alias_b")}, "alias_b"),
+    ],
+)
+def test_dataframe_missing_value_uses_default_of_aliased_field(field_kwargs, col_name):
+    class Model(pydantic.BaseModel):
+        content: str
+        value: float = pydantic.Field(default=0.5, **field_kwargs)
+
+    records = [{"content": "a"}, {"content": "b", col_name: 0.1}]
+
+    data = _convert_data_to_type_hint(pd.DataFrame(records), list[Model])
+
+    assert data == records
+    assert _validate_data_against_type_hint(data, list[Model]) == [
+        Model(content="a", **{col_name: 0.5}),
+        Model(content="b", **{col_name: 0.1}),
+    ]
+
+
+def test_dataframe_missing_value_preserves_coupled_nullable_fields():
+    class Model(pydantic.BaseModel):
+        lower: float | None = 0.0
+        upper: float | None = 1.0
+        score: float = 0.5
+
+        @pydantic.model_validator(mode="after")
+        def _check_bounds(self):
+            if (self.lower is None) != (self.upper is None):
+                raise ValueError("lower and upper must both be None or both set")
+            return self
+
+    records = [
+        {"lower": None, "upper": None},
+        {"lower": 0.1, "upper": 0.9, "score": 0.1},
+    ]
+
+    data = _convert_data_to_type_hint(pd.DataFrame(records), list[Model])
+
+    assert data == records
+    assert _validate_data_against_type_hint(data, list[Model]) == [
+        Model(lower=None, upper=None, score=0.5),
+        Model(lower=0.1, upper=0.9, score=0.1),
+    ]
+
+
+def test_dataframe_missing_value_preserves_validator_rejection_on_nullable_field():
+    class Model(pydantic.BaseModel):
+        mode: str
+        threshold: float | None = 0.5
+
+        @pydantic.model_validator(mode="after")
+        def _check_threshold(self):
+            if self.mode == "strict" and self.threshold is None:
+                raise ValueError("threshold cannot be None in strict mode")
+            return self
+
+    df = pd.DataFrame([
+        {"mode": "strict", "threshold": None},
+        {"mode": "lax", "threshold": 0.2},
+    ])
+
+    data = _convert_data_to_type_hint(df, list[Model])
+
+    assert data == [
+        {"mode": "strict", "threshold": None},
+        {"mode": "lax", "threshold": 0.2},
+    ]
+    with pytest.raises(MlflowException, match="threshold cannot be None in strict mode"):
+        _validate_data_against_type_hint(data, list[Model])
+
+
+def test_dataframe_null_in_column_not_read_by_model_is_kept():
+    class Model(pydantic.BaseModel):
+        model_config = pydantic.ConfigDict(extra="forbid")
+        content: str
+        value: float = pydantic.Field(default=0.5, alias="aliased")
+
+    records = [{"content": "a", "value": None}]
+
+    data = _convert_data_to_type_hint(pd.DataFrame(records), list[Model])
+
+    assert data == records
+    with pytest.raises(MlflowException, match="Extra inputs are not permitted"):
+        _validate_data_against_type_hint(data, list[Model])
+
+
+def test_dataframe_null_is_kept_when_field_name_is_alias_of_another_field():
+    class Model(pydantic.BaseModel):
+        first: float | None = pydantic.Field(default=0.1, alias="second")
+        second: float = pydantic.Field(default=0.5, alias="third")
+
+    # The `second` column is the input of `first`. The missing `third` makes the row invalid.
+    df = pd.DataFrame({"second": [None, 0.2], "third": [None, 0.3]})
+
+    data = _convert_data_to_type_hint(df, list[Model])
+
+    assert data == [{"second": None}, {"second": 0.2, "third": 0.3}]
+    assert [(m.first, m.second) for m in _validate_data_against_type_hint(data, list[Model])] == [
+        (None, 0.5),
+        (0.2, 0.3),
+    ]
+
+
+requires_validate_by_name = pytest.mark.skipif(
+    Version(pydantic.VERSION) < Version("2.11"),
+    reason="validate_by_name and validate_by_alias were added in pydantic 2.11",
+)
+
+
+@pytest.mark.parametrize(
+    ("config", "dropped_keys"),
+    [
+        ({}, {"aliased"}),
+        ({"populate_by_name": True}, {"value", "aliased"}),
+        pytest.param(
+            {"validate_by_name": True}, {"value", "aliased"}, marks=requires_validate_by_name
+        ),
+        pytest.param(
+            {"validate_by_name": True, "validate_by_alias": False},
+            {"value"},
+            marks=requires_validate_by_name,
+        ),
+    ],
+)
+def test_dataframe_missing_value_is_dropped_only_from_keys_read_by_model(config, dropped_keys):
+    class Model(pydantic.BaseModel):
+        model_config = pydantic.ConfigDict(**config)
+        value: float = pydantic.Field(default=0.5, alias="aliased")
+        # Always missing, so that the row is invalid unless its missing values are dropped
+        other: float = 0.5
+
+    for key in ["value", "aliased"]:
+        df = pd.DataFrame({key: [None], "other": [None]})
+        expected = {} if key in dropped_keys else {key: None}
+        assert _convert_data_to_type_hint(df, list[Model]) == [expected]
+
+
+def _none_to_zero(value):
+    return 0.0 if value is None else value
+
+
+class FieldValidatorModel(pydantic.BaseModel):
+    content: str
+    value: float = 0.5
+
+    @pydantic.field_validator("value", mode="before")
+    @classmethod
+    def _validate_value(cls, value):
+        return _none_to_zero(value)
+
+
+class AnnotatedValidatorModel(pydantic.BaseModel):
+    content: str
+    value: Annotated[float, pydantic.BeforeValidator(_none_to_zero)] = 0.5
+
+
+class ModelValidatorModel(pydantic.BaseModel):
+    content: str
+    value: float = 0.5
+
+    @pydantic.model_validator(mode="before")
+    @classmethod
+    def _validate_model(cls, data):
+        # Raises KeyError if the missing value is dropped
+        return {**data, "value": _none_to_zero(data["value"])}
+
+
+@pytest.mark.parametrize(
+    "model", [FieldValidatorModel, AnnotatedValidatorModel, ModelValidatorModel]
+)
+def test_dataframe_missing_value_is_kept_when_validator_accepts_none(model):
+    records = [{"content": "a", "value": None}, {"content": "b", "value": 0.1}]
+
+    data = _convert_data_to_type_hint(pd.DataFrame(records), list[model])
+
+    assert data == records
+    assert [m.value for m in _validate_data_against_type_hint(data, list[model])] == [0.0, 0.1]
+
+
+@pytest.mark.parametrize(
+    ("field_type", "default", "value"),
+    [
+        (float, 1.0, 2.0),
+        # A missing datetime is NaT, which is a valid datetime
+        (datetime.datetime, datetime.datetime(2020, 1, 1), datetime.datetime(2025, 1, 1)),
+    ],
+)
+def test_dataframe_missing_value_accepted_by_validator_is_kept_when_another_is_rejected(
+    field_type, default, value
+):
+    class Model(FieldValidatorModel):
+        other: field_type = default
+
+    records = [{"content": "a", "value": None}, {"content": "b", "value": 0.1, "other": value}]
+
+    data = _convert_data_to_type_hint(pd.DataFrame(records), list[Model])
+
+    assert data == records
+    assert [(m.value, m.other) for m in _validate_data_against_type_hint(data, list[Model])] == [
+        (0.0, default),
+        (0.1, value),
+    ]
+
+
+class StripValidatorModel(pydantic.BaseModel):
+    nullable: str | None = "default"
+    value: str = "user"
+
+    @pydantic.field_validator("value", mode="before")
+    @classmethod
+    def _validate_value(cls, value):
+        # Raises AttributeError, which pydantic doesn't wrap, if `value` is None
+        return value.strip()
+
+
+class RejectingModelValidatorModel(pydantic.BaseModel):
+    nullable: str | None = "default"
+    value: str = "user"
+
+    @pydantic.model_validator(mode="before")
+    @classmethod
+    def _validate_model(cls, data):
+        if data.get("value", "") is None:
+            raise ValueError("value must not be None")
+        return data
+
+
+@pytest.mark.parametrize("model", [StripValidatorModel, RejectingModelValidatorModel])
+def test_dataframe_missing_value_uses_default_when_validator_raises_on_none(model):
+    records = [{"nullable": None}, {"nullable": "a", "value": "bot"}]
+
+    data = _convert_data_to_type_hint(pd.DataFrame(records), list[model])
+
+    assert data == records
+    assert [(m.nullable, m.value) for m in _validate_data_against_type_hint(data, list[model])] == [
+        (None, "user"),
+        ("a", "bot"),
+    ]
+
+
+def test_dataframe_missing_value_does_not_leak_validator_mutation():
+    class Model(pydantic.BaseModel):
+        tags: list[str]
+        options: dict[str, str]
+        value: float = 0.5
+
+        @pydantic.model_validator(mode="before")
+        @classmethod
+        def _validate_model(cls, data):
+            data["tags"].append("added")
+            data["options"]["added"] = "added"
+            return data
+
+    df = pd.DataFrame({
+        # spark_udf converts lists to numpy arrays
+        "tags": [np.array(["a"]), np.array(["b"])],
+        "options": [{}, {}],
+        "value": [None, 0.1],
+    })
+
+    assert _convert_data_to_type_hint(df, list[Model]) == [
+        {"tags": ["a"], "options": {}},
+        {"tags": ["b"], "options": {}, "value": 0.1},
+    ]
 
 
 def test_maybe_convert_data_for_type_hint_errors():

@@ -61,6 +61,16 @@ edit too, so `fix.patch` always matches a checkout that passes pre-commit.
 The last command must list only the files in the patch. Then add `pull_request` to the payload
 using `pull_request` from the selected action's payload schema.
 
+Before writing `pull_request.title` and `pull_request.body`, read the
+[PR template](../../../.github/pull_request_template.md) and follow its instructions.
+Fill in every section in order and remove unused checkboxes except for the two patch
+release options.
+
+For every proposed PR, including follow-ups, include an [explanatory diagram](viz-aid.md)
+in `pull_request.body` showing the current behavior and the verified change. This applies
+even if the initial triage comment already has a diagram or the follow-up reply omits it.
+Skip the diagram if before/after screenshots or recordings in the PR already show the change.
+
 For visible UI changes, include a before/after comparison in the PR body.
 Stack screenshots vertically with **Before** above **After**, rather than
 side-by-side. Capture the broken behavior before applying the fix and the

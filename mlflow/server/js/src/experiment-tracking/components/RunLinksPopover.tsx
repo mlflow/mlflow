@@ -3,7 +3,7 @@ import { Link } from '../../common/utils/RoutingUtils';
 import Routes from '../routes';
 import { IconButton } from '../../common/components/IconButton';
 import Utils from '../../common/utils/Utils';
-import { LegacyPopover } from '@databricks/design-system';
+import { CloseIcon, LegacyPopover, NewWindowIcon } from '@databricks/design-system';
 import { type RunItem } from '../types';
 
 type Props = {
@@ -36,7 +36,7 @@ export class RunLinksPopover extends React.Component<Props> {
           return (
             <Link componentId="mlflow.experiment_tracking.run_links.run_link" key={key} to={to}>
               <p style={{ color }}>
-                <i className="fa fa-external-link-o" style={{ marginRight: 5 }} />
+                <NewWindowIcon style={{ marginRight: 5 }} />
                 {`${name}, ${Utils.formatMetric(y)}`}
               </p>
             </Link>
@@ -51,11 +51,7 @@ export class RunLinksPopover extends React.Component<Props> {
     return (
       <div>
         <span>Jump to individual runs</span>
-        <IconButton
-          icon={<i className="fa fa-times" />}
-          onClick={handleClose}
-          style={{ float: 'right', marginLeft: '7px' }}
-        />
+        <IconButton icon={<CloseIcon />} onClick={handleClose} style={{ float: 'right', marginLeft: '7px' }} />
       </div>
     );
   };
