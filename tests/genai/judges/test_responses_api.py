@@ -6,10 +6,10 @@ import requests
 
 import mlflow
 from mlflow.exceptions import MlflowException
-from mlflow.genai.judges import ModelAPI, make_judge
+from mlflow.genai.judges import ModelAPI, make_judge, meets_guidelines
 from mlflow.genai.judges.adapters import gateway_adapter
 from mlflow.genai.judges.adapters.gateway_adapter import _chat_payload_to_responses
-from mlflow.genai.scorers import Guidelines
+from mlflow.genai.scorers import ExpectationsGuidelines, Guidelines
 from mlflow.tracing.constant import AssessmentMetadataKey
 
 
@@ -39,10 +39,21 @@ def test_responses_model_api_rejects_unsupported_provider(model):
         )
 
 
-def test_responses_model_api_rejected_for_builtin_judges():
-    scorer = Guidelines(guidelines="Be polite.", model="openai:/gpt-5", model_api="responses")
+@pytest.mark.parametrize("scorer_class", [Guidelines, ExpectationsGuidelines])
+def test_responses_model_api_rejected_when_builtin_scorer_is_built(scorer_class):
+    kwargs = {"guidelines": "Be polite."} if scorer_class is Guidelines else {}
     with pytest.raises(MlflowException, match="Built-in judges do not support"):
-        scorer(inputs="hi", outputs="hello")
+        scorer_class(model="openai:/gpt-5", model_api="responses", **kwargs)
+
+
+def test_responses_model_api_rejected_for_builtin_judge_function():
+    with pytest.raises(MlflowException, match="Built-in judges do not support"):
+        meets_guidelines(
+            guidelines="Be polite.",
+            context={"response": "hi"},
+            model="openai:/gpt-5",
+            model_api="responses",
+        )
 
 
 def _response(output, usage=None):

@@ -86,6 +86,14 @@ def _invoke_gateway_judge(model_uri: str, *, chat_invoker, **kwargs) -> Feedback
     return _invoke_typesafe_judge(model_uri, **kwargs)
 
 
+def _reject_builtin_responses_api(model_api: ModelAPI | None) -> ModelAPI | None:
+    if model_api is ModelAPI.RESPONSES:
+        raise MlflowException.invalid_parameter_value(
+            "Built-in judges do not support model_api='responses'. Use make_judge instead."
+        )
+    return model_api
+
+
 def _invoke_structured_builtin_judge(
     model_uri: str,
     *,
@@ -115,10 +123,7 @@ def _invoke_structured_builtin_judge(
             return _invoke_typesafe_judge(model_uri, **params)
         if mode is ModelAPI.CHAT_COMPLETIONS:
             return chat_invoker()
-        if mode is ModelAPI.RESPONSES:
-            raise MlflowException.invalid_parameter_value(
-                "Built-in judges do not support model_api='responses'. Use make_judge instead."
-            )
+        _reject_builtin_responses_api(mode)
     if _is_typesafe_model(model_uri):
         return _invoke_typesafe_judge(model_uri, **params)
     if _is_gateway_model(model_uri):

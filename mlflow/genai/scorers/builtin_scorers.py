@@ -6,7 +6,7 @@ import math
 import re
 from abc import abstractmethod
 from dataclasses import asdict, dataclass
-from typing import TYPE_CHECKING, Any, Callable, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Callable, Literal
 
 import pydantic
 from pydantic_core import PydanticUndefined
@@ -81,7 +81,10 @@ from mlflow.genai.judges.prompts.user_frustration import (
     USER_FRUSTRATION_ASSESSMENT_NAME,
     USER_FRUSTRATION_PROMPT,
 )
-from mlflow.genai.judges.structured_judge import _invoke_structured_builtin_judge
+from mlflow.genai.judges.structured_judge import (
+    _invoke_structured_builtin_judge,
+    _reject_builtin_responses_api,
+)
 from mlflow.genai.judges.typesafe import _is_typesafe_model
 from mlflow.genai.judges.utils import (
     CategoricalRating,
@@ -1270,7 +1273,9 @@ class Guidelines(BuiltInScorer):
     name: str = "guidelines"
     guidelines: str | list[str]
     model: str | None = None
-    model_api: ModelAPI | None = None
+    model_api: Annotated[
+        ModelAPI | None, pydantic.AfterValidator(_reject_builtin_responses_api)
+    ] = None
     required_columns: set[str] = {"inputs", "outputs"}
     description: str = (
         "Evaluate whether the agent's response follows specific constraints or instructions "
@@ -1413,7 +1418,9 @@ class ExpectationsGuidelines(BuiltInScorer):
 
     name: str = "expectations_guidelines"
     model: str | None = None
-    model_api: ModelAPI | None = None
+    model_api: Annotated[
+        ModelAPI | None, pydantic.AfterValidator(_reject_builtin_responses_api)
+    ] = None
     required_columns: set[str] = {"inputs", "outputs"}
     description: str = (
         "Evaluate whether the agent's response follows specific constraints or instructions "
