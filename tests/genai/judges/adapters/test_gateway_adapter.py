@@ -15,6 +15,7 @@ from mlflow.gateway.config import EndpointConfig
 from mlflow.gateway.constants import MLFLOW_GATEWAY_CALLER_HEADER, GatewayCaller
 from mlflow.gateway.providers.openai import OpenAIConfig
 from mlflow.gateway.providers.openai_compatible import OpenAICompatibleAdapter
+from mlflow.genai import make_judge
 from mlflow.genai.judges.adapters.base_adapter import AdapterInvocationInput
 from mlflow.genai.judges.adapters.gateway_adapter import (
     GatewayAdapter,
@@ -27,6 +28,7 @@ from mlflow.genai.judges.adapters.gateway_adapter import (
     _should_proactively_prune,
 )
 from mlflow.genai.judges.adapters.utils import ChatCompletionError, is_context_window_error
+from mlflow.genai.judges.tools import list_judge_tools
 from mlflow.genai.judges.tools.base import JudgeTool
 from mlflow.genai.judges.tools.registry import JudgeToolRegistry
 from mlflow.genai.judges.utils.tool_calling_utils import _remove_oldest_tool_call_pair
@@ -1915,34 +1917,33 @@ def _run_tool_loop(mock_trace, responses, **kwargs):
             side_effect=responses,
         ) as mock_send,
     ):
-        try:
-            return (
-                GatewayAdapter()._invoke_and_handle_tools(
-                    provider="openai",
-                    model_name="gpt-4",
-                    messages=[ChatMessage(role="user", content="test")],
-                    trace=mock_trace,
-                    num_retries=3,
-                    **kwargs,
-                ),
-                mock_send,
-            )
-        except MlflowException as e:
-            return e, mock_send
+        output = GatewayAdapter()._invoke_and_handle_tools(
+            provider="openai",
+            model_name="gpt-4",
+            messages=[ChatMessage(role="user", content="test")],
+            trace=mock_trace,
+            num_retries=3,
+            **kwargs,
+        )
+    return output, mock_send
 
 
 def test_max_iterations_argument_overrides_env_var(mock_trace, monkeypatch):
     monkeypatch.setenv("MLFLOW_JUDGE_MAX_ITERATIONS", "10")
-    responses = [_chat_response(None, tool_calls=_CUSTOM_TOOL_CALL)] * 5
-    error, mock_send = _run_tool_loop(
-        mock_trace,
-        responses,
-        max_iterations=2,
-        tool_registry=JudgeToolRegistry([_CustomJudgeTool()]),
-    )
+    sends = []
 
-    assert "iteration limit of 2 exceeded" in error.message
-    assert mock_send.call_count == 2
+    def always_call_tool(**_):
+        sends.append(1)
+        return _chat_response(None, tool_calls=_CUSTOM_TOOL_CALL)
+
+    with pytest.raises(MlflowException, match="iteration limit of 2 exceeded"):
+        _run_tool_loop(
+            mock_trace,
+            always_call_tool,
+            max_iterations=2,
+            tool_registry=JudgeToolRegistry([_CustomJudgeTool()]),
+        )
+    assert len(sends) == 2
 
 
 def test_custom_tools_are_offered_and_invoked(mock_trace):
@@ -1971,8 +1972,6 @@ def test_empty_tools_list_sends_no_tool_definitions(mock_trace):
 
 
 def test_tools_none_sends_global_registry(mock_trace):
-    from mlflow.genai.judges.tools import list_judge_tools
-
     _, mock_send = _run_tool_loop(
         mock_trace, [_chat_response('{"result": "yes", "rationale": "ok"}')]
     )
@@ -1981,8 +1980,6 @@ def test_tools_none_sends_global_registry(mock_trace):
 
 
 def test_make_judge_max_iterations_and_tools_reach_gateway_adapter(mock_trace, monkeypatch):
-    from mlflow.genai import make_judge
-
     monkeypatch.setenv("MLFLOW_JUDGE_MAX_ITERATIONS", "10")
     tool = _CustomJudgeTool()
     judge = make_judge(

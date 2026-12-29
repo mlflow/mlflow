@@ -11,6 +11,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.genai.judges import ModelAPI, make_judge
 from mlflow.genai.judges.optimizers.dspy import DSPyAlignmentOptimizer
 from mlflow.genai.judges.optimizers.dspy_utils import AgentEvalLM
+from mlflow.genai.judges.tools import GetTraceInfoTool
 from mlflow.metrics.genai.model_utils import convert_mlflow_uri_to_litellm
 
 from tests.genai.judges.optimizers.conftest import MockDSPyLM, MockJudge
@@ -576,8 +577,6 @@ def test_create_judge_from_dspy_program_preserves_model_api():
 
 
 def test_create_judge_from_dspy_program_preserves_judge_config():
-    from mlflow.genai.judges.tools import GetTraceInfoTool
-
     optimizer = ConcreteDSPyOptimizer()
     tool = GetTraceInfoTool()
     judge = make_judge(

@@ -3,11 +3,13 @@ from unittest import mock
 
 import pytest
 
+from mlflow.entities.assessment import Feedback
 from mlflow.entities.trace import Trace
 from mlflow.entities.trace_info import TraceInfo
 from mlflow.entities.trace_location import TraceLocation
 from mlflow.entities.trace_state import TraceState
 from mlflow.exceptions import MlflowException
+from mlflow.genai import make_judge
 from mlflow.genai.judges.adapters.databricks_managed_judge_adapter import (
     DatabricksManagedJudgeAdapter,
     _create_message_from_databricks_response,
@@ -16,6 +18,7 @@ from mlflow.genai.judges.adapters.databricks_managed_judge_adapter import (
     call_chat_completions,
     serialize_messages_to_databricks_prompts,
 )
+from mlflow.genai.judges.tools import list_judge_tools
 from mlflow.genai.judges.tools.base import JudgeTool
 from mlflow.genai.judges.tools.registry import JudgeToolRegistry
 from mlflow.types.llm import ChatMessage, FunctionToolCallArguments, ToolCall, ToolDefinition
@@ -874,8 +877,6 @@ def test_agentic_loop_empty_tool_registry_sends_none(mock_trace):
 
 
 def test_agentic_loop_default_offers_global_registry(mock_trace):
-    from mlflow.genai.judges.tools import list_judge_tools
-
     with mock.patch(
         _CALL_CHAT, return_value=_llm_result({"role": "assistant", "content": "done"})
     ) as mock_call:
@@ -887,3 +888,24 @@ def test_agentic_loop_default_offers_global_registry(mock_trace):
 
     offered = {t.function.name for t in mock_call.call_args.kwargs["tools"]}
     assert offered == {t.name for t in list_judge_tools()}
+
+
+def test_make_judge_max_iterations_and_tools_reach_databricks_adapter(mock_trace):
+    tool = _CustomTool()
+    judge = make_judge(
+        name="trace_judge",
+        instructions="Evaluate {{ trace }}",
+        model="databricks",
+        max_iterations=2,
+        tools=[tool],
+    )
+    with mock.patch(
+        "mlflow.genai.judges.adapters.databricks_managed_judge_adapter"
+        "._invoke_databricks_default_judge",
+        return_value=Feedback(name="trace_judge", value="yes"),
+    ) as mock_invoke:
+        judge(trace=mock_trace)
+
+    kwargs = mock_invoke.call_args.kwargs
+    assert kwargs["max_iterations"] == 2
+    assert [t.name for t in kwargs["tool_registry"].list_tools()] == ["custom_tool"]

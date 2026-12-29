@@ -11,6 +11,7 @@ from mlflow.entities.trace_location import TraceLocation
 from mlflow.entities.trace_state import TraceState
 from mlflow.exceptions import MlflowException
 from mlflow.genai import make_judge
+from mlflow.genai.judges.adapters.litellm_adapter import LiteLLMAdapter
 from mlflow.genai.judges.tools.base import JudgeTool
 from mlflow.genai.judges.tools.registry import _judge_tool_registry
 from mlflow.genai.scorers.base import Scorer
@@ -46,8 +47,6 @@ class _CustomTool(JudgeTool):
 @pytest.fixture(autouse=True)
 def _use_litellm_adapter(monkeypatch):
     # openai:/ models normally go through the native gateway adapter; force LiteLLM here.
-    from mlflow.genai.judges.adapters.litellm_adapter import LiteLLMAdapter
-
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     monkeypatch.setattr(
         "mlflow.genai.judges.utils.invocation_utils.get_adapter",
@@ -221,6 +220,24 @@ def test_calling_tool_outside_custom_list_returns_error_to_model(mock_trace):
 
     tool_message = mock_completion.call_args_list[1].kwargs["messages"][-1]
     assert "not found in registry" in tool_message.content
+
+
+def test_custom_tools_not_used_by_non_trace_judge():
+    tool = _CustomTool()
+    judge = make_judge(
+        name="plain_judge",
+        instructions="Evaluate {{ outputs }}",
+        model="openai:/gpt-4",
+        tools=[tool],
+    )
+    # A model that returns a tool call without being offered any tools.
+    with mock.patch(
+        "litellm.completion", side_effect=[_tool_call_response(), _final_response()]
+    ) as mock_completion:
+        judge(outputs="hi")
+
+    assert tool.calls == 0
+    assert mock_completion.call_args_list[0].kwargs["tools"] is None
 
 
 def test_tools_must_be_judge_tools():
