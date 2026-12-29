@@ -134,6 +134,8 @@ These steps keep the data in a stack that has already run, unless noted otherwis
 docker compose exec postgres psql -U mlflow -d mlflow -c "ALTER USER mlflow WITH PASSWORD 'new-password'"
 ```
 
+Use only letters, numbers, `-`, `_`, and `.` in the password. Characters such as `@`, `%`, and `$` can stop the server from connecting to the database.
+
 Then set `POSTGRES_PASSWORD` to the same value in `.env` and apply it:
 
 ```bash
