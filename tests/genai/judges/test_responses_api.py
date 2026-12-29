@@ -2,6 +2,7 @@ import json
 from unittest import mock
 
 import pytest
+import requests
 
 import mlflow
 from mlflow.exceptions import MlflowException
@@ -270,3 +271,63 @@ def test_chat_payload_to_responses_converts_image_turn():
             ],
         }
     ]
+
+
+def _http_response(status_code, body):
+    resp = requests.Response()
+    resp.status_code = status_code
+    resp._content = json.dumps(body).encode()
+    return resp
+
+
+@pytest.fixture
+def agent_trace():
+    @mlflow.trace
+    def agent(question):
+        return "4"
+
+    agent("2+2")
+    return mlflow.get_trace(mlflow.get_last_active_trace_id())
+
+
+def test_responses_context_window_error_prunes_and_retries(monkeypatch, agent_trace):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    tool_call = {
+        "type": "function_call",
+        "call_id": "c1",
+        "name": "get_trace_info",
+        "arguments": "{}",
+    }
+    context_window_error = {
+        "error": {
+            "message": "Your input exceeds the context window of this model. "
+            "Please adjust your input and try again.",
+            "type": "invalid_request_error",
+            "param": "input",
+            "code": "context_length_exceeded",
+        }
+    }
+    answer = _message_output(json.dumps({"result": "yes", "rationale": "ok"}))
+    with mock.patch(
+        "mlflow.genai.judges.adapters.utils.requests.post",
+        side_effect=[
+            _http_response(200, _response([tool_call])),
+            _http_response(400, context_window_error),
+            _http_response(200, _response([answer])),
+        ],
+    ) as post:
+        judge = make_judge(
+            name="trace_quality",
+            instructions="Did the agent in {{ trace }} answer correctly?",
+            model="openai:/gpt-5",
+            model_api="responses",
+            feedback_value_type=str,
+        )
+        feedback = judge(trace=agent_trace)
+
+    assert feedback.value == "yes"
+    assert post.call_count == 3
+    # The retry after the context-window error drops the tool call and its output.
+    retried_input = post.call_args_list[2].kwargs["json"]["input"]
+    assert not any(item.get("type") == "function_call" for item in retried_input)
+    assert not any(item.get("type") == "function_call_output" for item in retried_input)
