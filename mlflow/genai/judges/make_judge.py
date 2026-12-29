@@ -178,6 +178,12 @@ def make_judge(
                           A judge with a BaseModel type cannot be serialized or registered:
                           ``evaluate()`` records no scorer definition digest for it, and
                           ensembles or optimizers that serialize their judges raise.
+                          Limitations: a field whose ``validation_alias`` differs from its
+                          serialization alias (including ``AliasPath``) cannot be answered, and
+                          neither can ``validate_by_alias=False`` on pydantic before 2.13.
+                          OpenAI strict mode can reject ``dict[str, X]`` fields, discriminated
+                          unions and fixed tuples; on the gateway path a rejected schema
+                          disables structured output for that model for the rest of the process.
         inference_params: Optional dictionary of inference parameters to pass to the model
                         (e.g., temperature, top_p, max_tokens). These parameters allow
                         fine-grained control over the model's behavior during evaluation.

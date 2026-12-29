@@ -1,3 +1,4 @@
+import datetime
 import json
 import sys
 import types
@@ -37,10 +38,12 @@ from mlflow.genai.scorers import Guidelines, Safety
 from mlflow.genai.scorers.base import Scorer, ScorerKind, SerializedScorer
 from mlflow.genai.scorers.registry import _get_scorer_store
 from mlflow.genai.utils.gateway_utils import gateway_caller, get_gateway_caller_headers
+from mlflow.genai.utils.message_utils import pydantic_to_response_format
 from mlflow.genai.utils.trace_utils import _session_level_group
 from mlflow.tracing.constant import TraceMetadataKey
 from mlflow.tracing.utils import build_otel_context
 from mlflow.types.llm import ChatMessage
+from mlflow.utils import AttrDict
 
 
 @pytest.fixture
@@ -4754,8 +4757,6 @@ def test_make_judge_pydantic_feedback_value_type_cannot_be_serialized():
 
 
 def test_make_judge_pydantic_feedback_value_type_strict_response_format():
-    from mlflow.genai.utils.message_utils import pydantic_to_response_format
-
     schema = pydantic_to_response_format(_make_units_judge()._create_response_format_model())[
         "json_schema"
     ]["schema"]
@@ -4892,8 +4893,6 @@ def test_make_judge_pydantic_feedback_value_type_sends_strict_schema_via_gateway
 
 
 def test_make_judge_pydantic_feedback_value_type_databricks_managed_puts_schema_in_prompt():
-    from mlflow.utils import AttrDict
-
     answer = {
         "units": [
             {
@@ -4936,3 +4935,92 @@ def test_make_judge_pydantic_feedback_value_type_databricks_managed_puts_schema_
     prompt = system_prompt + user_prompt
     assert '"confidenceScore"' in prompt
     assert '"additionalProperties": false' in prompt
+
+
+def test_make_judge_pydantic_feedback_value_type_accepts_json_values_for_strict_models():
+    class StrictAnswer(pydantic.BaseModel):
+        model_config = pydantic.ConfigDict(strict=True)
+        on: datetime.date
+
+    judge = make_judge(
+        name="j",
+        instructions="Rate {{ inputs }}",
+        feedback_value_type=StrictAnswer,
+        model="together_ai:/m",
+    )
+    content = json.dumps({"result": {"on": "2026-01-02"}, "rationale": "r"})
+    with mock.patch("litellm.completion", return_value=_litellm_response(content)):
+        feedback = judge(inputs="q")
+
+    assert feedback.value == {"on": "2026-01-02"}
+
+
+def test_make_judge_pydantic_feedback_value_type_wraps_serializer_errors():
+    class BadSerializer(pydantic.BaseModel):
+        x: int
+
+        @pydantic.field_serializer("x")
+        def ser(self, v):
+            raise TypeError("cannot dump x")
+
+    judge = make_judge(
+        name="j",
+        instructions="Rate {{ inputs }}",
+        feedback_value_type=BadSerializer,
+        model="together_ai:/m",
+    )
+    content = json.dumps({"result": {"x": 1}, "rationale": "r"})
+    with (
+        mock.patch("litellm.completion", return_value=_litellm_response(content)),
+        pytest.raises(MlflowException, match="Judge answer does not match BadSerializer") as e,
+    ):
+        judge(inputs="q")
+    assert isinstance(e.value.__cause__, Exception)
+    assert "cannot dump x" in str(e.value)
+
+
+def test_make_judge_pydantic_feedback_value_type_trace_judge_runs_tool_loop(
+    monkeypatch, mock_trace
+):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    judge = make_judge(
+        name="units_judge",
+        instructions="Answer every unit in {{ trace }}",
+        feedback_value_type=_UnitsOutput,
+        model="openai:/gpt-4o-mini",
+    )
+    tool_call = {
+        "id": "call_1",
+        "type": "function",
+        "function": {"name": "get_trace_info", "arguments": "{}"},
+    }
+    answer = {
+        "units": [
+            {
+                "unit_number": 1,
+                "verdict": "yes",
+                "reason": "ok",
+                "note": None,
+                "confidenceScore": 5,
+            }
+        ]
+    }
+    with mock.patch(
+        "requests.post",
+        side_effect=[
+            _openai_chat_response({
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [tool_call],
+            }),
+            _openai_chat_response({
+                "role": "assistant",
+                "content": json.dumps({"result": answer, "rationale": "done"}),
+            }),
+        ],
+    ) as mock_post:
+        feedback = judge(trace=mock_trace)
+
+    assert mock_post.call_count == 2
+    assert feedback.value == answer
+    assert type(feedback.value) is dict

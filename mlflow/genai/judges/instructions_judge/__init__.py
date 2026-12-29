@@ -149,7 +149,8 @@ class InstructionsJudge(Judge):
             description: A description of what the judge evaluates
             feedback_value_type: Optional type for the 'value' field in the Feedback response.
                            Default is str. Supported types (FeedbackValueType): int, float,
-                           str, bool, Literal types, as well as a dict and list of these types.
+                           str, bool, Literal types, a dict and list of these types, or a pydantic
+                           BaseModel subclass.
             generate_rationale_first: Whether to generate rationale before the final value
             include_tool_calls_in_conversation: If True, include tool call information from
                            TOOL type spans when extracting conversation from session traces.
@@ -787,15 +788,17 @@ class InstructionsJudge(Judge):
 
         if is_pydantic_model_type(self._feedback_value_type) and feedback.error is None:
             try:
-                answer = self._feedback_value_type.model_validate(feedback.value)
+                # Validate as JSON so strict models accept JSON-typed values (date, UUID, tuple).
+                answer = self._feedback_value_type.model_validate_json(json.dumps(feedback.value))
+                # Feedback values are logged as JSON, so keep the plain dict, not the model. Use
+                # the aliases so the keys match the schema the model was asked to answer in.
+                feedback.value = answer.model_dump(mode="json", by_alias=True)
             except Exception as e:
-                # Also wraps errors a user validator raises that pydantic doesn't (e.g. TypeError).
+                # Also wraps errors a user validator or serializer raises that pydantic doesn't
+                # (e.g. TypeError).
                 raise MlflowException(
                     f"Judge answer does not match {self._feedback_value_type.__name__}: {e}"
                 ) from e
-            # Feedback values are logged as JSON, so keep the plain dict, not the model. Use the
-            # aliases so the keys match the schema the model was asked to answer in.
-            feedback.value = answer.model_dump(mode="json", by_alias=True)
 
         # Surface the judge instructions in assessment metadata so the UI can
         # show the criterion that was evaluated alongside each result.

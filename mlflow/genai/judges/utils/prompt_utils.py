@@ -47,7 +47,7 @@ def format_type(value_type: Any) -> str:
         # Spell out the structure for models that don't get the schema as a response_format.
         # Use the strict schema so the prompt agrees with the response_format that is sent.
         schema = pydantic_to_response_format(value_type)["json_schema"]["schema"]
-        return f"JSON object matching this schema: {json.dumps(schema)}"
+        return f"JSON value matching this schema: {json.dumps(schema)}"
     # dict and list
     return str(value_type)
 
