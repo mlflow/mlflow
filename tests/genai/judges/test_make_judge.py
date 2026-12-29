@@ -131,6 +131,8 @@ def mock_invoke_judge_model(monkeypatch):
         inference_params=None,
         base_url=None,
         extra_headers=None,
+        max_iterations=None,
+        tool_registry=None,
     ):
         # Store call details in list format (for backward compatibility)
         calls.append((model_uri, prompt, assessment_name))
@@ -667,6 +669,8 @@ def test_call_with_trace_supported(mock_trace, monkeypatch):
         inference_params=None,
         base_url=None,
         extra_headers=None,
+        max_iterations=None,
+        tool_registry=None,
     ):
         captured_args.update({
             "model_uri": model_uri,
@@ -1599,6 +1603,8 @@ def test_trace_prompt_augmentation(mock_trace, monkeypatch):
         inference_params=None,
         base_url=None,
         extra_headers=None,
+        max_iterations=None,
+        tool_registry=None,
     ):
         nonlocal captured_prompt
         captured_prompt = prompt
@@ -2331,6 +2337,20 @@ def test_no_fallback_when_trace_has_root_data(mock_invoke_judge_model):
     # Verify normal mode was used (trace NOT passed to invoke_judge_model)
     captured = mock_invoke_judge_model.captured_args
     assert captured["trace"] is None
+
+
+def test_fallback_with_empty_tools_warns(mock_invoke_judge_model):
+    judge = make_judge(
+        name="test_judge",
+        instructions="Evaluate if {{ inputs }} matches {{ outputs }}",
+        feedback_value_type=str,
+        model="openai:/gpt-4",
+        tools=[],
+    )
+    with mock.patch("mlflow.genai.judges.instructions_judge._logger") as mock_logger:
+        judge(trace=_create_otel_trace_without_root_inputs_outputs())
+    mock_logger.warning.assert_called_once()
+    assert "tools=[]" in mock_logger.warning.call_args.args[0]
 
 
 def test_fallback_still_validates_expectations():

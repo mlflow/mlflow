@@ -21,6 +21,7 @@ from mlflow.utils.providers import _lookup_model_info
 if TYPE_CHECKING:
     from mlflow.entities.trace import Trace
     from mlflow.gateway.providers.base import BaseProvider
+    from mlflow.genai.judges.tools.registry import JudgeToolRegistry
     from mlflow.types.llm import ChatMessage, ToolCall
 
 from mlflow.entities.assessment import Feedback
@@ -555,6 +556,8 @@ class GatewayAdapter(BaseJudgeAdapter):
             inference_params=input_params.inference_params,
             base_url=input_params.base_url,
             extra_headers=input_params.extra_headers,
+            max_iterations=input_params.max_iterations,
+            tool_registry=input_params.tool_registry,
         )
 
         cleaned_response = _strip_markdown_code_blocks(output.response)
@@ -617,6 +620,8 @@ class GatewayAdapter(BaseJudgeAdapter):
         inference_params: dict[str, Any] | None = None,
         base_url: str | None = None,
         extra_headers: dict[str, str] | None = None,
+        max_iterations: int | None = None,
+        tool_registry: "JudgeToolRegistry | None" = None,
     ) -> InvokeOutput:
         """Run the tool-calling loop using the provider infrastructure for HTTP calls."""
         # Lazy import: mlflow.types.llm pulls in numpy via mlflow.types.schema
@@ -648,7 +653,9 @@ class GatewayAdapter(BaseJudgeAdapter):
 
         tools = []
         if trace is not None:
-            judge_tools = list_judge_tools()
+            judge_tools = (
+                list_judge_tools() if tool_registry is None else tool_registry.list_tools()
+            )
             tools = [tool.get_definition().to_dict() for tool in judge_tools]
 
         inference_params = _adapt_chat_params(
@@ -660,7 +667,8 @@ class GatewayAdapter(BaseJudgeAdapter):
         )
 
         max_context_tokens = _get_max_context_tokens(provider, model_name)
-        max_iterations = MLFLOW_JUDGE_MAX_ITERATIONS.get()
+        if max_iterations is None:
+            max_iterations = MLFLOW_JUDGE_MAX_ITERATIONS.get()
         iteration_count = 0
         total_prompt_tokens: int | None = None
         total_completion_tokens: int | None = None
@@ -763,7 +771,7 @@ class GatewayAdapter(BaseJudgeAdapter):
 
                 judge_messages.append(message)
                 tool_response_messages = _process_tool_calls(
-                    tool_calls=message.tool_calls, trace=trace
+                    tool_calls=message.tool_calls, trace=trace, registry=tool_registry
                 )
                 judge_messages.extend(tool_response_messages)
 
