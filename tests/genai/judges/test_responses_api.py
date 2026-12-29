@@ -7,6 +7,7 @@ import requests
 import mlflow
 from mlflow.exceptions import MlflowException
 from mlflow.genai.judges import ModelAPI, make_judge
+from mlflow.genai.judges.adapters import gateway_adapter
 from mlflow.genai.judges.adapters.gateway_adapter import _chat_payload_to_responses
 from mlflow.genai.scorers import Guidelines
 from mlflow.tracing.constant import AssessmentMetadataKey
@@ -406,3 +407,42 @@ def test_responses_judge_surfaces_empty_answer_reason(send_request, response, er
     )
     with pytest.raises(MlflowException, match=error):
         judge(outputs="4")
+
+
+def test_responses_response_format_fallback_is_cached_per_api(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    schema_error = {
+        "error": {
+            "message": "Invalid schema for response_format 'ResponseFormat': "
+            "In context=(), 'required' is required to be supplied.",
+            "type": "invalid_request_error",
+            "param": "text.format.schema",
+            "code": "invalid_json_schema",
+        }
+    }
+    answer = _message_output(json.dumps({"result": True, "rationale": "ok"}))
+    with (
+        mock.patch.dict(gateway_adapter._MODEL_RESPONSE_FORMAT_CAPABILITIES, clear=True),
+        mock.patch(
+            "mlflow.genai.judges.adapters.utils.requests.post",
+            side_effect=[
+                _http_response(400, schema_error),
+                _http_response(200, _response([answer])),
+            ],
+        ) as post,
+    ):
+        judge = make_judge(
+            name="quality",
+            instructions="Is {{ outputs }} good?",
+            model="openai:/gpt-5",
+            model_api="responses",
+            feedback_value_type=bool,
+        )
+        assert judge(outputs="4").value is True
+        assert gateway_adapter._MODEL_RESPONSE_FORMAT_CAPABILITIES == {
+            "openai/gpt-5/responses": False
+        }
+
+    first, second = (call.kwargs["json"] for call in post.call_args_list)
+    assert "text" in first
+    assert "text" not in second

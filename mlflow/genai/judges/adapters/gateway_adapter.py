@@ -798,9 +798,9 @@ class GatewayAdapter(BaseJudgeAdapter):
                 provider, model_name, inference_params, has_tools=bool(tools)
             )
 
-        include_response_format = _MODEL_RESPONSE_FORMAT_CAPABILITIES.get(
-            f"{provider}/{model_name}", True
-        )
+        # Each API rejects structured output on its own terms, so cache them separately.
+        capability_key = f"{provider}/{model_name}" + ("/responses" if use_responses_api else "")
+        include_response_format = _MODEL_RESPONSE_FORMAT_CAPABILITIES.get(capability_key, True)
 
         max_context_tokens = _get_max_context_tokens(provider, model_name)
         max_iterations = MLFLOW_JUDGE_MAX_ITERATIONS.get()
@@ -839,9 +839,9 @@ class GatewayAdapter(BaseJudgeAdapter):
                         payload=chat_payload,
                         num_retries=num_retries,
                         fallback_endpoint=fallback_endpoint,
-                        is_chat_response=None
-                        if use_responses_api
-                        else functools.partial(_is_chat_response, provider=provider_instance),
+                        is_chat_response=functools.partial(
+                            _is_chat_response, provider=provider_instance
+                        ),
                         auth=get_server_gateway_request_auth() if provider == "gateway" else None,
                     )
                 except ChatCompletionError as e:
@@ -866,7 +866,7 @@ class GatewayAdapter(BaseJudgeAdapter):
                             f"outputs. Error: {e.message}. Falling back to unstructured "
                             f"response.",
                         )
-                        _MODEL_RESPONSE_FORMAT_CAPABILITIES[f"{provider}/{model_name}"] = False
+                        _MODEL_RESPONSE_FORMAT_CAPABILITIES[capability_key] = False
                         include_response_format = False
                         continue
 
