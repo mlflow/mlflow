@@ -1,0 +1,307 @@
+---
+sidebar_position: 5
+---
+
+import { APILink } from "@site/src/components/APILink";
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+
+# Deploy MLflow Model to Runcrate
+
+[Runcrate](https://www.runcrate.ai) is an AI cloud offering on-demand NVIDIA and AMD GPU instances.
+The [mlflow-runcrate-deploy](https://github.com/runcrateai/mlflow-runcrate-deploy) plugin registers the `runcrate` target
+under MLflow's standard `mlflow.deployments` interface so you can deploy, update, query, list, and delete GPU-backed
+model endpoints from Python or the MLflow CLI.
+
+If you are new to MLflow model deployment, read [MLflow Deployment](/ml/deployment) first to understand the basic
+concepts of MLflow models and deployments.
+
+## How it Works
+
+When you create a deployment, the plugin runs the following flow:
+
+1. **Resolve model source**: Accepts remote artifact URIs (`s3://`, `gs://`, `https://`, or remote `runs:/` / `models:/`),
+   persistent Runcrate storage volumes (`storage_id` mounted at `/workspace/...`), or compact local MLflow model directories
+   (up to ~550 KB compressed).
+2. **Select and provision GPU**: Queries live offers matching your `gpu_type`, `gpu_count`, `region`, and optional hourly rate
+   guardrails (`max_hourly_rate` / `expected_hourly_rate`), then launches a Runcrate GPU instance.
+3. **Bootstrap model server**: Installs dependencies and starts `mlflow models serve` inside the instance (optionally behind a
+   local Bearer-token reverse proxy configured strictly via encrypted `env_vars`).
+4. **Attach HTTPS endpoint**: Exposes the serving port over a managed Runcrate HTTPS link (`https://<port>-<instance>.runcrate.app`)
+   and waits for `/ping` readiness before returning the endpoint URL.
+5. **Blue/green updates**: `update_deployment` brings up and health-checks the replacement instance before terminating the
+   previous generation, preserving existing endpoint access settings.
+
+## Deploying Model to Runcrate
+
+### Step 0: Preparation
+
+#### Install Libraries
+
+Install the deployment plugin:
+
+```bash
+pip install mlflow-runcrate-deploy
+```
+
+If you also use `pandas.DataFrame` inputs or the `mlflow deployments predict` CLI, install `mlflow` and `pandas`:
+
+```bash
+pip install mlflow mlflow-runcrate-deploy pandas
+```
+
+#### Authentication Setup
+
+Create an API key in the [Runcrate dashboard](https://www.runcrate.ai/dashboard/api-keys) and configure it with an
+environment variable or key file:
+
+```bash
+# Option 1: environment variable
+export RUNCRATE_API_KEY="rc_live_..."
+
+# Option 2: key file
+mkdir -p ~/.runcrate
+chmod 700 ~/.runcrate
+printf '%s\n' 'rc_live_...' > ~/.runcrate/api_key
+chmod 600 ~/.runcrate/api_key
+```
+
+Optional environment variables:
+
+- `RUNCRATE_API_URL`: Override the Runcrate API base URL (defaults to `https://www.runcrate.ai/api/v1`).
+- `MLFLOW_RUNCRATE_AUTH_TOKEN`: Optional Bearer token used to protect `/invocations` on newly deployed endpoints and
+  automatically attached by `client.predict(...)`.
+
+#### Prepare an MLflow Model
+
+Before deploying, prepare an MLflow Model (see the [MLflow Tracking Quickstart](/ml/getting-started) if you need a sample
+model). For compact models (up to ~550 KB compressed), you can pass a local directory directly. For larger models and GPU
+checkpoints, store artifacts in `s3://`, `gs://`, a remote MLflow Tracking Server, or a persistent Runcrate volume
+(`storage_id`) mounted at `/workspace/...`.
+
+### Step 1: Test Your Model Locally
+
+Validate your model locally before provisioning a GPU instance:
+
+<Tabs>
+  <TabItem value="python" label="Python API" default>
+
+```python
+from mlflow_runcrate import run_local
+
+run_local(
+    name="fraud-classifier",
+    model_uri="./my_model",
+    config={"port": 5000},
+)
+```
+
+  </TabItem>
+  <TabItem value="cli" label="CLI">
+
+```bash
+mlflow deployments run-local -t runcrate --name fraud-classifier -m ./my_model
+```
+
+  </TabItem>
+</Tabs>
+
+### Step 2: Deploy to Runcrate
+
+Use `runcrate` to select the lowest-rate matching GPU across regions, or pin a default region with `runcrate:/<region>`
+(for example `runcrate:/us-east` or `runcrate:/de/fra/2`).
+
+<Tabs>
+  <TabItem value="python" label="Python API" default>
+
+```python
+from mlflow.deployments import get_deploy_client
+
+client = get_deploy_client("runcrate")
+
+deployment = client.create_deployment(
+    name="fraud-classifier",
+    model_uri="s3://my-bucket/mlflow/fraud-classifier",
+    config={
+        "gpu_type": "L40S",
+        "gpu_count": 1,
+        "extra_pip_packages": ["boto3", "scikit-learn"],
+        "idle_shutdown_minutes": 30,
+    },
+)
+
+print(f"Deployed to: {deployment['endpoint_url']}")
+```
+
+  </TabItem>
+  <TabItem value="cli" label="CLI">
+
+```bash
+mlflow deployments create \
+  -t runcrate:/us-east \
+  --name fraud-classifier \
+  -m s3://my-bucket/mlflow/fraud-classifier \
+  -C gpu_type=L40S \
+  -C gpu_count=1 \
+  -C extra_pip_packages=boto3,scikit-learn \
+  -C idle_shutdown_minutes=30
+```
+
+  </TabItem>
+</Tabs>
+
+### Step 3: Make Predictions
+
+Send inference requests with the standard MLflow deployment client or CLI:
+
+<Tabs>
+  <TabItem value="python" label="Python API" default>
+
+```python
+import pandas as pd
+from mlflow.deployments import get_deploy_client
+
+client = get_deploy_client("runcrate")
+
+df = pd.DataFrame({"amount": [42.5, 910.0], "score": [0.12, 0.89]})
+response = client.predict("fraud-classifier", df)
+print(response.get_predictions())
+```
+
+  </TabItem>
+  <TabItem value="cli" label="CLI">
+
+```bash
+mlflow deployments predict -t runcrate --name fraud-classifier -I input.json
+```
+
+  </TabItem>
+</Tabs>
+
+## Securing Inference Endpoints
+
+Programmatic model endpoints default to `endpoint_access="public"`. For production endpoints, combine one or both of:
+
+1. **Bearer token authentication (`auth_token`)**: Set `config={"auth_token": "..."}` or export `MLFLOW_RUNCRATE_AUTH_TOKEN`.
+   `mlflow models serve` binds strictly to `127.0.0.1` while a local reverse proxy enforces constant-time Bearer checks on
+   `/invocations` (leaving `GET /ping` and `GET /health` available for health probes). The token is delivered exclusively
+   through Runcrate's encrypted launch environment (`env_vars`).
+2. **IP-allowlisted HTTPS links (`endpoint_access="ips"`)**: Restrict access at Runcrate's HTTPS proxy to specific CIDR
+   blocks (for example `config={"endpoint_access": "ips", "endpoint_sources": ["203.0.113.10/32"]}`).
+
+## Configuration Options
+
+Live GPU availability and current rates are available at [runcrate.ai/pricing](https://www.runcrate.ai/pricing) or via
+`GET /api/v1/instances/types`.
+
+| Option                  | Type        | Default       | Description                                                                                                                  |
+| ----------------------- | ----------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `gpu_type`              | `str`       | `"H100"`      | Target GPU model (for example `H100`, `H200`, `B200`, `L40S`, `A100_80G`, `MI300X`). Ignored when `instance_type_id` is set. |
+| `instance_type_id`      | `str`       | `None`        | Exact offer ID from `GET /api/v1/instances/types`.                                                                           |
+| `gpu_count`             | `int`       | `1`           | GPUs per instance (`1`, `2`, `4`, or `8`).                                                                                   |
+| `region`                | `str`       | `None`        | Region override (for example `us-east`, `eu-central`). Overrides the suffix in `runcrate:/<region>`.                         |
+| `storage_id`            | `str`       | `None`        | Persistent Runcrate storage volume ID mounted at `/workspace` for large model checkpoints.                                   |
+| `max_hourly_rate`       | `float`     | `None`        | Client-side USD/hr cap checked before launch.                                                                                |
+| `expected_hourly_rate`  | `float`     | `None`        | Server-side USD/hr guard (rejects with HTTP 409 if the live rate rises more than 2%).                                        |
+| `max_runtime_minutes`   | `int`       | `None`        | Hard runtime limit before automatic shutdown (`5` to `10080`).                                                               |
+| `idle_shutdown_minutes` | `int`       | `None`        | Idle GPU auto-shutdown threshold (`5` to `1440`).                                                                            |
+| `auto_stop_action`      | `str`       | `"terminate"` | Action on runtime or idle stop (`"terminate"` or `"pause"`; `"pause"` requires `storage_id`).                                |
+| `port`                  | `int`       | `5000`        | Serving port exposed via Runcrate HTTPS links.                                                                               |
+| `workers`               | `int`       | `1`           | Worker count passed to `mlflow models serve` (`1` to `32`).                                                                  |
+| `endpoint_access`       | `str`       | `"public"`    | HTTPS link access mode (`"public"`, `"ips"`, or `"workspace"`).                                                              |
+| `endpoint_sources`      | `list[str]` | `[]`          | Allowed IPv4/IPv6 CIDRs when `endpoint_access="ips"`.                                                                        |
+| `auth_token`            | `str`       | `None`        | Optional Bearer token for `/invocations` (defaults to `MLFLOW_RUNCRATE_AUTH_TOKEN`).                                         |
+| `mlflow_tracking_uri`   | `str`       | `None`        | Remote MLflow Tracking Server URI forwarded to the GPU instance for `runs:/` or `models:/` URIs.                             |
+| `extra_pip_packages`    | `list[str]` | `[]`          | Extra PEP 508 packages to install on boot (comma-separated string or JSON array in CLI).                                     |
+| `env_vars`              | `dict`      | `{}`          | Extra encrypted environment variables (`RUNCRATE_*` and `MLFLOW_RUNCRATE_*` prefixes are reserved).                          |
+| `wait_ready`            | `bool`      | `True`        | Wait for instance boot and `/ping` readiness (`public` links) before returning.                                              |
+| `ready_timeout_seconds` | `float`     | `600.0`       | Maximum seconds to wait for instance boot and server readiness.                                                              |
+| `cleanup_on_failure`    | `bool`      | `True`        | Terminate a newly launched instance if boot, upload, or readiness fails.                                                     |
+
+Run `mlflow deployments help -t runcrate` for the complete list of supported options.
+
+## Managing Deployments
+
+<Tabs>
+  <TabItem value="python" label="Python API" default>
+
+```python
+from mlflow.deployments import get_deploy_client
+
+client = get_deploy_client("runcrate")
+
+# List and inspect active deployments
+print(client.list_deployments())
+print(client.get_deployment("fraud-classifier"))
+
+# Zero-downtime blue/green update
+client.update_deployment(
+    name="fraud-classifier",
+    model_uri="s3://my-bucket/mlflow/fraud-classifier-v2",
+)
+
+# Delete deployment and terminate GPU instance
+client.delete_deployment("fraud-classifier")
+```
+
+  </TabItem>
+  <TabItem value="cli" label="CLI">
+
+```bash
+mlflow deployments list -t runcrate
+mlflow deployments get -t runcrate --name fraud-classifier
+mlflow deployments update -t runcrate --name fraud-classifier -m s3://my-bucket/mlflow/fraud-classifier-v2
+mlflow deployments delete -t runcrate --name fraud-classifier
+```
+
+  </TabItem>
+</Tabs>
+
+## Troubleshooting
+
+### Authentication Fails
+
+Verify `RUNCRATE_API_KEY` is exported (or written to `~/.runcrate/api_key` with `chmod 600`) and active in the
+[Runcrate dashboard](https://www.runcrate.ai/dashboard/api-keys).
+
+### Local Model Exceeds Direct Upload Limit
+
+Direct local uploads are capped at ~550 KB compressed. For larger checkpoints or LLM weights, upload the model to `s3://`,
+`gs://`, a remote MLflow Tracking Server, or a persistent Runcrate storage volume (`storage_id`) mounted at `/workspace/...`.
+
+### Deployment Times Out During Model Load
+
+Increase `ready_timeout_seconds` for large downloads or heavy environments, or set `use_system_python=True` with a prebuilt
+ML template:
+
+```python
+config = {
+    "gpu_type": "H200",
+    "ready_timeout_seconds": 900,
+}
+```
+
+### Minimum Billing Window on Delete
+
+Some GPU offers enforce a minimum billing window (`minimum_billed_minutes`). Deleting within the paid window returns
+HTTP `202` and schedules automatic termination at `paid_until`; the plugin logs a warning with the scheduled stop time.
+
+## API Reference
+
+The `mlflow-runcrate-deploy` plugin implements the standard MLflow deployments interface:
+
+- <APILink fn="mlflow.server.cli" hash="mlflow-deployments">CLI Reference</APILink>
+- <APILink fn="mlflow.deployments">Python API Documentation</APILink>
+
+## Useful Links \{#deployment-runcrate-references}
+
+- [mlflow-runcrate-deploy GitHub Repository](https://github.com/runcrateai/mlflow-runcrate-deploy) -
+  Source code, examples, and issue tracker.
+- [mlflow-runcrate-deploy on PyPI](https://pypi.org/project/mlflow-runcrate-deploy/) -
+  Published Python package and release history.
+- [Runcrate Documentation](https://www.runcrate.ai/docs) -
+  API reference, CLI, storage volumes, and GPU instance guides.
+- [Runcrate GPU Pricing](https://www.runcrate.ai/pricing) -
+  Live GPU availability and current hourly rates.
+- [MLflow Model Format](/ml/model) -
+  Understanding MLflow model packaging and flavors.
