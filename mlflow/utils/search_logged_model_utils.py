@@ -81,8 +81,11 @@ class Comparison:
 def _parse_in_list(token: sqlparse.sql.Token) -> Any:
     # Re-quote each string with `repr` so that `literal_eval` returns its text unchanged. Otherwise
     # backslashes would be read as Python escapes, unlike in `=` comparisons (e.g. 'D:\new').
+    # Only an escaped delimiter (e.g. 'it\'s') is decoded.
     literal = "".join(
-        repr(t.value[1:-1]) if t.ttype in sqlparse.tokens.String else t.value
+        repr(t.value[1:-1].replace("\\" + t.value[0], t.value[0]))
+        if t.ttype in sqlparse.tokens.String
+        else t.value
         for t in token.flatten()
     )
     return ast.literal_eval(literal)
