@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import sys
 import urllib.parse
 import uuid
@@ -9020,6 +9021,7 @@ def test_create_prompt_optimization_job_keeps_original_error_when_run_update_fai
     assert response.get_json()["message"] == "submit failed"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="MLflow job execution is not supported on Windows")
 def test_create_prompt_optimization_job_fails_run_without_job_store(
     optimization_store, tmp_path, monkeypatch
 ):
@@ -9030,6 +9032,7 @@ def test_create_prompt_optimization_job_fails_run_without_job_store(
     assert run.info.status == RunStatus.to_string(RunStatus.FAILED)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="MLflow job execution is not supported on Windows")
 @pytest.mark.parametrize(
     ("worker_finishes_first", "clock_steps_back"), [(True, False), (False, False), (True, True)]
 )
