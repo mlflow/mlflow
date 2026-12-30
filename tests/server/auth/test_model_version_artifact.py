@@ -1,6 +1,7 @@
+import sqlite3
 import subprocess
 import sys
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -549,6 +550,37 @@ def test_proxied_object_keys_are_compared_as_written(s3_server, tmp_path, monkey
             (403, 403),
             in_the_run,
         ]
+
+
+def test_runs_source_with_untrusted_artifact_host_is_refused(s3_server, tmp_path, monkeypatch):
+    env = {
+        "_MLFLOW_SERVER_SERVE_ARTIFACTS": "true",
+        "_MLFLOW_SERVER_ARTIFACT_DESTINATION": "s3://root/proxied",
+    }
+    with _auth_server(tmp_path, "mlflow-artifacts://mlflow.example:5000/", env) as url:
+        client = MlflowClient(url)
+        owner, reader, denied = (create_user(url) for _ in range(3))
+        with User(*owner, monkeypatch):
+            run = client.create_run(client.create_experiment("experiment")).info
+            client.create_registered_model("model")
+            version = client.create_model_version("model", f"runs:/{run.run_id}/dir", run.run_id)
+        for username, _ in (reader, denied):
+            grant_role_permission(url, username, "registered_model", "model", "READ")
+        grant_role_permission(url, denied[0], "logged_model", "*", "DENY")
+        artifact_path = urlsplit(run.artifact_uri).path
+        s3_server.put(f"s3://root/proxied{artifact_path}/dir/MLmodel", "content")
+
+        assert (_presigned(url, reader, version), _stream(url, denied, version)) == ("content",) * 2
+
+        # The API refuses this location today, but an older server may have stored it
+        other_root = f"mlflow-artifacts://other.example:5000{artifact_path}"
+        with closing(sqlite3.connect(tmp_path / "mlflow.db")) as connection, connection:
+            connection.execute("UPDATE runs SET artifact_uri = ?", (other_root,))
+        for user in (reader, denied):
+            for presigned in (False, True):
+                response = _request(url, user, version, presigned=presigned)
+                assert response.status_code == 400
+                assert "does not connect to artifact location" in response.json()["message"]
 
 
 @contextmanager

@@ -530,6 +530,7 @@ from mlflow.server.workspace_helpers import (
     _get_workspace_store,
     resolve_workspace_for_request_if_enabled,
 )
+from mlflow.store.artifact.host_policy import validate_artifact_uri_host
 from mlflow.store.artifact.runs_artifact_repo import RunsArtifactRepository
 from mlflow.store.artifact.utils.models import _parse_model_uri
 from mlflow.store.entities import PagedList
@@ -3102,6 +3103,9 @@ def _authorized_model_version_uri(name: str, version: str, presigned: bool) -> s
     if (located := _locate_in_run(mv.run_id, run, source, presigned)) is None:
         return None
     uri, model = located
+    if RunsArtifactRepository.is_runs_uri(source):
+        # The handler checks the host of a `runs:/` source only when it resolves the source itself.
+        validate_artifact_uri_host(uri)
     if model is None and (presigned or not RunsArtifactRepository.is_runs_uri(source)):
         return uri
 
