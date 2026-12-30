@@ -980,6 +980,27 @@ def test_volume_files_uses_databricks_credentials_for_the_tracking_uri(
     assert files is mock_workspace_client.return_value.files
 
 
+@pytest.mark.parametrize(
+    ("content_length", "expected"),
+    [
+        (2048, 2048),
+        # databricks-sdk 0.20.0 returns the header's value as a string.
+        ("2048", 2048),
+        (None, None),
+    ],
+)
+def test_get_volume_file_size_returns_an_int(content_length, expected):
+    files = Mock()
+    files.get_metadata.return_value.content_length = content_length
+
+    with patch.object(TracingClient, "_volume_files", files):
+        size = TracingClient("databricks")._get_volume_file_size(
+            "/Volumes/main/claims/photos/claim_1.png"
+        )
+
+    assert size == expected
+
+
 def test_download_volume_file_wraps_unexpected_errors():
     client = TracingClient("databricks")
     files = Mock()

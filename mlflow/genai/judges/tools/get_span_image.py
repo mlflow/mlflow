@@ -170,9 +170,9 @@ class GetSpanImageTool(JudgeTool):
         client = TracingClient()
         volume_path = parsed["volume_path"]
         ref_size = parsed["size"]
-        if volume_path is not None and ref_size is None:
-            # A referenced Volume file's size isn't in its reference, so ask the Files API
-            # before downloading it.
+        if volume_path is not None:
+            # A Volume reference may have no size, or one that isn't the file's, so ask the
+            # Files API before downloading it.
             try:
                 ref_size = client._get_volume_file_size(volume_path)
             except MlflowException as e:

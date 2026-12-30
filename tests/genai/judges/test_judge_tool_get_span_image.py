@@ -291,19 +291,20 @@ def test_get_span_image_reads_volume_file_referenced_in_markdown():
     files.download.assert_called_once_with(_VOLUME_PATH)
 
 
-def test_get_span_image_skips_size_lookup_when_volume_ref_has_a_size():
-    ref = Attachment(content_type="image/png", content_bytes=_IMAGE_BYTES).ref(
+def test_get_span_image_rejects_large_volume_file_whose_ref_understates_its_size(monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRACE_MAX_ATTACHMENT_SIZE", "100")
+    ref = Attachment(content_type="image/png", content_bytes=b"x").ref(
         "tr-123", volume_path=_VOLUME_PATH
     )
+    assert Attachment.parse_ref(ref)["size"] == 1
     trace, span_id = _make_trace_with_attachments({"photo": ref})
-    files = _mock_volume_files()
+    files = _mock_volume_files(size=5000)
 
     with mock.patch.object(TracingClient, "_volume_files", files):
         result = GetSpanImageTool().invoke(trace, span_id)
 
-    assert isinstance(result, SpanImageResult)
-    files.get_metadata.assert_not_called()
-    files.download.assert_called_once_with(_VOLUME_PATH)
+    assert "5000 bytes, exceeding the 100 byte limit" in result
+    files.download.assert_not_called()
 
 
 def test_get_span_image_rejects_large_volume_file_before_downloading(monkeypatch):

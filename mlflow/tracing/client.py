@@ -892,7 +892,9 @@ class TracingClient:
     def _get_volume_file_size(self, volume_path: str) -> int | None:
         """Return the size in bytes of a Unity Catalog Volume file an attachment points at."""
         with _volume_file_errors(volume_path):
-            return self._volume_files.get_metadata(volume_path).content_length
+            size = self._volume_files.get_metadata(volume_path).content_length
+            # databricks-sdk 0.20.0 returns the header's value as a string.
+            return None if size is None else int(size)
 
     def _download_volume_file(self, volume_path: str) -> bytes:
         """Download a Unity Catalog Volume file an attachment points at."""
