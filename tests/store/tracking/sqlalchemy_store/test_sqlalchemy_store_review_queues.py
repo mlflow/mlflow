@@ -476,6 +476,33 @@ def test_list_review_queues_loads_item_counts_in_one_query(store):
     assert all(q.pending_item_count == q.total_item_count for q in queues)
 
 
+def test_get_review_queue_without_item_counts_skips_count_query(store):
+    exp_id = _create_experiments(store, "item_counts_skipped")
+    queue = store.create_review_queue(exp_id, name="q", queue_type="custom")
+    _fill_queue(store, queue.queue_id, pending=2, complete=1)
+
+    count_queries = []
+
+    def capture_count(_conn, _cursor, statement, *_args):
+        if "count(" in statement.lower() and SqlReviewQueueItem.__tablename__ in statement:
+            count_queries.append(statement)
+
+    event.listen(store.engine, "before_cursor_execute", capture_count)
+    try:
+        fetched = [
+            store.get_review_queue(queue.queue_id, with_item_counts=False),
+            store.get_review_queue_by_name(exp_id, name="q", with_item_counts=False),
+        ]
+    finally:
+        event.remove(store.engine, "before_cursor_execute", capture_count)
+
+    assert count_queries == []
+    for read in fetched:
+        assert read.queue_id == queue.queue_id
+        assert read.total_item_count is None
+        assert read.pending_item_count is None
+
+
 def test_create_update_and_get_or_create_leave_item_counts_unset(store):
     exp_id = _create_experiments(store, "item_counts_unset")
     created = store.create_review_queue(exp_id, name="q", queue_type="custom")

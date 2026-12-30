@@ -5809,7 +5809,7 @@ def _add_items_to_review_queue():
     # exists in the queue's experiment before attaching. A missing or
     # cross-experiment id would otherwise become a ghost PENDING item the UI
     # can't render, and reviewing it would leak traces across experiments.
-    queue = store.get_review_queue(request_message.queue_id)
+    queue = store.get_review_queue(request_message.queue_id, with_item_counts=False)
     experiment_by_trace = {
         info.trace_id: str(info.experiment_id) for info in store.batch_get_trace_infos(item_ids)
     }

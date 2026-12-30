@@ -8960,7 +8960,7 @@ def _run_queue_by_name(monkeypatch, experiment_id, queue_users):
         monkeypatch.setattr(
             auth_module._get_tracking_store(),
             "get_review_queue_by_name",
-            lambda _exp, name: queue,
+            lambda _exp, name, with_item_counts=True: queue,
             raising=False,
         )
         return auth_module.validate_can_view_review_queue_by_name()

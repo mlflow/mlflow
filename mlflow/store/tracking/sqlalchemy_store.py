@@ -6799,7 +6799,7 @@ class SqlAlchemyStore(
             # Lost the create race (or the queue already existed): return the
             # single existing user queue, keeping the call idempotent.
             # Like create's response, leave the item counts unset.
-            existing = self._get_review_queue_by_name(
+            existing = self.get_review_queue_by_name(
                 experiment_id, name=name, with_item_counts=False
             )
             if ReviewQueueType(existing.queue_type) != ReviewQueueType.USER:
@@ -6812,15 +6812,14 @@ class SqlAlchemyStore(
                 ) from e
             return existing
 
-    def get_review_queue(self, queue_id):
+    def get_review_queue(self, queue_id, *, with_item_counts=True):
         with self.ManagedSessionMaker() as session:
             sql_queue = self._get_sql_review_queue(session, queue_id)
-            return self._hydrate_review_queues(session, [sql_queue], with_item_counts=True)[0]
+            return self._hydrate_review_queues(
+                session, [sql_queue], with_item_counts=with_item_counts
+            )[0]
 
-    def get_review_queue_by_name(self, experiment_id, *, name):
-        return self._get_review_queue_by_name(experiment_id, name=name, with_item_counts=True)
-
-    def _get_review_queue_by_name(self, experiment_id, *, name, with_item_counts):
+    def get_review_queue_by_name(self, experiment_id, *, name, with_item_counts=True):
         with self.ManagedSessionMaker() as session:
             self._validate_experiment_exists(session, experiment_id)
             sql_queue = (

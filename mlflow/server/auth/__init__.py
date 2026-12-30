@@ -5596,7 +5596,9 @@ def _review_queue_permission(queue, username: str) -> Permission:
 
 
 def _get_permission_from_review_queue_id() -> Permission:
-    queue = _get_tracking_store().get_review_queue(_get_request_param("queue_id"))
+    queue = _get_tracking_store().get_review_queue(
+        _get_request_param("queue_id"), with_item_counts=False
+    )
     return _review_queue_permission(queue, authenticate_request().username)
 
 
@@ -5731,7 +5733,9 @@ def validate_can_update_review_queue():
     # the owning EDIT user. Reassigning the owner (``new_owner``) is MANAGE-only —
     # an owner cannot transfer their own queue.
     username = authenticate_request().username
-    queue = _get_tracking_store().get_review_queue(_get_request_param("queue_id"))
+    queue = _get_tracking_store().get_review_queue(
+        _get_request_param("queue_id"), with_item_counts=False
+    )
     message = _parse_update_review_queue_request()
     if message.HasField("new_owner"):
         permission = _review_queue_permission(queue, username).can_manage
@@ -5758,7 +5762,9 @@ def enforce_review_queue_name_not_username():
     if validator is validate_can_create_review_queue:
         _reject_create_review_queue_shadowing_user()
     elif validator is validate_can_update_review_queue:
-        queue = _get_tracking_store().get_review_queue(_get_request_param("queue_id"))
+        queue = _get_tracking_store().get_review_queue(
+            _get_request_param("queue_id"), with_item_counts=False
+        )
         _reject_rename_review_queue_shadowing_user(queue, _parse_update_review_queue_request())
 
 
@@ -5777,13 +5783,17 @@ def enforce_model_name_rules():
 
 def validate_can_remove_items_from_review_queue():
     username = authenticate_request().username
-    queue = _get_tracking_store().get_review_queue(_get_request_param("queue_id"))
+    queue = _get_tracking_store().get_review_queue(
+        _get_request_param("queue_id"), with_item_counts=False
+    )
     return _can_delete_or_prune_review_queue(queue, username)
 
 
 def validate_can_delete_review_queue():
     username = authenticate_request().username
-    queue = _get_tracking_store().get_review_queue(_get_request_param("queue_id"))
+    queue = _get_tracking_store().get_review_queue(
+        _get_request_param("queue_id"), with_item_counts=False
+    )
     return _can_delete_or_prune_review_queue(queue, username)
 
 
@@ -5800,7 +5810,9 @@ def validate_can_get_or_create_user_queue():
 
 def validate_can_view_review_queue():
     username = authenticate_request().username
-    queue = _get_tracking_store().get_review_queue(_get_request_param("queue_id"))
+    queue = _get_tracking_store().get_review_queue(
+        _get_request_param("queue_id"), with_item_counts=False
+    )
     perm = _review_queue_permission(queue, username)
     if not perm.can_read:
         return False
@@ -5818,7 +5830,7 @@ def validate_can_view_review_queue_by_name():
     if perm.can_manage:
         return True
     queue = _get_tracking_store().get_review_queue_by_name(
-        experiment_id, name=_get_request_param("name")
+        experiment_id, name=_get_request_param("name"), with_item_counts=False
     )
     return _review_queue_has_member(queue, username) or (
         perm.can_update and _is_review_queue_owner(queue, username)
@@ -5827,7 +5839,9 @@ def validate_can_view_review_queue_by_name():
 
 def validate_can_set_review_queue_item_assignees():
     username = authenticate_request().username
-    queue = _get_tracking_store().get_review_queue(_get_request_param("queue_id"))
+    queue = _get_tracking_store().get_review_queue(
+        _get_request_param("queue_id"), with_item_counts=False
+    )
     return _can_own_or_manage_review_queue(queue, username)
 
 
@@ -5835,7 +5849,9 @@ def validate_can_review_queue_item():
     # Submitting / reopening review work: EDIT on the queue plus membership in its
     # assigned-user pool (even a manager must assign themselves first).
     username = authenticate_request().username
-    queue = _get_tracking_store().get_review_queue(_get_request_param("queue_id"))
+    queue = _get_tracking_store().get_review_queue(
+        _get_request_param("queue_id"), with_item_counts=False
+    )
     perm = _review_queue_permission(queue, username)
     return perm.can_update and _review_queue_has_member(queue, username)
 
