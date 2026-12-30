@@ -7,6 +7,7 @@ from typing import Any
 import yaml
 
 from mlflow.store.tracking.file_store import FileStore
+from mlflow.utils.file_utils import read_file
 
 _logger = logging.getLogger(__name__)
 
@@ -94,7 +95,7 @@ def read_tag_files(tag_dir: Path) -> dict[str, str]:
         if not p.is_file():
             continue
         key = p.relative_to(tag_dir).as_posix()
-        result[key] = (tag_dir / key).read_text(encoding="utf-8")
+        result[key] = read_file(tag_dir, key)
     return result
 
 
