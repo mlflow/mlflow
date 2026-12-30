@@ -10,6 +10,7 @@ from click.testing import CliRunner
 import mlflow
 from mlflow.cli.scorer_alignment import (
     _is_test_trace,
+    _labeled_traces,
     _queue_traces_for_review,
     _review_input,
     align_scorer,
@@ -23,6 +24,8 @@ from mlflow.genai.databricks.review_queues import _client as review_client
 from mlflow.genai.judges import make_judge, optimizers
 from mlflow.genai.scorers import Safety, get_scorer, make_scorer_ensemble
 from mlflow.mcp.server import fn_wrapper, get_input_schema
+from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
+from mlflow.tracking import MlflowClient
 from mlflow.tracking._tracking_service.utils import _use_tracking_uri
 
 
@@ -174,6 +177,39 @@ def test_align_uses_labeled_traces_outside_recent_window(
     current = get_scorer(name="quality", experiment_id=experiment)
     assert current.instructions == (candidate_text if registered else baseline_text)
     assert not review_queues.list_review_queues(experiment_id=experiment)
+
+
+def test_labeled_traces_fall_back_when_server_rejects_feedback_filter(experiment, monkeypatch):
+    _register_scorer(experiment)
+    labeled = {_trace(i, human="YES", tag="keep") for i in range(3, 6)}
+    _trace(6, tag="keep")
+    _trace(7, human="YES", tag="other")
+    search = MlflowClient.search_traces
+    filters = []
+
+    def reject_feedback_filter(self, *args, **kwargs):
+        filters.append(kwargs["filter_string"])
+        if "feedback." in kwargs["filter_string"]:
+            raise MlflowException("Invalid table name feedback", INVALID_PARAMETER_VALUE)
+        return search(self, *args, **kwargs)
+
+    monkeypatch.setattr(MlflowClient, "search_traces", reject_feedback_filter)
+    traces = _labeled_traces(
+        experiment_id=experiment, scorer_name="quality", filter_string="tag.group = 'keep'"
+    )
+    assert {t.info.trace_id for t in traces} == labeled
+    assert filters == [
+        "feedback.`quality` IS NOT NULL AND tag.group = 'keep'",
+        "tag.group = 'keep'",
+    ]
+
+
+def test_labeled_traces_reraise_other_search_errors(experiment, monkeypatch):
+    monkeypatch.setattr(
+        MlflowClient, "search_traces", mock.Mock(side_effect=MlflowException("boom"))
+    )
+    with pytest.raises(MlflowException, match="boom"):
+        _labeled_traces(experiment_id=experiment, scorer_name="quality")
 
 
 def test_align_requires_ten_test_traces(experiment, model_calls, monkeypatch):

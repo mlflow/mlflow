@@ -18,7 +18,7 @@ from mlflow.genai.evaluation.comparison.paired_comparison import _compare_paired
 from mlflow.genai.evaluation.comparison.significance_tests import _bootstrap_mean_ci
 from mlflow.genai.judges.base import Judge
 from mlflow.genai.scorers.registry import get_scorer
-from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST, ErrorCode
+from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, RESOURCE_DOES_NOT_EXIST, ErrorCode
 from mlflow.store.entities import PagedList
 from mlflow.store.tracking import SEARCH_TRACES_DEFAULT_MAX_RESULTS
 from mlflow.tracing.fluent import search_traces
@@ -139,15 +139,27 @@ def _labeled_traces(
     feedback_filter = f"feedback.`{scorer_name}` IS NOT NULL"
     if filter_string:
         feedback_filter = f"{feedback_filter} AND {filter_string}"
+    filters = [feedback_filter, filter_string]  # fallback is used once the server rejects the first
 
     def page(size: int, token: str | None) -> PagedList[Trace]:
-        result = client.search_traces(
-            locations=[experiment_id],
-            filter_string=feedback_filter,
-            include_spans=True,
-            max_results=SEARCH_TRACES_DEFAULT_MAX_RESULTS,
-            page_token=token,
-        )
+        def search(f: str | None) -> PagedList[Trace]:
+            return client.search_traces(
+                locations=[experiment_id],
+                filter_string=f,
+                include_spans=True,
+                max_results=SEARCH_TRACES_DEFAULT_MAX_RESULTS,
+                page_token=token,
+            )
+
+        try:
+            result = search(filters[0])
+        except MlflowException as e:
+            # Databricks experiments without UC trace storage reject `feedback.` filters. The
+            # `_label` check below already drops unlabeled traces, so search without the clause.
+            if e.error_code != ErrorCode.Name(INVALID_PARAMETER_VALUE) or len(filters) == 1:
+                raise
+            filters.pop(0)
+            result = search(filters[0])
         labeled = [t for t in result if _label(t, scorer_name) is not None]
         return PagedList(labeled[:size], result.token)
 
