@@ -1,8 +1,9 @@
 import functools
 import json
 import logging
+from collections import Counter
 from dataclasses import asdict
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlparse, urlunparse
 
 import pydantic
@@ -43,6 +44,7 @@ from mlflow.genai.judges.utils import (
     invoke_judge_model,
     validate_judge_model,
 )
+from mlflow.genai.judges.utils.prompt_utils import is_pydantic_model_type
 from mlflow.genai.scorers.base import (
     _SERIALIZATION_VERSION,
     ScorerKind,
@@ -61,6 +63,9 @@ from mlflow.genai.utils.trace_utils import (
 from mlflow.prompt.constants import PROMPT_TEMPLATE_VARIABLE_PATTERN, PROMPT_TEXT_DISPLAY_LIMIT
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
 from mlflow.tracing.constant import TraceMetadataKey
+
+if TYPE_CHECKING:
+    from mlflow.genai.judges.tools.base import JudgeTool
 
 _logger = logging.getLogger(__name__)
 
@@ -116,6 +121,8 @@ class InstructionsJudge(Judge):
     _base_url: str | None = PrivateAttr(default=None)
     _extra_headers: dict[str, str] | None = PrivateAttr(default=None)
     _include_timing_in_conversation: bool = PrivateAttr(default=False)
+    _max_iterations: int | None = PrivateAttr(default=None)
+    _tools: list["JudgeTool"] | None = PrivateAttr(default=None)
     _model_api: ModelAPI = PrivateAttr(default=ModelAPI.DEFAULT)
     _model_api_mode: ModelAPI = PrivateAttr(default=ModelAPI.CHAT_COMPLETIONS)
     # Set by built-in features that run their own judge (e.g. issue detection's triage judge), so
@@ -136,6 +143,8 @@ class InstructionsJudge(Judge):
         extra_headers: dict[str, str] | None = None,
         include_timing_in_conversation: bool = False,
         model_api: ModelAPI | str = ModelAPI.DEFAULT,
+        max_iterations: int | None = None,
+        tools: list["JudgeTool"] | None = None,
         **kwargs,
     ):
         """
@@ -148,7 +157,8 @@ class InstructionsJudge(Judge):
             description: A description of what the judge evaluates
             feedback_value_type: Optional type for the 'value' field in the Feedback response.
                            Default is str. Supported types (FeedbackValueType): int, float,
-                           str, bool, Literal types, as well as a dict and list of these types.
+                           str, bool, Literal types, a dict and list of these types, or a pydantic
+                           BaseModel subclass.
             generate_rationale_first: Whether to generate rationale before the final value
             include_tool_calls_in_conversation: If True, include tool call information from
                            TOOL type spans when extracting conversation from session traces.
@@ -168,6 +178,14 @@ class InstructionsJudge(Judge):
                            latency-aware evaluation. Default is False for backward compatibility.
             model_api: API route to use for the model. ``ModelAPI.DEFAULT`` selects the
                            provider's usual route and detects System One Gateway endpoints.
+            max_iterations: Optional cap on this judge's tool-calling loop. None uses the
+                           ``MLFLOW_JUDGE_MAX_ITERATIONS`` environment variable. Must be a
+                           positive integer. A registered judge stores this value, so it also
+                           replaces the environment limit when the judge runs server-side.
+            tools: Optional tools offered to a ``{{ trace }}`` judge. None offers every
+                           registered tool; an empty list offers none (including when a
+                           judge falls back to trace mode). A judge with custom tools cannot be
+                           serialized or registered.
             kwargs: Additional configuration parameters
         """
         aggregations = kwargs.pop("aggregations", None)
@@ -201,6 +219,32 @@ class InstructionsJudge(Judge):
                         error_code=INVALID_PARAMETER_VALUE,
                     )
 
+        if max_iterations is not None and (
+            isinstance(max_iterations, bool)
+            or not isinstance(max_iterations, int)
+            or max_iterations < 1
+        ):
+            raise MlflowException(
+                f"max_iterations must be a positive integer, got {max_iterations!r}",
+                error_code=INVALID_PARAMETER_VALUE,
+            )
+        if tools is not None:
+            # Imported here because the tools package loads every built-in tool.
+            from mlflow.genai.judges.tools.base import JudgeTool
+
+            if not isinstance(tools, list) or not all(isinstance(t, JudgeTool) for t in tools):
+                raise MlflowException(
+                    "tools must be a list of JudgeTool instances",
+                    error_code=INVALID_PARAMETER_VALUE,
+                )
+            counts = Counter(t.name for t in tools)
+            if duplicates := sorted(n for n, count in counts.items() if count > 1):
+                raise MlflowException(
+                    f"tools must have unique names, got duplicates: {duplicates}",
+                    error_code=INVALID_PARAMETER_VALUE,
+                )
+            tools = list(tools)
+
         self._instructions = instructions
         self._model = model or get_default_model()
         self._feedback_value_type = feedback_value_type
@@ -211,6 +255,8 @@ class InstructionsJudge(Judge):
         self._extra_headers = extra_headers
         self._include_timing_in_conversation = include_timing_in_conversation
         self._model_api = model_api
+        self._max_iterations = max_iterations
+        self._tools = tools
 
         # NB: We create a dummy PromptVersion here to leverage its existing template variable
         # extraction logic. This allows us to reuse the well-tested regex patterns and variable
@@ -241,6 +287,12 @@ class InstructionsJudge(Judge):
                 f"{custom_template_variables}. "
                 f"Only the following variables are allowed: {allowed_vars}",
                 error_code=INVALID_PARAMETER_VALUE,
+            )
+
+        if tools == [] and self._TEMPLATE_VARIABLE_TRACE in self._ordered_template_variables:
+            _logger.warning(
+                f"Judge '{name}' uses {{{{ trace }}}} but has `tools=[]`. The trace can only be "
+                "read through tools, so the judge will not be able to inspect it."
             )
 
         self._validate_model_format()
@@ -670,6 +722,12 @@ class InstructionsJudge(Judge):
 
         if is_fallback_to_trace_mode:
             _logger.debug("Using trace-based (agentic) judge mode via fallback.")
+            if self._tools == []:
+                _logger.warning(
+                    f"Judge '{self.name}' fell back to trace-based mode but has `tools=[]`. "
+                    "The trace can only be read through tools, so the judge will not be able "
+                    "to inspect it."
+                )
         elif is_trace_based:
             _logger.debug("Using trace-based (agentic) judge mode.")
         else:
@@ -696,6 +754,11 @@ class InstructionsJudge(Judge):
                     content=self._build_user_message(inputs, outputs, expectations, conversation),
                 ),
             ]
+            tool_registry = None
+            if is_trace_based and self._tools is not None:
+                from mlflow.genai.judges.tools.registry import JudgeToolRegistry
+
+                tool_registry = JudgeToolRegistry(self._tools)
             return invoke_judge_model(
                 model_uri=self._model,
                 prompt=messages,
@@ -706,6 +769,9 @@ class InstructionsJudge(Judge):
                 inference_params=self._inference_params,
                 base_url=self._base_url,
                 extra_headers=self._extra_headers,
+                model_api=self._model_api_mode,
+                max_iterations=self._max_iterations if is_trace_based else None,
+                tool_registry=tool_registry,
             )
 
         if self._model_api_mode is ModelAPI.DECISIONS:
@@ -783,6 +849,20 @@ class InstructionsJudge(Judge):
                 raise
         else:
             feedback = _invoke_chat()
+
+        if is_pydantic_model_type(self._feedback_value_type) and feedback.error is None:
+            try:
+                # Validate as JSON so strict models accept JSON-typed values (date, UUID, tuple).
+                answer = self._feedback_value_type.model_validate_json(json.dumps(feedback.value))
+                # Feedback values are logged as JSON, so keep the plain dict, not the model. Use
+                # the aliases so the keys match the schema the model was asked to answer in.
+                feedback.value = answer.model_dump(mode="json", by_alias=True)
+            except Exception as e:
+                # Also wraps errors a user validator or serializer raises that pydantic doesn't
+                # (e.g. TypeError).
+                raise MlflowException(
+                    f"Judge answer does not match {self._feedback_value_type.__name__}: {e}"
+                ) from e
 
         # Surface the judge instructions in assessment metadata so the UI can
         # show the criterion that was evaluated alongside each result.
@@ -1052,12 +1132,32 @@ class InstructionsJudge(Judge):
             f"Only string, integer, number, boolean, object, and array are supported."
         )
 
+    def _raise_if_custom_tools(self) -> None:
+        if self._tools is not None:
+            raise MlflowException.invalid_parameter_value(
+                f"Judge '{self.name}' was created with custom `tools`, which cannot be "
+                "serialized or registered. Create the judge without `tools`, or register "
+                "the tools globally with `register_judge_tool`."
+            )
+
+    def _check_can_be_registered(self, error_message: str | None = None) -> None:
+        # Runs before register() deep-copies the judge, which can fail on unpicklable tools.
+        self._raise_if_custom_tools()
+        super()._check_can_be_registered(error_message)
+
     def model_dump(self, **kwargs) -> dict[str, Any]:
         """Override model_dump to serialize as a SerializedScorer."""
+        self._raise_if_custom_tools()
         pydantic_data = {
             "instructions": self._instructions,
             "model": self._model,
         }
+        if is_pydantic_model_type(self._feedback_value_type):
+            raise MlflowException.invalid_parameter_value(
+                f"Judge '{self.name}' uses a pydantic BaseModel feedback_value_type "
+                f"({self._feedback_value_type.__name__}) and cannot be serialized or registered. "
+                "Use a primitive, Literal, dict or list feedback_value_type to register it."
+            )
         if self._feedback_value_type is not None:
             pydantic_data["feedback_value_type"] = self._serialize_feedback_value_type(
                 self._feedback_value_type
@@ -1072,6 +1172,8 @@ class InstructionsJudge(Judge):
             pydantic_data["generate_rationale_first"] = self._generate_rationale_first
         if self._include_timing_in_conversation:
             pydantic_data["include_timing_in_conversation"] = self._include_timing_in_conversation
+        if self._max_iterations is not None:
+            pydantic_data["max_iterations"] = self._max_iterations
 
         serialized_scorer = SerializedScorer(
             name=self.name,

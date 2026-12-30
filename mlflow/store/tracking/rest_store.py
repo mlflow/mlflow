@@ -909,7 +909,7 @@ class RestStore(
             assessment.rationale = rationale
             mask.paths.append("rationale")
         if metadata is not None:
-            assessment.metadata.update(metadata)
+            assessment.metadata.update({k: str(v) for k, v in metadata.items()})
             mask.paths.append("metadata")
 
         req_body = message_to_json(update)
@@ -1366,7 +1366,7 @@ class RestStore(
         )
         return ReviewQueue.from_proto(response_proto.review_queue)
 
-    def get_review_queue(self, queue_id):
+    def get_review_queue(self, queue_id, *, with_item_counts=True):
         from mlflow.genai.review_queues import ReviewQueue
 
         req = GetReviewQueue(queue_id=queue_id)
@@ -1377,7 +1377,7 @@ class RestStore(
         )
         return ReviewQueue.from_proto(response_proto.review_queue)
 
-    def get_review_queue_by_name(self, experiment_id, *, name):
+    def get_review_queue_by_name(self, experiment_id, *, name, with_item_counts=True):
         from mlflow.genai.review_queues import ReviewQueue
 
         req = GetReviewQueueByName(experiment_id=str(experiment_id), name=name)

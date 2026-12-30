@@ -47,7 +47,7 @@ The migration tool transfers **all metadata** stored in the file-based backend:
 | Datasets       | Datasets, inputs, input tags                             |
 | Run I/O        | Model inputs (run → model), model outputs (run → model)  |
 | Traces         | Trace info, trace tags, trace request metadata           |
-| Assessments    | Assessments (feedback, expectations)                     |
+| Assessments    | Assessments (feedback, expectations, issue references)   |
 | Logged Models  | Logged models, tags                                      |
 | Model Registry | Registered models, model versions, tags, aliases         |
 | Prompts        | Prompts (stored as registered models and model versions) |
@@ -79,6 +79,7 @@ The migration tool preserves your data exactly as it was in the FileStore. No ti
 
 ## Important Notes
 
+- **One logged model metric per run, timestamp, and step.** The database stores one value for each combination of logged model, metric name, run, timestamp, and step. If the FileStore has several, only the largest is migrated, and a warning is logged if they belong to different datasets. The run's own metric history keeps every distinct value.
 - **Target database must be empty.** The migration tool refuses to write to a database that already contains data to prevent conflicts. If the target file already exists, you will be prompted to overwrite it.
 - **SQLite only.** The migration tool only supports SQLite as the target database. FileStore generates large experiment IDs that exceed the 32-bit integer limit enforced by PostgreSQL and MySQL, but SQLite handles them natively.
 

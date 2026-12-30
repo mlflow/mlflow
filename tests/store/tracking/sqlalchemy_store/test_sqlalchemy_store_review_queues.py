@@ -410,6 +410,114 @@ def test_list_review_queues_pagination(store):
     assert len(all_ids) == 5
 
 
+def _fill_queue(store, queue_id, *, pending, complete):
+    item_ids = [f"tr-{i}" for i in range(pending + complete)]
+    store.add_items_to_review_queue(queue_id, item_ids=item_ids)
+    for item_id in item_ids[pending:]:
+        store.set_review_queue_item_status(
+            queue_id, item_id=item_id, status="complete", completed_by="bob"
+        )
+
+
+def test_get_and_list_review_queues_return_item_counts(store):
+    exp_id = _create_experiments(store, "item_counts")
+    full = store.create_review_queue(exp_id, name="full", queue_type="custom")
+    empty = store.create_review_queue(exp_id, name="empty", queue_type="custom")
+    _fill_queue(store, full.queue_id, pending=3, complete=2)
+
+    expected = {full.queue_id: (5, 3), empty.queue_id: (0, 0)}
+    fetched = [store.get_review_queue(queue_id) for queue_id in expected]
+    fetched += [store.get_review_queue_by_name(exp_id, name=name) for name in ("full", "empty")]
+    listed = store.list_review_queues(exp_id)
+    assert len(listed) == 2
+    for read in [*fetched, *listed]:
+        assert (read.total_item_count, read.pending_item_count) == expected[read.queue_id]
+        # Zero counts are set on the proto, not left absent.
+        proto = read.to_proto()
+        assert proto.HasField("total_item_count")
+        assert proto.HasField("pending_item_count")
+
+
+def test_item_counts_follow_status_changes(store):
+    exp_id = _create_experiments(store, "item_counts_status")
+    queue = store.create_review_queue(exp_id, name="q", queue_type="custom")
+    _fill_queue(store, queue.queue_id, pending=3, complete=2)
+
+    store.set_review_queue_item_status(
+        queue.queue_id, item_id="tr-0", status="complete", completed_by="bob"
+    )
+
+    fetched = store.get_review_queue(queue.queue_id)
+    assert (fetched.total_item_count, fetched.pending_item_count) == (5, 2)
+
+
+def test_list_review_queues_loads_item_counts_in_one_query(store):
+    exp_id = _create_experiments(store, "item_counts_batched")
+    for i in range(20):
+        queue = store.create_review_queue(exp_id, name=f"q{i}", queue_type="custom")
+        store.add_items_to_review_queue(
+            queue.queue_id, item_ids=[f"tr-{j}" for j in range(i % 3 + 1)]
+        )
+
+    count_queries = []
+
+    def capture_count(_conn, _cursor, statement, *_args):
+        if "count(" in statement.lower() and SqlReviewQueueItem.__tablename__ in statement:
+            count_queries.append(statement)
+
+    event.listen(store.engine, "before_cursor_execute", capture_count)
+    try:
+        queues = store.list_review_queues(exp_id)
+    finally:
+        event.remove(store.engine, "before_cursor_execute", capture_count)
+
+    assert len(count_queries) == 1
+    assert {q.name: q.total_item_count for q in queues} == {f"q{i}": i % 3 + 1 for i in range(20)}
+    assert all(q.pending_item_count == q.total_item_count for q in queues)
+
+
+def test_get_review_queue_without_item_counts_skips_count_query(store):
+    exp_id = _create_experiments(store, "item_counts_skipped")
+    queue = store.create_review_queue(exp_id, name="q", queue_type="custom")
+    _fill_queue(store, queue.queue_id, pending=2, complete=1)
+
+    count_queries = []
+
+    def capture_count(_conn, _cursor, statement, *_args):
+        if "count(" in statement.lower() and SqlReviewQueueItem.__tablename__ in statement:
+            count_queries.append(statement)
+
+    event.listen(store.engine, "before_cursor_execute", capture_count)
+    try:
+        fetched = [
+            store.get_review_queue(queue.queue_id, with_item_counts=False),
+            store.get_review_queue_by_name(exp_id, name="q", with_item_counts=False),
+        ]
+    finally:
+        event.remove(store.engine, "before_cursor_execute", capture_count)
+
+    assert count_queries == []
+    for read in fetched:
+        assert read.queue_id == queue.queue_id
+        assert read.total_item_count is None
+        assert read.pending_item_count is None
+
+
+def test_create_update_and_get_or_create_leave_item_counts_unset(store):
+    exp_id = _create_experiments(store, "item_counts_unset")
+    created = store.create_review_queue(exp_id, name="q", queue_type="custom")
+    updated = store.update_review_queue(created.queue_id, name="renamed")
+    user_queue = store.get_or_create_user_queue(exp_id, user="alice")
+    _fill_queue(store, user_queue.queue_id, pending=1, complete=0)
+    # The second call returns the existing queue, not a newly created one.
+    existing_user_queue = store.get_or_create_user_queue(exp_id, user="alice")
+    assert existing_user_queue.queue_id == user_queue.queue_id
+    for queue in (created, updated, user_queue, existing_user_queue):
+        assert queue.total_item_count is None
+        assert queue.pending_item_count is None
+        assert not queue.to_proto().HasField("total_item_count")
+
+
 # --------------------------------------------------------------------------
 # Update
 # --------------------------------------------------------------------------

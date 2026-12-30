@@ -1838,6 +1838,7 @@ def test_filter_experiment_ids_respects_workspace_permissions(
     store = workspace_permission_setup["store"]
     username = workspace_permission_setup["username"]
     monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
+    monkeypatch.setattr(auth_module, "_auth_initialized", True)
 
     experiment_ids = ["exp-1", "exp-2"]
     assert auth_module.filter_experiment_ids(experiment_ids) == experiment_ids
@@ -1852,6 +1853,7 @@ def test_filter_experiment_ids_role_wildcard_grant(workspace_permission_setup, m
     username = workspace_permission_setup["username"]
     user_id = store.get_user(username).id
     monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
+    monkeypatch.setattr(auth_module, "_auth_initialized", True)
     # Start from NO_PERMISSIONS: workspace fallback would exclude everything.
     _set_workspace_permission(store, username, NO_PERMISSIONS.name)
 
@@ -1872,6 +1874,7 @@ def test_filter_experiment_ids_role_specific_grant(workspace_permission_setup, m
     username = workspace_permission_setup["username"]
     user_id = store.get_user(username).id
     monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
+    monkeypatch.setattr(auth_module, "_auth_initialized", True)
     _set_workspace_permission(store, username, NO_PERMISSIONS.name)
 
     role = store.create_role(name="exp-1-reader", workspace="team-a")
@@ -1894,6 +1897,7 @@ def test_filter_experiment_ids_workspace_scope_role(
     username = workspace_permission_setup["username"]
     user_id = store.get_user(username).id
     monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
+    monkeypatch.setattr(auth_module, "_auth_initialized", True)
     _set_workspace_permission(store, username, NO_PERMISSIONS.name)
 
     role = store.create_role(name="ws-user", workspace="team-a")
@@ -8960,7 +8964,7 @@ def _run_queue_by_name(monkeypatch, experiment_id, queue_users):
         monkeypatch.setattr(
             auth_module._get_tracking_store(),
             "get_review_queue_by_name",
-            lambda _exp, name: queue,
+            lambda _exp, name, with_item_counts=True: queue,
             raising=False,
         )
         return auth_module.validate_can_view_review_queue_by_name()

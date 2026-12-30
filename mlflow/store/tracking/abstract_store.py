@@ -1699,8 +1699,13 @@ class AbstractStore(
         raise NotImplementedError(self.__class__.__name__)
 
     @requires_sql_backend
-    def get_review_queue(self, queue_id: str) -> "ReviewQueue":
+    def get_review_queue(self, queue_id: str, *, with_item_counts: bool = True) -> "ReviewQueue":
         """Fetch a review queue by its server-generated ID.
+
+        Args:
+            queue_id: The queue ID.
+            with_item_counts: If False, skip loading ``total_item_count`` and
+                ``pending_item_count`` (left as ``None``).
 
         Raises:
             MlflowException(RESOURCE_DOES_NOT_EXIST): if no queue has the given ID.
@@ -1708,8 +1713,16 @@ class AbstractStore(
         raise NotImplementedError(self.__class__.__name__)
 
     @requires_sql_backend
-    def get_review_queue_by_name(self, experiment_id: str, *, name: str) -> "ReviewQueue":
+    def get_review_queue_by_name(
+        self, experiment_id: str, *, name: str, with_item_counts: bool = True
+    ) -> "ReviewQueue":
         """Fetch a review queue by ``(experiment_id, name)``.
+
+        Args:
+            experiment_id: The experiment ID.
+            name: The queue name (matched case-insensitively).
+            with_item_counts: If False, skip loading ``total_item_count`` and
+                ``pending_item_count`` (left as ``None``).
 
         Raises:
             MlflowException(RESOURCE_DOES_NOT_EXIST): if no queue matches.

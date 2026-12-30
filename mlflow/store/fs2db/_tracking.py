@@ -38,7 +38,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from mlflow.entities import RunStatus
+from mlflow.entities import Metric, RunStatus
 from mlflow.entities.assessment import ExpectationValue, FeedbackValue, IssueReferenceValue
 from mlflow.entities.logged_model_status import LoggedModelStatus
 from mlflow.exceptions import MlflowException
@@ -316,10 +316,9 @@ def migrate_datasets(session: Session, mlruns: Path, stats: MigrationStats) -> N
 def _migrate_datasets_for_experiment(
     session: Session, exp_dir: Path, exp_id: int, stats: MigrationStats
 ) -> None:
+    # This directory exists only if a dataset input was logged. Don't return early when it's
+    # missing, since runs can still have model inputs.
     datasets_dir = exp_dir / FileStore.DATASETS_FOLDER_NAME
-    if not datasets_dir.is_dir():
-        return
-
     dataset_uuid_map: dict[str, str] = {}  # dataset_dir_name -> dataset_uuid
 
     for ds_dir_name in list_subdirs(datasets_dir):
@@ -774,9 +773,13 @@ def _migrate_logged_model_metrics(
     session: Session, metrics_dir: Path, model_id: str, exp_id: int, stats: MigrationStats
 ) -> None:
     all_metrics = read_metric_lines(metrics_dir)
+    run_exp_ids: dict[str, int] = {}
 
     for key, lines in all_metrics.items():
-        seen: set[tuple[Any, ...]] = set()
+        # The primary key excludes the value and dataset, so FileStore can have several records for
+        # one row. Keep the largest value, which is what FileStore returns on read.
+        metrics: dict[tuple[int, int, str], Metric] = {}
+        has_dataset_conflict = False
         for line in lines:
             # Format: timestamp value step run_id [dataset_name dataset_digest]
             match line.strip().split(" "):
@@ -791,25 +794,55 @@ def _migrate_logged_model_metrics(
                     )
                     continue
 
-            # Normalize NaN to None because NaN != NaN
-            value = None if math.isnan(float(val)) else float(val)
-            metric_id = (int(ts), int(step), run_id, value, dataset_name, dataset_digest)
-            if metric_id in seen:
-                continue
-            seen.add(metric_id)
+            metric = Metric(
+                key=key,
+                value=float(val),
+                timestamp=int(ts),
+                step=int(step),
+                dataset_name=dataset_name,
+                dataset_digest=dataset_digest,
+                run_id=run_id,
+            )
+            row_key = (metric.timestamp, metric.step, metric.run_id)
+            existing = metrics.setdefault(row_key, metric)
+            if (metric.dataset_name, metric.dataset_digest) != (
+                existing.dataset_name,
+                existing.dataset_digest,
+            ):
+                has_dataset_conflict = True
+            if metric.value > existing.value:
+                metrics[row_key] = metric
+
+        if has_dataset_conflict:
+            _logger.warning(
+                "Metric '%s' of logged model '%s' has records for different datasets with the "
+                "same run, timestamp, and step. The database can store only one of them, so only "
+                "the record with the largest value was migrated.",
+                key,
+                model_id,
+            )
+
+        for metric in metrics.values():
+            # Like `SqlAlchemyStore`, store the experiment of the run that logged the metric, which
+            # can differ from the model's. Fall back to the model's if the run wasn't migrated.
+            if metric.run_id not in run_exp_ids:
+                run_exp_id = (
+                    session.query(SqlRun.experiment_id).filter_by(run_uuid=metric.run_id).scalar()
+                )
+                run_exp_ids[metric.run_id] = exp_id if run_exp_id is None else run_exp_id
 
             session.add(
                 SqlLoggedModelMetric(
                     model_id=model_id,
                     metric_name=key,
-                    metric_timestamp_ms=int(ts),
-                    metric_step=int(step),
-                    metric_value=value,
-                    experiment_id=exp_id,
-                    run_id=run_id,
+                    metric_timestamp_ms=metric.timestamp,
+                    metric_step=metric.step,
+                    metric_value=None if math.isnan(metric.value) else metric.value,
+                    experiment_id=run_exp_ids[metric.run_id],
+                    run_id=metric.run_id,
                     dataset_uuid=None,
-                    dataset_name=dataset_name,
-                    dataset_digest=dataset_digest,
+                    dataset_name=metric.dataset_name,
+                    dataset_digest=metric.dataset_digest,
                 )
             )
             stats.logged_model_metrics += 1

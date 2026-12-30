@@ -796,6 +796,7 @@ class Scorer(BaseModel):
                         "include_timing_in_conversation", False
                     ),
                     inference_params=data.get("inference_params"),
+                    max_iterations=data.get("max_iterations"),
                     model_api=data.get("model_api"),
                     aggregations=serialized.aggregations,
                     session_level=serialized.session_level,

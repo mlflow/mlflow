@@ -6594,18 +6594,47 @@ class SqlAlchemyStore(
             schemas_by_queue[row.queue_id].append(row.schema_id)
         return schemas_by_queue
 
-    def _hydrate_review_queues(self, session, sql_queues):
+    def _load_item_counts_by_queue(self, session, queue_ids):
+        """Map queue_id -> (total, pending) item counts with one grouped COUNT."""
+        from mlflow.genai.review_queues import ReviewStatus
+
+        counts_by_queue = dict.fromkeys(queue_ids, (0, 0))
+        if not queue_ids:
+            return counts_by_queue
+        is_pending = SqlReviewQueueItem.status == str(ReviewStatus.PENDING)
+        rows = (
+            session
+            .query(
+                SqlReviewQueueItem.queue_id,
+                func.count(),
+                func.sum(case((is_pending, 1), else_=0)),
+            )
+            .filter(SqlReviewQueueItem.queue_id.in_(queue_ids))
+            .group_by(SqlReviewQueueItem.queue_id)
+            .all()
+        )
+        for queue_id, total, pending in rows:
+            # int(): some dialects (e.g. MySQL) return SUM as Decimal.
+            counts_by_queue[queue_id] = (int(total), int(pending))
+        return counts_by_queue
+
+    def _hydrate_review_queues(self, session, sql_queues, *, with_item_counts=False):
         """Convert queue rows to entities, batch-loading their association sets."""
         queue_ids = [q.queue_id for q in sql_queues]
         users_by_queue = self._load_users_by_queue(session, queue_ids)
         schemas_by_queue = self._load_schema_ids_by_queue(session, queue_ids)
-        return [
+        queues = [
             q.to_mlflow_entity(
                 users=users_by_queue[q.queue_id],
                 schema_ids=schemas_by_queue[q.queue_id],
             )
             for q in sql_queues
         ]
+        if with_item_counts:
+            counts_by_queue = self._load_item_counts_by_queue(session, queue_ids)
+            for queue in queues:
+                queue.total_item_count, queue.pending_item_count = counts_by_queue[queue.queue_id]
+        return queues
 
     def _validate_schema_ids_exist(self, session, experiment_id, schema_ids):
         """Raise INVALID_PARAMETER_VALUE if any schema id isn't in the experiment.
@@ -6769,7 +6798,10 @@ class SqlAlchemyStore(
                 raise
             # Lost the create race (or the queue already existed): return the
             # single existing user queue, keeping the call idempotent.
-            existing = self.get_review_queue_by_name(experiment_id, name=name)
+            # Like create's response, leave the item counts unset.
+            existing = self.get_review_queue_by_name(
+                experiment_id, name=name, with_item_counts=False
+            )
             if ReviewQueueType(existing.queue_type) != ReviewQueueType.USER:
                 # A custom queue squatting on this user's name — don't hand it
                 # back as if it were the user's personal queue.
@@ -6780,12 +6812,14 @@ class SqlAlchemyStore(
                 ) from e
             return existing
 
-    def get_review_queue(self, queue_id):
+    def get_review_queue(self, queue_id, *, with_item_counts=True):
         with self.ManagedSessionMaker() as session:
             sql_queue = self._get_sql_review_queue(session, queue_id)
-            return self._hydrate_review_queues(session, [sql_queue])[0]
+            return self._hydrate_review_queues(
+                session, [sql_queue], with_item_counts=with_item_counts
+            )[0]
 
-    def get_review_queue_by_name(self, experiment_id, *, name):
+    def get_review_queue_by_name(self, experiment_id, *, name, with_item_counts=True):
         with self.ManagedSessionMaker() as session:
             self._validate_experiment_exists(session, experiment_id)
             sql_queue = (
@@ -6803,7 +6837,9 @@ class SqlAlchemyStore(
                     f"Review queue with name '{name}' not found for experiment '{experiment_id}'.",
                     error_code=RESOURCE_DOES_NOT_EXIST,
                 )
-            return self._hydrate_review_queues(session, [sql_queue])[0]
+            return self._hydrate_review_queues(
+                session, [sql_queue], with_item_counts=with_item_counts
+            )[0]
 
     def list_review_queues(
         self, experiment_id, *, user=None, item_id=None, max_results=None, page_token=None
@@ -6852,7 +6888,9 @@ class SqlAlchemyStore(
             if len(results) > max_results:
                 results = results[:max_results]
                 next_token = SearchUtils.create_page_token(offset + max_results)
-            return PagedList(self._hydrate_review_queues(session, results), next_token)
+            return PagedList(
+                self._hydrate_review_queues(session, results, with_item_counts=True), next_token
+            )
 
     def update_review_queue(
         self, queue_id, *, users=None, schema_ids=None, name=None, new_owner=None
@@ -7510,9 +7548,9 @@ def _get_logged_model_metric_datasets_filter(
     dataset_filters = []
     for dataset in datasets:
         dataset_filter = SqlLoggedModelMetric.dataset_name == dataset["dataset_name"]
-        if "dataset_digest" in dataset:
+        if (dataset_digest := dataset.get("dataset_digest")) is not None:
             dataset_filter = dataset_filter & (
-                SqlLoggedModelMetric.dataset_digest == dataset["dataset_digest"]
+                SqlLoggedModelMetric.dataset_digest == dataset_digest
             )
         dataset_filters.append(dataset_filter)
     return sqlalchemy.or_(*dataset_filters)

@@ -152,6 +152,7 @@ def send_chat_request(
     num_retries: int,
     fallback_endpoint: str | None = None,
     is_chat_response: Callable[[dict[str, Any]], bool] | None = None,
+    auth: requests.auth.AuthBase | None = None,
 ) -> dict[str, Any]:
     """Send a chat completions request with retry logic.
 
@@ -171,6 +172,8 @@ def send_chat_request(
         is_chat_response: Returns whether a successful JSON response is a chat response of the
             provider. Used only with ``fallback_endpoint``, to tell a chat endpoint from a URL
             that answers 200 to anything. Without it, any JSON object counts.
+        auth: ``requests`` auth handler. By default, ``requests`` uses a matching ``.netrc``
+            entry in place of an ``Authorization`` header.
     """
     base_url = endpoint
     # The fallback endpoint, until it has answered or been ruled out.
@@ -191,6 +194,7 @@ def send_chat_request(
                 headers={"Content-Type": "application/json", **headers},
                 json=payload,
                 timeout=timeout,
+                auth=auth,
             )
 
             if fallback is not None and _is_chat_api_response(resp, is_chat_response):
@@ -211,6 +215,7 @@ def send_chat_request(
                         headers={"Content-Type": "application/json", **headers},
                         json=payload,
                         timeout=timeout,
+                        auth=auth,
                     )
                 except requests.exceptions.RequestException as e:
                     is_transport_error = isinstance(
@@ -355,7 +360,13 @@ def _safe_parse_error(resp: requests.Response) -> str:
 
 def is_context_window_error(error_message: str) -> bool:
     lower = error_message.lower()
-    return "context length" in lower or "too many tokens" in lower or "maximum context" in lower
+    return (
+        "context length" in lower
+        or "too many tokens" in lower
+        or "maximum context" in lower
+        # OpenAI Responses API: "Your input exceeds the context window of this model."
+        or "exceeds the context window" in lower
+    )
 
 
 def is_response_format_error(error_message: str) -> bool:

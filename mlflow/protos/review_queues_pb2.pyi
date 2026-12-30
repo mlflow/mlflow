@@ -111,6 +111,8 @@ class ReviewQueue(_message.Message):
     LAST_UPDATE_TIME_MS_FIELD_NUMBER: _builtins.int
     USERS_FIELD_NUMBER: _builtins.int
     SCHEMA_IDS_FIELD_NUMBER: _builtins.int
+    TOTAL_ITEM_COUNT_FIELD_NUMBER: _builtins.int
+    PENDING_ITEM_COUNT_FIELD_NUMBER: _builtins.int
     queue_id: _builtins.str
     """Server-generated identifier (prefix `rq-`)."""
     experiment_id: _builtins.str
@@ -127,6 +129,16 @@ class ReviewQueue(_message.Message):
     """
     creation_time_ms: _builtins.int
     last_update_time_ms: _builtins.int
+    total_item_count: _builtins.int
+    """Number of items attached to the queue, in any status. Set on GetReviewQueue,
+    GetReviewQueueByName and ListReviewQueues responses; clients that see it
+    unset (other RPCs, or an older server) should fall back to counting via
+    ListReviewQueueItems.
+    """
+    pending_item_count: _builtins.int
+    """Number of attached items whose status is PENDING. Set alongside
+    `total_item_count`.
+    """
     @_builtins.property
     def users(self) -> _containers.RepeatedScalarFieldContainer[_builtins.str]:
         """Assigned-user pool (0..N; exactly one == name for a USER queue)."""
@@ -149,10 +161,12 @@ class ReviewQueue(_message.Message):
         last_update_time_ms: _builtins.int | None = ...,
         users: _abc.Iterable[_builtins.str] | None = ...,
         schema_ids: _abc.Iterable[_builtins.str] | None = ...,
+        total_item_count: _builtins.int | None = ...,
+        pending_item_count: _builtins.int | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _typing.Literal["created_by", b"created_by", "creation_time_ms", b"creation_time_ms", "experiment_id", b"experiment_id", "last_update_time_ms", b"last_update_time_ms", "name", b"name", "queue_id", b"queue_id", "queue_type", b"queue_type"]  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["created_by", b"created_by", "creation_time_ms", b"creation_time_ms", "experiment_id", b"experiment_id", "last_update_time_ms", b"last_update_time_ms", "name", b"name", "pending_item_count", b"pending_item_count", "queue_id", b"queue_id", "queue_type", b"queue_type", "total_item_count", b"total_item_count"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["created_by", b"created_by", "creation_time_ms", b"creation_time_ms", "experiment_id", b"experiment_id", "last_update_time_ms", b"last_update_time_ms", "name", b"name", "queue_id", b"queue_id", "queue_type", b"queue_type", "schema_ids", b"schema_ids", "users", b"users"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["created_by", b"created_by", "creation_time_ms", b"creation_time_ms", "experiment_id", b"experiment_id", "last_update_time_ms", b"last_update_time_ms", "name", b"name", "pending_item_count", b"pending_item_count", "queue_id", b"queue_id", "queue_type", b"queue_type", "schema_ids", b"schema_ids", "total_item_count", b"total_item_count", "users", b"users"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 

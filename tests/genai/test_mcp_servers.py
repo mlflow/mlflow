@@ -335,6 +335,26 @@ def test_register_mcp_server_invalid_semver_skips_discovery():
     mock_discover.assert_not_called()
 
 
+def test_register_mcp_server_invalid_endpoint_remote_skips_discovery():
+    sj = _server_json(
+        "io.github.test/bad-remote-discover",
+        "1.0.0",
+        remotes=[
+            {"type": "streamable-http", "url": "https://mcp.example.com/good"},
+            {"type": "bad-transport", "url": "https://mcp.example.com/bad"},
+        ],
+    )
+    with mock.patch("mlflow.genai.mcp_tool_discovery.discover_mcp_tools") as mock_discover:
+        with pytest.raises(MlflowException, match="Invalid transport_type"):
+            genai.register_mcp_server(
+                server_json=sj,
+                status="active",
+                create_access_endpoints_from_remotes=True,
+                mcp_server_access_headers={"Authorization": "Bearer secret"},
+            )
+    mock_discover.assert_not_called()
+
+
 def test_register_mcp_server_auto_discovers_tools_from_remote():
     sj = _server_json(
         "io.github.test/discover-tools",

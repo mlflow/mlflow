@@ -87,7 +87,7 @@ A row for which `predict_fn` raised (after any retries) is not scored, so it cou
 
 ## Which test is used
 
-When a trace holds several feedbacks of one name (for example, from a scorer that returns a list of feedbacks), they are averaged per trace first, as `mlflow.genai.evaluate` averages them into `<scorer>/mean`. The test is then chosen from the paired values themselves, not from the Python type the scorer returned:
+When a trace holds several feedbacks of one name (for example, from a scorer that returns a list of feedbacks), they are averaged per trace first, as `mlflow.genai.evaluate` averages them into `<scorer>/mean`. As in that metric, feedback that a scorer names after another scorer in the evaluation is left out. Runs evaluated before MLflow recorded this exclusion still include such feedback, so re-evaluate an older baseline if its scorers share names this way. The test is then chosen from the paired values themselves, not from the Python type the scorer returned:
 
 | Paired values of both runs | Test (`method`)                                                                                                                                                                                                                 |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

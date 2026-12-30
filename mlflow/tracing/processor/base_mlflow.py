@@ -265,6 +265,8 @@ class BaseMlflowSpanProcessor(OtelMetricsMixin, SimpleSpanProcessor):
         with self._deduplication_lock:
             with self._trace_manager.get_trace(trace_id) as trace:
                 if trace is not None:
+                    if trace.is_remote_trace:
+                        self._trace_manager.retain_ended_remote_span(span, trace)
                     if span._parent is None:
                         self._update_trace_info(trace, span)
                         # Set the last active trace ID immediately so that

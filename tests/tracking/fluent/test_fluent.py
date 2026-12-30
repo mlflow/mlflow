@@ -198,6 +198,17 @@ def search_runs_output_format(request):
     return request.param
 
 
+def test_get_experiment_id_from_env_when_experiment_is_created_concurrently(monkeypatch):
+    name = "created-concurrently"
+    experiment = mlflow.get_experiment(mlflow.create_experiment(name))
+    monkeypatch.setenv(MLFLOW_EXPERIMENT_NAME.name, name)
+    with mock.patch(
+        "mlflow.tracking.fluent.MlflowClient.get_experiment_by_name",
+        side_effect=[None, experiment],
+    ):
+        assert _get_experiment_id_from_env() == experiment.experiment_id
+
+
 def test_get_experiment_id_from_env(monkeypatch):
     # When no env variables are set
     assert not MLFLOW_EXPERIMENT_NAME.defined

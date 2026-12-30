@@ -4488,7 +4488,9 @@ def filter_experiment_ids(experiment_ids: list[str]) -> list[str]:
     Returns:
         Filtered list of experiment IDs the user can read
     """
-    if not auth_config:
+    # The auth module is importable on servers that run without the basic-auth app, and
+    # ``search_runs_impl`` calls this filter there as well.
+    if not auth_config or not is_auth_enabled():
         return experiment_ids
 
     try:
@@ -4501,8 +4503,8 @@ def filter_experiment_ids(experiment_ids: list[str]) -> list[str]:
         )
         return [exp_id for exp_id in experiment_ids if predicate(exp_id)]
     except (RuntimeError, AttributeError):
-        # Auth system not fully initialized, skip filtering
-        return experiment_ids
+        _logger.exception("Failed to resolve readable experiments for run search; denying access")
+        return []
 
 
 def username_is_sender():
@@ -5597,7 +5599,9 @@ def _review_queue_permission(queue, username: str) -> Permission:
 
 
 def _get_permission_from_review_queue_id() -> Permission:
-    queue = _get_tracking_store().get_review_queue(_get_request_param("queue_id"))
+    queue = _get_tracking_store().get_review_queue(
+        _get_request_param("queue_id"), with_item_counts=False
+    )
     return _review_queue_permission(queue, authenticate_request().username)
 
 
@@ -5732,7 +5736,9 @@ def validate_can_update_review_queue():
     # the owning EDIT user. Reassigning the owner (``new_owner``) is MANAGE-only —
     # an owner cannot transfer their own queue.
     username = authenticate_request().username
-    queue = _get_tracking_store().get_review_queue(_get_request_param("queue_id"))
+    queue = _get_tracking_store().get_review_queue(
+        _get_request_param("queue_id"), with_item_counts=False
+    )
     message = _parse_update_review_queue_request()
     if message.HasField("new_owner"):
         permission = _review_queue_permission(queue, username).can_manage
@@ -5759,7 +5765,9 @@ def enforce_review_queue_name_not_username():
     if validator is validate_can_create_review_queue:
         _reject_create_review_queue_shadowing_user()
     elif validator is validate_can_update_review_queue:
-        queue = _get_tracking_store().get_review_queue(_get_request_param("queue_id"))
+        queue = _get_tracking_store().get_review_queue(
+            _get_request_param("queue_id"), with_item_counts=False
+        )
         _reject_rename_review_queue_shadowing_user(queue, _parse_update_review_queue_request())
 
 
@@ -5778,13 +5786,17 @@ def enforce_model_name_rules():
 
 def validate_can_remove_items_from_review_queue():
     username = authenticate_request().username
-    queue = _get_tracking_store().get_review_queue(_get_request_param("queue_id"))
+    queue = _get_tracking_store().get_review_queue(
+        _get_request_param("queue_id"), with_item_counts=False
+    )
     return _can_delete_or_prune_review_queue(queue, username)
 
 
 def validate_can_delete_review_queue():
     username = authenticate_request().username
-    queue = _get_tracking_store().get_review_queue(_get_request_param("queue_id"))
+    queue = _get_tracking_store().get_review_queue(
+        _get_request_param("queue_id"), with_item_counts=False
+    )
     return _can_delete_or_prune_review_queue(queue, username)
 
 
@@ -5801,7 +5813,9 @@ def validate_can_get_or_create_user_queue():
 
 def validate_can_view_review_queue():
     username = authenticate_request().username
-    queue = _get_tracking_store().get_review_queue(_get_request_param("queue_id"))
+    queue = _get_tracking_store().get_review_queue(
+        _get_request_param("queue_id"), with_item_counts=False
+    )
     perm = _review_queue_permission(queue, username)
     if not perm.can_read:
         return False
@@ -5819,7 +5833,7 @@ def validate_can_view_review_queue_by_name():
     if perm.can_manage:
         return True
     queue = _get_tracking_store().get_review_queue_by_name(
-        experiment_id, name=_get_request_param("name")
+        experiment_id, name=_get_request_param("name"), with_item_counts=False
     )
     return _review_queue_has_member(queue, username) or (
         perm.can_update and _is_review_queue_owner(queue, username)
@@ -5828,7 +5842,9 @@ def validate_can_view_review_queue_by_name():
 
 def validate_can_set_review_queue_item_assignees():
     username = authenticate_request().username
-    queue = _get_tracking_store().get_review_queue(_get_request_param("queue_id"))
+    queue = _get_tracking_store().get_review_queue(
+        _get_request_param("queue_id"), with_item_counts=False
+    )
     return _can_own_or_manage_review_queue(queue, username)
 
 
@@ -5836,7 +5852,9 @@ def validate_can_review_queue_item():
     # Submitting / reopening review work: EDIT on the queue plus membership in its
     # assigned-user pool (even a manager must assign themselves first).
     username = authenticate_request().username
-    queue = _get_tracking_store().get_review_queue(_get_request_param("queue_id"))
+    queue = _get_tracking_store().get_review_queue(
+        _get_request_param("queue_id"), with_item_counts=False
+    )
     perm = _review_queue_permission(queue, username)
     return perm.can_update and _review_queue_has_member(queue, username)
 
@@ -5858,9 +5876,9 @@ def filter_list_review_queues(resp: Response) -> None:
 
     A server admin, or any caller whose governing permission carries EDIT (or MANAGE), sees every
     queue. The list tier is deliberately BROADER than the detail tier -- a row exposes only a
-    queue's name, type, owner, timestamps, assigned users and schema ids, while opening one is
-    separately gated by ``validate_can_view_review_queue``. A READ-only caller sees only queues
-    they are assigned to.
+    queue's name, type, owner, timestamps, assigned users, schema ids and item counts, while
+    opening one is separately gated by ``validate_can_view_review_queue``. A READ-only caller sees
+    only queues they are assigned to.
 
     That deliberate breadth means the two are NOT mirrors: an experiment EDITor is listed queues
     they can neither manage, own, nor belong to, and opening those 403s. Upstream behaves the same
@@ -10320,6 +10338,13 @@ def _get_mcp_server_validator(
             # baseline and the version tier carries the action. Gating the server at the action
             # level here as well would let a version grant narrow but never widen, which is not
             # the tier override the rest of the model implements.
+            if request.method == "PATCH":
+                # `deleted` is a terminal status, so setting it is a delete, not an update. The
+                # handler makes this check on the body it parsed: parsing it here as well could
+                # disagree with the handler (e.g. on deep nesting) and let the delete through.
+                request.state.mcp_server_version_can_delete_recheck = lambda: (
+                    _mcp_server_version_action_allowed(username, name, "delete")
+                )
             return _mcp_server_version_action_allowed(
                 username, name, _mcp_version_action(parts, request.method)
             )

@@ -152,6 +152,29 @@ export function findLastUserMessageIndex(transcript: TranscriptEntry[]): number 
 }
 
 /**
+ * Get the text of messages the user sent while the turn was running.
+ *
+ * `queued_command` attachments mark messages delivered within the turn, unlike
+ * `enqueue` operations, which also cover messages that open the next turn.
+ * Background-task notifications and messages from other agents, channels, or
+ * schedulers use the same attachment but are not user input.
+ */
+export function getMidTurnUserMessages(transcript: TranscriptEntry[], startIdx: number): string[] {
+  return transcript
+    .slice(startIdx)
+    .map((entry) => entry.attachment)
+    .filter(
+      (attachment) =>
+        attachment?.type === 'queued_command' &&
+        attachment.commandMode === 'prompt' &&
+        !attachment.isMeta &&
+        (attachment.origin?.kind ?? 'human') === 'human',
+    )
+    .map((attachment) => extractTextContent(attachment?.prompt ?? ''))
+    .filter((text) => text.trim());
+}
+
+/**
  * Find the final text response from the assistant after the given index.
  */
 export function findFinalAssistantResponse(

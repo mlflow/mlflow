@@ -13,6 +13,7 @@ import type {
   ModelTraceSpanV3,
 } from './ModelTrace.types';
 import { fetchAPI, getAjaxUrl } from './ModelTraceExplorer.request.utils';
+import { encodeAssessmentIdPathSegment } from '../utils/encodeAssessmentIdPathSegment';
 import { createTraceResponseParser, TraceResponseWorkerLostError } from './traceResponseParser';
 import type { TraceResponseParseOptions } from './traceResponseParsing';
 import {
@@ -47,8 +48,11 @@ const fetchTraceJSON = (url: string, signal?: AbortSignal, options?: TraceRespon
   );
 };
 
-export const deleteAssessment = ({ traceId, assessmentId }: { traceId: string; assessmentId: string }) =>
-  fetchAPI(getAjaxUrl(`ajax-api/3.0/mlflow/traces/${traceId}/assessments/${assessmentId}`), 'DELETE');
+export const deleteAssessment = async ({ traceId, assessmentId }: { traceId: string; assessmentId: string }) =>
+  fetchAPI(
+    getAjaxUrl(`ajax-api/3.0/mlflow/traces/${traceId}/assessments/${encodeAssessmentIdPathSegment(assessmentId)}`),
+    'DELETE',
+  );
 
 // these fields are set by the server on create
 export type CreateAssessmentPayload = {
@@ -106,7 +110,7 @@ export type UpdateAssessmentV3Response = {
   assessment: Assessment;
 };
 
-export const updateAssessment = ({
+export const updateAssessment = async ({
   traceId,
   assessmentId,
   payload,
@@ -114,7 +118,12 @@ export const updateAssessment = ({
   traceId: string;
   assessmentId: string;
   payload: UpdateAssessmentPayload;
-}) => fetchAPI(getAjaxUrl(`ajax-api/3.0/mlflow/traces/${traceId}/assessments/${assessmentId}`), 'PATCH', payload);
+}) =>
+  fetchAPI(
+    getAjaxUrl(`ajax-api/3.0/mlflow/traces/${traceId}/assessments/${encodeAssessmentIdPathSegment(assessmentId)}`),
+    'PATCH',
+    payload,
+  );
 
 export type CreateAssessmentV4Response = Assessment;
 
@@ -169,7 +178,7 @@ export type UpdateAssessmentV4Response = Assessment;
  *     - UC Schema location: catalog.schema
  * @param sqlWarehouseId - Optional SQL warehouse ID
  */
-const updateAssessmentV4 = ({
+const updateAssessmentV4 = async ({
   traceId,
   assessmentId,
   payload,
@@ -188,7 +197,7 @@ const updateAssessmentV4 = ({
   const queryParams = new URLSearchParams();
   queryParams.append('update_mask', update_mask);
   const endpointPath = getAjaxUrl(
-    `ajax-api/4.0/mlflow/traces/${serializedLocation}/${traceId}/assessments/${assessmentId}`,
+    `ajax-api/4.0/mlflow/traces/${serializedLocation}/${traceId}/assessments/${encodeAssessmentIdPathSegment(assessmentId)}`,
   );
   const urlWithParams = `${endpointPath}?${queryParams.toString()}`;
   return fetchAPI(urlWithParams, 'PATCH', assessment);
@@ -206,7 +215,7 @@ const updateAssessmentV4 = ({
  *     - UC Schema location: catalog.schema
  * @param sqlWarehouseId - Optional SQL warehouse ID
  */
-const deleteAssessmentV4 = ({
+const deleteAssessmentV4 = async ({
   traceId,
   sqlWarehouseId,
   assessmentId,
@@ -222,7 +231,7 @@ const deleteAssessmentV4 = ({
   const serializedLocation = isString(traceLocation) ? traceLocation : createTraceV4SerializedLocation(traceLocation);
   invariant(serializedLocation, 'Trace location could not be resolved');
   const endpointPath = getAjaxUrl(
-    `ajax-api/4.0/mlflow/traces/${serializedLocation}/${traceId}/assessments/${assessmentId}`,
+    `ajax-api/4.0/mlflow/traces/${serializedLocation}/${traceId}/assessments/${encodeAssessmentIdPathSegment(assessmentId)}`,
   );
   const urlWithParams = `${endpointPath}?${queryParams.toString()}`;
   return fetchAPI(urlWithParams, 'DELETE');

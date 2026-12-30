@@ -7,7 +7,7 @@ This directory provides a **Docker Compose** setup for running **MLflow** locall
 ## Overview
 
 - **MLflow Tracking Server**  
-  Serves the REST API and UI (default: `http://localhost:5000`).
+  Serves the REST API and UI (default: `http://127.0.0.1:5000`).
 
 - **PostgreSQL**  
   Stores MLflow's metadata (experiments, runs, params, metrics).
@@ -120,7 +120,7 @@ docker compose logs -f
 
 Once running:
 
-- Open `http://localhost:5000` (or the port defined in `.env`)
+- Open `http://127.0.0.1:5000` (or the port defined in `.env`)
 
 You can now log runs, metrics, artifacts, and models to your local MLflow instance.
 
@@ -231,7 +231,7 @@ docker compose up -d
 
 - Point your training scripts to this server:
   ```bash
-  export MLFLOW_TRACKING_URI=http://localhost:5000
+  export MLFLOW_TRACKING_URI=http://127.0.0.1:5000
   ```
 - Start logging runs with `mlflow.start_run()` (Python) or the MLflow CLI.
 - Customize the `.env` and `docker-compose.yml` to fit your local workflow (e.g., change image tags, add volumes, etc.).

@@ -1,3 +1,4 @@
+import datetime
 import json
 import sys
 import types
@@ -37,10 +38,12 @@ from mlflow.genai.scorers import Guidelines, Safety
 from mlflow.genai.scorers.base import Scorer, ScorerKind, SerializedScorer
 from mlflow.genai.scorers.registry import _get_scorer_store
 from mlflow.genai.utils.gateway_utils import gateway_caller, get_gateway_caller_headers
+from mlflow.genai.utils.message_utils import pydantic_to_response_format
 from mlflow.genai.utils.trace_utils import _session_level_group
 from mlflow.tracing.constant import TraceMetadataKey
 from mlflow.tracing.utils import build_otel_context
 from mlflow.types.llm import ChatMessage
+from mlflow.utils import AttrDict
 
 
 @pytest.fixture
@@ -131,6 +134,9 @@ def mock_invoke_judge_model(monkeypatch):
         inference_params=None,
         base_url=None,
         extra_headers=None,
+        model_api=None,
+        max_iterations=None,
+        tool_registry=None,
     ):
         # Store call details in list format (for backward compatibility)
         calls.append((model_uri, prompt, assessment_name))
@@ -667,6 +673,9 @@ def test_call_with_trace_supported(mock_trace, monkeypatch):
         inference_params=None,
         base_url=None,
         extra_headers=None,
+        model_api=None,
+        max_iterations=None,
+        tool_registry=None,
     ):
         captured_args.update({
             "model_uri": model_uri,
@@ -1599,6 +1608,9 @@ def test_trace_prompt_augmentation(mock_trace, monkeypatch):
         inference_params=None,
         base_url=None,
         extra_headers=None,
+        model_api=None,
+        max_iterations=None,
+        tool_registry=None,
     ):
         nonlocal captured_prompt
         captured_prompt = prompt
@@ -2331,6 +2343,20 @@ def test_no_fallback_when_trace_has_root_data(mock_invoke_judge_model):
     # Verify normal mode was used (trace NOT passed to invoke_judge_model)
     captured = mock_invoke_judge_model.captured_args
     assert captured["trace"] is None
+
+
+def test_fallback_with_empty_tools_warns(mock_invoke_judge_model):
+    judge = make_judge(
+        name="test_judge",
+        instructions="Evaluate if {{ inputs }} matches {{ outputs }}",
+        feedback_value_type=str,
+        model="openai:/gpt-4",
+        tools=[],
+    )
+    with mock.patch("mlflow.genai.judges.instructions_judge._logger") as mock_logger:
+        judge(trace=_create_otel_trace_without_root_inputs_outputs())
+    mock_logger.warning.assert_called_once()
+    assert "tools=[]" in mock_logger.warning.call_args.args[0]
 
 
 def test_fallback_still_validates_expectations():
@@ -3119,21 +3145,17 @@ def test_make_judge_validates_feedback_value_type():
         feedback_value_type=list[str],
     )
 
-    # Unsupported types should be rejected
     class CustomModel(pydantic.BaseModel):
         score: int
 
-    with pytest.raises(
-        MlflowException,
-        match=r"Unsupported feedback_value_type: .+CustomModel",
-    ):
-        make_judge(
-            name="invalid_judge",
-            instructions="Rate {{ outputs }}",
-            model="openai:/gpt-4",
-            feedback_value_type=CustomModel,
-        )
+    make_judge(
+        name="model_judge",
+        instructions="Rate {{ outputs }}",
+        model="openai:/gpt-4",
+        feedback_value_type=CustomModel,
+    )
 
+    # Containers of models are still rejected
     with pytest.raises(
         MlflowException,
         match=r"The `feedback_value_type` argument does not support a dict type",
@@ -4678,3 +4700,350 @@ def test_user_judge_stays_a_judge_inside_another_features_attribution(monkeypatc
         assert get_gateway_caller_headers() == {MLFLOW_GATEWAY_CALLER_HEADER: "simulator"}
 
     assert attribution_during_call == [{MLFLOW_GATEWAY_CALLER_HEADER: "judge"}]
+
+
+class _UnitAnswer(pydantic.BaseModel):
+    unit_number: int
+    verdict: Literal["yes", "no", "not_applicable"]
+    reason: str
+    note: str | None = None
+    confidence: int = pydantic.Field(default=3, alias="confidenceScore")
+
+
+class _UnitsOutput(pydantic.BaseModel):
+    units: list[_UnitAnswer]
+
+
+def _make_units_judge():
+    return make_judge(
+        name="units_judge",
+        instructions="Answer every unit in {{ inputs }}",
+        feedback_value_type=_UnitsOutput,
+        model="together_ai:/some-model",
+    )
+
+
+def _litellm_response(content):
+    from litellm.types.utils import ModelResponse
+
+    return ModelResponse(choices=[{"message": {"content": content}}])
+
+
+def test_make_judge_pydantic_feedback_value_type_round_trips_through_litellm():
+    answer = {
+        "units": [
+            {
+                "unit_number": 1,
+                "verdict": "yes",
+                "reason": "ok",
+                "note": None,
+                "confidenceScore": 5,
+            },
+            {
+                "unit_number": 2,
+                "verdict": "not_applicable",
+                "reason": "n/a",
+                "note": "skip",
+                "confidenceScore": 1,
+            },
+        ]
+    }
+    content = json.dumps({"result": answer, "rationale": "done"})
+    with mock.patch("litellm.completion", return_value=_litellm_response(content)) as completion:
+        feedback = _make_units_judge()(inputs={"units": [1, 2]})
+
+    assert feedback.value == answer
+    assert type(feedback.value) is dict
+    assert feedback.rationale == "done"
+    result_model = completion.call_args.kwargs["response_format"]
+    assert result_model.model_fields["result"].annotation is _UnitsOutput
+    system_prompt = completion.call_args.kwargs["messages"][0].content
+    assert "unit_number" in system_prompt
+
+
+def test_make_judge_pydantic_feedback_value_type_rejects_invalid_answer():
+    content = json.dumps({
+        "result": {"units": [{"unit_number": 1, "verdict": "maybe", "reason": "?"}]},
+        "rationale": "unsure",
+    })
+    with (
+        mock.patch("litellm.completion", return_value=_litellm_response(content)),
+        pytest.raises(MlflowException, match="Judge answer does not match _UnitsOutput"),
+    ):
+        _make_units_judge()(inputs={"units": [1]})
+
+
+def test_make_judge_pydantic_feedback_value_type_cannot_be_serialized():
+    judge = _make_units_judge()
+    with pytest.raises(MlflowException, match="cannot be serialized or registered"):
+        judge.model_dump()
+
+
+def test_make_judge_pydantic_feedback_value_type_strict_response_format():
+    schema = pydantic_to_response_format(_make_units_judge()._create_response_format_model())[
+        "json_schema"
+    ]["schema"]
+    unit_schema = schema["$defs"]["_UnitAnswer"]
+    assert unit_schema["additionalProperties"] is False
+    assert unit_schema["required"] == [
+        "unit_number",
+        "verdict",
+        "reason",
+        "note",
+        "confidenceScore",
+    ]
+    assert "default" not in unit_schema["properties"]["note"]
+    assert schema["$defs"]["_UnitsOutput"]["additionalProperties"] is False
+
+
+def test_make_judge_pydantic_feedback_value_type_returns_aliased_keys():
+    content = json.dumps({
+        "result": {"units": [{"unit_number": 1, "verdict": "no", "reason": "r"}]},
+        "rationale": "r",
+    })
+    with mock.patch("litellm.completion", return_value=_litellm_response(content)):
+        feedback = _make_units_judge()(inputs={"units": [1]})
+
+    # Defaults are filled in and keys follow the aliases the schema asked for.
+    assert feedback.value["units"][0]["confidenceScore"] == 3
+    assert "confidence" not in feedback.value["units"][0]
+
+
+def test_make_judge_pydantic_feedback_value_type_wraps_non_validation_errors():
+    class Strict(pydantic.BaseModel):
+        x: int
+
+        @pydantic.field_validator("x")
+        @classmethod
+        def boom(cls, v):
+            raise TypeError("bad x")
+
+    judge = make_judge(
+        name="j",
+        instructions="Rate {{ inputs }}",
+        feedback_value_type=Strict,
+        model="together_ai:/m",
+    )
+    content = json.dumps({"result": {"x": 1}, "rationale": "r"})
+    with (
+        mock.patch("litellm.completion", return_value=_litellm_response(content)),
+        pytest.raises(MlflowException, match="Judge answer does not match Strict") as exc_info,
+    ):
+        judge(inputs="q")
+    assert isinstance(exc_info.value.__cause__, TypeError)
+
+
+def test_make_judge_rejects_bare_base_model_and_models_without_schema():
+    with pytest.raises(MlflowException, match="Unsupported feedback_value_type"):
+        make_judge(
+            name="j",
+            instructions="Rate {{ inputs }}",
+            feedback_value_type=pydantic.BaseModel,
+            model="openai:/gpt-4",
+        )
+
+    class NoSchema(pydantic.BaseModel):
+        fn: typing.Callable[[], int]
+
+    with pytest.raises(MlflowException, match="NoSchema has no JSON schema"):
+        make_judge(
+            name="j",
+            instructions="Rate {{ inputs }}",
+            feedback_value_type=NoSchema,
+            model="openai:/gpt-4",
+        )
+
+
+def test_make_judge_pydantic_feedback_value_type_skips_validation_on_error_feedback():
+    error_feedback = Feedback(name="units_judge", error="judge failed")
+    with mock.patch(
+        "mlflow.genai.judges.instructions_judge.invoke_judge_model", return_value=error_feedback
+    ):
+        feedback = _make_units_judge()(inputs={"units": [1]})
+
+    assert feedback.error is not None
+    assert feedback.value is None
+
+
+def test_make_judge_pydantic_feedback_value_type_sends_strict_schema_via_gateway(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    answer = {
+        "units": [
+            {
+                "unit_number": 1,
+                "verdict": "yes",
+                "reason": "ok",
+                "note": None,
+                "confidenceScore": 4,
+            }
+        ]
+    }
+    response = {
+        "id": "x",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "gpt-4o",
+        "choices": [
+            {
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": json.dumps({"result": answer, "rationale": "done"}),
+                },
+                "finish_reason": "stop",
+            }
+        ],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+    }
+    judge = make_judge(
+        name="units_judge",
+        instructions="Answer every unit in {{ inputs }}",
+        feedback_value_type=_UnitsOutput,
+        model="openai:/gpt-4o",
+    )
+    with mock.patch(
+        "mlflow.genai.judges.adapters.gateway_adapter.send_chat_request", return_value=response
+    ) as send:
+        feedback = judge(inputs={"units": [1]})
+
+    assert feedback.value == answer
+    response_format = send.call_args.kwargs["payload"]["response_format"]
+    assert response_format["json_schema"]["strict"] is True
+    schema = response_format["json_schema"]["schema"]
+    assert schema["properties"]["result"] == {"$ref": "#/$defs/_UnitsOutput"}
+    assert schema["$defs"]["_UnitAnswer"]["additionalProperties"] is False
+    assert "confidenceScore" in schema["$defs"]["_UnitAnswer"]["required"]
+
+
+def test_make_judge_pydantic_feedback_value_type_databricks_managed_puts_schema_in_prompt():
+    answer = {
+        "units": [
+            {
+                "unit_number": 1,
+                "verdict": "no",
+                "reason": "r",
+                "note": None,
+                "confidenceScore": 2,
+            }
+        ]
+    }
+    llm_result = AttrDict({
+        "output_json": json.dumps({
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": json.dumps({"result": answer, "rationale": "done"}),
+                    }
+                }
+            ]
+        })
+    })
+    adapter = "mlflow.genai.judges.adapters.databricks_managed_judge_adapter"
+    with (
+        mock.patch(f"{adapter}._check_databricks_agents_installed"),
+        mock.patch(f"{adapter}.call_chat_completions", return_value=llm_result) as call,
+    ):
+        judge = make_judge(
+            name="units_judge",
+            instructions="Answer every unit in {{ inputs }}",
+            feedback_value_type=_UnitsOutput,
+            model="databricks",
+        )
+        feedback = judge(inputs={"units": [1]})
+
+    assert feedback.error is None
+    assert feedback.value == answer
+    user_prompt, system_prompt = call.call_args.args[:2]
+    prompt = system_prompt + user_prompt
+    assert '"confidenceScore"' in prompt
+    assert '"additionalProperties": false' in prompt
+
+
+def test_make_judge_pydantic_feedback_value_type_accepts_json_values_for_strict_models():
+    class StrictAnswer(pydantic.BaseModel):
+        model_config = pydantic.ConfigDict(strict=True)
+        on: datetime.date
+
+    judge = make_judge(
+        name="j",
+        instructions="Rate {{ inputs }}",
+        feedback_value_type=StrictAnswer,
+        model="together_ai:/m",
+    )
+    content = json.dumps({"result": {"on": "2026-01-02"}, "rationale": "r"})
+    with mock.patch("litellm.completion", return_value=_litellm_response(content)):
+        feedback = judge(inputs="q")
+
+    assert feedback.value == {"on": "2026-01-02"}
+
+
+def test_make_judge_pydantic_feedback_value_type_wraps_serializer_errors():
+    class BadSerializer(pydantic.BaseModel):
+        x: int
+
+        @pydantic.field_serializer("x")
+        def ser(self, v):
+            raise TypeError("cannot dump x")
+
+    judge = make_judge(
+        name="j",
+        instructions="Rate {{ inputs }}",
+        feedback_value_type=BadSerializer,
+        model="together_ai:/m",
+    )
+    content = json.dumps({"result": {"x": 1}, "rationale": "r"})
+    with (
+        mock.patch("litellm.completion", return_value=_litellm_response(content)),
+        pytest.raises(MlflowException, match="Judge answer does not match BadSerializer") as e,
+    ):
+        judge(inputs="q")
+    assert isinstance(e.value.__cause__, Exception)
+    assert "cannot dump x" in str(e.value)
+
+
+def test_make_judge_pydantic_feedback_value_type_trace_judge_runs_tool_loop(
+    monkeypatch, mock_trace
+):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    judge = make_judge(
+        name="units_judge",
+        instructions="Answer every unit in {{ trace }}",
+        feedback_value_type=_UnitsOutput,
+        model="openai:/gpt-4o-mini",
+    )
+    tool_call = {
+        "id": "call_1",
+        "type": "function",
+        "function": {"name": "get_trace_info", "arguments": "{}"},
+    }
+    answer = {
+        "units": [
+            {
+                "unit_number": 1,
+                "verdict": "yes",
+                "reason": "ok",
+                "note": None,
+                "confidenceScore": 5,
+            }
+        ]
+    }
+    with mock.patch(
+        "requests.post",
+        side_effect=[
+            _openai_chat_response({
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [tool_call],
+            }),
+            _openai_chat_response({
+                "role": "assistant",
+                "content": json.dumps({"result": answer, "rationale": "done"}),
+            }),
+        ],
+    ) as mock_post:
+        feedback = judge(trace=mock_trace)
+
+    assert mock_post.call_count == 2
+    assert feedback.value == answer
+    assert type(feedback.value) is dict

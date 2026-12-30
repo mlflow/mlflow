@@ -4,6 +4,9 @@ from typing import Any
 
 from pydantic import BaseModel
 
+# Keywords whose values are literal data, not schemas.
+_JSON_SCHEMA_LITERAL_KEYWORDS = {"enum", "const", "examples", "default"}
+
 _JSON_SCHEMA_MAP_KEYWORDS = {
     "$defs",
     "definitions",
@@ -87,7 +90,8 @@ def _enforce_strict_json_schema(node: Any) -> None:
     unless every object - including those nested under ``$defs``, ``properties``,
     array ``items``, or combinators like ``anyOf`` - declares
     ``additionalProperties: false``. Pydantic's ``model_json_schema()`` does not
-    emit this field, so we add it in place before sending the request.
+    emit this field, so we add it in place before sending the request. Strict mode
+    also requires every property in ``required`` and rejects ``default``.
 
     An object node is detected by the presence of ``properties``. Free-form
     dicts (``dict[str, X]``) emit ``type: object`` with a schema-valued
@@ -109,8 +113,15 @@ def _enforce_strict_json_schema(node: Any) -> None:
 
     if "properties" in node:
         node["additionalProperties"] = False
+        # Strict mode also requires every property to be listed in ``required``; optional
+        # fields stay optional through their ``anyOf`` null branch.
+        node["required"] = list(node["properties"])
+    node.pop("default", None)
 
     for key, value in node.items():
+        if key in _JSON_SCHEMA_LITERAL_KEYWORDS:
+            # Literal data, not schemas; rewriting it would change the values.
+            continue
         if key in _JSON_SCHEMA_MAP_KEYWORDS and isinstance(value, dict):
             # These values are name-to-schema maps, not schema nodes themselves.
             for schema in value.values():

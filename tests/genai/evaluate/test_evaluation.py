@@ -21,6 +21,7 @@ import pytest
 import mlflow
 from mlflow.entities import Document
 from mlflow.entities.assessment import Expectation, Feedback
+from mlflow.entities.assessment_error import AssessmentError
 from mlflow.entities.assessment_source import AssessmentSource, AssessmentSourceType
 from mlflow.entities.dataset_record_source import DatasetRecordSource
 from mlflow.entities.span import SpanType
@@ -587,6 +588,41 @@ def test_evaluate_passed_checks_quality_criteria(quality_criteria, expected_reas
     assert result.reason == expected_reason
 
 
+@pytest.mark.parametrize(
+    ("own_value", "expected_metric", "expected_reason"),
+    [
+        (0.6, 0.6, "quality criteria relevance/mean >= 0.75: got 0.6"),
+        (
+            None,
+            None,
+            "quality criteria relevance/mean >= 0.75: this evaluation produced no such metric",
+        ),
+    ],
+)
+def test_evaluate_quality_criteria_ignores_same_name_feedback_from_another_scorer(
+    own_value, expected_metric, expected_reason
+):
+    @scorer(pass_if=lambda v: v >= 0.5)
+    def relevance(outputs):
+        return own_value
+
+    @scorer(pass_if=lambda v: v >= 0.5)
+    def rubric(outputs):
+        return [Feedback(name="relevance", value=1.0), Feedback(name="clarity", value=1.0)]
+
+    result = mlflow.genai.evaluate(
+        data=[{"inputs": {"q": "x"}, "outputs": "y"}],
+        scorers=[relevance, rubric],
+        quality_criteria="relevance >= 0.75",
+    )
+
+    assert result.metrics.get("relevance/mean") == expected_metric
+    assert mlflow.get_run(result.run_id).data.metrics == result.metrics
+    assert result.metrics["clarity/mean"] == 1.0
+    assert not result.passed
+    assert result.reason == expected_reason
+
+
 def test_evaluate_logs_quality_criteria_run_tag(server_config):
     @scorer
     def is_good(outputs) -> bool:
@@ -721,6 +757,40 @@ def test_evaluate_errored_scorer_fails_not_silently_passes(server_config):
     assert not result.passed
     assert "boom" in result.reason
     assert "kaboom" in result.reason
+
+
+def _raise_error_without_message():
+    raise TimeoutError
+
+
+def _return_error_without_message():
+    return Feedback(error=AssessmentError(error_code="JUDGE_TIMEOUT"))
+
+
+@pytest.mark.parametrize(
+    ("fail", "expected_reason"),
+    [
+        (_raise_error_without_message, "flaky: SCORER_ERROR"),
+        (_return_error_without_message, "flaky: JUDGE_TIMEOUT"),
+    ],
+)
+def test_evaluate_scorer_error_without_message_on_one_row_does_not_pass(
+    server_config, fail, expected_reason
+):
+    @scorer
+    def flaky(outputs):
+        return True if outputs == "good" else fail()
+
+    result = mlflow.genai.evaluate(
+        data=[
+            {"inputs": {"q": "x"}, "outputs": "good"},
+            {"inputs": {"q": "y"}, "outputs": "slow"},
+        ],
+        scorers=[flaky],
+    )
+    assert result.metrics["flaky/error_count"] == 1
+    assert not result.passed
+    assert result.reason == expected_reason
 
 
 @pytest.mark.parametrize("unscored_value", [None, float("nan")])
@@ -1289,6 +1359,30 @@ def test_evaluate_keeps_untagged_run_traces_when_eval_request_id_is_missing(serv
     assert agent_questions == set(questions)
     assert all(trace.info.tags.get(TraceTagKey.EVAL_REQUEST_ID) is None for trace in traces)
     assert all(not trace.info.assessments for trace in traces)
+
+
+def test_evaluate_cleans_up_scorer_traces_with_async_trace_logging(
+    monkeypatch: pytest.MonkeyPatch, server_config
+):
+    monkeypatch.setenv("MLFLOW_ENABLE_ASYNC_TRACE_LOGGING", "true")
+    # Keep spans queued until an explicit flush, so the scorer traces are still pending when
+    # the evaluation finishes.
+    monkeypatch.setenv("MLFLOW_ASYNC_TRACE_LOGGING_MAX_INTERVAL_MILLIS", "60000")
+    monkeypatch.setenv("MLFLOW_ASYNC_TRACE_LOGGING_MAX_SPAN_BATCH_SIZE", "512")
+
+    @mlflow.trace
+    def predict_fn(question: str) -> str:
+        return f"answer: {question}"
+
+    result = mlflow.genai.evaluate(
+        predict_fn=predict_fn,
+        data=[{"inputs": {"question": q}} for q in ["What is MLflow?", "What is Spark?"]],
+        scorers=[has_trace],
+    )
+    mlflow.flush_trace_async_logging(terminate=True)
+
+    traces = mlflow.search_traces(run_id=result.run_id, return_type="list")
+    assert [trace.data.spans[0].name for trace in traces] == ["predict_fn", "predict_fn"]
 
 
 @pytest.mark.parametrize("return_type", ["pandas", "list"])
