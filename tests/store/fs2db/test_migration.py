@@ -263,6 +263,26 @@ def test_migrate_reads_files_as_utf8_regardless_of_locale(
     assert dst_run.data.tags["note"] == "résumé 🚀"
 
 
+def test_migrate_preserves_line_endings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MLFLOW_ALLOW_FILE_STORE", "true")
+    source = tmp_path / "mlruns"
+    src = MlflowClient(tracking_uri=source.as_uri())
+    value = "crlf\r\ncr\rlf\nend"
+    exp_id = src.create_experiment("exp", tags={"note": value})
+    run_id = src.create_run(exp_id).info.run_id
+    src.log_param(run_id, "prompt", value)
+    src.set_tag(run_id, "note", value)
+
+    target_uri = f"sqlite:///{tmp_path / 'target.db'}"
+    migrate(source, target_uri, progress=False)
+
+    dst = MlflowClient(tracking_uri=target_uri)
+    assert dst.get_experiment(exp_id).tags["note"] == value
+    dst_run = dst.get_run(run_id)
+    assert dst_run.data.params == {"prompt": value}
+    assert dst_run.data.tags["note"] == value
+
+
 @pytest.mark.parametrize("value", [1, 0.95, math.nan, math.inf])
 def test_migrate_deduplicates_metrics_relogged_by_log_model(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: float
