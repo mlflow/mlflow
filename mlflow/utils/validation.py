@@ -1656,6 +1656,61 @@ def _validate_scorer_destination_options(
     _validate_judge_inference_params(serialized_scorer, show_value=show_value)
 
 
+# LLM options a prompt optimization job may set for its reflection model. Endpoints and credentials
+# come from the server or a gateway endpoint instead.
+_PROMPT_OPTIMIZER_LLM_OPTIONS = GATEWAY_REGION_KEYS | {
+    "frequency_penalty",
+    "max_completion_tokens",
+    "max_retries",
+    "max_tokens",
+    "num_retries",
+    "presence_penalty",
+    "reasoning_effort",
+    "seed",
+    "stop",
+    "temperature",
+    "thinking",
+    "timeout",
+    "top_k",
+    "top_p",
+}
+
+
+def _validate_prompt_optimizer_config(optimizer_config: Any) -> None:
+    """Allow only common generation settings in a prompt optimization job's LLM options."""
+
+    def check_object(value: Any, field: str) -> dict[str, Any]:
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            raise MlflowException.invalid_parameter_value(
+                f"{field} must be a JSON object, got {type(value).__name__}."
+            )
+        return value
+
+    config = check_object(optimizer_config, "optimizer_config_json")
+    gepa_kwargs = check_object(config.get("gepa_kwargs"), "gepa_kwargs")
+    for field, value in (
+        ("lm_kwargs", config.get("lm_kwargs")),
+        ("gepa_kwargs.reflection_lm_kwargs", gepa_kwargs.get("reflection_lm_kwargs")),
+    ):
+        params = check_object(value, field)
+        if unsupported := sorted(set(params) - _PROMPT_OPTIMIZER_LLM_OPTIONS):
+            raise MlflowException.invalid_parameter_value(
+                f"{field} does not support {', '.join(map(repr, unsupported))} in prompt "
+                "optimization jobs. Supported options: "
+                f"{', '.join(sorted(_PROMPT_OPTIMIZER_LLM_OPTIONS))}. Configure "
+                "endpoints and credentials on the server or through a gateway endpoint."
+            )
+        _validate_gateway_region_keys(params, field)
+        region = params.get("aws_region_name")
+        if region and not re.fullmatch(r"[a-z]{2,4}(-[a-z]+)+-[0-9]+", region):
+            raise MlflowException.invalid_parameter_value(
+                f"{field} 'aws_region_name' must be an AWS region such as 'us-east-1'; "
+                f"got {region!r}"
+            )
+
+
 def _validate_icon_url(url: str) -> None:
     """Validate a registry icon URL on write/update requests.
 
