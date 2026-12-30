@@ -244,7 +244,11 @@ def _create_virtualenv(
 
     activate_cmd = _get_virtualenv_activate_cmd(env_dir)
     if env_dir.exists():
-        _logger.info(f"Environment {env_dir} already exists")
+        _logger.info(
+            "Environment %s already exists. Skipping dependency installation and reusing "
+            "the installed packages.",
+            env_dir,
+        )
         return activate_cmd
 
     env_creation_extra_env = {}

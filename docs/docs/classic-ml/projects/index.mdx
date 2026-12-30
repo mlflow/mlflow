@@ -277,6 +277,22 @@ mlflow run . --env-manager local
 mlflow run . --env-manager conda
 ```
 
+### Reusing Python environments
+
+For local runs with `--env-manager virtualenv` or `--env-manager uv`, MLflow caches
+environments by their Python and dependency specifications. When a matching environment
+exists, MLflow skips installation. Publishing a new version of an unpinned dependency
+such as `custom-repo` leaves the installed version in use.
+
+To select a different environment, change the dependency specification in
+`python_env.yaml` or its referenced requirements file, for example from
+`custom-repo==1.1` to `custom-repo==1.2`. If you use `uv` with a `uv.lock` file,
+update the lockfile too. MLflow uses it when creating the environment.
+
+To rebuild with the same specifications, find the environment path in the reuse log
+message. Stop all runs and model servers using that environment before removing
+that directory. The next run creates it again.
+
 ## Execution & Deployment
 
 ### Local Execution

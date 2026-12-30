@@ -12,6 +12,22 @@ from mlflow.utils.os import is_windows
 from mlflow.utils.virtualenv import _copy_model_to_writable_destination, _create_virtualenv
 
 
+@pytest.mark.parametrize("env_manager", [em.VIRTUALENV, em.UV])
+def test_create_virtualenv_reports_skipped_installation(tmp_path, caplog, env_manager):
+    env_dir = tmp_path / "env"
+    env_dir.mkdir()
+    with caplog.at_level("INFO", logger="mlflow.utils.virtualenv"):
+        _create_virtualenv(
+            local_model_path=tmp_path,
+            python_env=_PythonEnv(python="3.11", dependencies=["custom-repo"]),
+            env_dir=env_dir,
+            env_manager=env_manager,
+        )
+
+    assert str(env_dir) in caplog.text
+    assert "Skipping dependency installation" in caplog.text
+
+
 @pytest.mark.parametrize("cwd_layout", ["empty", "matching", "opposite"])
 def test_copy_model_to_writable_destination_uses_source_paths(tmp_path, monkeypatch, cwd_layout):
     model_path = tmp_path / "model"
