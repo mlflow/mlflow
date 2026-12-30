@@ -3013,7 +3013,7 @@ def validate_can_create_model_version():
         model = store.get_logged_model(msg.model_id)
         run = _fetch_or_none(store.get_run, model.source_run_id) if model.source_run_id else None
         if (
-            run
+            model.source_run_id
             and not _is_uri_within_artifact_root(msg.source, model.artifact_location)
             and _locate_in_run(model.source_run_id, run, msg.source)
         ):

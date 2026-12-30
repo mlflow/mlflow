@@ -219,6 +219,7 @@ def _create_versions(url, tmp_path, monkeypatch, put):
         url=url,
         backend_uri=store.db_uri,
         shared=shared,
+        private=private,
         client=client,
         users={"owner": owner, "reader": reader, "member": member, "denied": denied},
         versions=versions,
@@ -319,8 +320,8 @@ def test_logged_model_denial_applies_to_versions(s3_server, version, path, expec
 
 
 @pytest.fixture(scope="module")
-def purged_run_versions(s3_server):
-    """Versions that record a run which `mlflow gc` has permanently deleted."""
+def purged_run(s3_server):
+    """A run permanently deleted with `mlflow gc`: two of its models, and versions recording it."""
     client = s3_server.client
     with pytest.MonkeyPatch.context() as monkeypatch, User(*s3_server.users["owner"], monkeypatch):
         run = client.create_run(s3_server.shared).info
@@ -328,6 +329,7 @@ def purged_run_versions(s3_server):
         s3_server.put(f"{run.artifact_uri}/dir/MLmodel", "purged run file")
         model = client.create_logged_model(s3_server.shared, name="kept", source_run_id=run_id)
         s3_server.put(f"{model.artifact_location}/MLmodel", "kept model")
+        private_model = client.create_logged_model(s3_server.private, source_run_id=run_id)
         missing_model = model.artifact_location.replace(model.model_id, f"m-{'0' * 32}")
         s3_server.put(f"{missing_model}/MLmodel", "missing model")
 
@@ -350,7 +352,7 @@ def purged_run_versions(s3_server):
     subprocess.check_call([*gc, "--run-ids", run_id])
     with pytest.raises(MlflowException, match="not found"):
         SqlAlchemyTrackingStore(uri, "s3://root").get_run(run_id)
-    return versions
+    return SimpleNamespace(model=model, private_model=private_model, versions=versions)
 
 
 @pytest.mark.parametrize(
@@ -367,9 +369,26 @@ def purged_run_versions(s3_server):
         ("reader", "runs:/ logged model", 403),
     ],
 )
-def test_versions_of_purged_run(s3_server, purged_run_versions, user, version, expected):
-    result = _both(s3_server.url, s3_server.users[user], purged_run_versions[version])
+def test_versions_of_purged_run(s3_server, purged_run, user, version, expected):
+    result = _both(s3_server.url, s3_server.users[user], purged_run.versions[version])
     assert result == (expected, expected)
+
+
+def test_registration_with_model_of_purged_run(s3_server, purged_run, monkeypatch):
+    # The caller can read the model, but not the run's other model
+    client = s3_server.client
+    model = purged_run.model
+    member = s3_server.users["member"]
+    with User(*member, monkeypatch):
+        client.create_registered_model("purged run")
+        version = client.create_model_version(
+            "purged run", model.artifact_location, model_id=model.model_id
+        )
+        with pytest.raises(MlflowException, match="Permission denied"):
+            client.create_model_version(
+                "purged run", purged_run.private_model.artifact_location, model_id=model.model_id
+            )
+    assert _both(s3_server.url, member, version) == ("kept model", "kept model")
 
 
 def test_admin_downloads_external_source(s3_server):
