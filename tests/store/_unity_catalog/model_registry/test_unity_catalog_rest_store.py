@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 from itertools import combinations
+from pathlib import Path
 from unittest import mock
 from unittest.mock import ANY
 
@@ -13,6 +14,7 @@ from botocore.client import BaseClient
 from google.cloud.storage import Client
 from requests import Response
 
+from mlflow import MlflowClient
 from mlflow.data.dataset import Dataset
 from mlflow.data.delta_dataset_source import DeltaDatasetSource
 from mlflow.data.pandas_dataset import PandasDataset
@@ -101,6 +103,7 @@ from mlflow.utils._unity_catalog_utils import (
     uc_model_version_tag_from_mlflow_tags,
     uc_registered_model_tag_from_mlflow_tags,
 )
+from mlflow.utils.file_utils import local_file_uri_to_path
 from mlflow.utils.mlflow_tags import (
     MLFLOW_DATABRICKS_JOB_ID,
     MLFLOW_DATABRICKS_JOB_RUN_ID,
@@ -2058,7 +2061,7 @@ def test_create_model_version_remote_source(store, local_model_dir, tmp_path):
         # Assert that we attempt to download model version files and attempt to log
         # artifacts from the download destination directory
         mock_download_artifacts.assert_called_once_with(
-            artifact_uri=source, tracking_uri="databricks"
+            artifact_uri=source, dst_path=None, tracking_uri="databricks"
         )
         mock_artifact_repo.log_artifacts.assert_called_once_with(
             local_dir=local_tmpdir, artifact_path=""
@@ -2269,6 +2272,28 @@ def test_local_model_dir_preserves_uc_volumes_path(tmp_path):
         mock_download_artifacts.assert_called_once()
         mock_is_fuse_or_uc_volumes_uri.assert_called_once()
         assert tmp_path.exists()
+
+
+def test_local_model_dir_preserves_file_uri_source(tmp_path, store):
+    model_dir = tmp_path / "my model"
+    model_dir.mkdir()
+    model_dir.joinpath("MLmodel").touch()
+    with store._local_model_dir(source=model_dir.as_uri(), local_model_path=None) as local_dir:
+        assert os.path.samefile(local_dir, model_dir)
+    assert model_dir.joinpath("MLmodel").exists()
+
+
+def test_local_model_dir_preserves_logged_model_artifacts(tmp_path, store):
+    tmp_path.joinpath("MLmodel").touch()
+    client = MlflowClient()
+    model = client.create_logged_model(experiment_id="0")
+    client.log_model_artifacts(model.model_id, str(tmp_path))
+    artifact_dir = Path(local_file_uri_to_path(model.artifact_location))
+    with store._local_model_dir(source=model.model_uri, local_model_path=None) as local_dir:
+        assert Path(local_dir, "MLmodel").exists()
+        assert not os.path.samefile(local_dir, artifact_dir)
+    assert not os.path.exists(local_dir)
+    assert artifact_dir.joinpath("MLmodel").exists()
 
 
 @pytest.mark.parametrize(

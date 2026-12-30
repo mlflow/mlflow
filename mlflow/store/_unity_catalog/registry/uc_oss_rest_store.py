@@ -38,6 +38,7 @@ from mlflow.utils._unity_catalog_utils import (
     get_artifact_repo_from_storage_info,
     get_full_name_from_sc,
 )
+from mlflow.utils.file_utils import create_tmp_dir, local_file_uri_to_path
 from mlflow.utils.oss_registry_utils import get_oss_host_creds
 from mlflow.utils.proto_json_utils import message_to_json
 from mlflow.utils.rest_utils import (
@@ -46,7 +47,7 @@ from mlflow.utils.rest_utils import (
     extract_all_api_info_for_service,
     extract_api_info_for_service,
 )
-from mlflow.utils.uri import is_file_uri, is_fuse_or_uc_volumes_uri
+from mlflow.utils.uri import is_file_uri, is_fuse_or_uc_volumes_uri, is_models_uri
 
 _METHOD_TO_INFO = extract_api_info_for_service(UnityCatalogService, _UC_OSS_REST_API_PATH_PREFIX)
 _METHOD_TO_ALL_INFO = extract_all_api_info_for_service(
@@ -464,9 +465,13 @@ class UnityCatalogOssStore(BaseRestStore):
         if local_model_path is not None:
             yield local_model_path
         else:
+            # A `models:/` source can resolve to artifacts on the local filesystem, which
+            # download_artifacts() returns in place unless `dst_path` is specified. Always copy
+            # them, so that the cleanup below never removes the original files.
+            dst_path = create_tmp_dir() if is_models_uri(source) else None
             try:
                 local_model_dir = mlflow.artifacts.download_artifacts(
-                    artifact_uri=source, tracking_uri=self.tracking_uri
+                    artifact_uri=source, dst_path=dst_path, tracking_uri=self.tracking_uri
                 )
             except Exception as e:
                 raise MlflowException(
@@ -480,12 +485,15 @@ class UnityCatalogOssStore(BaseRestStore):
             finally:
                 # Clean up temporary model directory at end of block. We assume a temporary
                 # model directory was created if the `source` is not a local path
-                # (must be downloaded from remote to a temporary directory) and
+                # or `file:` URI (must be downloaded from remote to a temporary directory) and
                 # `local_model_dir` is not a FUSE-mounted path. The check for FUSE-mounted
                 # paths is important as mlflow.artifacts.download_artifacts() can return
                 # a FUSE mounted path equivalent to the (remote) source path in some cases,
                 # e.g. return /dbfs/some/path for source dbfs:/some/path.
-                if not os.path.exists(source) and not is_fuse_or_uc_volumes_uri(local_model_dir):
+                is_local_source = os.path.exists(source) or os.path.exists(
+                    local_file_uri_to_path(source)
+                )
+                if not is_local_source and not is_fuse_or_uc_volumes_uri(local_model_dir):
                     shutil.rmtree(local_model_dir)
 
     def _edit_endpoint_and_call(
