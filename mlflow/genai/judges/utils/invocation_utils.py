@@ -21,7 +21,7 @@ from mlflow.genai.judges.adapters.databricks_managed_judge_adapter import (
 )
 from mlflow.genai.judges.adapters.utils import get_adapter
 from mlflow.genai.judges.constants import _DATABRICKS_DEFAULT_JUDGE_MODEL
-from mlflow.genai.judges.model_api import ModelAPI
+from mlflow.genai.judges.model_api import ModelAPI, _parse_model_api, _select_model_api_mode
 from mlflow.genai.judges.utils.parsing_utils import _strip_markdown_code_blocks
 from mlflow.telemetry.events import InvokeCustomJudgeModelEvent
 from mlflow.telemetry.track import record_usage_event
@@ -91,6 +91,8 @@ def invoke_judge_model(
     Raises:
         MlflowException: If the model cannot be invoked or dependencies are missing.
     """
+    # Validate only: the returned mode is discarded so routing is unchanged.
+    _select_model_api_mode(model_uri, _parse_model_api(model_api))
     adapter = get_adapter(model_uri=model_uri, prompt=prompt)
 
     input_params = AdapterInvocationInput(
