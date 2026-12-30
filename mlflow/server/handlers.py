@@ -9651,15 +9651,16 @@ def _create_prompt_optimization_job():
 
         job_entity = submit_job(optimize_prompts_job, params)
     except Exception:
-        # No job was queued to end the run, so mark it as failed. Best effort, so that the caller
-        # still gets the original error if this update fails too.
+        # A saved job owns the run, even if it could not be queued, so only fail the run if there is
+        # none. Best effort, so that the caller still gets the original error if this fails too.
         try:
-            tracking_store.update_run_info(
-                run_id=run_id,
-                run_status=RunStatus.FAILED,
-                end_time=get_current_time_millis(),
-                run_name=None,
-            )
+            if not _has_prompt_optimization_job(run_id, start_time):
+                tracking_store.update_run_info(
+                    run_id=run_id,
+                    run_status=RunStatus.FAILED,
+                    end_time=get_current_time_millis(),
+                    run_name=None,
+                )
         except Exception:
             _logger.warning("Failed to mark run %s as failed", run_id, exc_info=True)
         raise
@@ -9681,6 +9682,21 @@ def _create_prompt_optimization_job():
 
     response_message.job.CopyFrom(optimization_job)
     return _wrap_response(response_message)
+
+
+def _has_prompt_optimization_job(run_id: str, run_start_time: int) -> bool:
+    try:
+        job_store = _get_job_store()
+    except Exception:
+        # Saving a job caches the store, so if there is no store, no job was saved.
+        return False
+    # The job is created after the run, which bounds the search.
+    jobs = job_store.list_jobs(
+        job_name="optimize_prompts",
+        begin_timestamp=run_start_time,
+        params={"run_id": run_id},
+    )
+    return any(True for _ in jobs)
 
 
 def _build_prompt_optimization_job_from_entity(job_entity):

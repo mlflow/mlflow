@@ -8957,9 +8957,12 @@ def test_create_prompt_optimization_job_zero_shot(mock_tracking_store):
 
 
 @pytest.fixture
-def optimization_store(tmp_path, db_uri):
+def optimization_store(tmp_path, db_uri, monkeypatch):
     store = SqlAlchemyStore(db_uri, str(tmp_path / "artifacts"))
     mlflow.set_tracking_uri(db_uri)
+    monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, db_uri)
+    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
+    monkeypatch.setattr(mlflow.server.handlers, "_job_store", None)
     with mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store):
         yield store
 
@@ -9015,6 +9018,61 @@ def test_create_prompt_optimization_job_keeps_original_error_when_run_update_fai
     mock_update.assert_called_once()
     assert response.status_code == 500
     assert response.get_json()["message"] == "submit failed"
+
+
+def test_create_prompt_optimization_job_fails_run_without_job_store(
+    optimization_store, tmp_path, monkeypatch
+):
+    monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, tmp_path.joinpath("files").as_uri())
+    response, run = _submit_optimization_job(optimization_store)
+    assert response.status_code == 500
+    assert "requires a database backend store URI" in response.get_json()["message"]
+    assert run.info.status == RunStatus.to_string(RunStatus.FAILED)
+
+
+@pytest.mark.parametrize("worker_finishes_first", [True, False])
+def test_create_prompt_optimization_job_leaves_run_to_saved_job_when_enqueue_fails(
+    optimization_store, worker_finishes_first
+):
+    job_store = mlflow.server.handlers._get_job_store()
+
+    def submit_task(job_id, workspace, job_name, params, *args):
+        if worker_finishes_first:
+            job_store.start_job(job_id)
+            optimization_store.update_run_info(params["run_id"], RunStatus.FINISHED, 123, None)
+            job_store.finish_job(job_id, "{}")
+        raise MlflowException("queue timed out")
+
+    with mock.patch("mlflow.server.jobs.utils._get_or_init_huey_instance") as mock_huey:
+        mock_huey.return_value.submit_task.side_effect = submit_task
+        response, run = _submit_optimization_job(optimization_store)
+
+    mock_huey.return_value.submit_task.assert_called_once()
+    assert response.status_code == 500
+    assert response.get_json()["message"] == "queue timed out"
+    [job] = job_store.list_jobs()
+    if worker_finishes_first:
+        assert job.status == JobStatus.SUCCEEDED
+        assert run.info.status == RunStatus.to_string(RunStatus.FINISHED)
+        assert run.info.end_time == 123
+    else:
+        assert job.status == JobStatus.PENDING
+        assert run.info.status == RunStatus.to_string(RunStatus.RUNNING)
+        assert run.info.end_time is None
+
+
+def test_create_prompt_optimization_job_leaves_run_when_job_lookup_fails(optimization_store):
+    job_store = mlflow.server.handlers._get_job_store()
+    with (
+        mock.patch("mlflow.server.jobs.submit_job", side_effect=MlflowException("submit failed")),
+        mock.patch.object(
+            job_store, "list_jobs", side_effect=MlflowException("lookup failed")
+        ) as mock_list,
+    ):
+        response, run = _submit_optimization_job(optimization_store)
+    mock_list.assert_called_once()
+    assert response.get_json()["message"] == "submit failed"
+    assert run.info.status == RunStatus.to_string(RunStatus.RUNNING)
 
 
 def test_create_prompt_optimization_job_leaves_run_running_when_job_is_submitted(
