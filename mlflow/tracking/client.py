@@ -121,7 +121,7 @@ from mlflow.store.tracking import (
 )
 from mlflow.store.tracking.mcp_server_registry.abstract_mixin import MCPIcon
 from mlflow.store.tracking.rest_store import RestStore
-from mlflow.tracing.client import TracingClient
+from mlflow.tracing.client import TraceLocationsInput, TracingClient
 from mlflow.tracing.constant import TRACE_REQUEST_ID_PREFIX, TraceMetadataKey
 from mlflow.tracing.display import get_display_handler
 from mlflow.tracing.fluent import _flush_pending_async_trace_writes, start_span_no_context
@@ -1503,7 +1503,7 @@ class MlflowClient:
         run_id: str | None = None,
         include_spans: bool = True,
         model_id: str | None = None,
-        locations: list[str] | None = None,
+        locations: TraceLocationsInput | None = None,
         flush: bool = False,
     ) -> PagedList[Trace]:
         """
@@ -1525,7 +1525,9 @@ class MlflowClient:
             model_id: If specified, return traces associated with the model ID.
             locations: A list of locations to search over. To search over experiments, provide
                 a list of experiment IDs. To search over UC tables on databricks, provide
-                a list of locations in the format `<catalog_name>.<schema_name>`.
+                a list of locations in the format
+                `<catalog_name>.<schema_name>[.<table_prefix>]` or
+                :py:class:`UnityCatalog <mlflow.entities.UnityCatalog>` objects.
             flush: If ``True``, flush any pending async trace writes before searching.
                 Useful in tests or scripts to ensure all traces are visible. Default to ``False``.
 

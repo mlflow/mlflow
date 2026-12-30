@@ -680,6 +680,18 @@ def test_tracing_client_search_traces_with_model_id(monkeypatch, sql_warehouse_i
     )
 
 
+def test_tracing_client_search_traces_with_unity_catalog_locations():
+    mock_store = Mock()
+    mock_store.search_traces.return_value = ([], None)
+
+    with patch("mlflow.tracing.client._get_store", return_value=mock_store):
+        TracingClient().search_traces(
+            locations=[UnityCatalog(catalog_name="c", schema_name="s", table_prefix="p")]
+        )
+
+    assert mock_store.search_traces.call_args.kwargs["locations"] == ["c.s.p"]
+
+
 @skip_when_testing_trace_sdk
 def test_tracing_client_get_trace_with_database_stored_spans():
     client = TracingClient()
