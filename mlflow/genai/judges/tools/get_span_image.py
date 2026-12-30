@@ -192,9 +192,7 @@ class GetSpanImageTool(JudgeTool):
             except MlflowException as e:
                 return f"Error: {e.message}"
         else:
-            # NB: _get_artifact_repo_for_trace / download_trace_attachment is the current
-            # internal accessor for trace attachment bytes; there is no public API for it yet.
-            repo = client._get_artifact_repo_for_trace(trace.info)
+            repo = client._get_artifact_repo_for_attachment(trace.info, parsed["trace_id"])
             content_bytes = repo.download_trace_attachment(parsed["attachment_id"])
 
         # Backstop for refs without an advertised size: reject after download rather than

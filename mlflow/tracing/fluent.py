@@ -920,9 +920,12 @@ def get_trace_attachments(trace: str | Trace, span_id: str | None = None) -> lis
     """
     if isinstance(trace, str):
         trace_id = trace
-        trace = get_trace(trace_id, silent=True)
+        trace = get_trace(trace_id, flush=True)
         if trace is None:
-            raise MlflowException.invalid_parameter_value(f"Trace '{trace_id}' not found.")
+            raise MlflowException.invalid_parameter_value(
+                f"Trace '{trace_id}' not found or couldn't be loaded. See the logged warning for "
+                "the cause."
+            )
     return TracingClient()._get_trace_attachments(trace, span_id=span_id)
 
 

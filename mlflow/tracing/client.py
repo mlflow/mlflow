@@ -881,6 +881,16 @@ class TracingClient:
         artifact_uri = add_databricks_profile_info_to_artifact_uri(artifact_uri, self.tracking_uri)
         return get_artifact_repository(artifact_uri)
 
+    def _get_artifact_repo_for_attachment(self, trace_info: TraceInfo, ref_trace_id: str):
+        """
+        Return the artifact repository holding an attachment that MLflow stored with a trace.
+        A copied trace keeps the original's references, so the file is with the trace that the
+        reference names, which isn't always the one being read.
+        """
+        if ref_trace_id != trace_info.trace_id:
+            trace_info = self.get_trace_info(ref_trace_id)
+        return self._get_artifact_repo_for_trace(trace_info)
+
     @cached_property
     def _volume_files(self):
         """The Databricks Files API, authenticated as the identity reading the trace."""
@@ -920,8 +930,8 @@ class TracingClient:
                 )
 
         # The same file is often referenced from several spans, so each is downloaded once.
-        downloads: dict[str, bytes | Exception] = {}
-        artifact_repo = None
+        downloads: dict[str | tuple[str, str], bytes | Exception] = {}
+        artifact_repos = {}
         attachments = []
         for span in spans:
             refs = _ATTACHMENT_REF_RE.findall(json.dumps(span.to_dict(), default=str))
@@ -929,17 +939,20 @@ class TracingClient:
                 if (parsed := Attachment.parse_ref(ref)) is None:
                     continue
                 volume_path = parsed["volume_path"]
-                key = volume_path or parsed["attachment_id"]
+                attachment_id = parsed["attachment_id"]
+                ref_trace_id = parsed["trace_id"]
+                key = volume_path or (ref_trace_id, attachment_id)
                 if key not in downloads:
                     try:
                         if volume_path is not None:
                             downloads[key] = self._download_volume_file(volume_path)
                         else:
-                            artifact_repo = artifact_repo or self._get_artifact_repo_for_trace(
-                                trace.info
-                            )
-                            downloads[key] = artifact_repo.download_trace_attachment(
-                                parsed["attachment_id"]
+                            if ref_trace_id not in artifact_repos:
+                                artifact_repos[ref_trace_id] = (
+                                    self._get_artifact_repo_for_attachment(trace.info, ref_trace_id)
+                                )
+                            downloads[key] = artifact_repos[ref_trace_id].download_trace_attachment(
+                                attachment_id
                             )
                     except Exception as e:
                         downloads[key] = e
@@ -950,8 +963,8 @@ class TracingClient:
                     error = (
                         outcome.message
                         if volume_path is not None
-                        else f"Can't read attachment {parsed['attachment_id']} from the trace's "
-                        f"artifact location: {outcome}"
+                        else f"Can't read attachment {attachment_id} from the artifact location "
+                        f"of trace '{ref_trace_id}': {outcome}"
                     )
                 else:
                     content = outcome

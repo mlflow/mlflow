@@ -1,4 +1,5 @@
 import io
+import threading
 from unittest import mock
 
 import pytest
@@ -9,6 +10,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.tracing.attachments import Attachment
 from mlflow.tracing.client import TracingClient
 from mlflow.tracing.constant import TraceMetadataKey
+from mlflow.tracing.utils.copy import copy_trace_to_experiment
 from mlflow.utils.mlflow_tags import MLFLOW_ARTIFACT_LOCATION
 from mlflow.version import IS_TRACING_SDK_ONLY
 
@@ -258,8 +260,96 @@ def test_get_trace_attachments_rejects_unknown_trace_and_span():
 
     with pytest.raises(MlflowException, match="Span 'missing' not found in trace"):
         mlflow.get_trace_attachments(root.trace_id, span_id="missing")
-    with pytest.raises(MlflowException, match="Trace 'tr-0000' not found"):
+    with pytest.raises(MlflowException, match="Trace 'tr-0000' not found or couldn't be loaded"):
         mlflow.get_trace_attachments("tr-0000")
+
+
+def test_get_trace_attachments_logs_why_the_trace_could_not_be_loaded():
+    with (
+        mock.patch.object(
+            TracingClient, "get_trace", side_effect=MlflowException("connection refused")
+        ),
+        mock.patch("mlflow.tracing.fluent._logger.warning") as mock_warning,
+        pytest.raises(MlflowException, match="See the logged warning for the cause"),
+    ):
+        mlflow.get_trace_attachments("tr-0000")
+
+    mock_warning.assert_called_once()
+    assert "connection refused" in mock_warning.call_args[0][0]
+
+
+def test_get_trace_attachments_waits_for_pending_trace_writes(monkeypatch):
+    monkeypatch.setenv("MLFLOW_ENABLE_ASYNC_TRACE_LOGGING", "true")
+    read_attempted = threading.Event()
+    start_trace = TracingClient.start_trace
+    get_trace = TracingClient.get_trace
+
+    def start_trace_after_first_read(self, *args, **kwargs):
+        assert read_attempted.wait(timeout=30)
+        return start_trace(self, *args, **kwargs)
+
+    def get_trace_and_signal(self, *args, **kwargs):
+        try:
+            return get_trace(self, *args, **kwargs)
+        finally:
+            read_attempted.set()
+
+    # Hold the write back until the first read has missed, so the result needs the flush.
+    with (
+        mock.patch.object(TracingClient, "start_trace", start_trace_after_first_read),
+        mock.patch.object(TracingClient, "get_trace", get_trace_and_signal),
+    ):
+        with mlflow.start_span(name="root") as span:
+            span.set_inputs({"image": Attachment(content_type="image/png", content_bytes=b"png")})
+        attachments = mlflow.get_trace_attachments(span.trace_id)
+
+    assert [a.content for a in attachments] == [b"png"]
+
+
+def test_get_trace_attachments_reads_a_copied_trace_from_the_original():
+    root, _, expected = _log_trace_with_attachments()
+    copied_id = copy_trace_to_experiment(mlflow.get_trace(root.trace_id).to_dict())
+    mlflow.flush_trace_async_logging()
+    copied = mlflow.get_trace(copied_id)
+    assert copied.info.trace_id != root.trace_id
+
+    with mock.patch.object(
+        TracingClient, "get_trace_info", autospec=True, side_effect=TracingClient.get_trace_info
+    ) as mock_get_trace_info:
+        attachments = mlflow.get_trace_attachments(copied)
+
+    assert {a.content_type: a.content for a in attachments} == expected
+    assert [a.error for a in attachments] == [None, None, None]
+    # The original is looked up once, not once per attachment.
+    assert [c.args[1] for c in mock_get_trace_info.call_args_list] == [root.trace_id]
+
+
+def test_get_trace_attachments_reads_a_merged_trace_from_both_traces():
+    source, _, expected = _log_trace_with_attachments()
+    with mlflow.start_span(name="parent") as parent:
+        parent.set_inputs({"own": Attachment(content_type="image/gif", content_bytes=b"gif")})
+        mlflow.add_trace(mlflow.get_trace(source.trace_id))
+    mlflow.flush_trace_async_logging()
+
+    attachments = mlflow.get_trace_attachments(parent.trace_id)
+
+    assert {a.content_type: a.content for a in attachments} == expected | {"image/gif": b"gif"}
+    assert all(a.error is None for a in attachments)
+
+
+def test_get_trace_attachments_reports_a_copied_trace_whose_original_was_deleted():
+    root, _, _ = _log_trace_with_attachments()
+    trace = mlflow.get_trace(root.trace_id)
+    copied_id = copy_trace_to_experiment(trace.to_dict())
+    mlflow.flush_trace_async_logging()
+    TracingClient().delete_traces(trace.info.experiment_id, trace_ids=[root.trace_id])
+
+    attachments = mlflow.get_trace_attachments(copied_id)
+
+    assert len(attachments) == 3
+    for attachment in attachments:
+        assert attachment.content is None
+        assert f"from the artifact location of trace '{root.trace_id}'" in attachment.error
 
 
 def test_get_trace_attachments_reports_errors_per_attachment():

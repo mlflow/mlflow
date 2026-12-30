@@ -15,6 +15,7 @@ from mlflow.genai.judges.tools.get_span_image import (
 )
 from mlflow.tracing.attachments import Attachment
 from mlflow.tracing.client import TracingClient
+from mlflow.tracing.utils.copy import copy_trace_to_experiment
 from mlflow.types.llm import ToolDefinition
 
 # 1x1 PNG-ish bytes; content is opaque to the tool, which only base64-encodes it.
@@ -67,6 +68,22 @@ def test_get_span_image_invoke_success():
 
     encoded = result.data_url.split(",", 1)[1]
     assert base64.b64decode(encoded) == _IMAGE_BYTES
+
+
+def test_get_span_image_reads_a_copied_trace_from_the_original():
+    original, _ = _make_trace_with_attachments({
+        "image": Attachment(content_type="image/png", content_bytes=_IMAGE_BYTES),
+    })
+    # `mlflow.genai.evaluate` copies traces from another experiment like this.
+    copied_id = copy_trace_to_experiment(original.to_dict())
+    mlflow.flush_trace_async_logging()
+    copied = mlflow.get_trace(copied_id)
+    assert copied.info.trace_id != original.info.trace_id
+
+    result = GetSpanImageTool().invoke(copied, copied.data.spans[0].span_id)
+
+    assert isinstance(result, SpanImageResult)
+    assert base64.b64decode(result.data_url.split(",", 1)[1]) == _IMAGE_BYTES
 
 
 def test_get_span_image_invoke_selects_attachment_index():
