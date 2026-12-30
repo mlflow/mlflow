@@ -43,7 +43,7 @@ export interface UseTraceLatencyChartDataResult {
 export function useTraceLatencyChartData({
   enabled = true,
 }: { enabled?: boolean } = {}): UseTraceLatencyChartDataResult {
-  const { experimentIds, startTimeMs, endTimeMs, timeIntervalSeconds, timeBuckets, filters } =
+  const { experimentIds, startTimeMs, timeSeriesStartTimeMs, endTimeMs, timeIntervalSeconds, timeBuckets, filters } =
     useOverviewChartContext();
   // Fetch latency metrics with p50, p90, p99 aggregations grouped by time
   const {
@@ -52,7 +52,7 @@ export function useTraceLatencyChartData({
     error: timeSeriesError,
   } = useTraceMetricsQuery({
     experimentIds,
-    startTimeMs,
+    startTimeMs: timeSeriesStartTimeMs,
     endTimeMs,
     viewType: MetricViewType.TRACES,
     metricName: TraceMetricKey.LATENCY,

@@ -6,16 +6,15 @@ import { DesignSystemProvider } from '@databricks/design-system';
 import { IntlProvider } from '@databricks/i18n';
 
 import { ReviewQueueSidebar } from './ReviewQueueSidebar';
-import type { ReviewQueue } from './types';
+import type { ReviewQueue, ReviewQueueItem } from './types';
 
 let mockAuthAvailable = true;
 jest.mock('../../../account/hooks', () => ({
   useIsAuthAvailable: () => mockAuthAvailable,
 }));
-// The pending-count fetch is irrelevant to visibility/sorting/greying; return no
-// results so every count renders blank.
+let mockGammaItems: Pick<ReviewQueueItem, 'status' | 'assignees'>[] = [];
 jest.mock('@databricks/web-shared/query-client', () => ({
-  useQueries: () => [],
+  useQueries: () => [undefined, undefined, { data: { items: mockGammaItems } }],
 }));
 
 const queue = (overrides: Partial<ReviewQueue>): ReviewQueue => ({
@@ -42,6 +41,8 @@ const renderSidebar = (props: Partial<React.ComponentProps<typeof ReviewQueueSid
         <ReviewQueueSidebar
           queues={QUEUES}
           selectedQueueId={undefined}
+          search=""
+          onSearchChange={jest.fn()}
           canManage={false}
           canEdit
           canCreateQueue
@@ -66,6 +67,24 @@ describe('ReviewQueueSidebar', () => {
     expect(beta?.getAttribute('role')).toBeNull();
   });
 
+  it.each([true, false])('counts only available pending items in My reviews (auth: %s)', (authAvailable) => {
+    mockAuthAvailable = authAvailable;
+    mockGammaItems = [
+      { status: 'COMPLETE', assignees: ['alice'] },
+      { status: 'PENDING', assignees: ['bob'] },
+    ];
+    try {
+      renderSidebar();
+      expect(screen.getByRole('button', { name: /Gamma/ })).toHaveTextContent('1');
+      expect(screen.getByRole('button', { name: /^alice/ })).toHaveTextContent(
+        authAvailable ? /^alice\s*alice$/ : /1$/,
+      );
+    } finally {
+      mockAuthAvailable = true;
+      mockGammaItems = [];
+    }
+  });
+
   it('shows the owner column and the My-queues filter on an auth server', () => {
     renderSidebar();
     expect(screen.getByText('Owner')).toBeTruthy();
@@ -79,6 +98,57 @@ describe('ReviewQueueSidebar', () => {
     // Member-only (Gamma) and unrelated (Beta) queues drop out of the owned view.
     expect(screen.queryByText('Gamma')).toBeNull();
     expect(screen.queryByText('Beta')).toBeNull();
+  });
+
+  it('points to All queues when the My-queues filter matches nothing', () => {
+    renderSidebar({ reviewer: 'dave' });
+    fireEvent.click(screen.getByText('My queues'));
+    expect(screen.getByText("You don't own any queues yet. Switch to All queues to find other queues.")).toBeTruthy();
+  });
+
+  it.each([
+    { search: ' ALP ', expected: ['Alpha'] },
+    { search: 'BoB', expected: ['Beta', 'Gamma'] },
+    { search: 'carol', expected: ['Beta'] },
+  ])('matches queue names, owners, and reviewers for $search', ({ search, expected }) => {
+    renderSidebar({ search });
+    expect(screen.getAllByText(/^(Alpha|Beta|Gamma)$/).map((element) => element.textContent)).toEqual(expected);
+  });
+
+  it.each([false, true])('searches the default identity only with authentication (%s)', (authAvailable) => {
+    mockAuthAvailable = authAvailable;
+    try {
+      renderSidebar({
+        search: 'fault',
+        queues: [
+          queue({ queue_id: 'a', name: 'Alpha', created_by: 'default' }),
+          queue({ queue_id: 'b', name: 'Beta', users: ['default'] }),
+          queue({ queue_id: 'd', name: 'default', queue_type: 'USER' }),
+        ],
+      });
+
+      expect(screen.getByText('Default')).toBeInTheDocument();
+      expect(screen.queryAllByText(/^(Alpha|Beta)$/)).toHaveLength(authAvailable ? 2 : 0);
+    } finally {
+      mockAuthAvailable = true;
+    }
+  });
+
+  it('combines the queue search with My queues', () => {
+    renderSidebar({ search: 'bob' });
+    expect(screen.getByText('Gamma')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('My queues'));
+
+    expect(screen.queryByText('Gamma')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('No queues match your search.');
+  });
+
+  it('reports search input changes', () => {
+    const onSearchChange = jest.fn();
+    renderSidebar({ onSearchChange });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search queues' }), { target: { value: 'beta' } });
+    expect(onSearchChange).toHaveBeenCalledWith('beta');
   });
 
   it('sorts by name and toggles direction when the Queue header is clicked', () => {

@@ -41,8 +41,8 @@ A review queue is a named collection of traces, scoped to an experiment, that a 
 ## Prerequisites
 
 - MLflow 3.14.0 or later.
-- An MLflow tracking server (or local tracking setup) with traces already logged to an experiment.
-- To assign reviews using a user name, run the tracking server with [authentication](/self-hosting/security/basic-http-auth) enabled. On a server without authentication, reviews are attributed to a single `default` user and reviewer assignment is hidden, so use a [custom queue](#create-a-custom-queue) instead.
+- An MLflow server (or local tracking setup) with traces already logged to an experiment.
+- To assign reviews using a user name, run the MLflow server with [authentication](/self-hosting/security/basic-http-auth) enabled. On a server without authentication, reviews are attributed to a single `default` user and reviewer assignment is hidden, so use a [custom queue](#create-a-custom-queue) instead.
 
 ## Assign traces to reviewers
 

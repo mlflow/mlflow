@@ -1,11 +1,11 @@
 from dataclasses import dataclass
 
-import numpy as np
-
 from mlflow.utils.validation import _is_numeric
 
 
 def standard_aggregations(scores):
+    import numpy as np
+
     return {
         "mean": np.mean(scores),
         "variance": np.var(scores),

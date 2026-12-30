@@ -164,6 +164,21 @@ index = mlflow.llama_index.load_model("runs:/<run_id>/index")
 
 :::
 
+### Pass inline content to chat engines and workflows
+
+When calling `predict()` on a LlamaIndex pyfunc chat engine or workflow, pass images, audio, video, and documents inline. MLflow rejects content blocks that set `path` or use a `url` other than a `data:` URL, including HTTP and HTTPS URLs. This prevents the model process from reading files or fetching URLs supplied in prediction requests.
+
+For example, if your `chat_history` contains `{"block_type": "image", "url": "https://example.com/photo.png"}`, obtain the PNG bytes on the client and replace that block with a `data:` URL:
+
+```python
+import base64
+from pathlib import Path
+
+encoded = base64.b64encode(Path("photo.png").read_bytes()).decode("ascii")
+image_block = {"block_type": "image", "url": f"data:image/png;base64,{encoded}"}
+chat_history = [{"role": "user", "blocks": [image_block]}]
+```
+
 ### Enable Tracing
 
 You can enable tracing for your LlamaIndex code by calling the <APILink fn="mlflow.llama_index.autolog" /> function. MLflow automatically logs the input and output of the LlamaIndex execution to the active MLflow experiment, providing you with a detailed view of the model's behavior.

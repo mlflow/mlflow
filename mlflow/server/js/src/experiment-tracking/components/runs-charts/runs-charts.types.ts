@@ -552,11 +552,12 @@ export abstract class RunsChartsCardConfig {
         }
       } else if (
         generatedChartIndex >= 0 &&
-        resultChartSet[generatedChartIndex].type === RunsChartType.BAR &&
-        chartType === RunsChartType.LINE
+        [RunsChartType.BAR, RunsChartType.LINE].includes(resultChartSet[generatedChartIndex].type) &&
+        resultChartSet[generatedChartIndex].type !== chartType
       ) {
         isResultUpdated = true;
-        // If the chart type has been updated to a line chart from a bar chart, then update the chart type
+        // Keep generated charts in sync with the data: switch to a line chart when any run has multiple
+        // steps, and back to a bar chart when none do (e.g. after the multi-step runs are deleted or filtered out)
         const prevChart = resultChartSet[generatedChartIndex];
         resultChartSet[generatedChartIndex] = {
           ...RunsChartsCardConfig.getEmptyChartCardByType(

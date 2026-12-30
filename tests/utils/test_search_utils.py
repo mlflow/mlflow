@@ -205,6 +205,38 @@ def test_evaluation_dataset_name_in_filter():
     ]
 
 
+@pytest.mark.parametrize(
+    ("filter_string", "comparator", "value"),
+    [
+        ("name in ('dataset-a', 'dataset-b')", "IN", ("dataset-a", "dataset-b")),
+        ("name like 'dataset-%'", "LIKE", "dataset-%"),
+        ("name ilike 'DATASET-%'", "ILIKE", "DATASET-%"),
+    ],
+)
+def test_evaluation_dataset_filter_normalizes_comparator_case(filter_string, comparator, value):
+    assert SearchEvaluationDatasetsUtils.parse_search_filter(filter_string) == [
+        {"type": "attribute", "key": "name", "comparator": comparator, "value": value}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("identifier", "key"),
+    [
+        ("tags.env", "env"),
+        ("tags.`env`", "env"),
+        ('tags."env"', "env"),
+        ("tags.mlflow.team", "mlflow.team"),
+        ("tags.`mlflow.team`", "mlflow.team"),
+        ("tags.`space key`", "space key"),
+        ("tags.`dash-key`", "dash-key"),
+    ],
+)
+def test_evaluation_dataset_tag_key_quoting(identifier, key):
+    assert SearchEvaluationDatasetsUtils.parse_search_filter(f"{identifier} = 'value'") == [
+        {"type": "tag", "key": key, "comparator": "=", "value": "value"}
+    ]
+
+
 @pytest.mark.parametrize("comparator", ["=", "!=", "LIKE", "ILIKE"])
 @pytest.mark.parametrize("names", ["('dataset-a')", "('dataset-a', 'dataset-b')"])
 def test_evaluation_dataset_name_list_requires_in(comparator, names):
@@ -322,6 +354,224 @@ def test_float_numeric_attribute_is_not_truncated_for_logged_models(
     assert [model.model_id for model in filtered] == expected_model_ids
 
 
+@pytest.mark.parametrize("reverse_metrics", [False, True])
+@pytest.mark.parametrize(
+    ("datasets", "filter_string", "expected_names"),
+    [
+        (None, None, ["train_step_2", "train_only", "same_step"]),
+        (None, "metrics.loss < 0.5", ["train_step_2", "train_only"]),
+        ([{"dataset_name": "test"}], None, ["same_step", "train_step_2"]),
+        ([{"dataset_name": "test"}], "metrics.loss < 0.5", ["same_step"]),
+        (
+            [{"dataset_name": "test", "dataset_digest": "digest"}],
+            "metrics.loss > 0.5",
+            ["train_step_2"],
+        ),
+        ([{"dataset_name": "train"}], "metrics.loss > 0.5", ["same_step"]),
+    ],
+)
+def test_logged_models_filter_and_sort_use_latest_metric_across_datasets(
+    datasets, filter_string, expected_names, reverse_metrics
+):
+    # Same rows and expectations as the SQLAlchemy store test
+    # `test_search_logged_models_datasets_narrow_metric_filter_and_order_by`.
+    rows = {
+        "train_step_2": [("train", 0.1, 1000, 2), ("test", 0.9, 2000, 1)],
+        "same_step": [("test", 0.4, 1000, 0), ("train", 0.6, 1001, 0)],
+        "train_only": [("train", 0.3, 1000, 0)],
+    }
+    models = [
+        LoggedModel(
+            experiment_id="0",
+            model_id=name,
+            name=name,
+            artifact_location=f"file:///tmp/{name}",
+            creation_timestamp=0,
+            last_updated_timestamp=0,
+            metrics=[
+                Metric(
+                    "loss",
+                    value,
+                    timestamp,
+                    step,
+                    model_id=name,
+                    dataset_name=dataset_name,
+                    dataset_digest="digest",
+                )
+                for dataset_name, value, timestamp, step in (
+                    reversed(metrics) if reverse_metrics else metrics
+                )
+            ],
+        )
+        for name, metrics in rows.items()
+    ]
+
+    filtered = SearchLoggedModelsUtils.filter_logged_models(models, filter_string, datasets)
+    ordered = SearchLoggedModelsUtils.sort(filtered, [{"field_name": "metrics.loss"}], datasets)
+
+    assert [model.name for model in ordered] == expected_names
+
+
+@pytest.mark.parametrize("reverse_metrics", [False, True])
+@pytest.mark.parametrize(
+    ("value", "filter_string", "expected_match"),
+    [
+        (0.6, "metrics.loss > 0.5", True),
+        # NaN ranks as 0, so it is the latest value here and doesn't match.
+        (-0.6, "metrics.loss < 0", False),
+    ],
+)
+def test_logged_models_filter_ranks_nan_metric_as_zero(
+    value, filter_string, expected_match, reverse_metrics
+):
+    metrics = [
+        Metric("loss", float("nan"), 1000, 0, dataset_name="train", dataset_digest="digest"),
+        Metric("loss", value, 1000, 0, dataset_name="test", dataset_digest="digest"),
+    ]
+    model = LoggedModel(
+        experiment_id="0",
+        model_id="model",
+        name="model",
+        artifact_location="file:///tmp/model",
+        creation_timestamp=0,
+        last_updated_timestamp=0,
+        metrics=metrics[::-1] if reverse_metrics else metrics,
+    )
+
+    filtered = SearchLoggedModelsUtils.filter_logged_models([model], filter_string)
+
+    assert filtered == ([model] if expected_match else [])
+
+
+@pytest.mark.parametrize("reverse_models", [False, True])
+@pytest.mark.parametrize(
+    ("ascending", "expected_names"),
+    [
+        (True, ["low", "high", "nan_new", "missing", "nan_old"]),
+        (False, ["high", "low", "nan_new", "missing", "nan_old"]),
+    ],
+)
+def test_logged_models_sort_places_nan_metric_last(ascending, expected_names, reverse_models):
+    # NaN and missing metrics tie, so the newest model comes first among them.
+    rows = [
+        ("high", 0.5, 0),
+        ("nan_old", float("nan"), 1),
+        ("missing", None, 2),
+        ("low", 0.1, 0),
+        ("nan_new", float("nan"), 3),
+    ]
+    models = [
+        LoggedModel(
+            experiment_id="0",
+            model_id=name,
+            name=name,
+            artifact_location=f"file:///tmp/{name}",
+            creation_timestamp=creation_timestamp,
+            last_updated_timestamp=creation_timestamp,
+            metrics=[] if value is None else [Metric("loss", value, 1000, 0)],
+        )
+        for name, value, creation_timestamp in rows
+    ]
+
+    ordered = SearchLoggedModelsUtils.sort(
+        models[::-1] if reverse_models else models,
+        [{"field_name": "metrics.loss", "ascending": ascending}],
+    )
+
+    assert [model.name for model in ordered] == expected_names
+
+
+@pytest.mark.parametrize(
+    ("filter_string", "expected_model_ids"),
+    [
+        ("creation_time = 2", ["model-2"]),
+        ("creation_time != 2", ["model-1", "model-3"]),
+        ("creation_time > 2", ["model-3"]),
+        ("creation_time >= 2", ["model-2", "model-3"]),
+        ("creation_time < 2", ["model-1"]),
+        ("creation_time <= 2", ["model-1", "model-2"]),
+        ("attributes.creation_time > 2", ["model-3"]),
+        # The alias applies only to attributes, not to params with the same name
+        ("params.creation_time = '1'", ["model-1"]),
+    ],
+)
+def test_creation_time_alias_filter_for_logged_models(filter_string, expected_model_ids):
+    models = [
+        LoggedModel(
+            experiment_id="0",
+            model_id=f"model-{timestamp}",
+            name=f"model-{timestamp}",
+            artifact_location=f"file:///tmp/model-{timestamp}",
+            creation_timestamp=timestamp,
+            last_updated_timestamp=timestamp + 10,
+            params={"creation_time": str(timestamp)},
+        )
+        for timestamp in (1, 2, 3)
+    ]
+
+    filtered = SearchLoggedModelsUtils.filter_logged_models(models, filter_string)
+
+    assert [model.model_id for model in filtered] == expected_model_ids
+
+
+@pytest.mark.parametrize(
+    ("filter_string", "expected_names"),
+    [
+        ("tags.team IN ('ml', 'data')", ["a", "b", "c"]),
+        ("tags.team IN ('ml')", ["a", "c"]),
+        ("tags.team in ('ml')", ["a", "c"]),
+        ("tags.team IN ('ML')", []),
+        ("tags.team NOT IN ('ml')", ["b"]),
+        ("params.lr IN ('0.01', '0.1')", ["a", "b", "c"]),
+        ("params.lr NOT IN ('0.1')", ["a"]),
+        ("params.lr not in ('0.1')", ["a"]),
+        ("tags.team IN ('ml') AND params.lr NOT IN ('0.01')", ["c"]),
+    ],
+)
+def test_logged_models_tag_and_param_list_filters(filter_string: str, expected_names: list[str]):
+    # Like the SQL store, models without the tag or param match neither `IN` nor `NOT IN`.
+    models = [
+        LoggedModel(
+            experiment_id="0",
+            model_id=f"m-{name}",
+            name=name,
+            artifact_location=f"file:///tmp/{name}",
+            creation_timestamp=1,
+            last_updated_timestamp=1,
+            tags=tags,
+            params=params,
+        )
+        for name, tags, params in [
+            ("a", {"team": "ml"}, {"lr": "0.01"}),
+            ("b", {"team": "data"}, {"lr": "0.1"}),
+            ("c", {"team": "ml"}, {"lr": "0.1"}),
+            ("untagged", {}, {}),
+        ]
+    ]
+
+    filtered = SearchLoggedModelsUtils.filter_logged_models(models, filter_string)
+
+    assert [model.name for model in filtered] == expected_names
+
+
+@pytest.mark.parametrize(
+    ("filter_string", "match"),
+    [
+        ("tags.team = ('ml')", "only supported with the IN and NOT IN comparators"),
+        ("params.lr LIKE ('0.1', '0.2')", "only supported with the IN and NOT IN comparators"),
+        ("tags.team IN ()", "got empty list"),
+        ("tags.team IN (1)", "expected string value"),
+        ("params.lr IN (foo)", "got ill-formed list"),
+        ("metrics.loss IN (1)", "Invalid comparator 'IN'"),
+    ],
+)
+def test_logged_models_rejects_invalid_list_filters(filter_string: str, match: str):
+    with pytest.raises(MlflowException, match=match) as exc:
+        SearchLoggedModelsUtils.parse_search_filter(filter_string)
+
+    assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
+
+
 @pytest.mark.parametrize(
     ("filter_string", "parsed_filter"),
     [
@@ -370,6 +620,48 @@ def test_span_filter_quote_escaping(field, comparator, literal, expected):
 def test_span_filter_list_quote_escaping(field, comparator, literal, expected):
     assert SearchTraceUtils.parse_search_filter(f"span.{field} {comparator} {literal}") == [
         {"type": "span", "key": field, "comparator": comparator, "value": expected}
+    ]
+
+
+@pytest.mark.parametrize(
+    "filter_string",
+    [
+        "span.attributes.`gen_ai.request.model` = 'gpt-4o'",
+        "span.attributes.`gen_ai.request.model` != 'gpt-4o'",
+        "span.attributes.`gen_ai.request.model` IN ('gpt-4o')",
+        "span.attributes.`gen_ai.request.model` NOT IN ('gpt-4o')",
+    ],
+)
+def test_span_attribute_filter_rejects_unsupported_comparators(filter_string):
+    with pytest.raises(
+        MlflowException,
+        match=r"comparator '(=|!=|IN|NOT IN)' is not supported\. "
+        r"Supported comparators for span\.attributes\.<key>: ILIKE, LIKE, RLIKE\.",
+    ) as e:
+        SearchTraceUtils.parse_search_filter(filter_string)
+    assert e.value.error_code == "INVALID_PARAMETER_VALUE"
+
+
+@pytest.mark.parametrize("comparator", ["LIKE", "ILIKE", "RLIKE", "like", "ilike", "rlike"])
+def test_span_attribute_filter_accepts_pattern_comparators(comparator):
+    assert SearchTraceUtils.parse_search_filter(f"span.attributes.model {comparator} 'gpt%'") == [
+        {"type": "span", "key": "attributes.model", "comparator": comparator, "value": "gpt%"}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("field", "filter_suffix", "comparator", "value"),
+    [
+        ("name", "= 'a'", "=", "a"),
+        ("name", "in ('a', 'b')", "in", ("a", "b")),
+        ("type", "like 'L%'", "like", "L%"),
+        ("status", "ilike 'ok'", "ilike", "ok"),
+        ("status", "rlike '^O'", "rlike", "^O"),
+    ],
+)
+def test_span_filter_accepts_lowercase_comparators(field, filter_suffix, comparator, value):
+    assert SearchTraceUtils.parse_search_filter(f"span.{field} {filter_suffix}") == [
+        {"type": "span", "key": field, "comparator": comparator, "value": value}
     ]
 
 
@@ -953,6 +1245,10 @@ def test_invalid_order_by_search_registered_models(order_by, error_message):
         (None, 2, [0, 1], {"offset": 2}),
         (None, 3, [0, 1, 2], None),
         (None, 5, [0, 1, 2], None),
+        (None, 0, [], {"offset": 0}),
+        ({"offset": 0}, 1, [0], {"offset": 1}),
+        ({"offset": 0}, 3, [0, 1, 2], None),
+        ({"offset": 0}, 0, [], {"offset": 0}),
         ({"offset": 1}, 1, [1], {"offset": 2}),
         ({"offset": 1}, 2, [1, 2], None),
         ({"offset": 1}, 3, [1, 2], None),
@@ -1026,6 +1322,11 @@ def test_pagination(page_token, max_results, matching_runs, expected_next_page_t
         (base64.b64encode(json.dumps({}).encode("utf-8")), "Invalid page token"),
         (base64.b64encode(json.dumps({"offset": "a"}).encode("utf-8")), "Invalid page token"),
         (base64.b64encode(json.dumps({"offsoot": 7}).encode("utf-8")), "Invalid page token"),
+        (base64.b64encode(json.dumps({"offset": None}).encode("utf-8")), "Invalid page token"),
+        (base64.b64encode(json.dumps({"offset": ""}).encode("utf-8")), "Invalid page token"),
+        (base64.b64encode(json.dumps({"offset": []}).encode("utf-8")), "Invalid page token"),
+        (base64.b64encode(b'{"offset": 1e999}'), "Invalid page token"),
+        (base64.b64encode(b'{"offset": Infinity}'), "Invalid page token"),
         (base64.b64encode(b"not json"), "Invalid page token"),
         ("not base64", "Invalid page token"),
     ],
@@ -1046,6 +1347,38 @@ def test_like_pattern_with_plus_character():
 
     exps = mlflow.search_experiments(filter_string='name LIKE "jamie-foo C+%"')
     assert len(exps) == 1
+
+
+@pytest.mark.parametrize(
+    ("filter_string", "expected_run_ids"),
+    [
+        ("tags.k LIKE 'a%b'", ["newline-inside"]),
+        ("tags.k LIKE 'a_b'", ["newline-inside"]),
+        ("tags.k LIKE 'abc'", ["plain"]),
+        ("tags.k LIKE 'abc%'", ["trailing", "plain"]),
+        ("tags.k LIKE '%c'", ["plain"]),
+        ("tags.k ILIKE 'A_B'", ["newline-inside"]),
+        ("tags.k ILIKE 'ABC'", ["plain"]),
+    ],
+)
+def test_filter_runs_like_matches_newlines(filter_string, expected_run_ids):
+    runs = [
+        Run(
+            run_info=RunInfo(
+                run_id=run_id,
+                experiment_id=0,
+                user_id="user",
+                status=RunStatus.to_string(RunStatus.FINISHED),
+                start_time=1,
+                end_time=1,
+                lifecycle_stage=LifecycleStage.ACTIVE,
+            ),
+            run_data=RunData(tags=[RunTag("k", value)]),
+        )
+        for run_id, value in [("newline-inside", "a\nb"), ("trailing", "abc\n"), ("plain", "abc")]
+    ]
+    filtered = SearchUtils.filter(runs, filter_string)
+    assert [run.info.run_id for run in filtered] == expected_run_ids
 
 
 def test_filter_runs_by_tag_and_param_is_null():
@@ -1120,6 +1453,40 @@ def test_search_trace_utils_filter_tag_is_null():
 
     result = SearchTraceUtils.filter(traces, 'tag.region IS NULL AND tag.env = "staging"')
     assert {t.trace_id for t in result} == {"t2"}
+
+
+@pytest.mark.parametrize(
+    ("filter_string", "expected_trace_ids"),
+    [
+        ("attributes.name IN ('chat', 'plan')", {"t0", "t1"}),
+        ("trace.name NOT IN ('chat')", {"t1", "t2", "t3"}),
+        (r"attributes.name IN ('O''Reilly\new')", {"t3"}),
+        (r"attributes.name = 'O''Reilly\new'", {"t3"}),
+        (r"tag.`mlflow.traceName` IN ('O''Reilly\new')", {"t3"}),
+        (r"tag.`mlflow.traceName` = 'O''Reilly\new'", {"t3"}),
+    ],
+)
+def test_search_trace_utils_filter_trace_name(filter_string, expected_trace_ids):
+    loc = trace_location.TraceLocation.from_experiment_id("0")
+    traces = [
+        TraceInfo(
+            trace_id=f"t{i}",
+            trace_location=loc,
+            request_time=0,
+            state=TraceState.OK,
+            tags={"mlflow.traceName": name},
+        )
+        for i, name in enumerate(["chat", "plan", "summarize", r"O'Reilly\new"])
+    ]
+
+    result = SearchTraceUtils.filter(traces, filter_string)
+    assert {t.trace_id for t in result} == expected_trace_ids
+
+
+@pytest.mark.parametrize("operator", ["IN", "in", "NOT IN"])
+def test_search_trace_utils_rejects_other_tag_lists(operator):
+    with pytest.raises(MlflowException, match=r"Invalid comparator .* for tag 'env'"):
+        SearchTraceUtils.parse_search_filter_for_search_traces(f"tag.env {operator} ('prod')")
 
 
 def test_search_trace_utils_filter_metadata_is_null():
@@ -1215,6 +1582,35 @@ def test_sql_expression_comparison_func_delegates_on_other_dialects(dialect, com
     assert expression_func(column, "act%").compare(column_func(column, "act%"))
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("4", 4.0),
+        ("4.0", 4.0),
+        ("-0.5", -0.5),
+        ("1e3", 1000.0),
+        ("9007199254740991", 9007199254740991.0),
+        # Not the JSON spelling of a number
+        ("", None),
+        ("good", None),
+        ("true", None),
+        (" 4", None),
+        ("+4", None),
+        ("4.", None),
+        (".5", None),
+        ("1_000", None),
+        ("NaN", None),
+        ("Infinity", None),
+        # Too large to be told apart from its neighbors as a double
+        ("9007199254740992", None),
+        ("-9007199254740993", None),
+        ("1e999", None),
+    ],
+)
+def test_parse_assessment_number(value: str, expected: float | None):
+    assert SearchTraceUtils._parse_assessment_number(value) == expected
+
+
 @pytest.mark.parametrize("comparator", ["LIKE", "ILIKE"])
 def test_json_pattern_comparison_decodes_strings_with_openjson_on_mssql(comparator):
     from sqlalchemy.dialects import mssql
@@ -1230,3 +1626,16 @@ def test_json_pattern_comparison_decodes_strings_with_openjson_on_mssql(comparat
     assert "COLLATE" in sql
     # The OPENJSON subquery is correlated with the outer assessments table
     assert sql.count("FROM assessments") == 1
+
+
+def test_trace_preview_alias_does_not_replace_tag_or_metadata_keys():
+    parsed = SearchTraceUtils.parse_search_filter_for_search_traces(
+        "request RLIKE 'input' AND tag.request = 'tag' AND metadata.response = 'metadata'"
+    )
+    assert [clause["key"] for clause in parsed] == ["request_preview", "request", "response"]
+
+
+@pytest.mark.parametrize("field", ["request", "response"])
+def test_trace_preview_regex_requires_sql_store(field):
+    with pytest.raises(MlflowException, match="require a SQL-backed tracking store"):
+        SearchTraceUtils.filter([], f"{field} RLIKE 'pattern'")

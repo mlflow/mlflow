@@ -82,13 +82,17 @@ Browse to the MLflow UI at http://localhost:5000 (or your MLflow server URL) and
 
 MLflow supports automatic tracing for the following Mistral APIs:
 
-| Chat | Function Calling | Streaming |  Async   | Image | Embeddings | Agents |
-| :--: | :--------------: | :-------: | :------: | :---: | :--------: | :----: |
-|  ✅  |        ✅        |     -     | ✅ (\*1) |   -   |     -      |   -    |
+| Chat | Function Calling | Streaming |  Async   | Image | Embeddings |  Agents  |   FIM    |
+| :--: | :--------------: | :-------: | :------: | :---: | :--------: | :------: | :------: |
+|  ✅  |        ✅        | ✅ (\*2)  | ✅ (\*1) |   -   |     -      | ✅ (\*3) | ✅ (\*3) |
 
 <div style={{ fontSize: '0.9em', marginTop: '10px' }}>
 
 (\*1) Async support was added in MLflow 3.5.0.
+
+(\*2) Streaming support (`chat.stream` and `chat.stream_async`) was added in MLflow 3.19.0.
+
+(\*3) Support for agent completions (`client.agents`) and fill-in-the-middle completions (`client.fim`), including their async and streaming methods, was added in MLflow 3.20.0.
 
 </div>
 

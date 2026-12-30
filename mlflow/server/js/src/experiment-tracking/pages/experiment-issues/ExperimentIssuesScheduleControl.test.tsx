@@ -11,7 +11,7 @@ import {
   MLFLOW_ISSUE_DETECTION_SCHEDULE_TAG,
   MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER_TAG,
 } from '../../constants';
-import { ExperimentIssuesScheduleControl } from './ExperimentIssuesScheduleControl';
+import { ExperimentIssuesScheduleControl, type LastDetectionRun } from './ExperimentIssuesScheduleControl';
 import { ISSUE_DETECTION_SCHEDULE_VERSION, MAX_TRACE_FILTERS, scheduleTiming } from './issueDetectionSchedule';
 
 interface SavedTag {
@@ -154,12 +154,12 @@ const traceFilterTag = (filters: unknown[]): SavedTag => ({
 });
 
 /** `at` is the route the dialog opens from, which decides whether its history link leads anywhere. */
-const renderAt = (at = '/experiments/1/issues') => {
+const renderAt = (at = '/experiments/1/issues', lastRun?: LastDetectionRun) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, cacheTime: 0 } } });
   return renderWithDesignSystem(
     <MemoryRouter initialEntries={[at]}>
       <QueryClientProvider client={client}>
-        <ExperimentIssuesScheduleControl experimentId="1" />
+        <ExperimentIssuesScheduleControl experimentId="1" lastRun={lastRun} />
       </QueryClientProvider>
     </MemoryRouter>,
   );
@@ -243,6 +243,20 @@ describe('ExperimentIssuesScheduleControl', () => {
       // As long as `openModal` waits, for the same slow runners.
       { timeout: 5000 },
     );
+  });
+
+  test('shows the last run and opens schedule settings directly', async () => {
+    const user = setup();
+    renderAt(undefined, { startedAt: Date.now() - 90 * 60 * 1000, traceCount: 12 });
+    await openModal(user, /last run.*ago.*not scheduled/i);
+    expect(await screen.findByRole('combobox', { name: /cadence/i })).toHaveTextContent('Off');
+    expect(written).toHaveLength(0);
+  });
+
+  test('shows the active cadence in the header before the first run', async () => {
+    experimentTags = [scheduleTag('daily')];
+    renderAt(undefined, {});
+    expect(await screen.findByRole('button', { name: /no runs yet.*daily/i })).toBeInTheDocument();
   });
 
   test('labels the trigger "Schedule detection" when off and shows the cadence when scheduled', async () => {

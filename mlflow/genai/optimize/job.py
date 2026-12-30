@@ -1,8 +1,10 @@
+import inspect
 import logging
 from dataclasses import asdict, dataclass
 from enum import Enum
 from typing import Any, Callable
 
+from mlflow.entities.model_registry import PromptVersion
 from mlflow.exceptions import INVALID_PARAMETER_VALUE, MlflowException
 from mlflow.genai.datasets import get_dataset
 from mlflow.genai.optimize import optimize_prompts
@@ -28,13 +30,60 @@ from mlflow.tracking.client import MlflowClient
 from mlflow.tracking.fluent import set_experiment, start_run
 from mlflow.utils.validation import (
     _validate_judge_inference_params,
-    _validate_prompt_optimizer_config,
     _validate_third_party_scorer_data,
 )
 
 _logger = logging.getLogger(__name__)
 
 _DEFAULT_OPTIMIZATION_JOB_MAX_WORKERS = 2
+
+# Keyword options of `PromptVersion.format`. Dataset inputs are template variables only and
+# must not be able to set these, e.g. turn off the Jinja2 sandbox.
+_PROMPT_FORMAT_OPTIONS = frozenset(
+    name
+    for name, param in inspect.signature(PromptVersion.format).parameters.items()
+    if name != "self" and param.kind is not inspect.Parameter.VAR_KEYWORD
+)
+
+
+def _validate_no_format_options(inputs: Any) -> None:
+    if isinstance(inputs, dict) and (reserved := _PROMPT_FORMAT_OPTIONS.intersection(inputs)):
+        raise MlflowException.invalid_parameter_value(
+            f"Dataset inputs cannot use the reserved names {sorted(reserved)} as prompt "
+            "template variables."
+        )
+
+
+def _validate_dataset_inputs(df: Any) -> None:
+    # Check every record up front: `optimize_prompts` turns predict_fn errors on individual
+    # records into scored output strings instead of failing the job.
+    for inputs in df.get("inputs", []):
+        _validate_no_format_options(inputs)
+
+
+# The `gepa.optimize` options that a job may set through `gepa_kwargs`.
+_ALLOWED_JOB_GEPA_KWARGS = frozenset({
+    "acceptance_criterion",
+    "batch_sampler",
+    "cache_evaluation",
+    "candidate_selection_strategy",
+    "frontier_type",
+    "max_merge_invocations",
+    "max_reflection_cost",
+    "merge_val_overlap_floor",
+    "module_selector",
+    "perfect_score",
+    "raise_on_exception",
+    "reflection_lm_kwargs",
+    "reflection_minibatch_size",
+    "reflection_prompt_template",
+    "seed",
+    "skip_perfect_score",
+    "track_best_outputs",
+    "use_merge",
+    "val_evaluation_policy",
+    "valset",
+})
 
 
 class OptimizerType(str, Enum):
@@ -118,13 +167,8 @@ def _create_optimizer(
         An instantiated optimizer.
 
     Raises:
-        MlflowException: If optimizer type is not supported, a required option is missing, or
-            ``optimizer_config`` is not a JSON object or contains options that choose where the
-            reflection model's requests are sent (see ``_validate_prompt_optimizer_config``).
+        MlflowException: If the optimizer type or one of its options is not supported.
     """
-    # Validate here as well as in the REST handler so jobs submitted through the generic job API,
-    # or queued before the handler check existed, follow the same policy.
-    _validate_prompt_optimizer_config(optimizer_config)
     config = optimizer_config or {}
     optimizer_type_lower = optimizer_type.lower() if optimizer_type else ""
 
@@ -135,11 +179,17 @@ def _create_optimizer(
                 "Missing required optimizer configuration: 'reflection_model' must be specified "
                 "in optimizer_config for the GEPA optimizer (e.g., 'openai:/gpt-4o')."
             )
+        gepa_kwargs = config.get("gepa_kwargs")
+        if unsupported := sorted(set(gepa_kwargs or ()) - _ALLOWED_JOB_GEPA_KWARGS):
+            raise MlflowException.invalid_parameter_value(
+                f"Unsupported gepa_kwargs: {unsupported}. "
+                f"Supported keys: {sorted(_ALLOWED_JOB_GEPA_KWARGS)}"
+            )
         return GepaPromptOptimizer(
             reflection_model=reflection_model,
             max_metric_calls=config.get("max_metric_calls", 100),
             display_progress_bar=config.get("display_progress_bar", False),
-            gepa_kwargs=config.get("gepa_kwargs"),
+            gepa_kwargs=gepa_kwargs,
         )
     elif optimizer_type_lower == OptimizerType.METAPROMPT:
         reflection_model = config.get("reflection_model")
@@ -253,6 +303,7 @@ def _build_predict_fn(prompt_uri: str) -> Callable[..., Any]:
     litellm_model = f"{provider}/{model_name}"
 
     def predict_fn(**kwargs: Any) -> Any:
+        _validate_no_format_options(kwargs)
         response = litellm.completion(
             model=litellm_model,
             messages=[{"role": "user", "content": prompt.format(**kwargs)}],
@@ -311,12 +362,18 @@ def optimize_prompts_job(
 
     # Resume the given run ID. Params have already been logged by the handler
     with start_run(run_id=run_id):
+        # Convert once and pass the DataFrame as training data; `to_df()` loads and hashes
+        # every record for MLflow-backed datasets. Doing it inside the run marks the run as
+        # failed if loading or validation raises.
+        train_data = dataset.to_df() if dataset is not None else None
+        if train_data is not None:
+            _validate_dataset_inputs(train_data)
         # Link source prompt to run for lineage
         client = MlflowClient()
         client.link_prompt_version_to_run(run_id=run_id, prompt=source_prompt)
         result = optimize_prompts(
             predict_fn=predict_fn,
-            train_data=dataset,
+            train_data=train_data,
             prompt_uris=[prompt_uri],
             optimizer=optimizer,
             scorers=loaded_scorers,

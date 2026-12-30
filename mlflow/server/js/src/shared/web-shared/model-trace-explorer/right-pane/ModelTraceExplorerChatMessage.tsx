@@ -1,3 +1,4 @@
+import { useModelTraceExplorerExpandableContent } from '../ModelTraceExplorerContentExpansionContext';
 import { isNil } from 'lodash';
 import { useState } from 'react';
 
@@ -319,7 +320,6 @@ export function ModelTraceExplorerChatMessage({
   className?: string;
 }) {
   const { theme } = useDesignSystemTheme();
-  const [expanded, setExpanded] = useState(false);
   const { content, isJson } = tryGetJsonContent(message.content ?? '');
 
   // tool call responses can be JSON, and in these cases
@@ -332,6 +332,7 @@ export function ModelTraceExplorerChatMessage({
   const attachmentRefCount = content.split('mlflow-attachment://').length - 1;
   const effectiveLimit = CONTENT_TRUNCATION_LIMIT + attachmentRefCount * 150;
   const isExpandable = !shouldDisplayCodeSnippet && getDisplayLength(content) > effectiveLimit;
+  const [expanded, setExpanded] = useModelTraceExplorerExpandableContent(isExpandable);
 
   const displayedContent = isExpandable && !expanded ? truncatePreservingImages(content, effectiveLimit) : content;
 

@@ -44,15 +44,34 @@ If you don't have the MLflow server running yet, just follow these simple steps 
 
 The traces your LLM application or AI agent will send to the MLflow server are grouped into MLflow experiments. We recommend creating one experiment for each LLM application or AI agent.
 
-Let's create a new MLflow experiment using the MLflow UI so that you can start sending your traces.
+Create a new MLflow experiment so that you can start sending your traces. You can use the MLflow UI or the CLI.
+
+<Tabs>
+<TabItem value="ui" label="MLflow UI" default>
 
 <ImageBox src="/images/llms/tracing/quickstart/mlflow-ui-new-experiment.png" alt="New Experiment"/>
 
-1. Navigate to the MLflow UI in your browser at [http://localhost:5000](http://localhost:5000).
+1. Navigate to the **Experiments** page in the MLflow UI at [http://localhost:5000/#/experiments](http://localhost:5000/#/experiments).
 2. Click on the <div className="inline-flex rounded-sm bg-sky-700 px-2 py-1.5 text-sm font-semibold text-white">Create</div> button on the top right.
 3. Enter a name for the experiment and click on "Create".
 
 _You can leave the `Artifact Location` field blank for now. It is an advanced configuration to override where MLflow stores experiment data._
+
+</TabItem>
+<TabItem value="cli" label="CLI">
+
+```bash
+export MLFLOW_TRACKING_URI=http://localhost:5000
+# If you haven't installed the `mlflow` package, use `uvx mlflow` instead of `mlflow`.
+mlflow experiments create --experiment-name "My Application"
+```
+
+The command prints the ID of the new experiment.
+
+</TabItem>
+</Tabs>
+
+_If you use the Python example below, you can skip this step: `mlflow.set_experiment("My Application")` creates the experiment if it doesn't exist yet._
 
 ## Dependency
 
@@ -62,7 +81,7 @@ To connect your LLM application or AI agent to the MLflow server, you will need 
 <Tabs groupId="programming-language">
 <TabItem value="python" label="Python(OpenAI)" default>
 ```bash
-pip install --upgrade mlflow openai>=1.0.0
+pip install --upgrade mlflow "openai>=1.0.0"
 ```
 </TabItem>
 
@@ -74,6 +93,12 @@ npm install @mlflow/openai
 </Tabs>
 </TabsWrapper>
 
+The examples below call the OpenAI API, so set your OpenAI API key in the shell where you run them:
+
+```bash
+export OPENAI_API_KEY="<your-openai-api-key>"
+```
+
 :::info
 
 While this guide features an example using the OpenAI SDK, the same steps apply to other LLM providers, including Anthropic, Google, Bedrock, and many others.
@@ -84,7 +109,7 @@ For a comprehensive list of LLM providers supported by MLflow, see the <ins>[LLM
 
 ## Start Tracing
 
-Once your experiment is created, you're ready to connect to the MLflow server and begin sending traces from your LLM application or AI agent.
+You're now ready to connect to the MLflow server and begin sending traces from your LLM application or AI agent.
 
 <TabsWrapper>
 <Tabs groupId="programming-language">
@@ -97,7 +122,7 @@ from openai import OpenAI
 # Specify the tracking URI for the MLflow server.
 mlflow.set_tracking_uri("http://localhost:5000")
 
-# Specify the experiment you just created for your LLM application or AI agent.
+# Specify the experiment for your LLM application or AI agent. MLflow creates it if it doesn't exist.
 # The positional argument is the experiment name. To attach to an existing
 # experiment by its numeric ID, pass it with the experiment_id keyword (a numeric
 # value passed positionally is treated as a name, not an ID):

@@ -2,7 +2,7 @@ import json
 import os
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from unittest import mock
 
 import pytest
@@ -15,7 +15,7 @@ from mlflow.entities.span_event import SpanEvent
 from mlflow.entities.trace import Trace
 from mlflow.entities.trace_info import TraceInfo
 from mlflow.entities.trace_location import MlflowExperimentLocation
-from mlflow.exceptions import MlflowException
+from mlflow.exceptions import MlflowException, MlflowNotImplementedException, RestException
 from mlflow.protos import service_pb2 as pb
 from mlflow.protos.databricks_pb2 import (
     PERMISSION_DENIED,
@@ -31,6 +31,71 @@ from mlflow.tracing.utils import generate_trace_id_v3
 from tests.tracing.helper import create_mock_otel_span, create_test_trace_info
 
 _EXPERIMENT_ID = "dummy-experiment-id"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        NotImplementedError(),
+        MlflowNotImplementedException(),
+        RestException({"error_code": "NOT_IMPLEMENTED", "message": "Span logging unavailable"}),
+        RestException({
+            "error_code": "INTERNAL_ERROR",
+            "message": "REST OTLP span logging is not supported",
+        }),
+    ],
+)
+def test_unsupported_span_logging_disables_incremental_export(error):
+    exporter = MlflowV3SpanExporter()
+    with mock.patch.object(exporter._client, "log_spans", side_effect=error) as log_spans:
+        exporter._log_spans("1", [])
+    log_spans.assert_called_once_with("1", [])
+    assert exporter._store_supports_log_spans is False
+
+
+@pytest.mark.parametrize("error_code", ["INTERNAL_ERROR", "PERMISSION_DENIED"])
+def test_other_rest_errors_do_not_disable_incremental_export(error_code):
+    exporter = MlflowV3SpanExporter()
+    error = RestException({"error_code": error_code, "message": "Span logging failed"})
+    with mock.patch.object(exporter._client, "log_spans", side_effect=error) as log_spans:
+        exporter._log_spans("1", [])
+    log_spans.assert_called_once_with("1", [])
+    assert exporter._store_supports_log_spans is True
+
+
+@pytest.mark.parametrize(
+    ("error", "is_retried"),
+    [
+        (RestException({"error_code": "INVALID_PARAMETER_VALUE", "message": "Invalid"}), True),
+        (MlflowException.invalid_parameter_value("Invalid"), True),
+        (RestException({"error_code": "INTERNAL_ERROR", "message": "Unavailable"}), False),
+        (ConnectionError(), False),
+    ],
+)
+def test_rejected_span_batch_is_logged_again_per_trace(error, is_retried):
+    exporter = MlflowV3SpanExporter()
+    first, second, third = (mock.Mock(trace_id=trace_id) for trace_id in ("tr-1", "tr-2", "tr-1"))
+    with mock.patch.object(exporter._client, "log_spans", side_effect=error) as log_spans:
+        exporter._log_spans("1", [first, second, third])
+
+    expected_calls = [mock.call("1", [first, second, third])]
+    if is_retried:
+        expected_calls += [mock.call("1", [first, third]), mock.call("1", [second])]
+    assert log_spans.call_args_list == expected_calls
+
+
+def test_failed_experiment_lookup_is_not_swallowed():
+    exporter = MlflowV3SpanExporter()
+    with (
+        mock.patch(
+            "mlflow.tracing.export.mlflow_v3._get_experiment_id",
+            side_effect=MlflowException("MLFLOW_EXPERIMENT_ID does not exist"),
+        ),
+        mock.patch.object(exporter._client, "log_spans") as log_spans,
+        pytest.raises(MlflowException, match="MLFLOW_EXPERIMENT_ID does not exist"),
+    ):
+        exporter._log_spans(None, [mock.Mock(trace_id="tr-1")])
+    log_spans.assert_not_called()
 
 
 def join_thread_by_name_prefix(prefix: str, timeout: float = 5.0):
@@ -397,6 +462,7 @@ def test_log_trace_does_not_raise_on_malformed_tracking_uri(monkeypatch):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Flaky on Windows")
+@pytest.mark.timeout(60, method="thread")
 def test_async_bulk_export(monkeypatch):
     monkeypatch.setenv("DATABRICKS_HOST", "dummy-host")
     monkeypatch.setenv("DATABRICKS_TOKEN", "dummy-token")
@@ -408,13 +474,11 @@ def test_async_bulk_export(monkeypatch):
     mlflow.set_tracking_uri("databricks")
     mlflow.tracing.set_destination(MlflowExperimentLocation(experiment_id=0))
 
-    # Create a mock function that simulates delay
-    def _mock_client_method(*args, **kwargs):
-        # Simulate a slow response
-        time.sleep(0.1)
-        mock_trace = mock.MagicMock()
-        mock_trace.info = mock.MagicMock()
-        return mock_trace
+    release_export = threading.Event()
+
+    def _mock_client_method(trace_info):
+        release_export.wait()
+        return trace_info
 
     with (
         mock.patch(
@@ -424,25 +488,26 @@ def test_async_bulk_export(monkeypatch):
             "mlflow.tracing.client.TracingClient._upload_trace_data", return_value=None
         ) as mock_upload_trace_data,
     ):
-        # Log many traces
-        start_time = time.time()
         with ThreadPoolExecutor(
             max_workers=10, thread_name_prefix="test-mlflow-v3-exporter"
         ) as executor:
-            for _ in range(100):
-                executor.submit(_predict, "hello")
-
-        # Trace logging should not block the main thread
-        assert time.time() - start_time < 5
+            # Predictions should finish while the backend is blocked.
+            try:
+                futures = [executor.submit(_predict, "hello") for _ in range(100)]
+                _, pending = wait(futures, timeout=30)
+            finally:
+                release_export.set()
 
         _flush_async_logging()
 
     # Verify the client methods were called the expected number of times
+    assert not pending
     assert mock_start_trace.call_count == 100
     assert mock_upload_trace_data.call_count == 100
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Flaky on Windows")
+@pytest.mark.timeout(60, method="thread")
 def test_async_bulk_export_with_batch_span_processor(monkeypatch):
     monkeypatch.setenv("DATABRICKS_HOST", "dummy-host")
     monkeypatch.setenv("DATABRICKS_TOKEN", "dummy-token")
@@ -452,11 +517,11 @@ def test_async_bulk_export_with_batch_span_processor(monkeypatch):
     mlflow.set_tracking_uri("databricks")
     mlflow.tracing.set_destination(MlflowExperimentLocation(experiment_id=0))
 
-    def _mock_client_method(*args, **kwargs):
-        time.sleep(0.1)
-        mock_trace = mock.MagicMock()
-        mock_trace.info = mock.MagicMock()
-        return mock_trace
+    release_export = threading.Event()
+
+    def _mock_client_method(trace_info):
+        release_export.wait()
+        return trace_info
 
     with (
         mock.patch(
@@ -466,21 +531,21 @@ def test_async_bulk_export_with_batch_span_processor(monkeypatch):
             "mlflow.tracing.client.TracingClient._upload_trace_data", return_value=None
         ) as mock_upload_trace_data,
     ):
-        # Log many traces concurrently
-        start_time = time.time()
         with ThreadPoolExecutor(
             max_workers=10, thread_name_prefix="test-mlflow-v3-exporter-batch"
         ) as executor:
-            for _ in range(100):
-                executor.submit(_predict, "hello")
-
-        # Trace logging should not block the main thread
-        assert time.time() - start_time < 5
+            # Predictions should finish while the backend is blocked.
+            try:
+                futures = [executor.submit(_predict, "hello") for _ in range(100)]
+                _, pending = wait(futures, timeout=30)
+            finally:
+                release_export.set()
 
         # Flush batch processor and async queue
         mlflow.flush_trace_async_logging(terminate=True)
 
     # Verify all traces were exported
+    assert not pending
     assert mock_start_trace.call_count == 100
     assert mock_upload_trace_data.call_count == 100
 
@@ -892,6 +957,90 @@ def test_deferred_root_span_export(monkeypatch):
         exporter.export([child_otel_span_closed])
         mock_start_trace.assert_called_once()
         mock_upload_trace_data.assert_called_once()
+
+
+class _ContentionSignalingLock:
+    def __init__(self, on_contention):
+        self._lock = threading.Lock()
+        self._on_contention = on_contention
+
+    def __enter__(self):
+        if not self._lock.acquire(blocking=False):
+            self._on_contention()
+            self._lock.acquire()
+
+    def __exit__(self, *exc_info):
+        self._lock.release()
+
+
+@pytest.mark.parametrize(
+    "spans_location", [SpansLocation.ARTIFACT_REPO, SpansLocation.TRACKING_STORE]
+)
+@pytest.mark.parametrize("child_exports_first", [True, False])
+def test_deferred_root_span_export_when_child_ends_during_deferral(
+    async_logging_enabled, spans_location, child_exports_first
+):
+    now_ns = time.time_ns()
+    root = create_mock_otel_span(
+        trace_id=77777, span_id=1, start_time=now_ns - 2_000_000, end_time=now_ns
+    )
+    child = create_mock_otel_span(
+        trace_id=77777, span_id=2, parent_id=1, start_time=now_ns - 1_000_000
+    )
+    trace_id = generate_trace_id_v3(root)
+    trace_info = create_test_trace_info(trace_id, _EXPERIMENT_ID)
+    trace_info.tags[TraceTagKey.SPANS_LOCATION] = spans_location.value
+    manager = InMemoryTraceManager.get_instance()
+    manager.register_trace(root.context.trace_id, trace_info)
+    manager.register_span(LiveSpan(root, trace_id))
+    manager.register_span(LiveSpan(child, trace_id))
+    exporter = MlflowV3SpanExporter()
+    root_checked = threading.Event()
+    resume_root = threading.Event()
+    # A serialized child export blocks on the lock the root holds. Resume the root as soon as
+    # that happens, rather than after a timeout.
+    exporter._trace_export_lock = _ContentionSignalingLock(on_contention=resume_root.set)
+    has_open_spans = manager.has_open_spans
+
+    def check_open_spans(otel_trace_id):
+        result = has_open_spans(otel_trace_id)
+        if result:
+            # Finish the child after the root checks for open spans, before it is deferred.
+            root_checked.set()
+            # Resume once the child export either blocks on the export lock (serialized) or
+            # finishes without seeing the root (unserialized).
+            assert resume_root.wait(5)
+        return result
+
+    with (
+        mock.patch.object(manager, "has_open_spans", side_effect=check_open_spans),
+        mock.patch.object(exporter._client, "start_trace", return_value=trace_info) as start_trace,
+        mock.patch.object(exporter._client, "log_spans") as log_spans,
+        mock.patch.object(exporter._client, "_upload_trace_data") as upload_trace_data,
+        ThreadPoolExecutor(max_workers=1, thread_name_prefix="deferred-root-export") as pool,
+    ):
+        root_export = pool.submit(exporter.export, [root])
+        try:
+            assert root_checked.wait(5)
+            child._end_time = time.time_ns()
+            if not child_exports_first:
+                # End time is visible before incremental collection; keep the mapping alive.
+                resume_root.set()
+                root_export.result(timeout=10)
+            exporter.export([child])
+        finally:
+            resume_root.set()
+        root_export.result(timeout=10)
+        if async_logging_enabled:
+            exporter._async_queue.flush(terminate=True)
+
+        start_trace.assert_called_once()
+        assert {span.span_id for call in log_spans.call_args_list for span in call.args[1]} == {
+            LiveSpan(root, trace_id).span_id,
+            LiveSpan(child, trace_id).span_id,
+        }
+        assert upload_trace_data.call_count == (spans_location == SpansLocation.ARTIFACT_REPO)
+        assert not exporter._deferred_root_spans
 
 
 def test_async_export_preserves_workspace_context(monkeypatch):

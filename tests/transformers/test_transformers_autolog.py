@@ -6,7 +6,6 @@ import pytest
 import sklearn.cluster
 import sklearn.datasets
 import torch
-import transformers
 from datasets import load_dataset
 from packaging.version import Version
 from transformers import (
@@ -278,8 +277,7 @@ def transformers_hyperparameter_functional(tmp_path):
     )
 
 
-skip_setfit = pytest.mark.skipif(
-    Version(transformers.__version__) >= Version("4.46.0"),
+skip_setfit = pytest.mark.skip(
     reason="fails due to issue: https://github.com/huggingface/setfit/issues/564",
 )
 

@@ -108,7 +108,7 @@ export const HighlightedTextArea: React.FC<HighlightedTextAreaProps> = ({
     lineHeight: theme.typography.lineHeightBase,
     padding: '8px 12px',
     border: `1px solid transparent`,
-    borderRadius: theme.borders.borderRadiusMd,
+    borderRadius: theme.borders.borderRadiusSm,
     width: '100%',
     boxSizing: 'border-box' as const,
     wordWrap: 'break-word' as const,
@@ -136,9 +136,11 @@ export const HighlightedTextArea: React.FC<HighlightedTextAreaProps> = ({
           right: 0,
           overflow: 'hidden',
           pointerEvents: 'none',
-          backgroundColor: readOnly ? theme.colors.actionDisabledBackground : theme.colors.backgroundPrimary,
+          backgroundColor: readOnly ? theme.colors.actionDisabledBackground : 'var(--db-surface-base)',
           color: theme.colors.textPrimary,
-          border: `1px solid ${isFocused ? theme.colors.actionPrimaryBackgroundDefault : theme.colors.borderDecorative}`,
+          border: isFocused
+            ? `1px solid ${theme.colors.actionPrimaryBackgroundDefault}`
+            : '1px solid var(--db-border-base)',
           // Match textarea's default height
           minHeight: `${rows * 1.5}em`,
         }}

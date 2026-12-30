@@ -63,7 +63,7 @@ def test_malformed_credential_rejected(signing_key, bad):
 
 def test_tool_subprocess_env_carries_a_credential_for_the_current_user(monkeypatch):
     monkeypatch.setenv("_MLFLOW_ASSISTANT_DELEGATION_SIGNING_KEY", _SECRET)
-    monkeypatch.setattr("mlflow.assistant.config.get_config_user", lambda: "alice")
+    monkeypatch.setattr("mlflow.assistant.providers.tool_executor.get_config_user", lambda: "alice")
     from mlflow.assistant.providers.tool_executor import _assistant_delegation_env
     from mlflow.tracking.request_auth.assistant_delegation_request_auth_provider import (
         ASSISTANT_DELEGATION_AUTH_NAME,
@@ -76,7 +76,7 @@ def test_tool_subprocess_env_carries_a_credential_for_the_current_user(monkeypat
 
 def test_tool_subprocess_env_empty_without_an_identity(monkeypatch):
     monkeypatch.setenv("_MLFLOW_ASSISTANT_DELEGATION_SIGNING_KEY", _SECRET)
-    monkeypatch.setattr("mlflow.assistant.config.get_config_user", lambda: None)
+    monkeypatch.setattr("mlflow.assistant.providers.tool_executor.get_config_user", lambda: None)
     from mlflow.assistant.providers.tool_executor import _assistant_delegation_env
 
     assert _assistant_delegation_env() == {}

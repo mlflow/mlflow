@@ -1,6 +1,6 @@
 import { jest, describe, test, expect } from '@jest/globals';
 import type { ComponentProps } from 'react';
-import { render, screen, waitFor } from '../../../common/utils/TestUtils.react18';
+import { render, screen, waitFor, within } from '../../../common/utils/TestUtils.react18';
 import { ExperimentLoggedModelDetailsOverview } from './ExperimentLoggedModelDetailsOverview';
 import { ExperimentKind } from '../../constants';
 import { IntlProvider } from 'react-intl';
@@ -62,5 +62,38 @@ describe('ExperimentLoggedModelDetailsOverview', () => {
     });
 
     expect(screen.queryByRole('heading', { name: 'Prompts' })).not.toBeInTheDocument();
+  });
+
+  test('Metrics table shows the step of each entry in the metric history', async () => {
+    renderTestComponent({
+      loggedModel: {
+        data: {
+          metrics: [0.1, 0.2, 0.7].map((value, step) => ({
+            key: 'accuracy',
+            value,
+            step,
+            timestamp: 1000 + step,
+            run_id: 'run-1',
+          })),
+        },
+        info: { name: 'TestModel', model_id: 'm-123456' },
+      },
+    });
+
+    const table = await screen.findByTestId('logged-model-details-metrics-table');
+    const [header, ...rows] = within(table).getAllByRole('row');
+    expect(within(header).getByText('Step')).toBeInTheDocument();
+    expect(
+      rows.map((row) =>
+        within(row)
+          .getAllByRole('cell')
+          .slice(-2)
+          .map((cell) => cell.textContent),
+      ),
+    ).toEqual([
+      ['0', '0.1'],
+      ['1', '0.2'],
+      ['2', '0.7'],
+    ]);
   });
 });

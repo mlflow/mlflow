@@ -489,6 +489,16 @@ export const ExperimentViewRunsTable = React.memo(
     const displayEmptyState = rowsData.length < 1 && !isLoading && displayRunsTable;
 
     const tableContext = useMemo(() => ({ orderByAsc, orderByKey }), [orderByAsc, orderByKey]);
+    const previousSort = useRef(tableContext);
+    useEffect(() => {
+      if (previousSort.current === tableContext) {
+        return;
+      }
+      // Stable column definitions no longer cause ag-grid to reread the sort context.
+      gridApi?.refreshHeader();
+      gridApi?.refreshCells({ force: true });
+      previousSort.current = tableContext;
+    }, [gridApi, tableContext]);
 
     const { cellMouseOverHandler, cellMouseOutHandler } = useRunsHighlightTableRow(containerElement);
 

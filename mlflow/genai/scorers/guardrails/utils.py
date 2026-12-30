@@ -5,6 +5,7 @@ from typing import Any
 from mlflow.entities.trace import Trace
 from mlflow.exceptions import MlflowException
 from mlflow.genai.utils.trace_utils import (
+    fill_empty_response,
     parse_inputs_to_str,
     parse_outputs_to_str,
     resolve_inputs_from_trace,
@@ -43,7 +44,7 @@ def map_scorer_inputs_to_text(
     """
     if trace:
         inputs = resolve_inputs_from_trace(inputs, trace)
-        outputs = resolve_outputs_from_trace(outputs, trace)
+        outputs = fill_empty_response(resolve_outputs_from_trace(outputs, trace), trace)
 
     # Guardrails validators primarily validate outputs (LLM responses)
     # Fall back to inputs if outputs not provided

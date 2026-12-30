@@ -306,10 +306,10 @@ export const GenAIOverviewMonitorTrendChart = ({
             '&::after': {
               content: '""',
               position: 'absolute',
-              right: theme.spacing.xs,
-              bottom: theme.spacing.xs,
-              left: theme.spacing.xs,
-              borderBottom: `1px solid ${theme.colors.border}`,
+              right: 'var(--db-space-1)',
+              bottom: 'var(--db-space-1)',
+              left: 'var(--db-space-1)',
+              borderBottom: '1px solid var(--db-border-base)',
               pointerEvents: 'none',
             },
           }}

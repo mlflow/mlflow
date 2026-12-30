@@ -19,13 +19,18 @@ from mlflow.genai.discovery.checkpoint import (
     read_detection_checkpoint,
     write_detection_checkpoint,
 )
-from mlflow.genai.discovery.constants import DEFAULT_MODEL
+from mlflow.genai.discovery.constants import (
+    DEFAULT_MODEL,
+    INVOKE_ISSUE_DETECTION_JOB_NAME,
+    SCHEDULED_ISSUE_DETECTION_JOB_NAME,
+)
 from mlflow.genai.discovery.pipeline import discover_issues
 from mlflow.genai.discovery.sampling import sample_traces
 from mlflow.server.jobs import job
 from mlflow.server.jobs.utils import MLFLOW_SERVER_JOB_ID_ENV_VAR
 from mlflow.store.tracking import MAX_TRACE_LINKS_PER_REQUEST
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
+from mlflow.utils.credentials import read_mlflow_creds
 from mlflow.utils.mlflow_tags import (
     MLFLOW_ISSUE_DETECTION_ERROR,
     MLFLOW_ISSUE_DETECTION_JOB_ID,
@@ -36,16 +41,97 @@ from mlflow.utils.mlflow_tags import (
     MLFLOW_RUN_TYPE,
     MLFLOW_RUN_TYPE_ISSUE_DETECTION,
 )
-from mlflow.utils.providers import _CORE_PROVIDER_ENV_VARS
+from mlflow.utils.providers import _CORE_PROVIDER_ENV_VARS, provider_credential_env_vars
+from mlflow.utils.validation import _validate_gateway_region_keys
 
 _logger = logging.getLogger(__name__)
+
+# Variables beyond ``_CORE_PROVIDER_ENV_VARS`` that LiteLLM, or the SDK it calls, reads a
+# provider's credential or account from. A job that runs on a stored secret has these removed, so
+# the server's own values can't be used in place of, or alongside, the secret's.
+_INHERITED_CREDENTIAL_ENV_VARS = {
+    # LiteLLM falls back to ``ANTHROPIC_AUTH_TOKEN`` when no API key is set.
+    "anthropic": ["ANTHROPIC_AUTH_TOKEN"],
+    # LiteLLM reads ``AZURE_OPENAI_API_KEY`` ahead of ``AZURE_API_KEY``, and falls back to
+    # ``AZURE_AD_TOKEN`` when no key is set. When LiteLLM passes no credential at all, the OpenAI
+    # SDK's Azure client reads ``AZURE_OPENAI_AD_TOKEN``, and it also sends ``OPENAI_ORG_ID`` and
+    # ``OPENAI_PROJECT_ID`` as headers. LiteLLM also builds a username/password Entra token
+    # provider from ``AZURE_USERNAME`` and ``AZURE_PASSWORD`` even when ``api_key`` is set, which
+    # makes the OpenAI SDK send a server Entra bearer token to the secret's host.
+    "azure": [
+        "AZURE_OPENAI_API_KEY",
+        "AZURE_AD_TOKEN",
+        "AZURE_OPENAI_AD_TOKEN",
+        "AZURE_USERNAME",
+        "AZURE_PASSWORD",
+        "OPENAI_ORG_ID",
+        "OPENAI_PROJECT_ID",
+    ],
+    # botocore reads ``AWS_SECURITY_TOKEN`` ahead of ``AWS_SESSION_TOKEN``, and LiteLLM prefers
+    # ``AWS_BEARER_TOKEN_BEDROCK`` over SigV4 keys. LiteLLM also tries web identity, role
+    # assumption and a named profile ahead of explicit access keys.
+    "bedrock": [
+        "AWS_SECURITY_TOKEN",
+        "AWS_BEARER_TOKEN_BEDROCK",
+        "AWS_PROFILE_NAME",
+        "AWS_ROLE_NAME",
+        "AWS_WEB_IDENTITY_TOKEN",
+        "AWS_SESSION_NAME",
+        "AWS_EXTERNAL_ID",
+    ],
+    # LiteLLM's Gemini route reads ``GOOGLE_API_KEY`` ahead of ``GEMINI_API_KEY``.
+    "gemini": ["GOOGLE_API_KEY"],
+    # LiteLLM's Mistral route reads ``MISTRAL_AZURE_API_KEY`` ahead of ``MISTRAL_API_KEY``.
+    "mistral": ["MISTRAL_AZURE_API_KEY"],
+    # The organization and project LiteLLM and the OpenAI SDK send with the key.
+    "openai": ["OPENAI_ORGANIZATION", "OPENAI_ORG_ID", "OPENAI_PROJECT", "OPENAI_PROJECT_ID"],
+    # LiteLLM's OpenRouter route falls back to ``OR_API_KEY``.
+    "openrouter": ["OR_API_KEY"],
+    # LiteLLM's Together route reads ``TOGETHER_API_KEY`` and ``TOGETHER_AI_API_KEY`` ahead of
+    # ``TOGETHERAI_API_KEY``, and also falls back to ``TOGETHER_AI_TOKEN``.
+    "togetherai": ["TOGETHER_API_KEY", "TOGETHER_AI_API_KEY", "TOGETHER_AI_TOKEN"],
+}
+
+# Credential variables a secret may leave out, such as the session token of long-lived AWS keys.
+_OPTIONAL_CREDENTIAL_ENV_VARS = {"AWS_SESSION_TOKEN"}
+
+# Bedrock auth modes in which the secret names no credential of its own: the job runs on the
+# server's AWS identity, optionally assuming a role from it, as the gateway does.
+_BEDROCK_AMBIENT_AUTH_MODES = {"iam_role", "default_chain"}
+_BEDROCK_AMBIENT_ENV_VARS = {
+    "aws_role_name": "AWS_ROLE_NAME",
+    "aws_session_name": "AWS_SESSION_NAME",
+    "aws_region_name": "AWS_REGION_NAME",
+}
+
+
+def _non_empty_str(mapping: dict[str, Any], key: str) -> str | None:
+    value = mapping.get(key)
+    if isinstance(value, str) and value.strip():
+        return value
+    return None
+
+
+def _bedrock_auth_mode(secret_dict: dict[str, Any]) -> str:
+    if auth_mode := _non_empty_str(secret_dict, "auth_mode"):
+        return auth_mode
+    # Secrets saved without an ``auth_mode`` default to the bearer token, as in the gateway,
+    # unless they hold access keys.
+    if _non_empty_str(secret_dict, "aws_access_key_id") or _non_empty_str(
+        secret_dict, "aws_secret_access_key"
+    ):
+        return "access_keys"
+    return "api_key"
 
 
 def _fetch_provider_credentials(
     store: SqlAlchemyStore, provider: str, secret_id: str
-) -> dict[str, str]:
+) -> dict[str, str | None]:
     """
     Retrieve and extract provider credentials from secret.
+
+    The result is the job's ``extra_envs``: a ``None`` value removes that variable from the job's
+    environment.
 
     Args:
         provider: The provider name (e.g., "openai", "anthropic").
@@ -59,17 +145,102 @@ def _fetch_provider_credentials(
             "To use other providers, create an AI Gateway endpoint instead."
         )
 
+    secret_info = store.get_secret_info(secret_id=secret_id)
+    # A key saved for one provider is not sent to another provider's API. Checked before the
+    # secret is decrypted. A secret saved without a provider is taken for any.
+    if secret_info.provider and secret_info.provider.lower() != provider.lower():
+        raise MlflowException.invalid_parameter_value(
+            f"The stored secret is for provider '{secret_info.provider}', not '{provider}'. "
+            f"Use a secret saved for '{provider}'."
+        )
     secret_value = store._get_decrypted_secret(secret_id)
-    auth_config = store.get_secret_info(secret_id=secret_id).auth_config or {}
+    auth_config = secret_info.auth_config or {}
     secret_dict = secret_value | auth_config
-    credentials = {}
+    credentials: dict[str, str | None] = {}
     if isinstance(env_var_config, dict):
         for secret_key, env_var_name in env_var_config.items():
-            if value := secret_dict.get(secret_key):
+            if value := _non_empty_str(secret_dict, secret_key):
                 credentials[env_var_name] = value
     else:
-        if api_key := secret_dict.get("api_key"):
+        if api_key := _non_empty_str(secret_dict, "api_key"):
             credentials[env_var_config] = api_key
+
+    provider_name = provider.lower()
+    credential_env_vars = provider_credential_env_vars(provider_name) or []
+    required_env_vars = credential_env_vars
+    inherited_env_vars = _INHERITED_CREDENTIAL_ENV_VARS.get(provider_name, [])
+    if provider_name == "bedrock":
+        aws_region = _non_empty_str(secret_dict, "aws_region_name")
+        if aws_region is not None:
+            # LiteLLM interpolates AWS_REGION_NAME into the Bedrock endpoint hostname, so enforce
+            # the same bare-region format as gateway secret creation for pre-existing secrets too.
+            _validate_gateway_region_keys(
+                {"aws_region_name": aws_region},
+                "secret",
+                show_value="aws_region_name" in auth_config,
+            )
+        auth_mode = _bedrock_auth_mode(secret_dict)
+        if auth_mode in _BEDROCK_AMBIENT_AUTH_MODES:
+            # The user chose the server's own AWS identity, so it is left in place.
+            credentials = {
+                env_var_name: value
+                for secret_key, env_var_name in _BEDROCK_AMBIENT_ENV_VARS.items()
+                if (value := _non_empty_str(secret_dict, secret_key))
+            }
+            if auth_mode == "iam_role" and not credentials.get("AWS_ROLE_NAME"):
+                raise MlflowException.invalid_parameter_value(
+                    f"The stored secret for provider '{provider}' is missing its credential "
+                    "(AWS_ROLE_NAME). Save the credential in the secret, or run without a secret "
+                    "to use the MLflow server's own credential."
+                )
+            if auth_mode == "iam_role" or "AWS_ROLE_NAME" in credentials:
+                # A server bearer token would bypass SigV4 and the role assumption, and a server
+                # external ID would be sent with the secret's AssumeRole call.
+                credentials |= {
+                    "AWS_BEARER_TOKEN_BEDROCK": None,
+                    "AWS_EXTERNAL_ID": None,
+                }
+            return credentials
+        if auth_mode == "api_key":
+            credentials = {}
+            if api_key := _non_empty_str(secret_dict, "api_key"):
+                credentials["AWS_BEARER_TOKEN_BEDROCK"] = api_key
+            # LiteLLM sends the bearer token ahead of SigV4, so the server's AWS access keys and
+            # session tokens stay in place for boto3 artifact and trace access.
+            required_env_vars = ["AWS_BEARER_TOKEN_BEDROCK"]
+            credential_env_vars = []
+            inherited_env_vars = [v for v in inherited_env_vars if v != "AWS_SECURITY_TOKEN"]
+        if aws_region is not None:
+            credentials["AWS_REGION_NAME"] = aws_region
+    # Refused here rather than in the job so the request, or the scheduled occurrence, fails
+    # instead of starting a run that can only fail. Checking at use also covers secrets saved
+    # before this check existed. Without its key, a client could also fall back to the server's
+    # own identity: LiteLLM's Azure route to the Microsoft Entra ID identity in ``AZURE_TENANT_ID``
+    # and the like, and botocore to ``AWS_PROFILE`` or instance metadata.
+    if missing := [
+        env_var_name
+        for env_var_name in required_env_vars
+        if env_var_name not in _OPTIONAL_CREDENTIAL_ENV_VARS and not credentials.get(env_var_name)
+    ]:
+        raise MlflowException.invalid_parameter_value(
+            f"The stored secret for provider '{provider}' is missing its credential "
+            f"({', '.join(missing)}). Save the credential in the secret, or run without a secret "
+            "to use the MLflow server's own credential."
+        )
+
+    # LiteLLM reads ``OPENAI_BASE_URL`` ahead of ``OPENAI_API_BASE``, so a server that sets it
+    # would otherwise override the secret's destination.
+    if provider_name == "openai" and (api_base := credentials.get("OPENAI_API_BASE")):
+        credentials["OPENAI_BASE_URL"] = api_base
+
+    # The job's environment starts from the server's own ``os.environ``, so a credential variable
+    # the secret omits would otherwise be inherited from the server. A secret that supplies a
+    # destination (``api_base``) but only part of its credential would then send the server's
+    # own credential there. Remove every such variable rather than blanking it: some clients
+    # prefer an empty value to a key the secret does supply, for example the OpenAI SDK sends an
+    # empty ``AZURE_OPENAI_AD_TOKEN`` as a bearer token instead of the ``api-key`` header.
+    for env_var_name in [*credential_env_vars, *inherited_env_vars]:
+        credentials.setdefault(env_var_name, None)
 
     return credentials
 
@@ -137,39 +308,108 @@ def _detect_issues_into_run(
             "total_cost_usd": result.total_cost_usd,
         }
     except Exception as error:
-        # Recorded before the status so a run that reads as FAILED already carries its reason,
-        # and best-effort so a store that refuses the tag cannot swallow the original failure.
-        try:
-            client.set_tag(run_id, MLFLOW_ISSUE_DETECTION_ERROR, _describe_failure(error))
-        except Exception:
-            _logger.warning("Could not record why detection run %s failed", run_id, exc_info=True)
-        client.set_terminated(run_id, RunStatus.to_string(RunStatus.FAILED))
+        _record_failure(client, run_id, error)
         raise
 
 
-@job(name="invoke_issue_detection", max_workers=MLFLOW_SERVER_JUDGE_INVOKE_MAX_WORKERS.get())
-def invoke_issue_detection_job(
-    experiment_id: str,
-    trace_ids: list[str],
-    categories: list[str],
-    run_id: str,
-    model: str | None = None,
-    instructions: str | None = None,
-    username: str | None = None,
-):
-    """
-    Job function to run issue detection on traces.
+def _record_failure(client: MlflowClient, run_id: str, error: BaseException) -> None:
+    """Finish a detection run as FAILED, with why."""
+    # Recorded before the status so a run that reads as FAILED already carries its reason,
+    # and best-effort so a store that refuses the tag cannot swallow the original failure.
+    try:
+        client.set_tag(run_id, MLFLOW_ISSUE_DETECTION_ERROR, _describe_failure(error))
+    except Exception:
+        _logger.warning("Could not record why detection run %s failed", run_id, exc_info=True)
+    client.set_terminated(run_id, RunStatus.to_string(RunStatus.FAILED))
 
-    Note: Provider credentials should be passed via environment variables set by submit_job().
+
+def _identify_to_gateway(username: str | None) -> None:
     """
-    # Identifies the caller to the gateway for judge calls on a `gateway:/` model.
+    Make this job's judge calls on a ``gateway:/`` model as ``username``.
+
+    A server with authentication refuses a gateway call that names no user. The job has no
+    password to present, so it vouches for the user with the token the server shares with its own
+    job processes, which the gateway accepts in place of one.
+    """
     if username is not None:
         os.environ["MLFLOW_TRACKING_USERNAME"] = username
         if internal_token := _MLFLOW_INTERNAL_GATEWAY_AUTH_TOKEN.get():
             os.environ["MLFLOW_TRACKING_PASSWORD"] = internal_token
 
+
+def _unowned_gateway_schedule_error(
+    model: str | None, username: str | None
+) -> MlflowException | None:
+    """
+    Why a scheduled run cannot call its AI Gateway endpoint, when it has no user to call it as.
+
+    Only on a server with authentication, which is the only kind that holds the internal gateway
+    token: any other server's endpoints ask for no identity, and the run goes ahead without one.
+    Said here because the endpoint would only answer "You are not authenticated", which reads as
+    a broken server rather than a schedule that needs saving again.
+    """
+    if username is not None or not model or not model.startswith("gateway:/"):
+        return None
+    if not _MLFLOW_INTERNAL_GATEWAY_AUTH_TOKEN.get():
+        return None
+    creds = read_mlflow_creds()
+    if creds.username and creds.password:
+        # The server was started with MLflow credentials of its own, which its jobs inherit and
+        # the gateway call presents. Such a server's schedules ran before owners were recorded.
+        return None
+    endpoint_name = model.removeprefix("gateway:/")
+    return MlflowException.invalid_parameter_value(
+        f"This schedule runs on the AI Gateway endpoint '{endpoint_name}', but the server has no "
+        "record of which user to call it as. Save the schedule again as a user who can use "
+        "that endpoint."
+    )
+
+
+@job(name=INVOKE_ISSUE_DETECTION_JOB_NAME, max_workers=MLFLOW_SERVER_JUDGE_INVOKE_MAX_WORKERS.get())
+def invoke_issue_detection_job(
+    experiment_id: str,
+    trace_ids: list[str] | None,
+    categories: list[str],
+    run_id: str,
+    model: str | None = None,
+    instructions: str | None = None,
+    username: str | None = None,
+    filter_string: str | None = None,
+) -> dict[str, Any]:
+    """
+    Job function to run issue detection on traces.
+
+    Analyzes ``trace_ids`` when given. When ``trace_ids`` is ``None``, the run samples the traces
+    matching ``filter_string`` instead -- the same way and up to the same size a scheduled
+    occurrence does -- so a filter matching a large share of the experiment cannot make one run
+    analyze an unbounded number of traces. Sampling happens here rather than in the request
+    because it reads whole traces.
+
+    Note: Provider credentials should be passed via environment variables set by submit_job().
+    """
+    _identify_to_gateway(username)
+
+    client = MlflowClient()
+    if trace_ids is None:
+        try:
+            traces = sample_traces(
+                MAX_SCHEDULED_SESSION_SAMPLE_SIZE,
+                search_kwargs={"experiment_ids": [experiment_id], "filter_string": filter_string},
+            )
+            trace_ids = [trace.info.trace_id for trace in traces]
+            client.set_tag(run_id, "total_traces", str(len(trace_ids)))
+            if not trace_ids:
+                # Nothing matched, so there is nothing to analyze: finish the run over zero traces
+                # rather than failing it, as a scheduled occurrence over a quiet window does.
+                client.set_tag(run_id, "total_cost_usd", 0.0)
+                client.set_tag(run_id, "total_traces_analyzed", 0)
+                client.set_terminated(run_id, RunStatus.to_string(RunStatus.FINISHED))
+                return {"total_traces_analyzed": 0, "total_cost_usd": 0.0}
+        except Exception as error:
+            _record_failure(client, run_id, error)
+            raise
     return _detect_issues_into_run(
-        MlflowClient(), experiment_id, trace_ids, categories, run_id, model, instructions
+        client, experiment_id, trace_ids, categories, run_id, model, instructions
     )
 
 
@@ -258,7 +498,7 @@ def _record_quiet_occurrence(
 
 
 @job(
-    name="scheduled_issue_detection",
+    name=SCHEDULED_ISSUE_DETECTION_JOB_NAME,
     # Sized separately from judge invocation: these occurrences are unattended and spend on a
     # cadence, so an operator may want to bound how many run at once without touching the
     # concurrency of judge calls a user is waiting on.
@@ -275,6 +515,7 @@ def run_scheduled_issue_detection_job(
     instructions: str | None = None,
     trace_filter: str = "",
     model: str | None = None,
+    username: str | None = None,
 ) -> dict[str, Any]:
     """
     Run one scheduled occurrence over the traces in its window.
@@ -287,10 +528,16 @@ def run_scheduled_issue_detection_job(
     failed run leaves the next occurrence to cover this window again.
 
     The experiment's saved detection priorities -- its category selection and its free-text
-    instructions -- are read by the dispatcher and handed over here, since there is no browser to
-    send them, so a scheduled run analyzes an experiment the way its owner configured it. Its
-    credentials arrive the same way, resolved by the dispatcher from the model's provider.
+    instructions -- are read by the dispatcher and handed over here, as the ``DetectIssues``
+    handler hands them to an ad-hoc run, so a scheduled run analyzes an experiment the way its
+    owner configured it. Its credentials arrive the same way, resolved by the dispatcher from the
+    model's provider.
+
+    ``username`` is who the dispatcher found recorded as the schedule's owner. A run on an AI
+    Gateway endpoint calls it as that user, as a manual run calls it as whoever started it.
     """
+    _identify_to_gateway(username)
+
     client = MlflowClient()
     # The bounds arrive fixed at dispatch time, but this job may have waited behind another
     # occurrence for the same experiment -- ``exclusive`` serializes them without refreshing what
@@ -357,6 +604,10 @@ def run_scheduled_issue_detection_job(
         return {"traces_in_window": 0, "run_id": run_id}
 
     run_id = _create_scheduled_run(client, experiment_id, categories, model, len(traces), window)
+    if error := _unowned_gateway_schedule_error(model, username):
+        # Recorded on a run of its own, so the schedule's history shows why nothing was analyzed.
+        _record_failure(client, run_id, error)
+        raise error
     result = _detect_issues_into_run(
         client,
         experiment_id,

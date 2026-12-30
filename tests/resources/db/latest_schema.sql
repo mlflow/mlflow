@@ -281,6 +281,7 @@ CREATE TABLE endpoints (
 	experiment_id INTEGER,
 	usage_tracking BOOLEAN DEFAULT '0' NOT NULL,
 	workspace VARCHAR(63) DEFAULT 'default' NOT NULL,
+	exclude_content BOOLEAN DEFAULT '0' NOT NULL,
 	CONSTRAINT endpoints_pk PRIMARY KEY (endpoint_id),
 	CONSTRAINT fk_endpoints_experiment_id FOREIGN KEY(experiment_id) REFERENCES experiments (experiment_id) ON DELETE SET NULL,
 	CONSTRAINT uq_endpoints_workspace_name UNIQUE (workspace, name)
@@ -837,6 +838,15 @@ CREATE TABLE review_queue_users (
 )
 
 
+CREATE TABLE scorer_tags (
+	scorer_id VARCHAR(36) NOT NULL,
+	key VARCHAR(250) NOT NULL,
+	value TEXT NOT NULL,
+	CONSTRAINT scorer_tag_pk PRIMARY KEY (scorer_id, key),
+	CONSTRAINT fk_scorer_tags_scorer_id FOREIGN KEY(scorer_id) REFERENCES scorers (scorer_id) ON DELETE CASCADE
+)
+
+
 CREATE TABLE scorer_versions (
 	scorer_id VARCHAR(36) NOT NULL,
 	scorer_version INTEGER NOT NULL,
@@ -946,6 +956,15 @@ CREATE TABLE issue_categories (
 )
 
 
+CREATE TABLE review_queue_item_assignees (
+	queue_id VARCHAR(36) NOT NULL,
+	item_id VARCHAR(50) NOT NULL,
+	user_id VARCHAR(250) NOT NULL,
+	CONSTRAINT review_queue_item_assignees_pk PRIMARY KEY (queue_id, item_id, user_id),
+	CONSTRAINT fk_review_queue_item_assignees_item FOREIGN KEY(queue_id, item_id) REFERENCES review_queue_items (queue_id, item_id) ON DELETE CASCADE
+)
+
+
 CREATE TABLE span_metrics (
 	trace_id VARCHAR(50) NOT NULL,
 	span_id VARCHAR(50) NOT NULL,
@@ -967,3 +986,4 @@ CREATE TABLE guardrail_configs (
 	CONSTRAINT fk_guardrail_configs_endpoint_id FOREIGN KEY(endpoint_id) REFERENCES endpoints (endpoint_id) ON DELETE CASCADE,
 	CONSTRAINT fk_guardrail_configs_guardrail_id FOREIGN KEY(guardrail_id) REFERENCES guardrails (guardrail_id) ON DELETE CASCADE
 )
+

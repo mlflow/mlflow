@@ -18,6 +18,7 @@ from packaging.version import Version
 from mlflow.environment_variables import (
     _MLFLOW_ACTIVE_MODEL_ID,
     _MLFLOW_TESTING,
+    MLFLOW_ALLOW_MODEL_CODE_EXECUTION,
     MLFLOW_EXPERIMENT_ID,
     MLFLOW_INPUT_EXAMPLE_INFERENCE_TIMEOUT,
     MLFLOW_LOCK_MODEL_DEPENDENCIES,
@@ -425,6 +426,11 @@ def infer_pip_requirements(
     requirements are returned. Otherwise, falls back to inferring dependencies by capturing
     imported packages during model inference.
 
+    With ``MLFLOW_ALLOW_MODEL_CODE_EXECUTION=false``, this function skips model loading
+    outside Databricks Runtime and Databricks Model Serving. If loading is refused, it logs a
+    warning and returns ``fallback``. If no fallback is provided or
+    ``MLFLOW_REQUIREMENTS_INFERENCE_RAISE_ERRORS=true``, it raises an error instead.
+
     Args:
         model_uri: The URI of the model.
         flavor: The flavor name of the model.
@@ -432,7 +438,8 @@ def infer_pip_requirements(
             and the value of ``fallback`` is returned. Otherwise, the error is raised.
         timeout: If specified, the inference operation is bound by the timeout (in seconds).
         extra_env_vars: A dictionary of extra environment variables to pass to the subprocess.
-            Default to None.
+            Default to None. A model code execution override can restrict inference but cannot
+            override a refusal in the current process.
         uv_project_dir: Explicit path to a uv project directory. When provided, overrides
             the ``MLFLOW_UV_AUTO_DETECT`` environment variable and searches the specified
             directory instead of cwd. Default to None (auto-detect from cwd).
@@ -478,6 +485,25 @@ def infer_pip_requirements(
             )
 
     raise_on_error = MLFLOW_REQUIREMENTS_INFERENCE_RAISE_ERRORS.get()
+
+    # Import lazily because model_utils imports mlflow.models, which imports this module.
+    from mlflow.utils.model_utils import _is_model_code_loading_allowed
+
+    # The capture subprocess skips PyFunc's load-time check, so enforce it here.
+    if not _is_model_code_loading_allowed(extra_env_vars=extra_env_vars):
+        msg = (
+            "Inferring pip requirements is disallowed because it loads the model, which can run "
+            "code supplied by the model. Pass 'pip_requirements' explicitly, or set environment "
+            f"variable '{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to 'true' in the current process "
+            "and in any 'extra_env_vars' override for trusted models."
+        )
+        if raise_on_error or fallback is None:
+            raise MlflowException(msg)
+        _logger.warning(
+            "%s Using fallback requirements, which may omit dependencies the model needs.",
+            msg,
+        )
+        return fallback
 
     if timeout and is_windows():
         timeout = None
@@ -531,7 +557,6 @@ def _get_uv_options_for_databricks() -> tuple[list[str], dict[str, str]] | None:
     from mlflow.utils.databricks_utils import (
         _get_dbutils,
         _NoDbutilsError,
-        is_in_databricks_runtime,
     )
 
     if not is_in_databricks_runtime():

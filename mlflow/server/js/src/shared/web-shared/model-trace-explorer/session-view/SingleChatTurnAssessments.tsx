@@ -2,6 +2,7 @@ import { first, groupBy, isEmpty, mapValues, orderBy } from 'lodash';
 import { useMemo } from 'react';
 
 import { Overflow, useDesignSystemTheme } from '@databricks/design-system';
+import { isInternalAssessmentName } from '../constants';
 import type { Assessment, ExpectationAssessment, ModelTrace } from '../ModelTrace.types';
 import { isSessionLevelAssessment, isV3ModelTraceInfo } from '../ModelTraceExplorer.utils';
 import { AssessmentDisplayValue } from '../assessments-pane/AssessmentDisplayValue';
@@ -23,14 +24,13 @@ export const SingleChatTurnAssessments = ({
   const info = isV3ModelTraceInfo(trace.info) ? trace.info : null;
 
   const assessmentsToDisplay = useMemo(() => {
-    // First, filter out session-level assessments
-    const traceAssessments = (info?.assessments || []).filter((assessment) => !isSessionLevelAssessment(assessment));
-
-    // Then, filter out invalid assessments
-    const validAssessments = traceAssessments.filter((assessment) => assessment.valid !== false);
-
-    // Group by assessment name
-    const groups = groupBy(validAssessments, (assessment) => assessment.assessment_name);
+    const traceAssessments = (info?.assessments || []).filter(
+      (assessment) =>
+        !isSessionLevelAssessment(assessment) &&
+        assessment.valid !== false &&
+        !isInternalAssessmentName(assessment.assessment_name),
+    );
+    const groups = groupBy(traceAssessments, (assessment) => assessment.assessment_name);
     return mapValues(groups, (assessments) => orderBy(assessments, ['create_time'], ['desc']));
   }, [info?.assessments]);
 

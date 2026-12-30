@@ -14,26 +14,41 @@ from mlflow.protos.databricks_pb2 import (
 # ``user:password@`` inside a URL.
 _USERINFO_PATTERN = re.compile(r"(?<=://)[^/@\s]+@")
 # The user part of an scp-style git URL such as ``user:token@host:org/repo.git``.
-_SCP_USERINFO_PATTERN = re.compile(r"(?<![\w/])[^\s/:@]+:[^\s/@]+@(?=[\w.-]+:)")
+_SCP_USERINFO_PATTERN = re.compile(r"(?<![\w/])([^\s/@]+)(@(?=[\w.-]+:))?")
 # Bearer / Basic tokens that transport libraries sometimes echo into messages. Neither scheme
 # imposes a minimum length, so any token after the scheme word is redacted.
 _AUTH_TOKEN_PATTERN = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]+")
 # The query string of any URL: presigned links carry their signature or token there. Schemes
 # are case-insensitive, so ``HTTPS://`` must be caught as well.
-_URL_QUERY_PATTERN = re.compile(r"(?i)(https?://[^\s'\"?#<>]+)\?[^\s'\"#<>]*")
+_URL_QUERY_PATTERN = re.compile(r"(?i)(https?://[^\s'\"?#<>]+)(\?[^\s'\"#<>]*)?")
 # The query string of a bare request target such as ``/cdn/skills.zip?X-Amz-Signature=...``:
 # urllib3 connection errors name the target without its scheme and host ("Max retries exceeded
 # with url: /path?query"), so a signed redirect URL would otherwise slip past the pattern above.
 # The lookbehind skips paths inside a full URL, which that pattern has already handled.
-_REQUEST_TARGET_QUERY_PATTERN = re.compile(r"(?<![\w.:/-])(/[^\s'\"?#<>]*)\?[^\s'\"#<>]*")
+_REQUEST_TARGET_QUERY_PATTERN = re.compile(r"(?<![\w.:/-])(/[^\s'\"?#<>]*)(\?[^\s'\"#<>]*)?")
+
+
+def _redact_scp_userinfo(match: re.Match) -> str:
+    userinfo = match[1]
+    stripped = userinfo.lstrip(":")
+    _, separator, password = stripped.partition(":")
+    if match[2] is None or not separator or not password:
+        return match[0]
+    return userinfo[: len(userinfo) - len(stripped)] + "***@"
+
+
+def _redact_query(match: re.Match) -> str:
+    return match[1] + "?***" if match[2] is not None else match[0]
 
 
 def redact_credentials(text: str) -> str:
     """Remove URL userinfo, URL query strings, and auth tokens from ``text``."""
     text = _USERINFO_PATTERN.sub("***@", text)
-    text = _SCP_USERINFO_PATTERN.sub("***@", text)
-    text = _URL_QUERY_PATTERN.sub(r"\1?***", text)
-    text = _REQUEST_TARGET_QUERY_PATTERN.sub(r"\1?***", text)
+    # Match whole candidates even when their closing delimiter is absent. Requiring
+    # it would retry an unbounded match at every possible start in malformed text.
+    text = _SCP_USERINFO_PATTERN.sub(_redact_scp_userinfo, text)
+    text = _URL_QUERY_PATTERN.sub(_redact_query, text)
+    text = _REQUEST_TARGET_QUERY_PATTERN.sub(_redact_query, text)
     return _AUTH_TOKEN_PATTERN.sub(r"\1 ***", text)
 
 

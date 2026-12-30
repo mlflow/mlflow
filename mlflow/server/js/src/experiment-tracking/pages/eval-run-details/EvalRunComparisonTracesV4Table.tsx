@@ -23,13 +23,14 @@ import {
 } from '@databricks/web-shared/traces-table';
 import { AssistantAwareDrawer } from '../../../common/components/AssistantAwareDrawer';
 import { AssistantAwareActionBar } from '../../../common/components/AssistantAwareActionBar';
-import { useLocation, useSearchParams } from '../../../common/utils/RoutingUtils';
+import { useLocationSelector, useSearchParamSelector } from '../../../common/utils/RoutingUtils';
 import Routes from '../../routes';
 import { SELECTED_TRACE_ID_QUERY_PARAM } from '../../constants';
 import { useSlashFocusSearch } from '../experiment-evaluation-datasets-v2/hooks/useSlashFocusSearch';
 import { TracesV4TableSurface } from '../../components/experiment-page/components/traces-v4/components/TracesV4TableSurface';
 import { useTracesV4ToolbarSlots } from '../../components/experiment-page/components/traces-v4/components/TracesV4Toolbar';
 import { useTracesV4Density } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4Density';
+import { useTracesV4ColumnOrder } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4ColumnOrder';
 import { useTracesV4Notifications } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4Notifications';
 import { useTracesV4TraceActions } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4TraceActions';
 import {
@@ -57,6 +58,7 @@ import { EvalRunComparisonColumnSummary } from './EvalRunComparisonColumnSummary
 import { EvalRunComparisonOutcomeFilters } from './EvalRunComparisonOutcomeFilters';
 import { withEvalRunComparisonAssessmentDeltas } from './evalRunComparisonAssessmentColumns';
 import { buildComparisonSessionAssessmentColumns } from './EvalRunComparisonSessionAssessmentCell';
+import { selectTracesV4PageLocation } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4SearchParams';
 
 const NO_SELECTION = new Map<string, ModelTraceInfoV3>();
 const NO_TRACES: ModelTraceInfoV3[] = [];
@@ -65,19 +67,6 @@ const PREVIEW_LINES = { small: 1, standard: 2, tall: 6 } as const;
 // The run name identifies each sub-row already, so the comparison never offers its column.
 const isShownColumn = (id: TraceColumnId) => id !== 'run_name';
 
-/** Moves `activeColumn` to `targetColumn`'s position in `order`. */
-const moveColumn = (order: string[], activeColumn: string, targetColumn: string): string[] => {
-  const next = [...order];
-  const activeIndex = next.indexOf(activeColumn);
-  const targetIndex = next.indexOf(targetColumn);
-  if (activeIndex === -1 || targetIndex === -1) {
-    return next;
-  }
-  next.splice(activeIndex, 1);
-  next.splice(targetIndex, 0, activeColumn);
-  return next;
-};
-
 export interface EvalRunComparisonTracesV4TableProps extends EvalRunComparisonTracesV4Params {
   /** Receives the action that starts pairwise review, or undefined when there's nothing to review. */
   onPairwiseReviewActionChange?: (action: (() => void) | undefined) => void;
@@ -85,8 +74,7 @@ export interface EvalRunComparisonTracesV4TableProps extends EvalRunComparisonTr
 
 /** Matches the compared runs' traces by input (or sessions by scenario) and shows a sub-row per run. */
 export const EvalRunComparisonTracesV4Table = (props: EvalRunComparisonTracesV4TableProps) => {
-  const [searchParams] = useSearchParams();
-  const sessionMode = searchParams.get('comparisonGroupBy') === 'session';
+  const [sessionMode] = useSearchParamSelector((params) => params.get('comparisonGroupBy') === 'session');
   // Outcome filters outlive the remount, so switching modes doesn't restore one the user removed.
   const outcomeFiltersState = useState<EvalRunComparisonOutcomeFilter[]>(() =>
     props.initialOutcomeFilter ? [{ ...props.initialOutcomeFilter, id: 0 }] : [],
@@ -126,11 +114,15 @@ const EvalRunComparisonTracesV4Content = (props: EvalRunComparisonTracesV4TableP
   const actions = useTracesV4TraceActions(experimentId, controller.pageTraces, refetchComparison, notify);
   const searchInputRef = useRef<InputRef>(null);
   useSlashFocusSearch(searchInputRef);
-  const location = useLocation();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const baselineTraceId = searchParams.get(BASELINE_TRACE_ID_PARAM) ?? undefined;
-  const candidateTraceId = searchParams.get(CANDIDATE_TRACE_ID_PARAM) ?? undefined;
-  const isPairwiseReviewMode = searchParams.get(PAIRWISE_REVIEW_MODE_PARAM) === 'true';
+  const location = useLocationSelector(selectTracesV4PageLocation);
+  const [[baselineTraceId, candidateTraceId, isPairwiseReviewMode], setSearchParams] = useSearchParamSelector(
+    (params) =>
+      [
+        params.get(BASELINE_TRACE_ID_PARAM) ?? undefined,
+        params.get(CANDIDATE_TRACE_ID_PARAM) ?? undefined,
+        params.get(PAIRWISE_REVIEW_MODE_PARAM) === 'true',
+      ] as const,
+  );
   // The runs of the row that opened the comparison; a deep link with only the two ids derives them below.
   const [comparisonRunOptions, setComparisonRunOptions] = useState<TracesV4DrawerComparisonRunOption[]>();
   const directComparisonRunOptions = useMemo(() => {
@@ -182,7 +174,6 @@ const EvalRunComparisonTracesV4Content = (props: EvalRunComparisonTracesV4TableP
       params.delete(BASELINE_TRACE_ID_PARAM);
       params.delete(CANDIDATE_TRACE_ID_PARAM);
       params.delete(PAIRWISE_REVIEW_MODE_PARAM);
-      params.delete('spanId');
       return `${location.pathname}?${params.toString()}${location.hash}`;
     },
     [location],
@@ -323,7 +314,9 @@ const EvalRunComparisonTracesV4Content = (props: EvalRunComparisonTracesV4TableP
   );
   const visibleColumns = useMemo<TraceColumnId[]>(() => {
     const visible = columns.visibleColumns.filter(isShownColumn);
-    return isGroupedBySession ? [...new Set<TraceColumnId>(['session', ...visible, 'input', 'output'])] : visible;
+    return isGroupedBySession
+      ? [...new Set<TraceColumnId>(['session', ...visible, 'input', 'output'])]
+      : [...new Set<TraceColumnId>(['input', ...visible])];
   }, [columns.visibleColumns, isGroupedBySession]);
   const filterableColumns = useMemo(
     () => [
@@ -474,35 +467,33 @@ const EvalRunComparisonTracesV4Content = (props: EvalRunComparisonTracesV4TableP
     () => ({ ...EVAL_RUN_DEFAULT_COLUMN_SIZING, ...columnSizing.columnSizing }),
     [columnSizing.columnSizing],
   );
+  const assessmentColumnIds = useMemo(
+    () => assessments.selectorOptions.map(({ id }) => id),
+    [assessments.selectorOptions],
+  );
+  const shownStandardColumnOrder = useMemo(() => columns.columnOrder.filter(isShownColumn), [columns.columnOrder]);
   const defaultColumnOrder = useMemo(
     () =>
       buildEvalRunTableColumnOrder(
-        columns.columnOrder,
-        assessments.visibleIds,
+        shownStandardColumnOrder,
+        assessmentColumnIds,
         allTraces,
         controller.sessionAssessmentInfos.map((info) => info.name),
-      ).filter((id) => !isTraceColumnId(id) || isShownColumn(id)),
-    [assessments.visibleIds, columns.columnOrder, allTraces, controller.sessionAssessmentInfos],
+      ),
+    [assessmentColumnIds, shownStandardColumnOrder, allTraces, controller.sessionAssessmentInfos],
   );
-  // A drag in the column selector reorders this comparison until it changes, as on the single-run page.
-  const [reorderedColumns, setReorderedColumns] = useState<string[]>();
-  const comparisonColumnOrder = useMemo(
-    () =>
-      reorderedColumns
-        ? [...new Set([...reorderedColumns.filter((id) => defaultColumnOrder.includes(id)), ...defaultColumnOrder])]
-        : defaultColumnOrder,
-    [defaultColumnOrder, reorderedColumns],
+  const columnOrder = useTracesV4ColumnOrder(
+    controller.persistenceId,
+    shownStandardColumnOrder,
+    assessmentColumnIds,
+    defaultColumnOrder,
   );
-  const reorderColumn = useCallback(
-    (activeColumn: string, targetColumn: string) =>
-      setReorderedColumns(moveColumn(comparisonColumnOrder, activeColumn, targetColumn)),
-    [comparisonColumnOrder],
-  );
+  const comparisonColumnOrder = columnOrder.columnOrder;
   const resetColumns = useCallback(() => {
     columns.resetToDefaults();
     assessments.reset();
-    setReorderedColumns(undefined);
-  }, [columns, assessments]);
+    columnOrder.reset();
+  }, [columns, assessments, columnOrder]);
   const hideColumn = useCallback(
     (id: string) => {
       if (isAssessmentColumnId(id)) {
@@ -521,6 +512,39 @@ const EvalRunComparisonTracesV4Content = (props: EvalRunComparisonTracesV4TableP
     }
   }, [refetch, validation]);
   const activeFilterCount = criteria.filterModel.length || (criteria.invalidFilters ? 1 : 0);
+  const fixedColumns = useMemo(
+    () =>
+      isGroupedBySession
+        ? [
+            {
+              id: 'session',
+              label: intl.formatMessage({
+                defaultMessage: 'Session',
+                description: 'Fixed session column in the comparison Display menu',
+              }),
+              componentId: 'mlflow.traces-v4.column-selector.item.session',
+            },
+          ]
+        : [
+            {
+              id: 'input',
+              label: intl.formatMessage({
+                defaultMessage: 'Input',
+                description: 'Fixed input column in the comparison Display menu',
+              }),
+              componentId: 'mlflow.traces-v4.column-selector.item.input',
+            },
+            {
+              id: 'comparison_run',
+              label: intl.formatMessage({
+                defaultMessage: 'Run',
+                description: 'Fixed run column in the comparison Display menu',
+              }),
+              componentId: 'mlflow.traces-v4.column-selector.item.comparison-run',
+            },
+          ],
+    [intl, isGroupedBySession],
+  );
   const toolbar = useTracesV4ToolbarSlots({
     filterModel: criteria.filterModel,
     onFilterChange: criteria.setFilterModel,
@@ -543,7 +567,8 @@ const EvalRunComparisonTracesV4Content = (props: EvalRunComparisonTracesV4TableP
     groupedLockedColumns: GROUPED_LEADING_COLUMNS,
     visibleColumns,
     columnOrder: comparisonColumnOrder,
-    onReorderColumn: reorderColumn,
+    onReorderColumn: columnOrder.reorderColumn,
+    fixedColumns,
     onToggleColumn: columns.toggleColumn,
     onResetColumns: resetColumns,
     assessmentColumns: assessments,
@@ -597,6 +622,7 @@ const EvalRunComparisonTracesV4Content = (props: EvalRunComparisonTracesV4TableP
     visibleColumns,
     extraColumns,
     columnOrder: comparisonColumnOrder,
+    onReorderColumn: columnOrder.reorderColumn,
     initialColumnSizing: comparisonColumnSizing,
     onColumnSizingSettled: columnSizing.setColumnSizing,
     isLoading: controller.isLoading || !data.isDataReady,
@@ -738,6 +764,7 @@ const EvalRunComparisonTracesV4Content = (props: EvalRunComparisonTracesV4TableP
         experimentId,
         traces: controller.pageTraces,
         onSelectTrace: url.setTraceId,
+        onSelectSpan: url.setSpanId,
         runJudgeConfiguration: actions.runJudges?.runJudgeConfiguration,
         comparisonRunOptions: activeComparisonRunOptions,
         comparisonNavigation,

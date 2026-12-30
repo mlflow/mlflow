@@ -3,6 +3,7 @@ name: Unblock Copilot
 on:
   schedule:
     - cron: "7-59/10 * * * *"
+      timezone: "Asia/Tokyo"
   workflow_dispatch:
 
 concurrency:

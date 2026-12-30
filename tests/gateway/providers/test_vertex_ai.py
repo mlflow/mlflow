@@ -13,8 +13,12 @@ from mlflow.gateway.exceptions import AIGatewayException
 from mlflow.gateway.providers.base import PassthroughAction
 from mlflow.gateway.providers.vertex_ai import VertexAIProvider, _get_vertex_ai_host
 from mlflow.gateway.schemas import chat, completions
+from mlflow.tracing.client import TracingClient
+from mlflow.tracing.constant import SpanAttributeKey
+from mlflow.tracking.fluent import _get_experiment_id
 
 from tests.gateway.tools import MockAsyncResponse, MockAsyncStreamingResponse, mock_http_client
+from tests.helper_functions import service_account_key
 
 
 def _mock_credentials():
@@ -667,7 +671,7 @@ def test_anthropic_model_multi_region_location(location):
     )
 
 
-def _make_claude_provider(**config) -> VertexAIProvider:
+def _make_claude_provider(enable_tracing: bool = False, **config) -> VertexAIProvider:
     endpoint_config = EndpointConfig(
         name="vertex-claude-endpoint",
         endpoint_type="llm/v1/chat",
@@ -681,7 +685,7 @@ def _make_claude_provider(**config) -> VertexAIProvider:
             },
         },
     )
-    provider = VertexAIProvider(endpoint_config)
+    provider = VertexAIProvider(endpoint_config, enable_tracing=enable_tracing)
     provider._cached_credentials = _mock_credentials()
     return provider
 
@@ -957,6 +961,41 @@ async def test_claude_proxy_streams_from_stream_raw_predict_endpoint():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stream", "expected_usage"),
+    [
+        (False, {"input_tokens": 10, "output_tokens": 15, "total_tokens": 25}),
+        (True, {"input_tokens": 5, "output_tokens": 1, "total_tokens": 6}),
+    ],
+)
+async def test_claude_proxy_records_usage_for_endpoint_model(stream, expected_usage):
+    provider = _make_claude_provider(enable_tracing=True)
+    response = (
+        MockAsyncStreamingResponse(
+            _claude_stream_data(), headers={"Content-Type": "text/event-stream"}
+        )
+        if stream
+        else MockAsyncResponse(_claude_chat_response())
+    )
+    mock_client = mock_http_client(response)
+
+    with mock.patch("aiohttp.ClientSession", return_value=mock_client):
+        result = await provider.proxy(
+            "v1/messages", _claude_passthrough_payload(model="ignored", stream=stream)
+        )
+        if stream:
+            async for _ in result:
+                pass
+
+    mock_client.post.assert_called_once()
+    [trace] = TracingClient().search_traces(locations=[_get_experiment_id()])
+    [span] = trace.data.spans
+    assert span.attributes[SpanAttributeKey.CHAT_USAGE] == expected_usage
+    # Vertex AI takes the model from the endpoint and ignores the one in the body.
+    assert span.attributes[SpanAttributeKey.MODEL] == "claude-sonnet-4-5@20251101"
+
+
+@pytest.mark.asyncio
 async def test_claude_proxy_rejects_paths_other_than_messages():
     provider = _make_claude_provider()
     with pytest.raises(AIGatewayException, match="only exposes the Messages API"):
@@ -1219,6 +1258,41 @@ def test_credentials_with_adc():
         assert headers == {"Authorization": "Bearer mock-access-token"}
 
 
+def _make_provider_with_credentials(vertex_credentials):
+    config = VertexAIConfig(vertex_project="my-project", vertex_credentials=vertex_credentials)
+    endpoint_config = EndpointConfig(
+        name="vertex-endpoint",
+        endpoint_type="llm/v1/chat",
+        model={"provider": "vertex_ai", "name": "gemini-2.0-flash", "config": config.model_dump()},
+    )
+    return VertexAIProvider(endpoint_config)
+
+
+# Operator-owned configurations (the YAML gateway, client-side judges) may give a path. Stored
+# gateway secrets are validated in mlflow.server.gateway_api before they reach the provider.
+@pytest.mark.parametrize("from_file", [False, True])
+def test_credentials_with_service_account_key(from_file, tmp_path):
+    creds_json = service_account_key()
+    vertex_credentials = creds_json
+    if from_file:
+        vertex_credentials = tmp_path / "key.json"
+        vertex_credentials.write_text(creds_json)
+    provider = _make_provider_with_credentials(str(vertex_credentials))
+
+    with (
+        mock.patch(
+            "google.oauth2.service_account.Credentials.from_service_account_info",
+            return_value=_mock_credentials(),
+        ) as from_info,
+        mock.patch("google.auth.transport.requests.Request") as request,
+    ):
+        assert provider.headers == {"Authorization": "Bearer mock-access-token"}
+    request.assert_called_once()
+    from_info.assert_called_once_with(
+        json.loads(creds_json), scopes=["https://www.googleapis.com/auth/cloud-platform"]
+    )
+
+
 def _cache_control_messages():
     return [
         {
@@ -1348,3 +1422,23 @@ def test_supports_thought_signatures_only_for_gemini(model_name, expected):
         },
     )
     assert VertexAIProvider(endpoint_config)._supports_thought_signatures() is expected
+
+
+@pytest.mark.parametrize("location", [None, "global", "eu", "europe-west4"])
+@pytest.mark.parametrize("model", ["gemini-3.5-flash", "claude-sonnet-4-5", "mistral-large"])
+def test_vertex_provider_attributes_include_effective_location(location, model):
+    config = EndpointConfig(
+        name="vertex-endpoint",
+        endpoint_type="llm/v1/chat",
+        model={
+            "provider": "vertex_ai",
+            "name": model,
+            "config": {"vertex_project": "test-project", "vertex_location": location},
+        },
+    )
+    provider = VertexAIProvider(config)
+    attributes = provider._get_provider_attributes()
+    assert attributes["mlflow.llm.provider"] == "vertex_ai"
+    assert attributes["mlflow.llm.region"] == (
+        location or ("us-central1" if model == "mistral-large" else "global")
+    )

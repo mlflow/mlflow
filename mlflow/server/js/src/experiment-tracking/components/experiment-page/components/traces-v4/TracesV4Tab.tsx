@@ -17,6 +17,7 @@ const LazyExperimentCustomViewProvider = React.lazy(() =>
 interface TracesV4TabProps {
   experimentId: string;
   isLoadingExperiment?: boolean;
+  sessionHierarchy?: string | null;
 }
 
 /**
@@ -29,8 +30,8 @@ interface TracesV4TabProps {
  * `new Date()` every render, so a relative time range's computed `endTime` changes each render and
  * the controller's clear-on-time-change effect wipes the bulk selection before the user can act.
  */
-export const TracesV4Tab = ({ experimentId, isLoadingExperiment }: TracesV4TabProps) => {
-  const pageContent = <TracesV4PageContent experimentId={experimentId} />;
+export const TracesV4Tab = ({ experimentId, isLoadingExperiment, sessionHierarchy }: TracesV4TabProps) => {
+  const pageContent = <TracesV4PageContent experimentId={experimentId} sessionHierarchy={sessionHierarchy} />;
   const content = shouldEnableModelTraceExplorerCustomTraceView() ? (
     <React.Suspense fallback={<GenericSkeleton css={{ flex: 1, margin: 16 }} />}>
       <LazyExperimentCustomViewProvider key={experimentId} experimentId={experimentId}>

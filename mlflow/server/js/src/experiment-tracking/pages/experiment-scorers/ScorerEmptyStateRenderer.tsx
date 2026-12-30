@@ -1,31 +1,12 @@
 import React from 'react';
-import {
-  useDesignSystemTheme,
-  Empty,
-  Button,
-  PlusIcon,
-  CodeIcon,
-  Spacer,
-  GavelIcon,
-  Typography,
-} from '@databricks/design-system';
+import { Empty, Spacer, GavelIcon, Typography } from '@databricks/design-system';
 import { FormattedMessage } from '@databricks/i18n';
 
 const getScorersDocUrl = () => {
   return 'https://mlflow.org/docs/latest/genai/eval-monitor/scorers/';
 };
 
-interface ScorerEmptyStateRendererProps {
-  onAddLLMScorerClick: () => void;
-  onAddCustomCodeScorerClick: () => void;
-}
-
-const ScorerEmptyStateRenderer: React.FC<ScorerEmptyStateRendererProps> = ({
-  onAddLLMScorerClick,
-  onAddCustomCodeScorerClick,
-}) => {
-  const { theme } = useDesignSystemTheme();
-
+const ScorerEmptyStateRenderer = ({ action }: { action: React.ReactNode }) => {
   return (
     <div
       css={{
@@ -34,11 +15,11 @@ const ScorerEmptyStateRenderer: React.FC<ScorerEmptyStateRendererProps> = ({
         height: '100%',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: theme.spacing.lg,
+        padding: 'var(--db-space-6)',
       }}
     >
       <Empty
-        image={<GavelIcon css={{ fontSize: 48, color: theme.colors.textSecondary }} />}
+        image={<GavelIcon css={{ fontSize: 48, color: 'var(--db-text-subtle)' }} />}
         title={
           <FormattedMessage
             defaultMessage="Add a judge to your experiment to measure your GenAI app quality"
@@ -68,31 +49,7 @@ const ScorerEmptyStateRenderer: React.FC<ScorerEmptyStateRendererProps> = ({
             />
           </div>
         }
-        button={
-          <div css={{ display: 'flex', gap: theme.spacing.sm }}>
-            <Button
-              type="primary"
-              icon={<PlusIcon />}
-              componentId="mlflow.experiment-scorers.empty-state-add-llm-scorer-button"
-              onClick={onAddLLMScorerClick}
-            >
-              <FormattedMessage
-                defaultMessage="New LLM judge"
-                description="Button text to add an LLM judge from empty state"
-              />
-            </Button>
-            <Button
-              icon={<CodeIcon />}
-              componentId="mlflow.experiment-scorers.empty-state-add-custom-code-scorer-button"
-              onClick={onAddCustomCodeScorerClick}
-            >
-              <FormattedMessage
-                defaultMessage="New custom code judge"
-                description="Button text to add a custom code judge from empty state"
-              />
-            </Button>
-          </div>
-        }
+        button={action}
       />
     </div>
   );

@@ -27,12 +27,14 @@ from mlflow.environment_variables import (
     MLFLOW_ENABLE_WORKSPACES,
     MLFLOW_WEBHOOK_CACHE_TTL,
     MLFLOW_WEBHOOK_DELIVERY_MAX_WORKERS,
+    MLFLOW_WEBHOOK_INCLUDE_USER,
     MLFLOW_WEBHOOK_REQUEST_MAX_RETRIES,
     MLFLOW_WEBHOOK_REQUEST_TIMEOUT,
 )
 from mlflow.store.model_registry.abstract_store import AbstractStore
 from mlflow.store.model_registry.file_store import FileStore
 from mlflow.utils.validation import _validate_webhook_url
+from mlflow.utils.workspace_context import get_request_workspace
 from mlflow.webhooks.constants import (
     WEBHOOK_DELIVERY_ID_HEADER,
     WEBHOOK_SIGNATURE_HEADER,
@@ -57,11 +59,13 @@ _webhook_delivery_executor = ThreadPoolExecutor(
 _webhook_session: requests.Session | None = None
 _webhook_session_lock: threading.Lock = threading.Lock()
 
-# Cache for webhook listings by event
+# Cache for webhook listings by (workspace, event). The store lists only the webhooks of the
+# active workspace, so the workspace must be part of the key.
 # TTLCache is thread-safe for basic operations, but we still use a lock for
 # complex operations to ensure consistency
+_WebhookCacheKey = tuple[str | None, WebhookEvent]
 _webhook_cache_lock: threading.Lock = threading.Lock()
-_webhook_cache: TTLCache[WebhookEvent, list[Webhook]] | None = None
+_webhook_cache: TTLCache[_WebhookCacheKey, list[Webhook]] | None = None
 
 
 def _create_webhook_session() -> requests.Session:
@@ -139,11 +143,26 @@ def _generate_hmac_signature(secret: str, delivery_id: str, timestamp: str, payl
     return f"{WEBHOOK_SIGNATURE_VERSION},{signature_b64}"
 
 
+def _get_request_user() -> str | None:
+    """Return the authenticated request username when ``MLFLOW_WEBHOOK_INCLUDE_USER`` is enabled."""
+    if not MLFLOW_WEBHOOK_INCLUDE_USER.get():
+        return None
+    try:
+        from flask import g, has_request_context
+    except ImportError:
+        return None
+    if not has_request_context():
+        return None
+    user = getattr(g, "mlflow_authenticated_user", None)
+    return user if isinstance(user, str) and user else None
+
+
 def _send_webhook_request(
     webhook: Webhook,
     payload: WebhookPayload,
     event: WebhookEvent,
     session: requests.Session,
+    user: str | None = None,
 ) -> requests.Response:
     """Send a webhook request to the specified URL with retry logic.
 
@@ -152,6 +171,7 @@ def _send_webhook_request(
         payload: The payload to send
         event: The webhook event type
         session: Configured requests session with retry logic
+        user: Authenticated username that triggered the event, if available
 
     Returns:
         requests.Response object from the webhook request
@@ -167,6 +187,8 @@ def _send_webhook_request(
     }
     if MLFLOW_ENABLE_WORKSPACES.get():
         webhook_payload["workspace"] = webhook.workspace
+    if user is not None:
+        webhook_payload["user"] = user
 
     payload_json = json.dumps(webhook_payload)
     payload_bytes = payload_json.encode("utf-8")
@@ -204,7 +226,7 @@ def _send_webhook_request(
         raise
 
 
-def _get_or_create_webhook_cache(ttl_seconds: int) -> TTLCache[WebhookEvent, list[Webhook]]:
+def _get_or_create_webhook_cache(ttl_seconds: int) -> TTLCache[_WebhookCacheKey, list[Webhook]]:
     """Get or create the webhook cache with the specified TTL.
 
     Args:
@@ -219,7 +241,7 @@ def _get_or_create_webhook_cache(ttl_seconds: int) -> TTLCache[WebhookEvent, lis
         with _webhook_cache_lock:
             # Check again in case another thread just created it
             if _webhook_cache is None:
-                # Max size of 1000 should be enough for event types
+                # Bounded by (workspace, event) keys; on eviction, lookups fall back to the store
                 _webhook_cache = TTLCache(maxsize=1000, ttl=ttl_seconds)
 
     return _webhook_cache
@@ -241,16 +263,18 @@ def _get_cached_webhooks_by_event(
         List of webhooks subscribed to the event
     """
     cache = _get_or_create_webhook_cache(ttl_seconds)
+    workspace = get_request_workspace() if MLFLOW_ENABLE_WORKSPACES.get() else None
+    cache_key = (workspace, event)
 
     # Try to get from cache first (TTLCache handles expiry automatically)
-    cached_webhooks = cache.get(event)
+    cached_webhooks = cache.get(cache_key)
     if cached_webhooks is not None:
         return cached_webhooks
 
     # Cache miss, need to fetch from store
     with _webhook_cache_lock:
         # Check again in case another thread just populated it
-        cached_webhooks = cache.get(event)
+        cached_webhooks = cache.get(cache_key)
         if cached_webhooks is not None:
             return cached_webhooks
 
@@ -266,7 +290,7 @@ def _get_cached_webhooks_by_event(
             page_token = page.token
 
         # Store in cache
-        cache[event] = webhooks
+        cache[cache_key] = webhooks
         return webhooks
 
 
@@ -275,9 +299,10 @@ def _send_webhook_with_error_handling(
     payload: WebhookPayload,
     event: WebhookEvent,
     session: requests.Session,
+    user: str | None = None,
 ) -> None:
     try:
-        _send_webhook_request(webhook, payload, event, session)
+        _send_webhook_request(webhook, payload, event, session, user=user)
     except Exception as e:
         _logger.error(
             f"Failed to send webhook to {webhook.url} for event {event}: {e}",
@@ -297,6 +322,7 @@ def _deliver_webhook_impl(
     webhooks = _get_cached_webhooks_by_event(store, event, ttl_seconds)
     if active_webhooks := [w for w in webhooks if w.status.is_active()]:
         session = _get_or_create_webhook_session()
+        user = _get_request_user()
         for webhook in active_webhooks:
             _webhook_delivery_executor.submit(
                 _send_webhook_with_error_handling,
@@ -304,6 +330,7 @@ def _deliver_webhook_impl(
                 payload,
                 event,
                 session,
+                user,
             )
 
 
@@ -342,7 +369,11 @@ def test_webhook(webhook: Webhook, event: WebhookEvent | None = None) -> Webhook
     try:
         test_payload = get_example_payload_for_event(test_event)
         response = _send_webhook_request(
-            webhook=webhook, payload=test_payload, event=test_event, session=session
+            webhook=webhook,
+            payload=test_payload,
+            event=test_event,
+            session=session,
+            user=_get_request_user(),
         )
         return WebhookTestResult(
             success=response.status_code < 400,

@@ -417,6 +417,28 @@ usage.
     "model_type": "The type of the model.",
     "step": "The step at which to log the model outputs and metrics",
     "model_id": "The ID of the model.",
+    "inference": """\
+A dict of facts about the model artifact for the serving system, recorded in the
+``inference`` section of the MLmodel file and readable through
+:py:attr:`Model.inference <mlflow.models.Model.inference>` and ``ModelInfo.inference``. It is
+currently used only by Databricks Model Serving. Supported keys:
+
+- ``batchable`` (``bool``): whether each row's outputs depend only on that row, so that a
+  serving system may group several requests into one batch along the first dimension of every
+  input and output. Pass ``True`` if the model may be batched and ``False`` if it must not be.
+  MLflow records the value with ``source: user``.
+
+If ``None`` (the default) or empty, nothing is recorded, and serving systems don't batch the
+model. An unknown key or a non-boolean value raises an error.
+
+``inference`` is not ``model_config``: ``model_config`` holds settings that the model itself
+reads at runtime and that can be overridden when the model is loaded, while ``inference``
+describes the saved artifact and is read by the serving system. It is also separate from
+``metadata``, which is free-form user data that MLflow doesn't interpret.
+
+.. Note:: Experimental: This parameter may change or be removed in a future release without
+    warning.
+""",
     "prompts": """\
 A list of prompt URIs registered in the MLflow Prompt Registry, to be associated with the model.
 Each prompt URI should be in the form ``prompt:/<name>/<version>``. The prompts should be
@@ -455,9 +477,8 @@ navigate to the model as well.
 def get_module_min_and_max_supported_ranges(flavor_name):
     """
     Extracts the minimum and maximum supported package versions from the provided module name.
-    The version information is provided via the yaml-to-python-script generation script in
-    dev/update_ml_package_versions.py which writes a python file to the importable namespace of
-    mlflow.ml_package_versions
+    The version information is provided via `flavors update` (see dev/flavors), which writes a
+    python file to the importable namespace of mlflow.ml_package_versions
 
     Args:
         flavor_name: The flavor name registered in ml_package_versions.py

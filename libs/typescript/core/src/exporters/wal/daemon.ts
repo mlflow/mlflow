@@ -8,6 +8,10 @@ import { mkdir, readdir, unlink } from 'node:fs/promises';
 import { createServer, Server, Socket } from 'node:net';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import {
+  formatNoSpanDataMessage,
+  getUnwritableTraceArtifactLocation,
+} from '../../clients/artifacts';
 import { MlflowClient } from '../../clients/client';
 import { MlflowHttpError } from '../../clients/utils';
 import { SerializedTraceData, TraceData } from '../../core/entities/trace_data';
@@ -351,38 +355,80 @@ const spanIngestionUnsupportedUris = new Set<string>();
 /**
  * Perform the create-trace + upload-trace-data sequence, then send
  * the captured OTLP spans to the tracking-store DB.
+ *
+ * When the SDK cannot write to the trace's artifact location (e.g. `s3://` on a
+ * server started with `--no-serve-artifacts`), skip the upload: the tracking
+ * store then holds the only copy of the spans, so the record succeeds only if
+ * the server accepts them.
  */
 async function performUpload(client: MlflowClient, record: WalRecord): Promise<void> {
   const traceInfo = TraceInfo.fromJson(record.traceInfo as unknown as SerializedTraceInfo);
   const traceData = TraceData.fromJson(record.traceData as SerializedTraceData);
   const resolvedInfo = await client.createTrace(traceInfo);
+  const unwritableLocation = getUnwritableTraceArtifactLocation(record.trackingUri, resolvedInfo);
+  if (unwritableLocation !== undefined) {
+    let reason: string;
+    try {
+      // Drop logs that say the spans remain in the artifact; the error below replaces them.
+      if (await trySendOtlpSpans(client, record, () => {})) {
+        return;
+      }
+      reason = spanIngestionUnsupportedUris.has(record.trackingUri)
+        ? 'the tracking server does not support span ingestion'
+        : 'the spans were not sent to the tracking server';
+    } catch (err) {
+      // Let uploadOne refresh the credentials and retry.
+      if (isAuthRefreshableError(err)) {
+        throw err;
+      }
+      if (isSpanIngestionUnsupportedError(err)) {
+        spanIngestionUnsupportedUris.add(record.trackingUri);
+      }
+      reason = `the tracking server did not accept the spans: ${formatError(err)}`;
+    }
+    throw new Error(formatNoSpanDataMessage(resolvedInfo.traceId, unwritableLocation, reason));
+  }
   await client.uploadTraceData(resolvedInfo, traceData);
   await sendOtlpSpans(client, record);
+}
+
+/**
+ * Send the record's captured OTLP spans to the tracking store and return
+ * whether they were sent. Records written for Databricks tracking URIs carry no
+ * spans, and the shared helper also skips any stale records that still do.
+ * Skipped for tracking URIs that reported span ingestion unsupported. Rejects
+ * when the request fails.
+ */
+async function trySendOtlpSpans(
+  client: MlflowClient,
+  record: WalRecord,
+  warn: (message: string) => void = log,
+): Promise<boolean> {
+  if (spanIngestionUnsupportedUris.has(record.trackingUri)) {
+    return false;
+  }
+  const bytes = record.otlpSpans ? Buffer.from(record.otlpSpans, 'base64') : undefined;
+  return await sendOtlpSpansIfSupported(
+    record.trackingUri,
+    record.experimentId,
+    bytes,
+    (experimentId, otlpBytes) => client.exportOtlpSpans(experimentId, otlpBytes),
+    `record ${record.id}`,
+    warn,
+  );
 }
 
 /**
  * Ship the record's captured OTLP spans to the tracking store's
  * span-ingestion endpoint (`exportOtlpSpans` → `/v1/traces`) so they land in the
  * `SqlSpan` table that powers DB-backed span metrics (e.g. the "Tool calls"
- * overview). Records written for Databricks tracking URIs carry no spans, and
- * the shared helper also skips any stale records that still do. Once a server
+ * overview). Best-effort: the spans are also in the JSON artifact. Once a server
  * reports that span ingestion is unsupported, later records for that tracking
  * URI skip the POST for the rest of this daemon's lifetime.
  */
 async function sendOtlpSpans(client: MlflowClient, record: WalRecord): Promise<void> {
-  if (spanIngestionUnsupportedUris.has(record.trackingUri)) {
-    return;
-  }
   try {
-    const bytes = record.otlpSpans ? Buffer.from(record.otlpSpans, 'base64') : undefined;
-    await sendOtlpSpansIfSupported(
-      record.trackingUri,
-      record.experimentId,
-      bytes,
-      (experimentId, otlpBytes) => client.exportOtlpSpans(experimentId, otlpBytes),
-      `record ${record.id}`,
-      log,
-    );
+    await trySendOtlpSpans(client, record);
   } catch (err) {
     if (isSpanIngestionUnsupportedError(err)) {
       spanIngestionUnsupportedUris.add(record.trackingUri);

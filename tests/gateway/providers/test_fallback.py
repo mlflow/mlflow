@@ -110,6 +110,33 @@ async def test_fallback_chat_all_providers_fail():
         assert mock_client.post.call_count == 2
 
 
+@pytest.mark.parametrize("status_code", [429, 503])
+@pytest.mark.parametrize("error", ["quota exhausted", None])
+@pytest.mark.asyncio
+async def test_fallback_chat_preserves_last_provider_http_status(status_code, error):
+    primary_config = chat_config()
+    fallback_config = chat_config()
+    fallback_config["name"] = "chat-fallback"
+    provider = _get_fallback_provider([primary_config, fallback_config])
+    error_body = {"error": error}
+    mock_client = mock_http_client(MockAsyncResponse({}))
+    mock_client.post.side_effect = [
+        MockAsyncResponse({"error": {"message": "primary unavailable"}}, status=503),
+        MockAsyncResponse(error_body, status=status_code),
+    ]
+
+    with (
+        mock.patch("aiohttp.ClientSession", return_value=mock_client),
+        pytest.raises(AIGatewayException, match="All 2 fallback attempts failed") as exc_info,
+    ):
+        await provider.chat(chat.RequestPayload(messages=[{"role": "user", "content": "Hello"}]))
+
+    assert exc_info.value.status_code == status_code
+    assert exc_info.value.detail == (
+        f"All 2 fallback attempts failed. Last error: {status_code}: {error_body}"
+    )
+
+
 @pytest.mark.asyncio
 async def test_fallback_chat_max_attempts():
     config1 = chat_config()

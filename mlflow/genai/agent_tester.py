@@ -9,7 +9,6 @@ import pydantic
 
 import mlflow
 from mlflow.genai.judges.utils.invocation_utils import get_chat_completions_with_structured_output
-from mlflow.utils.annotations import experimental
 
 if TYPE_CHECKING:
     from mlflow.entities.trace import Trace
@@ -51,7 +50,6 @@ class _TestCaseList(pydantic.BaseModel):
     test_cases: list[_TestCase] = pydantic.Field(description="List of test cases to simulate")
 
 
-@experimental(version="3.13.0")
 @dataclass
 class AgentTestResult:
     """
@@ -324,7 +322,6 @@ def _load_traces(
     )
 
 
-@experimental(version="3.13.0")
 def test_agent(
     predict_fn: Callable[..., Any],
     *,

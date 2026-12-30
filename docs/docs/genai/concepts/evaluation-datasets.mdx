@@ -12,7 +12,7 @@ import useBaseUrl from '@docusaurus/useBaseUrl';
 # Evaluation Dataset Concepts
 
 :::warning[SQL Backend Required]
-Evaluation Datasets require an MLflow Tracking Server with a **[SQL backend](/self-hosting/architecture/backend-store/#types-of-backend-stores)** (PostgreSQL, MySQL, SQLite, or MSSQL).
+Evaluation Datasets require an MLflow server with a **[SQL backend](/self-hosting/architecture/backend-store/#types-of-backend-stores)** (PostgreSQL, MySQL, SQLite, or MSSQL).
 This feature is **not available** in FileStore (local mode) due to the relational data requirements
 for managing dataset records, associations, and schema evolution.
 :::

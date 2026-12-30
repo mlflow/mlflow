@@ -297,6 +297,24 @@ describe('ShowArtifactLoggedTableView', () => {
     );
   });
 
+  it('renders an SVG image cell from a data: URL, not a blob URL', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>';
+    const testImageTable = {
+      columns: ['images'],
+      data: [[{ type: 'image', filepath: 'chart.svg', compressed_filepath: 'chart.svg' }]],
+    };
+    jest.mocked(getArtifactContent).mockResolvedValue(JSON.stringify(testImageTable));
+    jest.mocked(getArtifactBlob).mockResolvedValue(new Blob([svg], { type: 'image/svg+xml; charset=utf-8' }));
+    const createObjectURL = jest.spyOn(URL, 'createObjectURL');
+    renderComponent();
+
+    await waitFor(() => {
+      const sources = screen.getAllByRole('img').map((image) => image.getAttribute('src'));
+      expect(sources).toContain(`data:image/svg+xml;base64,${btoa(svg)}`);
+    });
+    expect(createObjectURL).not.toHaveBeenCalled();
+  });
+
   it.each([
     { artifactContent: ['definitely-not-object-with-columns-and-data'], testName: 'non-standard array' },
     { artifactContent: { data: [] }, testName: 'object without columns' },

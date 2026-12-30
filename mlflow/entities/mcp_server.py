@@ -145,6 +145,9 @@ class MCPServer:
     last_updated_by: str | None = None
     creation_timestamp: int | None = None
     last_updated_timestamp: int | None = None
+    # "server" or "version": where ``description`` was resolved from, mirroring the icon
+    # ``source``. Not serialized; the auth layer uses it to withhold version data.
+    description_source: str | None = field(default=None, compare=False, repr=False)
 
     def __post_init__(self):
         self.workspace = resolve_entity_workspace_name(self.workspace)

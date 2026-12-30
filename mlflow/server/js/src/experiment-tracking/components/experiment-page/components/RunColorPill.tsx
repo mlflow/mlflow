@@ -3,29 +3,10 @@
 import { debounce } from 'lodash';
 import { useMemo, useState } from 'react';
 import { COLORS_PALETTE_DATALIST_ID } from '../../../../common/components/ColorsPaletteDatalist';
-import { visuallyHidden } from '@databricks/design-system';
+import { useDesignSystemTheme, visuallyHidden } from '@databricks/design-system';
 
 // and higher resolution values (e.g. Retina displays). 192 dpi is double the "default" historical 96 dpi.
 const HIGH_RESOLUTION_MEDIA_QUERY = '@media (-webkit-min-device-pixel-ratio: 2), (min-resolution: 192dpi)';
-
-const stripedHiddenBackgroundStyle = `repeating-linear-gradient(
-  135deg,
-  #959595 0,
-  #e7e7e7 1px,
-  #e7e7e7 2px,
-  #959595 3px,
-  #e7e7e7 4px,
-  #e7e7e7 5px,
-  #959595 6px,
-  #e7e7e7 7px,
-  #e7e7e7 8px,
-  #959595 9px,
-  #e7e7e7 10px,
-  #e7e7e7 11px,
-  #959595 12px,
-  #e7e7e7 13px,
-  #e7e7e7 14px
-)`;
 
 /**
  * Renders a colored rounded pill for a run.
@@ -40,7 +21,28 @@ export const RunColorPill = ({
   hidden?: boolean;
   onChangeColor?: (colorValue: string) => void;
 }) => {
+  const { theme } = useDesignSystemTheme();
   const [colorValue, setColorValue] = useState<string | undefined>(undefined);
+  const borderBase = `var(--db-border-base, ${theme.colors.border})`;
+  const borderActive = `var(--db-border-active, ${theme.isDarkMode ? '#d4d4d4' : '#a3a3a3'})`;
+  const stripedHiddenBackgroundStyle = `repeating-linear-gradient(
+    135deg,
+    ${borderActive} 0,
+    ${borderBase} 1px,
+    ${borderBase} 2px,
+    ${borderActive} 3px,
+    ${borderBase} 4px,
+    ${borderBase} 5px,
+    ${borderActive} 6px,
+    ${borderBase} 7px,
+    ${borderBase} 8px,
+    ${borderActive} 9px,
+    ${borderBase} 10px,
+    ${borderBase} 11px,
+    ${borderActive} 12px,
+    ${borderBase} 13px,
+    ${borderBase} 14px
+  )`;
 
   const onChangeColorDebounced = useMemo(() => {
     // Implementations of <input type="color"> vary from browser to browser, some browser
@@ -58,10 +60,10 @@ export const RunColorPill = ({
         boxSizing: 'border-box',
         width: 12,
         height: 12,
-        borderRadius: 6,
+        borderRadius: 'var(--db-shape-pill, 999px)',
         flexShrink: 0,
         // Add a border to make the pill visible when using very light color
-        border: `1px solid ${hidden ? 'transparent' : 'rgba(0,0,0,0.1)'}`,
+        border: `1px solid ${hidden ? 'transparent' : borderBase}`,
         // Straighten it up on high-res screens
         [HIGH_RESOLUTION_MEDIA_QUERY]: {
           marginBottom: 1,

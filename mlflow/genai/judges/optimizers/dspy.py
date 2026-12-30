@@ -128,6 +128,8 @@ class DSPyAlignmentOptimizer(AlignmentOptimizer):
             extra_headers=getattr(original_judge, "_extra_headers", None),
             generate_rationale_first=getattr(original_judge, "_generate_rationale_first", False),
             model_api=getattr(original_judge, "model_api", ModelAPI.DEFAULT),
+            max_iterations=getattr(original_judge, "_max_iterations", None),
+            tools=getattr(original_judge, "_tools", None),
         )
 
     def _get_dspy_program_from_judge(self, judge: Judge) -> Any:

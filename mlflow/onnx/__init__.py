@@ -16,7 +16,6 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import yaml
-from packaging.version import Version
 
 import mlflow.tracking
 from mlflow import pyfunc
@@ -24,6 +23,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.models import Model, ModelInputExample, ModelSignature
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.utils import _save_example
+from mlflow.onnx._triton import _maybe_record_triton_form
 from mlflow.tracking._model_registry import DEFAULT_AWAIT_MAX_SLEEP_SECONDS
 from mlflow.tracking.artifact_utils import _download_artifact_from_uri
 from mlflow.utils.docstring_utils import LOG_MODEL_PARAM_DOCS, format_docstring
@@ -179,12 +179,9 @@ def save_model(
     model_data_path = os.path.join(path, model_data_subpath)
 
     # Save onnx-model
-    if Version(onnx.__version__) >= Version("1.9.0"):
-        onnx.save_model(
-            onnx_model, model_data_path, save_as_external_data=save_as_external_data, **kwargs
-        )
-    else:
-        onnx.save_model(onnx_model, model_data_path, **kwargs)
+    onnx.save_model(
+        onnx_model, model_data_path, save_as_external_data=save_as_external_data, **kwargs
+    )
 
     pyfunc.add_to_model(
         mlflow_model,
@@ -208,6 +205,7 @@ def save_model(
         code=code_dir_subpath,
         **extra_files_config,
     )
+    _maybe_record_triton_form(mlflow_model, onnx_model, model_data_subpath)
     if size := get_total_file_size(path):
         mlflow_model.model_size_bytes = size
     mlflow_model.save(os.path.join(path, MLMODEL_FILE_NAME))
@@ -533,6 +531,7 @@ def log_model(
     model_type: str | None = None,
     step: int = 0,
     model_id: str | None = None,
+    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """
@@ -594,6 +593,7 @@ def log_model(
         model_type: {{ model_type }}
         step: {{ step }}
         model_id: {{ model_id }}
+        inference: {{ inference }}
         kwargs: {{ kwargs }}
 
     Returns:
@@ -624,4 +624,5 @@ def log_model(
         step=step,
         model_id=model_id,
         **kwargs,
+        inference=inference,
     )

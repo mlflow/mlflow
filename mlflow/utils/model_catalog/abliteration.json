@@ -39,7 +39,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2026-12-24",
+      "last_updated_at": "2026-12-17"
     },
     "abliterated-model-large-flash": {
       "mode": "chat",
@@ -61,6 +62,26 @@
       },
       "last_updated_at": "2026-10-27"
     },
+    "abliterated-model-large-flash-v2": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 262144
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.0,
+        "output_per_million_tokens": 2.0,
+        "cache_read_per_million_tokens": 0.1
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-24"
+    },
     "abliterated-model-large-v2": {
       "mode": "chat",
       "context_window": {
@@ -80,6 +101,26 @@
         "response_schema": true
       },
       "last_updated_at": "2026-10-27"
+    },
+    "arlen-1": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 3.0,
+        "output_per_million_tokens": 10.0,
+        "cache_read_per_million_tokens": 0.3
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-24"
     }
   }
 }

@@ -639,6 +639,46 @@
       },
       "last_updated_at": "2026-11-04"
     },
+    "deepseek/deepseek-v4.1-flash": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 393216
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.3,
+        "output_per_million_tokens": 1.2,
+        "cache_read_per_million_tokens": 0.006
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-19"
+    },
+    "deepseek/deepseek-v4.1-flash-1214": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 393216
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.3,
+        "output_per_million_tokens": 1.2,
+        "cache_read_per_million_tokens": 0.006
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-19"
+    },
     "deepseek/deepseek_v3": {
       "mode": "chat",
       "context_window": {
@@ -1340,6 +1380,28 @@
       },
       "last_updated_at": "2026-10-27"
     },
+    "moonshotai/kimi-k3.1-pro": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 2.0,
+        "output_per_million_tokens": 10.0,
+        "cache_read_per_million_tokens": 0.2,
+        "cache_write_per_million_tokens": 2.0,
+        "cache_write_1hr_per_million_tokens": 4.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-19"
+    },
     "nousresearch/hermes-2-pro-llama-3-8b": {
       "mode": "chat",
       "context_window": {
@@ -1461,8 +1523,8 @@
         "max_output": 8192
       },
       "pricing": {
-        "input_per_million_tokens": 0.25,
-        "output_per_million_tokens": 0.75
+        "input_per_million_tokens": 0.259,
+        "output_per_million_tokens": 0.775
       },
       "capabilities": {
         "function_calling": false,
@@ -1471,7 +1533,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-19"
     },
     "qwen/qwen2.5-7b-instruct": {
       "mode": "chat",
@@ -2083,6 +2145,28 @@
       },
       "last_updated_at": "2026-10-27"
     },
+    "qwen/qwen4-max": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 131072
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.413,
+        "output_per_million_tokens": 4.24,
+        "cache_read_per_million_tokens": 0.071,
+        "cache_write_per_million_tokens": 1.767,
+        "cache_write_1hr_per_million_tokens": 2.827
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-19"
+    },
     "sao10k/l3-70b-euryale-v2.1": {
       "mode": "chat",
       "context_window": {
@@ -2556,6 +2640,26 @@
         "response_schema": true
       },
       "last_updated_at": "2026-10-27"
+    },
+    "zai-org/glm-5.4": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 131072
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.4,
+        "output_per_million_tokens": 4.4,
+        "cache_read_per_million_tokens": 0.26
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-19"
     },
     "zai-org/glm-5v-turbo": {
       "mode": "chat",

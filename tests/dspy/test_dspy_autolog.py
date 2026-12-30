@@ -6,6 +6,7 @@ import dspy
 import dspy.teleprompt
 import pytest
 from dspy.evaluate import Evaluate
+from dspy.evaluate.evaluate import EvaluationResult
 from dspy.evaluate.metrics import answer_exact_match
 from dspy.predict import Predict
 from dspy.primitives.example import Example
@@ -25,10 +26,6 @@ from tests.tracing.helper import get_traces, score_in_model_serving, skip_when_t
 if not IS_TRACING_SDK_ONLY:
     from mlflow.tracking import MlflowClient
 
-
-_DSPY_UNDER_2_6 = DSPY_VERSION < Version("2.6.0rc1")
-
-_DSPY_3_0_4_OR_NEWER = DSPY_VERSION >= Version("3.0.4")
 
 _DSPY_3_2_0_OR_NEWER = DSPY_VERSION >= Version("3.2.0")
 
@@ -51,22 +48,18 @@ class CoT(dspy.Module):
 
 
 class DummyLMWithUsage(DummyLM):
-    # Usage tracking had an issue before3.0.4
-    # and DummyLM.__call__ cannot be overridden in 2.5.x
-    if _DSPY_3_0_4_OR_NEWER:
+    def __call__(self, prompt=None, **kwargs):
+        if dspy.settings.usage_tracker:
+            dspy.settings.usage_tracker.add_usage(
+                "openai/gpt-4.1",
+                {
+                    "prompt_tokens": 5,
+                    "completion_tokens": 7,
+                    "total_tokens": 12,
+                },
+            )
 
-        def __call__(self, prompt=None, **kwargs):
-            if dspy.settings.usage_tracker:
-                dspy.settings.usage_tracker.add_usage(
-                    "openai/gpt-4.1",
-                    {
-                        "prompt_tokens": 5,
-                        "completion_tokens": 7,
-                        "total_tokens": 12,
-                    },
-                )
-
-            return super().__call__(prompt=prompt, **kwargs)
+        return super().__call__(prompt=prompt, **kwargs)
 
 
 def test_autolog_lm():
@@ -186,8 +179,7 @@ def test_autolog_cot():
     assert traces[0] is not None
     assert traces[0].info.status == "OK"
     assert traces[0].info.execution_time_ms > 0
-    if _DSPY_3_0_4_OR_NEWER:
-        assert traces[0].info.token_usage == expected_usage
+    assert traces[0].info.token_usage == expected_usage
 
     spans = traces[0].data.spans
     assert len(spans) == 6 + num_lm_calls
@@ -198,11 +190,8 @@ def test_autolog_cot():
     assert spans[0].status.status_code == "OK"
     assert spans[0].inputs == {"question": "How are you?"}
     assert spans[0].outputs == {"answer": "test output", "reasoning": "No more responses"}
-    assert spans[0].attributes["signature"] == (
-        "question -> answer" if _DSPY_UNDER_2_6 else "question -> reasoning, answer"
-    )
-    if _DSPY_3_0_4_OR_NEWER:
-        assert spans[0].attributes[SpanAttributeKey.CHAT_USAGE] == expected_usage
+    assert spans[0].attributes["signature"] == "question -> reasoning, answer"
+    assert spans[0].attributes[SpanAttributeKey.CHAT_USAGE] == expected_usage
     assert spans[1].name == "Predict.forward"
     assert spans[1].span_type == SpanType.LLM
     assert spans[1].log_level == SpanLogLevel.INFO
@@ -315,10 +304,6 @@ def test_mlflow_callback_exception():
     assert spans[3].status.status_code == "ERROR"
 
 
-@pytest.mark.skipif(
-    DSPY_VERSION < Version("2.5.42"),
-    reason="DSPy callback does not handle Tool in versions < 2.5.42",
-)
 def test_autolog_react():
     mlflow.dspy.autolog()
 
@@ -372,12 +357,11 @@ def test_autolog_react():
     assert trace is not None
     assert trace.info.status == "OK"
     assert trace.info.execution_time_ms > 0
-    if _DSPY_3_0_4_OR_NEWER:
-        assert trace.info.token_usage == {
-            TokenUsageKey.INPUT_TOKENS: 5 * len(answers),
-            TokenUsageKey.OUTPUT_TOKENS: 7 * len(answers),
-            TokenUsageKey.TOTAL_TOKENS: 12 * len(answers),
-        }
+    assert trace.info.token_usage == {
+        TokenUsageKey.INPUT_TOKENS: 5 * len(answers),
+        TokenUsageKey.OUTPUT_TOKENS: 7 * len(answers),
+        TokenUsageKey.TOTAL_TOKENS: 12 * len(answers),
+    }
 
     predict_spans = [
         "Predict.forward",
@@ -493,12 +477,11 @@ def test_autolog_custom_module():
     assert traces[0] is not None
     assert traces[0].info.status == "OK"
     assert traces[0].info.execution_time_ms > 0
-    if _DSPY_3_0_4_OR_NEWER:
-        assert traces[0].info.token_usage == {
-            TokenUsageKey.INPUT_TOKENS: 5,
-            TokenUsageKey.OUTPUT_TOKENS: 7,
-            TokenUsageKey.TOTAL_TOKENS: 12,
-        }
+    assert traces[0].info.token_usage == {
+        TokenUsageKey.INPUT_TOKENS: 5,
+        TokenUsageKey.OUTPUT_TOKENS: 7,
+        TokenUsageKey.TOTAL_TOKENS: 12,
+    }
 
     spans = traces[0].data.spans
     assert len(spans) == 8
@@ -860,20 +843,8 @@ def test_autolog_log_nested_compile():
     assert "best_model.json" in artifacts
 
 
-skip_if_evaluate_callback_unavailable = pytest.mark.skipif(
-    DSPY_VERSION < Version("2.6.12"),
-    reason="evaluate callback is available since 2.6.12",
-)
-
-
-# Evaluate.call starts to return dspy.Prediction since 2.7.0
-is_2_7_or_newer = DSPY_VERSION >= Version("2.7.0")
-
-
 @skip_when_testing_trace_sdk
-@skip_if_evaluate_callback_unavailable
 @pytest.mark.parametrize("log_evals", [True, False])
-@pytest.mark.parametrize("return_outputs", [True, False])
 @pytest.mark.parametrize(
     ("lm", "examples", "expected_result_table"),
     [
@@ -921,20 +892,12 @@ is_2_7_or_newer = DSPY_VERSION >= Version("2.7.0")
         ),
     ],
 )
-def test_autolog_log_evals(
-    tmp_path, log_evals, return_outputs, lm, examples, expected_result_table
-):
+def test_autolog_log_evals(tmp_path, log_evals, lm, examples, expected_result_table):
     mlflow.dspy.autolog(log_evals=log_evals)
 
     with dspy.context(lm=lm):
         program = Predict("question -> answer")
-        if is_2_7_or_newer:
-            evaluator = Evaluate(devset=examples, metric=answer_exact_match)
-        else:
-            # return_outputs arg does not exist after 2.7
-            evaluator = Evaluate(
-                devset=examples, metric=answer_exact_match, return_outputs=return_outputs
-            )
+        evaluator = Evaluate(devset=examples, metric=answer_exact_match)
         evaluator(program, devset=examples)
 
     run = mlflow.last_active_run()
@@ -958,19 +921,17 @@ def test_autolog_log_evals(
         client = MlflowClient()
         artifacts = (x.path for x in client.list_artifacts(run.info.run_id))
         assert "model.json" in artifacts
-        if is_2_7_or_newer:
-            assert "result_table.json" in artifacts
-            client.download_artifacts(
-                run_id=run.info.run_id, path="result_table.json", dst_path=tmp_path
-            )
-            result_table = json.loads((tmp_path / "result_table.json").read_text())
-            assert result_table == expected_result_table
+        assert "result_table.json" in artifacts
+        client.download_artifacts(
+            run_id=run.info.run_id, path="result_table.json", dst_path=tmp_path
+        )
+        result_table = json.loads((tmp_path / "result_table.json").read_text())
+        assert result_table == expected_result_table
     else:
         assert run is None
 
 
 @skip_when_testing_trace_sdk
-@skip_if_evaluate_callback_unavailable
 def test_autolog_log_evals_disable_by_caller():
     mlflow.dspy.autolog(log_evals=True)
     examples = [
@@ -985,7 +946,6 @@ def test_autolog_log_evals_disable_by_caller():
 
 
 @skip_when_testing_trace_sdk
-@skip_if_evaluate_callback_unavailable
 def test_autolog_nested_evals():
     lm = DummyLM({
         "What is 1 + 1?": {"answer": "2"},
@@ -1024,7 +984,6 @@ def test_autolog_nested_evals():
 
 
 @skip_when_testing_trace_sdk
-@skip_if_evaluate_callback_unavailable
 @pytest.mark.parametrize("call_args", ["args", "kwargs", "mixed"])
 def test_autolog_log_traces_from_evals(call_args):
     mlflow.dspy.autolog(log_evals=True, log_traces_from_eval=True)
@@ -1049,12 +1008,7 @@ def test_autolog_log_traces_from_evals(call_args):
     else:
         result = evaluator(program, answer_exact_match, devset=examples)
 
-    if DSPY_VERSION >= Version("3.0.0"):
-        from dspy.evaluate.evaluate import EvaluationResult
-
-        assert isinstance(result, EvaluationResult)
-    else:
-        assert result is not None
+    assert isinstance(result, EvaluationResult)
 
     traces = get_traces()
     assert len(traces) == 2
@@ -1078,7 +1032,6 @@ def test_autolog_log_traces_from_evals(call_args):
 
 
 @skip_when_testing_trace_sdk
-@skip_if_evaluate_callback_unavailable
 def test_autolog_log_traces_from_evals_log_error_assessment():
     mlflow.dspy.autolog(log_evals=True, log_traces_from_eval=True)
     dspy.settings.configure(lm=DummyLM([{"answer": "4", REASONING_LM_FIELD: "reason"}]))
@@ -1111,7 +1064,6 @@ def test_autolog_log_traces_from_evals_log_error_assessment():
 
 
 @skip_when_testing_trace_sdk
-@skip_if_evaluate_callback_unavailable
 def test_autolog_log_compile_with_evals():
     class EvalOptimizer(dspy.teleprompt.Teleprompter):
         def compile(self, program, eval, trainset, valset):

@@ -15,6 +15,7 @@ from opentelemetry.trace import NoOpTracer
 from pydantic import BaseModel, Field
 
 import mlflow
+from mlflow.entities.assessment import ExpectationValue
 from mlflow.entities.assessment_source import AssessmentSourceType
 from mlflow.entities.span import Span, SpanType
 from mlflow.entities.trace import Trace
@@ -66,6 +67,8 @@ _MESSAGES_KEY = "messages"
 _CHOICES_KEY = "choices"
 _CONTENT_KEY = "content"
 _OUTPUT_KEY = "output"
+
+_CHAT_ROLES = ("system", "developer", "user", "assistant", "tool", "function")
 
 
 def extract_request_from_trace(trace: Trace) -> str | None:
@@ -180,6 +183,32 @@ def resolve_outputs_from_trace(
     return outputs
 
 
+def is_empty_response_trace(trace: Trace) -> bool:
+    """
+    Check whether a trace records that no response was produced, leaving nothing to extract.
+
+    This is the case for the trace that ``mlflow.genai.evaluate`` creates for a dataset row without
+    outputs. A root span that never recorded outputs does not count, because its response may be
+    stored elsewhere, such as in the attributes of an OpenTelemetry span.
+    """
+    if len(trace.data.spans) != 1:
+        return False
+    attributes = trace.data.spans[0].attributes
+    return SpanAttributeKey.OUTPUTS in attributes and attributes[SpanAttributeKey.OUTPUTS] is None
+
+
+def fill_empty_response(outputs: Any | None, trace: Trace) -> Any | None:
+    """
+    Replace missing outputs with an empty response if the trace records that none was produced.
+
+    Scorers then score the row as unanswered. If outputs stayed None, they could fail, score the
+    inputs instead, or ask an LLM to find a response that does not exist.
+    """
+    if outputs is None and is_empty_response_trace(trace):
+        return parse_outputs_to_str(None)
+    return outputs
+
+
 def _get_exception_from_span(span: Span) -> str | None:
     """
     Extract exception information from span events.
@@ -212,19 +241,75 @@ def _extract_tool_name_from_span(span: Span) -> str:
             return call_data["tool_name"]
     if isinstance(tool_name := span.attributes.get(GenAiSemconvKey.TOOL_NAME), str):
         return tool_name
+    if _is_dspy_tool_span(span) or _is_llama_index_tool_span(span):
+        return span.attributes["name"]
     return span.name
+
+
+def _is_dspy_tool_span(span: Span) -> bool:
+    # DSPy autologging names the span "Tool.<tool name>".
+    name = span.attributes.get("name")
+    return isinstance(name, str) and span.name == f"Tool.{name}"
+
+
+def _is_llama_index_tool_span(span: Span) -> bool:
+    # LlamaIndex autologging names the span after the method, e.g. "FunctionTool.acall".
+    return isinstance(span.attributes.get("name"), str) and span.name.endswith((
+        ".call",
+        ".acall",
+        ".__call__",
+    ))
+
+
+def _extract_tool_arguments_from_span(span: Span) -> Any:
+    inputs = span.attributes.get(SpanAttributeKey.INPUTS)
+    match inputs:
+        # LlamaIndex autologging
+        case {"kwargs": dict(arguments)} if len(inputs) == 1 and _is_llama_index_tool_span(span):
+            return arguments
+        # CrewAI autologging
+        case {"tool_name": span.name, "tool_args": dict(arguments)} if len(inputs) == 2:
+            return arguments
+        case _:
+            return inputs
 
 
 # Google ADK adds this TOOL span when a model response calls several tools at once. It merges
 # the responses of its sibling tool spans and is not a tool call itself.
 _GOOGLE_ADK_MERGED_TOOL_NAME = "(merged tools)"
 
+# DSPy >= 3.5 adds this tool to every `dspy.ReAct` agent to return the final outputs. The
+# description tells it apart from a user-defined tool named "submit".
+_DSPY_SUBMIT_TOOL_SPAN_NAME = "Tool.submit"
+_DSPY_SUBMIT_TOOL_DESCRIPTION = "Submit the final outputs for the task."
+
+
+def _is_framework_internal_tool_span(span: Span) -> bool:
+    return span.attributes.get(GenAiSemconvKey.TOOL_NAME) == _GOOGLE_ADK_MERGED_TOOL_NAME or (
+        span.name == _DSPY_SUBMIT_TOOL_SPAN_NAME
+        and span.attributes.get("description") == _DSPY_SUBMIT_TOOL_DESCRIPTION
+    )
+
+
+def _is_delegated_llama_index_tool_span(span: Span, parent: Span | None) -> bool:
+    # LlamaIndex traces each method of a tool that delegates to another, e.g. `__call__` to
+    # `call`, so one tool call can record several nested spans.
+    return (
+        parent is not None
+        and _is_llama_index_tool_span(span)
+        and _is_llama_index_tool_span(parent)
+        and span.attributes["name"] == parent.attributes["name"]
+    )
+
 
 def _search_tool_call_spans(trace: Trace) -> list[Span]:
+    tool_spans = trace.search_spans(span_type=SpanType.TOOL)
+    tool_spans_by_id = {span.span_id: span for span in tool_spans}
     return [
         span
-        for span in trace.search_spans(span_type=SpanType.TOOL)
-        if span.attributes.get(GenAiSemconvKey.TOOL_NAME) != _GOOGLE_ADK_MERGED_TOOL_NAME
+        for span in tool_spans
+        if not _is_framework_internal_tool_span(span)
+        and not _is_delegated_llama_index_tool_span(span, tool_spans_by_id.get(span.parent_id))
     ]
 
 
@@ -256,8 +341,8 @@ def extract_tools_called_from_trace(trace: Trace) -> list["FunctionCall"]:
     for tool_span in sorted(tool_spans, key=lambda s: s.start_time_ns or 0):
         tool_info = FunctionCall(
             name=_extract_tool_name_from_span(tool_span),
-            arguments=tool_span.inputs or None,
-            outputs=tool_span.outputs or None,
+            arguments=_extract_tool_arguments_from_span(tool_span) or None,
+            outputs=tool_span.outputs,
             exception=_get_exception_from_span(tool_span),
         )
         tools_called.append(tool_info)
@@ -300,6 +385,18 @@ def parse_tool_call_messages_from_trace(trace: Trace) -> list[dict[str, str]]:
         tool_messages.append({"role": "tool", "content": tool_info})
 
     return tool_messages
+
+
+def get_trace_start_sort_key(trace: Trace) -> tuple[int, int]:
+    """
+    Sort key that orders the traces of a session chronologically.
+
+    ``request_time`` only has millisecond precision, so the root span's start time breaks ties.
+    Traces without a root span compare equal within a millisecond, which lets stable sorts keep
+    their input order.
+    """
+    root_span = trace.data._get_root_span()
+    return trace.info.request_time, root_span.start_time_ns if root_span else 0
 
 
 @contextmanager
@@ -708,26 +805,56 @@ def parse_inputs_to_str(value: Any) -> str:
     return str(value)
 
 
-def parse_outputs_to_str(value: Any) -> str:
-    """Parse the outputs to a string compatible with the judges API"""
+def parse_outputs_to_str(value: Any, *, ensure_ascii: bool = True) -> str:
+    """Parse the outputs to a string compatible with the judges API
+
+    Args:
+        value: The outputs to parse.
+        ensure_ascii: Passed to ``json.dumps`` when the outputs are serialized as JSON.
+            Set to False to keep non-ASCII characters instead of ``\\uXXXX`` escapes.
+    """
     if is_none_or_nan(value):
         return " "
     if isinstance(value, str):
         return value
 
-    # PyFuncModel.predict wraps the output in a list
-    if isinstance(value, list) and len(value) > 0:
-        return parse_outputs_to_str(value[0])
+    if isinstance(value, list):
+        match value:
+            # PyFuncModel.predict wraps a single output in a list
+            case [item]:
+                return parse_outputs_to_str(item, ensure_ascii=ensure_ascii)
+            case [_, _, *_]:
+                items = _to_dict(value)
+                # A list of chat messages is one conversation, so judge its last message, as for
+                # {"messages": [...]}. Other lists, including assistant-only messages such as
+                # n > 1 choices, or records whose "role" isn't a chat role, are separate outputs
+                # that must all be judged.
+                has_chat_roles = all(
+                    isinstance(m, dict) and m.get("role") in _CHAT_ROLES for m in items
+                )
+                is_conversation = has_chat_roles and any(m["role"] != "assistant" for m in items)
+                if is_conversation and _is_chat_messages(items):
+                    return _extract_chat_content(items[-1][_CONTENT_KEY])
+                return "\n".join(
+                    parse_outputs_to_str(item, ensure_ascii=ensure_ascii) for item in value
+                )
 
     value = _to_dict(value)
+
+    # _to_dict returns non-dict JSON values as is, including the string form of Decimal, date, etc.
+    if isinstance(value, str):
+        return value
+    if not isinstance(value, dict):
+        return json.dumps(value, cls=TraceJSONEncoder, ensure_ascii=ensure_ascii)
+
     if _is_chat_choices(value.get(_CHOICES_KEY)):
-        content = value[_CHOICES_KEY][0][_MESSAGE_KEY][_CONTENT_KEY]
+        content = _extract_chat_content(value[_CHOICES_KEY][0][_MESSAGE_KEY][_CONTENT_KEY])
     elif _is_chat_messages(value.get(_MESSAGES_KEY)):
-        content = value[_MESSAGES_KEY][-1][_CONTENT_KEY]
+        content = _extract_chat_content(value[_MESSAGES_KEY][-1][_CONTENT_KEY])
     elif _is_responses_api_output(value.get(_OUTPUT_KEY)):
         content = _extract_responses_api_content(value[_OUTPUT_KEY])
     else:
-        content = json.dumps(value, cls=TraceJSONEncoder)
+        content = json.dumps(value, cls=TraceJSONEncoder, ensure_ascii=ensure_ascii)
     return content
 
 
@@ -763,6 +890,27 @@ def _extract_responses_api_content(output: list[dict[str, Any]]) -> str:
     return json.dumps(output)
 
 
+def _extract_chat_content(content: Any) -> str | None:
+    """
+    Extract text from chat message content, which is a string or a list of content blocks.
+    Returns None if there is no text or a text block is malformed.
+    """
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return None
+    # LangChain messages can mix plain strings with content blocks
+    text_parts = [
+        part if isinstance(part, str) else part.get("text")
+        for part in content
+        if isinstance(part, str)
+        or (isinstance(part, dict) and part.get("type") in ("text", "output_text"))
+    ]
+    if text_parts and all(isinstance(text, str) for text in text_parts):
+        return "".join(text_parts)
+    return None
+
+
 def _is_chat_choices(maybe_choices: Any) -> bool:
     if (
         not maybe_choices
@@ -780,7 +928,7 @@ def _is_chat_messages(maybe_messages: Any) -> bool:
         maybe_messages
         and len(maybe_messages) > 0
         and isinstance(maybe_messages[-1], dict)
-        and isinstance(maybe_messages[-1].get(_CONTENT_KEY), str)
+        and _extract_chat_content(maybe_messages[-1].get(_CONTENT_KEY)) is not None
     )
 
 
@@ -816,7 +964,8 @@ def extract_retrieval_context_from_trace(trace: Trace | None) -> dict[str, list[
         try:
             outputs = retrieval_span.outputs
             outputs = json.loads(outputs) if isinstance(outputs, str) else outputs
-            contexts = [_parse_chunk(chunk) for chunk in outputs or []]
+            chunks = _unwrap_retriever_outputs(outputs)
+            contexts = [_parse_chunk(chunk) for chunk in chunks or []]
             retrieved[retrieval_span.span_id] = [c for c in contexts if c is not None]
         except Exception as e:
             _logger.debug(
@@ -885,6 +1034,22 @@ def _should_warn_for_retriever_document_key_set(key_set: frozenset[str]) -> bool
             _WARNED_RETRIEVER_DOCUMENT_KEY_SETS.popitem(last=False)
 
         return True
+
+
+def _unwrap_retriever_outputs(outputs: Any) -> Any:
+    """
+    Unwrap the document list from the dict outputs that some autologging integrations record:
+    - Haystack: {"documents": [{"content": "...", ...}]}, or "context_documents" for
+      SentenceWindowRetriever
+    - DSPy: {"passages": ["...", ...]}
+    """
+    match outputs:
+        case {"documents": list(documents)} | {"context_documents": list(documents)}:
+            return documents
+        case {"passages": list(passages)}:
+            return [{"content": p} if isinstance(p, str) else p for p in passages]
+        case _:
+            return outputs
 
 
 def _parse_chunk(chunk: Any) -> dict[str, Any] | None:
@@ -962,8 +1127,6 @@ def clean_up_extra_traces(
                 f"Found {len(extra_trace_ids)} extra traces generated during evaluation run. "
                 "Deleting them."
             )
-            # Import MlflowClient locally to avoid issues with tracing-only SDK
-            from mlflow.tracking.client import MlflowClient
 
             MlflowClient().delete_traces(experiment_id=experiment_id, trace_ids=extra_trace_ids)
             for trace_id in extra_trace_ids:
@@ -1054,6 +1217,7 @@ def construct_eval_result_df(
 
 def _get_assessment_values(assessments: list[dict[str, Any]], run_id: str) -> dict[str, Any]:
     result = {}
+    feedback_names = set()
     for a in assessments:
         if (
             # Exclude feedbacks from other evaluation runs
@@ -1063,6 +1227,7 @@ def _get_assessment_values(assessments: list[dict[str, Any]], run_id: str) -> di
             continue
         name = a["assessment_name"]
         if feedback := a.get("feedback"):
+            feedback_names.add(name)
             result[f"{name}/value"] = feedback.get("value")
             # Carry the rationale and any scorer error so downstream consumers (e.g.
             # EvaluationResult.passed/reason) can surface them. Emitted only when
@@ -1072,9 +1237,16 @@ def _get_assessment_values(assessments: list[dict[str, Any]], run_id: str) -> di
             if (error := feedback.get("error")) and (msg := error.get("error_message")):
                 result[f"{name}/error_message"] = msg
         elif expectation := a.get("expectation"):
-            result[f"{name}/value"] = expectation.get("value")
+            # Feedback takes precedence over a same-name expectation. Otherwise keep
+            # last-wins, matching the expectations passed to scorers.
+            if name not in feedback_names:
+                result[f"{name}/value"] = ExpectationValue.from_dictionary(expectation).value
 
     return result
+
+
+# Tells the traces of static dataset rows apart from those that `predict_fn` generated.
+MINIMAL_TRACE_ROOT_SPAN_NAME = "root_span"
 
 
 def create_minimal_trace(eval_item: "EvalItem") -> Trace:
@@ -1096,7 +1268,9 @@ def create_minimal_trace(eval_item: "EvalItem") -> Trace:
 
     context = Context(request_id=eval_item.request_id, is_evaluate=True)
     with set_prediction_context(context):
-        with mlflow.start_span(name="root_span", span_type=SpanType.CHAIN) as root_span:
+        with mlflow.start_span(
+            name=MINIMAL_TRACE_ROOT_SPAN_NAME, span_type=SpanType.CHAIN
+        ) as root_span:
             root_span.set_inputs(eval_item.inputs)
             root_span.set_outputs(eval_item.outputs)
 
@@ -1159,7 +1333,11 @@ class ExtractedToolsFromTrace(BaseModel):
     model_config = {"extra": "forbid"}
 
 
-def extract_available_tools_from_trace(trace: Trace, model: str | None = None) -> list["ChatTool"]:
+def extract_available_tools_from_trace(
+    trace: Trace,
+    model: str | None = None,
+    inference_params: dict[str, Any] | None = None,
+) -> list["ChatTool"]:
     """
     Extract available tools from a trace by checking all LLM spans.
 
@@ -1177,6 +1355,7 @@ def extract_available_tools_from_trace(trace: Trace, model: str | None = None) -
         trace: MLflow trace object
         model: Optional model URI to use for LLM-based fallback extraction
                (e.g., "openai:/gpt-4"). If None, uses a default model.
+        inference_params: Optional inference parameters for the LLM fallback.
 
     Returns:
         List of unique ChatTool objects, or an empty list if no valid tools are found.
@@ -1205,7 +1384,7 @@ def extract_available_tools_from_trace(trace: Trace, model: str | None = None) -
         return all_tools
 
     # Stage 2: LLM fallback when programmatic extraction yields no results
-    return _try_extract_available_tools_with_llm(trace, model)
+    return _try_extract_available_tools_with_llm(trace, model, inference_params=inference_params)
 
 
 def _get_tool_signature(tool: "ChatTool") -> str:
@@ -1277,7 +1456,9 @@ def _parse_tools_to_chat_tool(tools_data: list[dict[str, Any]]) -> list["ChatToo
 
 
 def _try_extract_available_tools_with_llm(
-    trace: Trace, model: str | None = None
+    trace: Trace,
+    model: str | None = None,
+    inference_params: dict[str, Any] | None = None,
 ) -> list["ChatTool"]:
     """
     Attempt to extract available tools from trace using LLM with structured output.
@@ -1289,6 +1470,7 @@ def _try_extract_available_tools_with_llm(
         trace: MLflow trace object to analyze
         model: Optional model URI to use for extraction (e.g., "openai:/gpt-4").
                If None, uses a default model.
+        inference_params: Optional inference parameters to pass to the extraction model.
 
     Returns:
         List of ChatTool objects extracted by the LLM, or empty list if extraction fails.
@@ -1336,6 +1518,7 @@ def _try_extract_available_tools_with_llm(
             messages=messages,
             output_schema=ExtractedToolsFromTrace,
             trace=trace,
+            inference_params=inference_params,
         )
 
         return result.tools

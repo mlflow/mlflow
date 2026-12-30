@@ -4,7 +4,13 @@ import { useIntl } from 'react-intl';
 import { Input, SearchIcon, Spinner, useDesignSystemTheme } from '@databricks/design-system';
 import { useDebouncedCallback } from 'use-debounce';
 
-export const RunsChartsFilterInput = ({ chartsSearchFilter }: { chartsSearchFilter?: string }) => {
+export const RunsChartsFilterInput = ({
+  chartsSearchFilter,
+  className,
+}: {
+  chartsSearchFilter?: string;
+  className?: string;
+}) => {
   const updateChartsUIState = useUpdateRunsChartsUIConfiguration();
   const { theme } = useDesignSystemTheme();
 
@@ -30,6 +36,7 @@ export const RunsChartsFilterInput = ({ chartsSearchFilter }: { chartsSearchFilt
     <Input
       componentId="codegen_mlflow_app_src_experiment-tracking_components_runs-charts_components_runschartsfilterinput.tsx_30"
       role="searchbox"
+      className={className}
       prefix={
         <div css={{ width: theme.general.iconFontSize, lineHeight: 0 }}>
           {searching ? <Spinner size="small" /> : <SearchIcon />}

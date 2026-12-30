@@ -1,5 +1,6 @@
 import copy
 import logging
+import threading
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
@@ -189,7 +190,7 @@ Default model depends on the tracking URI setup:
 
 * Databricks: `databricks` (a default Databricks-hosted model designed
   for GenAI quality assessments)
-* Otherwise: `openai:/gpt-4o-mini`.
+* Otherwise: `openai:/gpt-6-luna`.
 """,
     "embedding_model": """Model to use for generating embeddings for
 example retrieval. Must be a form of `<provider>:/<model-name>`, such as
@@ -217,6 +218,23 @@ retrieval fields stay the same, the judge is returned as-is; otherwise the other
 settings come from the optimizer.
 """
 )
+
+
+class _LazyInitLock:
+    """Lock that copies and pickles as a new, unlocked lock, so judges holding one still can."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+
+    def __enter__(self) -> None:
+        self._lock.acquire()
+
+    def __exit__(self, *_: Any) -> None:
+        self._lock.release()
+
+    # Also used by copy.copy and copy.deepcopy.
+    def __reduce__(self) -> tuple[type["_LazyInitLock"], tuple[()]]:
+        return type(self), ()
 
 
 @format_docstring(_MODEL_API_DOC)
@@ -285,6 +303,7 @@ class MemoryAugmentedJudge(Judge):
         )
         self._embedding_dim = embedding_dim
         self._retrieval_fields = retrieval_fields
+        self._lazy_init_lock = _LazyInitLock()
 
         # Always store trace IDs for serialization
         self._episodic_trace_ids: list[str] = []
@@ -337,7 +356,7 @@ class MemoryAugmentedJudge(Judge):
             outputs = resolve_outputs_from_trace(outputs, trace)
             expectations = resolve_expectations_from_trace(expectations, trace)
 
-        guidelines = [g.guideline_text for g in self._semantic_memory]
+        guidelines = self.guidelines
         query_kwargs = {
             "inputs": inputs,
             "outputs": outputs,
@@ -426,6 +445,22 @@ class MemoryAugmentedJudge(Judge):
         return instructions
 
     @property
+    def guidelines(self) -> list[str]:
+        """
+        The distilled guidelines in this judge's semantic memory, in order.
+
+        Use the positions in this list as the ``guideline_indices`` for :py:meth:`unalign`.
+
+        Example:
+            .. code-block:: python
+
+                aligned_judge = judge.align(traces=traces, optimizer=MemAlignOptimizer())
+                for i, guideline in enumerate(aligned_judge.guidelines):
+                    print(i, guideline)
+        """
+        return [g.guideline_text for g in self._semantic_memory]
+
+    @property
     def model(self) -> str:
         return self._base_judge.model
 
@@ -483,6 +518,9 @@ class MemoryAugmentedJudge(Judge):
             retrieval_fields=data.get("retrieval_fields"),
             _defer_init=True,
         )
+        # The constructor takes these from the base judge; restore the values set on this judge.
+        instance.description = serialized.description
+        instance.aggregations = serialized.aggregations
 
         # Restore semantic memory and episodic trace IDs for lazy loading
         instance._semantic_memory = [Guideline(**g) for g in data["semantic_memory"]]
@@ -510,8 +548,17 @@ class MemoryAugmentedJudge(Judge):
         )
         judge_copy._semantic_memory = copy.deepcopy(self._semantic_memory)
         judge_copy._episodic_trace_ids = self._episodic_trace_ids.copy()
+        self._copy_scorer_settings(judge_copy)
 
         return judge_copy
+
+    def _copy_scorer_settings(self, target: "MemoryAugmentedJudge") -> None:
+        # Keep settings changed on this judge (timeout, aggregations, ...) instead of the
+        # base judge's. `name` is a read-only property backed by the base judge. Registration
+        # state (backend, version, sampling config) is not copied, matching a fresh judge.
+        for field in type(self).model_fields.keys() - {"name"}:
+            setattr(target, field, copy.deepcopy(getattr(self, field)))
+        target._pass_if = self._pass_if
 
     def _reconstruct_episodic_memory(self) -> list["dspy.Example"]:
         # Judges registered before IDs were deduped hold one entry per example.
@@ -562,41 +609,63 @@ class MemoryAugmentedJudge(Judge):
         2. Fetches traces by ID and reconstructs episodic memory
         3. Builds the episodic memory search index
 
-        No-op if already initialized (checked via _embedder not being None).
+        No-op if already initialized (checked via _embedder not being None). Concurrent callers
+        wait for the load. If it fails, the error is raised and the next call retries.
         """
-        if self._embedder is not None:
-            return
+        # Check _embedder only under the lock: it is set before the memory is loaded.
+        with self._lazy_init_lock:
+            if self._embedder is not None:
+                return
 
-        self._base_signature = create_dspy_signature(self._base_judge)
+            self._base_signature = create_dspy_signature(self._base_judge)
+            self._embedder = _build_embedder(self._embedding_model, self._embedding_dim)
+            try:
+                # Non-empty when a previous attempt fetched the traces but failed to embed them;
+                # reuse them so each retry does not fetch every trace again.
+                if not self._episodic_memory:
+                    self._episodic_memory = self._reconstruct_episodic_memory()
 
-        self._embedder = _build_embedder(self._embedding_model, self._embedding_dim)
+                if self._episodic_memory:
+                    self._build_episodic_memory()
+            except BaseException:  # includes KeyboardInterrupt, e.g. an interrupted notebook cell
+                self._embedder = None
+                raise
 
-        self._episodic_memory = self._reconstruct_episodic_memory()
-
-        if self._episodic_memory:
-            self._build_episodic_memory()
-
-    def unalign(self, traces: list[Trace]) -> "MemoryAugmentedJudge":
+    def unalign(
+        self,
+        traces: list[Trace] | None = None,
+        guideline_indices: list[int] | None = None,
+    ) -> "MemoryAugmentedJudge":
         """
-        Remove specific traces from memory and return an updated judge.
+        Remove feedback traces or distilled guidelines from memory and return an updated judge.
 
-        This method allows you to selectively remove feedback examples from the judge's
-        memory systems. This is useful when you want to:
+        Pass ``guideline_indices`` when the feedback examples are still useful but some distilled
+        guidelines are wrong, too broad, or contradictory: exactly those guidelines are dropped,
+        and episodic memory (examples and trace IDs) is kept.
 
-        - Remove incorrect or low-quality feedback that negatively impacts performance
-        - Update the judge in case your evaluation criteria change
-        - Remove feedback from specific users or time periods
+        Pass ``traces`` when the feedback on those traces is incorrect or outdated. Their
+        examples are removed from episodic memory, and guidelines are dropped based on
+        ``source_trace_ids``:
 
-        The returned judge will have guidelines selectively deleted based on source_trace_ids:
         - Guidelines where all source traces were removed are deleted
         - Guidelines with at least one remaining source trace are retained
+
+        Both can be passed in one call. ``guideline_indices`` always refer to
+        :py:attr:`guidelines` as it was before the call. This judge is not modified, and the
+        returned judge keeps its MemAlign settings and scorer settings such as ``timeout`` and
+        ``aggregations``. As with other judges, ``register()`` persists the name, description,
+        and aggregations; ``timeout`` set on this judge is kept only in memory. An empty
+        ``traces`` or ``guideline_indices`` list removes nothing, and if nothing is left to
+        remove, a warning is logged and this judge is returned.
 
         Args:
             traces: Traces containing feedback to remove from memory. Only traces with
                 feedback matching this judge's name will be removed.
+            guideline_indices: 0-based positions in :py:attr:`guidelines` of the guidelines to
+                remove.
 
         Returns:
-            Updated MemoryAugmentedJudge with specified traces removed from memory.
+            Updated MemoryAugmentedJudge with the specified traces and guidelines removed.
 
         Example:
             .. code-block:: python
@@ -607,44 +676,117 @@ class MemoryAugmentedJudge(Judge):
 
                 # Assuming `all_traces` contains human feedback for the judge
                 aligned_judge = judge.align(traces=all_traces, optimizer=MemAlignOptimizer())
+
+                # Drop feedback that was incorrect
                 aligned_judge_v2 = aligned_judge.unalign(traces=bad_traces)
-                # aligned_judge_v2 now only retains feedback from
-                # `set(all_traces) - set(bad_traces)`
+
+                # Drop specific distilled guidelines, keeping all feedback examples
+                for i, guideline in enumerate(aligned_judge.guidelines):
+                    print(i, guideline)
+                aligned_judge_v3 = aligned_judge.unalign(guideline_indices=[3, 17])
         """
-        # A judge loaded from the registry holds only trace IDs until its episodic memory is
-        # reconstructed. Without this, the check below would find nothing to remove and
-        # silently return an unchanged judge that still contains the retracted feedback.
-        self._lazy_init()
-
-        trace_ids_to_remove = {trace.info.trace_id for trace in traces}
-
-        if not any(
-            getattr(ex, "_trace_id", None) in trace_ids_to_remove for ex in self._episodic_memory
-        ):
-            _logger.warning("No feedback records found for the provided traces")
+        if traces is None and guideline_indices is None:
+            raise MlflowException.invalid_parameter_value(
+                "unalign requires `traces`, `guideline_indices`, or both."
+            )
+        # Like an empty `traces` list, an empty `guideline_indices` list removes nothing.
+        if guideline_indices:
+            self._validate_guideline_indices(guideline_indices)
+        indices_to_remove = set(guideline_indices or ())
+        if traces is None and not indices_to_remove:
+            _logger.warning("No guideline indices provided; nothing to remove")
             return self
 
-        new_judge = MemoryAugmentedJudge(
-            base_judge=self._base_judge,
-            reflection_lm=self._reflection_lm,
-            retrieval_k=self._retrieval_k,
-            embedding_model=self._embedding_model,
-            embedding_dim=self._embedding_dim,
-            retrieval_fields=self._retrieval_fields,
-        )
-        new_judge._episodic_memory = list(self._episodic_memory)
-        new_judge._episodic_trace_ids = list(self._episodic_trace_ids)
-        new_judge._semantic_memory = copy.deepcopy(self._semantic_memory)
+        # An empty `traces` list (e.g. a search that matched nothing) only warns, without
+        # loading memory, so it can be combined with an index-only removal.
+        if traces is not None:
+            # A judge loaded from the registry holds only trace IDs until its episodic memory is
+            # reconstructed. Without this, the check below would find nothing to remove and
+            # silently return an unchanged judge that still contains the retracted feedback.
+            if traces:
+                self._lazy_init()
 
-        new_judge._apply_unalign_inplace(trace_ids_to_remove)
-        new_judge._build_episodic_memory()
+            trace_ids_to_remove = {trace.info.trace_id for trace in traces}
 
-        _logger.debug(
-            f"Removed {len(traces)} traces from memory. "
-            f"Episodic memory size: {len(new_judge._episodic_memory)} examples, "
-            f"Semantic memory size: {len(new_judge._semantic_memory)} guidelines."
-        )
+            if any(
+                getattr(ex, "_trace_id", None) in trace_ids_to_remove
+                for ex in self._episodic_memory
+            ):
+                new_judge = MemoryAugmentedJudge(
+                    base_judge=self._base_judge,
+                    reflection_lm=self._reflection_lm,
+                    retrieval_k=self._retrieval_k,
+                    embedding_model=self._embedding_model,
+                    embedding_dim=self._embedding_dim,
+                    retrieval_fields=self._retrieval_fields,
+                )
+                self._copy_scorer_settings(new_judge)
+                new_judge._episodic_memory = list(self._episodic_memory)
+                new_judge._episodic_trace_ids = list(self._episodic_trace_ids)
+                new_judge._semantic_memory = [
+                    copy.deepcopy(g)
+                    for i, g in enumerate(self._semantic_memory)
+                    if i not in indices_to_remove
+                ]
+
+                new_judge._apply_unalign_inplace(trace_ids_to_remove)
+                new_judge._build_episodic_memory()
+
+                _logger.debug(
+                    f"Removed {len(traces)} traces and {len(indices_to_remove)} guidelines from "
+                    f"memory. Episodic memory size: {len(new_judge._episodic_memory)} examples, "
+                    f"Semantic memory size: {len(new_judge._semantic_memory)} guidelines."
+                )
+                return new_judge
+
+            _logger.warning("No feedback records found for the provided traces")
+            if not indices_to_remove:
+                return self
+
+        # Guideline-only removal. Deferred judges stay deferred (no trace fetch or embedding).
+        # Fully initialized judges share the embedder and retrievers, which __call__ only reads,
+        # so nothing is re-embedded. Share only when init is known complete: the retrievers are
+        # built, or there were no trace IDs to load. Otherwise (e.g. another thread is
+        # mid-_lazy_init) the copy initializes itself.
+        new_judge = self._create_copy()
+        if self._retrievers is not None or (
+            self._embedder is not None and not self._episodic_trace_ids
+        ):
+            new_judge._base_signature = self._base_signature
+            new_judge._embedder = self._embedder
+            new_judge._retrievers = self._retrievers
+            new_judge._episodic_memory = list(self._episodic_memory)
+        new_judge._semantic_memory = [
+            g for i, g in enumerate(new_judge._semantic_memory) if i not in indices_to_remove
+        ]
         return new_judge
+
+    def _validate_guideline_indices(self, guideline_indices: Any) -> None:
+        count = len(self._semantic_memory)
+        if count == 0:
+            raise MlflowException(
+                "This judge has no guidelines to remove.",
+                error_code=INVALID_PARAMETER_VALUE,
+            )
+        valid_range = f"0 to {count - 1}"
+        if not isinstance(guideline_indices, list) or not guideline_indices:
+            raise MlflowException(
+                f"guideline_indices must be a non-empty list of integers in the range "
+                f"{valid_range}, got {guideline_indices!r}",
+                error_code=INVALID_PARAMETER_VALUE,
+            )
+        for i in guideline_indices:
+            if isinstance(i, bool) or not isinstance(i, int) or not 0 <= i < count:
+                raise MlflowException(
+                    f"Invalid guideline index {i!r}. Indices must be integers in the range "
+                    f"{valid_range}.",
+                    error_code=INVALID_PARAMETER_VALUE,
+                )
+        if len(set(guideline_indices)) != len(guideline_indices):
+            raise MlflowException(
+                f"guideline_indices must not contain duplicates, got {guideline_indices!r}",
+                error_code=INVALID_PARAMETER_VALUE,
+            )
 
     def _in_memory_fingerprint(self, trace_id: str) -> frozenset[tuple[str | None, int | None]]:
         return _generate_fingerprint(
@@ -681,7 +823,7 @@ class MemoryAugmentedJudge(Judge):
         Args:
             new_examples: The examples that were just added (not all examples)
         """
-        existing_guideline_texts = [g.guideline_text for g in self._semantic_memory]
+        existing_guideline_texts = self.guidelines
         new_guidelines = distill_guidelines(
             examples=new_examples,
             judge_instructions=self._base_judge.instructions,

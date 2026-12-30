@@ -5,8 +5,8 @@ from contextlib import contextmanager
 from functools import singledispatchmethod
 from typing import Any, Generator
 
-import llama_index.core
 import pydantic
+from llama_index.core.agent.workflow import BaseWorkflowAgent
 from llama_index.core.base.base_retriever import BaseRetriever
 from llama_index.core.base.embeddings.base import BaseEmbedding
 from llama_index.core.base.llms.base import BaseLLM
@@ -31,7 +31,7 @@ from llama_index.core.instrumentation.span_handlers import BaseSpanHandler
 from llama_index.core.multi_modal_llms import MultiModalLLM
 from llama_index.core.schema import NodeWithScore
 from llama_index.core.tools import BaseTool
-from packaging.version import Version
+from llama_index.core.workflow.errors import WorkflowDone
 
 import mlflow
 from mlflow.entities import LiveSpan, SpanEvent, SpanType
@@ -67,10 +67,6 @@ def _stream_span_context(span: LiveSpan, llama_span_id: str | None):
                 active_span_id.reset(llama_token)
     finally:
         detach_span_from_context(mlflow_token)
-
-
-def _get_llama_index_version() -> Version:
-    return Version(llama_index.core.__version__)
 
 
 def set_llama_index_tracer():
@@ -345,13 +341,9 @@ class MlflowSpanHandler(BaseSpanHandler[_LlamaSpan], extra="allow"):
         span = llama_span._mlflow_span
         token = self._span_id_to_token.pop(span.span_id, None)
 
-        if _get_llama_index_version() >= Version("0.10.59"):
-            # LlamaIndex determines if a workflow is terminated or not by propagating an special
-            # exception WorkflowDone. We should treat this exception as a successful termination.
-            from llama_index.core.workflow.errors import WorkflowDone
-
-            if err and isinstance(err, WorkflowDone):
-                return _end_span(span=span, status=SpanStatusCode.OK, token=token)
+        # Workflows signal successful completion with WorkflowDone.
+        if isinstance(err, WorkflowDone):
+            return _end_span(span=span, status=SpanStatusCode.OK, token=token)
 
         span.add_event(SpanEvent.from_exception(err))
         _end_span(span=span, status="ERROR", token=token)
@@ -362,21 +354,11 @@ class MlflowSpanHandler(BaseSpanHandler[_LlamaSpan], extra="allow"):
         Map LlamaIndex instance type to MLflow span type. Some span type cannot be determined
         by instance type alone, rather need event info e.g. ChatModel, ReRanker
         """
-        base_agent_types = ()
-        if _get_llama_index_version() < Version("0.13.0"):
-            from llama_index.core.base.agent.types import BaseAgent, BaseAgentWorker
-
-            base_agent_types = (BaseAgent, BaseAgentWorker)
-        else:
-            from llama_index.core.agent.workflow import BaseWorkflowAgent
-
-            base_agent_types = (BaseWorkflowAgent,)
-
         if isinstance(instance, (BaseLLM, MultiModalLLM)):
             return SpanType.LLM
         elif isinstance(instance, BaseRetriever):
             return SpanType.RETRIEVER
-        elif isinstance(instance, base_agent_types):
+        elif isinstance(instance, BaseWorkflowAgent):
             return SpanType.AGENT
         elif isinstance(instance, BaseEmbedding):
             return SpanType.EMBEDDING
@@ -568,22 +550,25 @@ class MlflowEventHandler(BaseEventHandler, extra="allow"):
                         span.set_attribute(SpanAttributeKey.MODEL_PROVIDER, provider)
 
     def _extract_token_usage(self, response: ChatResponse | CompletionResponse) -> dict[str, int]:
+        raw_usage = None
         if raw := response.raw:
             # The raw response can be a Pydantic model or a dictionary
             if isinstance(raw, pydantic.BaseModel):
                 raw = raw.model_dump()
 
-            if usage := raw.get("usage"):
-                return usage
+            match raw_usage := raw.get("usage"):
+                case {"prompt_tokens": _, "completion_tokens": _}:
+                    return raw_usage
 
-        # If the usage is not found in the raw response, look for token counts
+        # If the raw response has no usage with the keys `_parse_usage` reads (e.g.,
+        # BedrockConverse returns `inputTokens`/`outputTokens`), look for token counts
         # in additional_kwargs of the completion payload
         usage = {}
         if additional_kwargs := getattr(response, "additional_kwargs", None):
             for k in ["prompt_tokens", "completion_tokens", "total_tokens"]:
                 if (v := additional_kwargs.get(k)) is not None:
                     usage[k] = v
-        return usage
+        return usage or raw_usage or {}
 
     def _parse_usage(self, span: LiveSpan):
         try:
@@ -600,14 +585,6 @@ class MlflowEventHandler(BaseEventHandler, extra="allow"):
 
 
 _StreamEndEvent = LLMChatEndEvent | LLMCompletionEndEvent | ExceptionEvent
-
-
-def _get_task_step_output_type():
-    if _get_llama_index_version() < Version("0.13.0"):
-        from llama_index.core.base.agent.types import TaskStepOutput
-
-        return TaskStepOutput
-    return ()
 
 
 class StreamResolver:
@@ -627,15 +604,10 @@ class StreamResolver:
         # are closed immediately when they register instead of being left open forever.
         self._pending_parent_resolutions: dict[str, tuple[SpanStatusCode, str | None]] = {}
 
-    def is_streaming_result(self, result: Any) -> bool:
-        return (
-            inspect.isgenerator(result)  # noqa: SIM101
-            or isinstance(result, (StreamingResponse, AsyncStreamingResponse))
-            or isinstance(result, StreamingAgentChatResponse)
-            or (
-                isinstance(result, _get_task_step_output_type())
-                and self.is_streaming_result(result.output)
-            )
+    @staticmethod
+    def is_streaming_result(result: Any) -> bool:
+        return inspect.isgenerator(result) or isinstance(
+            result, (StreamingResponse, AsyncStreamingResponse, StreamingAgentChatResponse)
         )
 
     def register_stream_span(
@@ -659,8 +631,6 @@ class StreamResolver:
             stream = result.response_gen
         elif isinstance(result, StreamingAgentChatResponse):
             stream = result.chat_stream
-        elif isinstance(result, _get_task_step_output_type()):
-            stream = result.output.chat_stream
         else:
             raise ValueError(f"Unsupported streaming response type: {type(result)}")
 

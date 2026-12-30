@@ -414,10 +414,15 @@ def _deprecated_pickle_variable_hint() -> str:
     return ""
 
 
-def _is_model_code_loading_allowed() -> bool:
+def _is_model_code_loading_allowed(*, extra_env_vars: dict[str, str] | None = None) -> bool:
     # Only the new variable gates model code (code directories, models from code), so that
     # `MLFLOW_ALLOW_PICKLE_DESERIALIZATION=false` keeps refusing only pickle, as before.
-    return MLFLOW_ALLOW_MODEL_CODE_EXECUTION.get() or _is_in_databricks_managed_environment()
+    setting = MLFLOW_ALLOW_MODEL_CODE_EXECUTION
+    allow_in_process = setting.get()
+    allow_in_subprocess = True
+    if extra_env_vars is not None and setting.name in extra_env_vars:
+        allow_in_subprocess = setting.parse(extra_env_vars[setting.name])
+    return (allow_in_process and allow_in_subprocess) or _is_in_databricks_managed_environment()
 
 
 def _check_model_code_loading_allowed(model_description: str) -> None:

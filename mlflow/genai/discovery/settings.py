@@ -1,12 +1,11 @@
 """The detection priorities an experiment has saved, read server-side.
 
-The Issues tab writes these as a single JSON experiment tag and sends them with every manual run,
-so until now nothing on the server had to read the tag. A scheduled run has no browser to send
-them, so it reads the tag itself and interprets it the way the tab does -- including the two
-defaulting rules below -- so a schedule and a manual run analyze an experiment the same way.
+The Issues tab writes these as a single JSON experiment tag. A detection run reads the tag itself
+when it starts, whether its schedule or a ``DetectIssues`` request started it, and interprets it
+the way the tab does -- including the two defaulting rules below -- so every run analyzes an
+experiment the way its owner sees it configured.
 
-Both halves of the tag are read: the category selection and the owner's free-text priorities,
-which reach the pipeline through the same argument a manual run supplies.
+Both halves of the tag are read: the category selection and the owner's free-text priorities.
 """
 
 from __future__ import annotations
@@ -44,8 +43,8 @@ def parse_detection_settings(raw_value: str | None) -> DetectionSettings:
     """
     Parse the saved priorities, falling back to the defaults for anything unreadable.
 
-    Read exactly the way the tab reads it, so a schedule analyzes an experiment the way its owner
-    sees it configured:
+    Read exactly the way the tab reads it, so a run analyzes an experiment the way its owner sees
+    it configured:
 
     - The selected categories are the keys the tag sets to ``true``. A category the tag does not
       mention is not selected, and neither is one whose value is not a boolean, since neither is
@@ -54,8 +53,8 @@ def parse_detection_settings(raw_value: str | None) -> DetectionSettings:
       nothing is ticked. Restricting a run to no categories at all would let it report nothing.
 
     The free-text priorities are passed on as they were written. They are capped and wrapped in
-    their delimited block by the prompt builder, the same way a manual run's are, so there is
-    nothing to validate here that is not validated there.
+    their delimited block by the prompt builder, so there is nothing to validate here that is not
+    validated there.
     """
     if not raw_value:
         return default_detection_settings()

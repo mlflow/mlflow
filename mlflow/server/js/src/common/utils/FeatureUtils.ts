@@ -188,13 +188,6 @@ export const shouldEnableRunDetailsMetadataBoxOnRunDetailsPage = () => {
 };
 
 /**
- * Determines if the artifacts are visible on run details page overview.
- */
-export const shouldEnableArtifactsOnRunDetailsPage = () => {
-  return false;
-};
-
-/**
  * Whether the Overview tab should be shown for a given experiment.
  *
  * On Databricks, requires the rollout flag. For UC-backed experiments (hasV4Location=true),
@@ -206,6 +199,14 @@ export const shouldEnableArtifactsOnRunDetailsPage = () => {
  *   Sourced from SqlWarehouseContext; undefined when no provider is present (OSS).
  */
 export const shouldEnableExperimentOverviewTab = (hasV4Location?: boolean) => {
+  return true;
+};
+
+/**
+ * Enables the experiment Settings page (`/experiments/:experimentId/settings`) and its entry point,
+ * the Settings item in the experiment's ⋯ menu. Return false to hide both.
+ */
+export const shouldEnableExperimentSettingsPage = () => {
   return true;
 };
 
@@ -268,5 +269,13 @@ export const shouldShowEvalRunsIssuesPanel = () => {
  * In OSS (after Copybara strips EDGE), databricks:/ models are not supported.
  */
 export const shouldSupportRunningDatabricksProviderJudgesFromUI = () => {
+  return false;
+};
+
+/**
+ * Enables the in-progress review queue improvements, starting with focused review: each answer is
+ * validated against its question's schema before Submit, and a Close review button.
+ */
+export const shouldEnableReviewQueueManagedParity = () => {
   return false;
 };
