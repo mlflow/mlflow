@@ -425,6 +425,23 @@ def test_compute_aggregated_metrics_counts_unevaluable_per_feedback():
     assert result == {"relevance/mean": pytest.approx(0.5), "relevance/unevaluable_count": 2}
 
 
+def test_compute_aggregated_metrics_does_not_count_unevaluable_feedback_from_other_scorers():
+    own = Feedback(name="relevance", value=1.0)
+    other = Feedback(name="relevance", value=None)
+    eval_result = EvalResult(
+        eval_item=_EVAL_ITEM,
+        assessments=[other, own],
+        feedback_scorer_names=[(other, "rubric"), (own, "relevance")],
+    )
+
+    with mock.patch("mlflow.genai.scorers.aggregation._logger.warning"):
+        result = compute_aggregated_metrics(
+            [eval_result], [Scorer(name="relevance"), Scorer(name="rubric")]
+        )
+
+    assert result == {"relevance/mean": pytest.approx(1.0)}
+
+
 def test_compute_aggregated_metrics_skips_unevaluable_count_with_invalid_metric_key():
     name = "s" * 240
     scorer = Scorer(name=name)
