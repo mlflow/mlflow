@@ -3674,7 +3674,10 @@ def get_model_version_artifact_handler():
     version = request.args.get("version")
     path = request.args["path"]
     path = validate_path_is_safe(path)
-    artifact_uri = _get_model_registry_store().get_model_version_download_uri(name, version)
+    # Serve the location the auth app checked: a rename since then could swap in another version.
+    artifact_uri = g.get("authorized_model_version_uri") or (
+        _get_model_registry_store().get_model_version_download_uri(name, version)
+    )
     if request.args.get("presigned") == "true" and RunsArtifactRepository.is_runs_uri(artifact_uri):
         run_id, source_path = RunsArtifactRepository.parse_runs_uri(artifact_uri)
         if urllib.parse.urlparse(artifact_uri).netloc:

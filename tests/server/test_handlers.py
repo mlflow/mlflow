@@ -9856,6 +9856,22 @@ def test_upload_artifact_handler_refuses_run_artifact_root_on_foreign_host():
     mock_get_repo.assert_not_called()
 
 
+def test_get_model_version_artifact_handler_serves_location_checked_by_auth():
+    with (
+        mock.patch("mlflow.server.handlers._get_model_registry_store") as mock_store,
+        mock.patch("mlflow.server.handlers.get_artifact_repository") as mock_get_repo,
+        mock.patch("mlflow.server.handlers._send_artifact", return_value="sent"),
+    ):
+        with app.test_request_context(
+            method="GET", query_string={"name": "MyModel", "version": "1", "path": "model.pkl"}
+        ):
+            g.authorized_model_version_uri = "s3://bucket/checked"
+            assert get_model_version_artifact_handler() == "sent"
+
+    mock_store.return_value.get_model_version_download_uri.assert_not_called()
+    assert mock_get_repo.call_args.args[0] == "s3://bucket/checked"
+
+
 def test_get_model_version_artifact_handler_refuses_source_on_foreign_host():
     with (
         mock.patch("mlflow.server.handlers._get_model_registry_store") as mock_store,
