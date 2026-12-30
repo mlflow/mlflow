@@ -210,6 +210,20 @@ def test_download_artifacts_returns_model_files_when_run_has_no_artifacts(tmp_pa
     assert (Path(out) / "data" / "feature_spec.yaml").read_text() == "spec"
 
 
+def test_download_artifacts_returns_model_files_when_dst_is_not_empty(tmp_path):
+    with mlflow.start_run() as run:
+        pass
+    _log_model_files(run.info.run_id, tmp_path)
+    dst = tmp_path / "dst"
+    dst.mkdir()
+    (dst / "unrelated.txt").write_text("x")
+
+    runs_repo = RunsArtifactRepository(f"runs:/{run.info.run_id}/model")
+    for _ in range(2):
+        out = runs_repo.download_artifacts(artifact_path="", dst_path=str(dst))
+        assert (Path(out) / "data" / "feature_spec.yaml").read_text() == "spec"
+
+
 def test_download_artifacts_returns_run_path_when_run_has_artifacts(tmp_path):
     src = tmp_path / "run_src"
     src.mkdir()

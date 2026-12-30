@@ -214,9 +214,9 @@ class RunsArtifactRepository(ArtifactRepository):
         try:
             # This fails when the run has no artifacts, so we catch the exception
             run_out_path = self.repo.download_artifacts(artifact_path, dst_path)
-            # An empty run root returns the empty destination instead of raising, so check it
-            # before model artifacts are downloaded into the same directory.
-            run_is_empty = os.path.isdir(run_out_path) and not os.listdir(run_out_path)
+            # An empty run root returns the destination instead of raising. Check the run's listing
+            # rather than the destination, which may already contain unrelated files.
+            run_is_empty = not artifact_path and not self.repo.list_artifacts(artifact_path)
         except Exception as e:
             run_error = e
             _logger.debug(
