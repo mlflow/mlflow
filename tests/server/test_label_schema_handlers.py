@@ -11,14 +11,17 @@ from mlflow.genai.label_schemas.label_schemas import (
     LabelSchema,
     LabelSchemaType,
 )
+from mlflow.protos.databricks_pb2 import ABORTED
 from mlflow.protos.label_schemas_pb2 import (
     FEEDBACK,
     LABEL_SCHEMA_TYPE_UNSPECIFIED,
+    BatchUpdateLabelSchemas,
     CreateLabelSchema,
     DeleteLabelSchema,
     GetLabelSchema,
     GetLabelSchemaByName,
     LabelSchemaInput,
+    LabelSchemaUpdate,
     ListLabelSchemas,
     UpdateLabelSchema,
 )
@@ -34,6 +37,7 @@ from mlflow.protos.label_schemas_pb2 import (
 from mlflow.server.handlers import (
     _assert_intlike,
     _assert_intlike_within_range,
+    _batch_update_label_schemas,
     _create_label_schema,
     _delete_label_schema,
     _get_label_schema,
@@ -48,11 +52,16 @@ from mlflow.store.tracking import SEARCH_MAX_RESULTS_THRESHOLD
 _BASE_PATCH = "mlflow.server.handlers"
 
 
-def _pass_fail_entity(schema_id: str = "ls-1", experiment_id: str = "1") -> LabelSchema:
+def _pass_fail_entity(
+    schema_id: str = "ls-1",
+    experiment_id: str = "1",
+    name: str = "correctness",
+    position: int | None = None,
+) -> LabelSchema:
     return LabelSchema(
         schema_id=schema_id,
         experiment_id=experiment_id,
-        name="correctness",
+        name=name,
         type=LabelSchemaType.FEEDBACK,
         input=InputPassFail(positive_label="Correct", negative_label="Incorrect"),
         instruction="Mark Correct if accurate.",
@@ -60,6 +69,7 @@ def _pass_fail_entity(schema_id: str = "ls-1", experiment_id: str = "1") -> Labe
         created_by="alice@example.com",
         created_at=1000,
         updated_at=1000,
+        position=position,
     )
 
 
@@ -294,6 +304,71 @@ def test_update_label_schema_input_replace():
     assert isinstance(call_kwargs["input"], InputNumeric)
     assert call_kwargs["input"].min_value == 1.0
     assert call_kwargs["input"].max_value == 5.0
+
+
+def test_batch_update_label_schemas_routes_updates_to_store():
+    request_message = BatchUpdateLabelSchemas(
+        experiment_id="1",
+        updates=[
+            LabelSchemaUpdate(name="a", position=1),
+            LabelSchemaUpdate(name="b", position=0),
+        ],
+    )
+    updated = [
+        _pass_fail_entity("ls-1", name="a", position=1),
+        _pass_fail_entity("ls-2", name="b", position=0),
+    ]
+    store, response = _run_handler(
+        _batch_update_label_schemas, request_message, "batch_update_label_schemas", updated
+    )
+    store.batch_update_label_schemas.assert_called_once_with("1", [("a", 1), ("b", 0)])
+
+    body = json.loads(response.get_data())
+    assert [(s["name"], s["position"]) for s in body["label_schemas"]] == [("a", 1), ("b", 0)]
+
+
+@pytest.mark.parametrize(
+    "update",
+    [LabelSchemaUpdate(name="a"), LabelSchemaUpdate(position=1)],
+    ids=["missing-position", "missing-name"],
+)
+def test_batch_update_label_schemas_rejects_entry_missing_a_field(update):
+    request_message = BatchUpdateLabelSchemas(experiment_id="1", updates=[update])
+    with (
+        mock.patch(f"{_BASE_PATCH}._get_tracking_store") as mock_store,
+        mock.patch(
+            f"{_BASE_PATCH}._get_request_message", return_value=request_message
+        ) as mock_request,
+    ):
+        response = _batch_update_label_schemas()
+        mock_request.assert_called_once()
+        mock_store.assert_not_called()
+        assert response.status_code == 400
+        assert json.loads(response.get_data())["error_code"] == "INVALID_PARAMETER_VALUE"
+        mock_store.return_value.batch_update_label_schemas.assert_not_called()
+
+
+def test_batch_update_label_schemas_maps_concurrent_change_to_conflict():
+    request_message = BatchUpdateLabelSchemas(
+        experiment_id="1", updates=[LabelSchemaUpdate(name="a", position=0)]
+    )
+    store = mock.Mock()
+    store.batch_update_label_schemas.side_effect = MlflowException(
+        "changed concurrently", error_code=ABORTED
+    )
+    with (
+        mock.patch(f"{_BASE_PATCH}._get_tracking_store", return_value=store) as mock_get_store,
+        mock.patch(
+            f"{_BASE_PATCH}._get_request_message", return_value=request_message
+        ) as mock_request,
+    ):
+        response = _batch_update_label_schemas()
+
+    mock_get_store.assert_called_once()
+    mock_request.assert_called_once()
+    store.batch_update_label_schemas.assert_called_once()
+    assert response.status_code == 409
+    assert json.loads(response.get_data())["error_code"] == "ABORTED"
 
 
 @pytest.mark.parametrize("bad_max_results", [0, -1, 100_000])

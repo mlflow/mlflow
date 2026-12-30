@@ -1,4 +1,5 @@
 import time
+from unittest import mock
 
 import pytest
 from sqlalchemy.dialects import mssql
@@ -17,6 +18,7 @@ from mlflow.genai.label_schemas.validation import (
     DEFAULT_LABEL_SCHEMA_NAME,
 )
 from mlflow.store.tracking.dbmodels.models import SqlLabelSchema
+from mlflow.utils.time import get_current_time_millis
 
 from tests.store.tracking.sqlalchemy_store.conftest import _create_experiments
 
@@ -486,3 +488,150 @@ def test_default_question_cannot_be_deleted(store):
     default = next(s for s in store.list_label_schemas(exp_id) if s.is_default)
     with pytest.raises(MlflowException, match="default question cannot be deleted"):
         store.delete_label_schema(default.schema_id)
+
+
+def _create_schemas_in_order(store, experiment_id, names):
+    # Sleep between creates so created_time values are distinct on fast backends.
+    for name in names:
+        _create_pass_fail_schema(store, experiment_id, name=name)
+        time.sleep(0.005)
+
+
+def test_batch_update_label_schema_position_sets_list_order(store):
+    exp_id = _create_experiments(store, "test_label_schema_position_order")
+    _create_schemas_in_order(store, exp_id, ["a", "b", "c", "d"])
+
+    updated = store.batch_update_label_schemas(exp_id, [("a", 3), ("b", 2), ("c", 1), ("d", 0)])
+
+    assert [(s.name, s.position) for s in updated] == [("a", 3), ("b", 2), ("c", 1), ("d", 0)]
+    assert all(s.updated_at > s.created_at for s in updated)
+    # The auto-seeded default question has no position, so it lists after the positioned ones.
+    assert [(s.name, s.position) for s in store.list_label_schemas(exp_id)] == [
+        ("d", 0),
+        ("c", 1),
+        ("b", 2),
+        ("a", 3),
+        (DEFAULT_LABEL_SCHEMA_NAME, None),
+    ]
+
+
+def test_list_label_schema_position_puts_unpositioned_schemas_last_in_existing_order(store):
+    exp_id = _create_experiments(store, "test_label_schema_position_unpositioned")
+    _create_schemas_in_order(store, exp_id, ["a", "b", "c", "d"])
+
+    store.batch_update_label_schemas(exp_id, [("b", 1), ("d", 0)])
+
+    # Positioned schemas come first, ascending. The rest keep the newest-first order they had
+    # before positions existed.
+    names = [s.name for s in store.list_label_schemas(exp_id) if not s.is_default]
+    assert names == ["d", "b", "c", "a"]
+
+
+def test_batch_update_label_schema_position_can_reorder_default_question(store):
+    exp_id = _create_experiments(store, "test_label_schema_position_default")
+    _create_pass_fail_schema(store, exp_id, name="a")
+    store.list_label_schemas(exp_id)  # Seeds the default question.
+
+    store.batch_update_label_schemas(exp_id, [("a", 1), (DEFAULT_LABEL_SCHEMA_NAME, 0)])
+
+    assert [s.name for s in store.list_label_schemas(exp_id)] == [DEFAULT_LABEL_SCHEMA_NAME, "a"]
+
+
+@pytest.mark.parametrize(
+    ("updates", "match"),
+    [
+        ([(f"s{i}", i) for i in range(101)], "at most 100"),
+        ([("a", 0), ("a", 1)], "more than once"),
+        ([("a", 0), ("b", -1)], "non-negative"),
+        ([("a", 0), ("b", None)], "non-negative"),
+        ([("a", 0), ("", 1)], "non-empty"),
+        ([("a", 0), ("foreign", 1)], "not found"),
+    ],
+    ids=[
+        "too-many-entries",
+        "duplicate-name",
+        "negative-position",
+        "missing-position",
+        "empty-name",
+        "schema-of-another-experiment",
+    ],
+)
+def test_batch_update_label_schema_position_rejects_invalid_batch_and_changes_nothing(
+    store, updates, match
+):
+    exp_id = _create_experiments(store, "test_label_schema_position_invalid")
+    other_exp_id = _create_experiments(store, "test_label_schema_position_invalid_other")
+    _create_schemas_in_order(store, exp_id, ["a", "b"])
+    _create_pass_fail_schema(store, other_exp_id, name="foreign")
+    before = list(store.list_label_schemas(exp_id))
+
+    with pytest.raises(MlflowException, match=match) as exc_info:
+        store.batch_update_label_schemas(exp_id, updates)
+
+    assert exc_info.value.error_code == "INVALID_PARAMETER_VALUE"
+    # Not even the entries that were valid on their own were written.
+    assert list(store.list_label_schemas(exp_id)) == before
+    assert store.get_label_schema_by_name(other_exp_id, "foreign").position is None
+
+
+def test_batch_update_label_schema_position_rejects_missing_experiment(store):
+    with pytest.raises(MlflowException, match="Experiment with id"):
+        store.batch_update_label_schemas("99999", [("a", 0)])
+
+
+def test_batch_update_label_schema_position_aborts_on_concurrent_change_and_changes_nothing(store):
+    exp_id = _create_experiments(store, "test_label_schema_position_concurrent")
+    _create_schemas_in_order(store, exp_id, ["a", "b"])
+    before = list(store.list_label_schemas(exp_id))
+    b = next(s for s in before if s.name == "b")
+
+    def change_b_after_the_batch_read_it():
+        with store.ManagedSessionMaker(read_only=False) as session:
+            sql_schema = (
+                session.query(SqlLabelSchema).filter(SqlLabelSchema.schema_id == b.schema_id).one()
+            )
+            sql_schema.last_update_time += 1
+        return get_current_time_millis()
+
+    # The batch reads its target rows, then asks for the time once before its first write.
+    with mock.patch(
+        "mlflow.store.tracking.sqlalchemy_store.get_current_time_millis",
+        side_effect=change_b_after_the_batch_read_it,
+    ) as mock_now:
+        with pytest.raises(MlflowException, match="changed concurrently") as exc_info:
+            # "a" is written first, so rolling back must undo that write too.
+            store.batch_update_label_schemas(exp_id, [("a", 1), ("b", 0)])
+
+    mock_now.assert_called()
+    assert exc_info.value.error_code == "ABORTED"
+    after = {s.name: s for s in store.list_label_schemas(exp_id)}
+    assert after["a"] == next(s for s in before if s.name == "a")
+    assert after["b"].position is None
+
+
+def test_batch_update_label_schema_position_aborts_on_same_millisecond_update(store):
+    exp_id = _create_experiments(store, "test_label_schema_position_same_ms")
+    _create_schemas_in_order(store, exp_id, ["a", "b"])
+    b = store.get_label_schema_by_name(exp_id, "b")
+    frozen_now = b.updated_at
+    interleaved = []
+
+    def update_b_within_the_same_millisecond():
+        if not interleaved:
+            interleaved.append(True)
+            store.update_label_schema(b.schema_id, instruction="changed")
+        return frozen_now
+
+    with mock.patch(
+        "mlflow.store.tracking.sqlalchemy_store.get_current_time_millis",
+        side_effect=update_b_within_the_same_millisecond,
+    ):
+        with pytest.raises(MlflowException, match="changed concurrently") as exc_info:
+            store.batch_update_label_schemas(exp_id, [("a", 1), ("b", 0)])
+
+    assert interleaved == [True]
+    assert exc_info.value.error_code == "ABORTED"
+    after = store.get_label_schema_by_name(exp_id, "b")
+    assert after.instruction == "changed"
+    assert after.updated_at > frozen_now
+    assert after.position is None

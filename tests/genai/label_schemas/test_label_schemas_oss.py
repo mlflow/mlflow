@@ -136,6 +136,22 @@ def test_delete_label_schema_by_id_delegates():
         mock_delete.assert_called_once_with("ls-1")
 
 
+@pytest.mark.parametrize("position", [None, 0, 3])
+def test_label_schema_position_round_trips_through_proto(position):
+    schema = LabelSchema(
+        name="Is the answer correct?",
+        type=LabelSchemaType.FEEDBACK,
+        input=InputPassFail(positive_label="Correct", negative_label="Incorrect"),
+        position=position,
+    )
+
+    proto = schema.to_proto()
+
+    # Position 0 is a real position, so presence rather than truthiness carries "unset".
+    assert proto.HasField("position") is (position is not None)
+    assert LabelSchema.from_proto(proto).position == position
+
+
 @pytest.mark.parametrize(
     "call",
     [

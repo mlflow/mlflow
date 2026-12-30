@@ -1593,7 +1593,11 @@ class AbstractStore(
         max_results: int = 100,
         page_token: str | None = None,
     ) -> PagedList["LabelSchema"]:
-        """List label schemas for an experiment, ordered by creation time descending."""
+        """List label schemas for an experiment.
+
+        Schemas with a ``position`` come first, in ascending ``position``; the rest
+        follow ordered by creation time descending.
+        """
         raise NotImplementedError(self.__class__.__name__)
 
     @requires_sql_backend
@@ -1616,6 +1620,36 @@ class AbstractStore(
             MlflowException(RESOURCE_DOES_NOT_EXIST): if schema_id doesn't exist.
             MlflowException(INVALID_PARAMETER_VALUE): on validation failure.
             MlflowException(RESOURCE_ALREADY_EXISTS): on rename collision.
+        """
+        raise NotImplementedError(self.__class__.__name__)
+
+    @requires_sql_backend
+    def batch_update_label_schemas(
+        self,
+        experiment_id: str,
+        updates: list[tuple[str, int]],
+    ) -> list["LabelSchema"]:
+        """Atomically set the display ``position`` of several label schemas.
+
+        Either every entry is applied or none is. ``list_label_schemas`` returns
+        positioned schemas first, in ascending ``position``; schemas without a
+        position follow in the default order.
+
+        Args:
+            experiment_id: Experiment that owns every schema in ``updates``.
+            updates: ``(schema name, new position)`` pairs. At most 100 entries,
+                names unique within the batch, positions non-negative integers.
+
+        Returns:
+            The updated schemas, in the order of ``updates``.
+
+        Raises:
+            MlflowException(INVALID_PARAMETER_VALUE): if the batch has more than 100
+                entries, repeats a name, has a missing/empty name or a missing or
+                negative position, or names a schema that is not in the experiment.
+            MlflowException(RESOURCE_DOES_NOT_EXIST): if the experiment doesn't exist.
+            MlflowException(ABORTED): if a target schema changed concurrently; nothing
+                is applied and the caller may retry.
         """
         raise NotImplementedError(self.__class__.__name__)
 

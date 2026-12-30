@@ -111,6 +111,9 @@ message LabelSchema {
   // Whether this is the experiment's protected default question: server-seeded,
   // undeletable, and uneditable. Read-only to clients.
   optional bool is_default = 12;
+  // Shared 0-based display order within the experiment. Unset sorts after
+  // positioned schemas, by creation time.
+  optional int32 position = 13;
 
   // Tag 5 previously held the now-removed `title` field.
   reserved 5;
@@ -204,6 +207,26 @@ message UpdateLabelSchema {
 
   message Response {
     optional LabelSchema label_schema = 1;
+  }
+}
+
+// One entry of BatchUpdateLabelSchemas: the new position of the schema with this name.
+message LabelSchemaUpdate {
+  optional string name = 1 [(validate_required) = true];
+  optional int32 position = 2 [(validate_required) = true];
+}
+
+// Request to set the position of several label schemas of one experiment. Applies all entries
+// atomically; at most 100 entries; names must be unique within the batch; position must be
+// >= 0; ABORTED if a target schema changes concurrently, in which case nothing is applied.
+message BatchUpdateLabelSchemas {
+  option (scalapb.message).extends = "com.databricks.rpc.RPC[$this.Response]";
+
+  optional string experiment_id = 1 [(validate_required) = true];
+  repeated LabelSchemaUpdate updates = 2;
+
+  message Response {
+    repeated LabelSchema label_schemas = 1;
   }
 }
 

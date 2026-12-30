@@ -432,6 +432,14 @@ def test_create_gateway_secret_requires_workspace_create_validator():
     assert v is a.validate_can_create_gateway_secret
 
 
+@pytest.mark.parametrize("prefix", ["/api/3.0", "/ajax-api/3.0"])
+def test_batch_update_label_schemas_route_requires_manage_on_the_experiment(prefix):
+    # Reordering is gated at the level of updating a single schema, keyed on the experiment id
+    # in the request body instead of one schema id.
+    v = a._find_validator(_Req(f"{prefix}/mlflow/label-schemas/batch-update", "POST"))
+    assert v is a.validate_can_create_label_schema
+
+
 def test_every_ownership_grant_route_has_a_before_request_validator():
     # An after-request MANAGE grant only records ownership; the create itself must be
     # authorized up front, or the grant would mask the missing check. Scanning

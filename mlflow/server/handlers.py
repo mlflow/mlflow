@@ -166,6 +166,7 @@ from mlflow.protos.issues_pb2 import (
 )
 from mlflow.protos.jobs_pb2 import JobStatus
 from mlflow.protos.label_schemas_pb2 import (
+    BatchUpdateLabelSchemas,
     CreateLabelSchema,
     DeleteLabelSchema,
     GetLabelSchema,
@@ -5616,6 +5617,30 @@ def _update_label_schema():
 
 @catch_mlflow_exception
 @_disable_if_artifacts_only
+def _batch_update_label_schemas():
+    request_message = _get_request_message(
+        BatchUpdateLabelSchemas(),
+        schema={"experiment_id": [_assert_required, _assert_string]},
+    )
+    # The count, uniqueness and range checks live in the store; only the required fields are
+    # checked here, as the schema dict cannot reach into the nested entries.
+    updates = []
+    for update in request_message.updates:
+        if not (update.HasField("name") and update.HasField("position")):
+            raise MlflowException.invalid_parameter_value(
+                "Each entry of `updates` requires both `name` and `position`."
+            )
+        updates.append((update.name, update.position))
+    updated = _get_tracking_store().batch_update_label_schemas(
+        request_message.experiment_id, updates
+    )
+    return _wrap_response(
+        BatchUpdateLabelSchemas.Response(label_schemas=[s.to_proto() for s in updated])
+    )
+
+
+@catch_mlflow_exception
+@_disable_if_artifacts_only
 def _delete_label_schema():
     request_message = _get_request_message(
         DeleteLabelSchema(),
@@ -9975,6 +10000,7 @@ HANDLERS = {
     GetLabelSchemaByName: _get_label_schema_by_name,
     ListLabelSchemas: _list_label_schemas,
     UpdateLabelSchema: _update_label_schema,
+    BatchUpdateLabelSchemas: _batch_update_label_schemas,
     DeleteLabelSchema: _delete_label_schema,
     CreateReviewQueue: _create_review_queue,
     GetOrCreateUserQueue: _get_or_create_user_queue,

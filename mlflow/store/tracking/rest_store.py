@@ -66,10 +66,12 @@ from mlflow.protos.issues_pb2 import (
     UpdateIssue,
 )
 from mlflow.protos.label_schemas_pb2 import (
+    BatchUpdateLabelSchemas,
     CreateLabelSchema,
     DeleteLabelSchema,
     GetLabelSchema,
     GetLabelSchemaByName,
+    LabelSchemaUpdate,
     ListLabelSchemas,
     UpdateLabelSchema,
 )
@@ -1311,6 +1313,18 @@ class RestStore(
             endpoint=f"{_V3_LABEL_SCHEMAS_REST_API_PATH_PREFIX}/update",
         )
         return LabelSchema.from_proto(response_proto.label_schema)
+
+    def batch_update_label_schemas(self, experiment_id, updates):
+        from mlflow.genai.label_schemas.label_schemas import LabelSchema
+
+        req = BatchUpdateLabelSchemas(experiment_id=str(experiment_id))
+        req.updates.extend(LabelSchemaUpdate(name=n, position=p) for n, p in updates)
+        response_proto = self._call_endpoint(
+            BatchUpdateLabelSchemas,
+            message_to_json(req),
+            endpoint=f"{_V3_LABEL_SCHEMAS_REST_API_PATH_PREFIX}/batch-update",
+        )
+        return [LabelSchema.from_proto(s) for s in response_proto.label_schemas]
 
     def delete_label_schema(self, schema_id):
         req = DeleteLabelSchema(schema_id=schema_id)

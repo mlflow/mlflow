@@ -345,6 +345,10 @@ class LabelSchema:
     """Whether this is the experiment's protected default question (server-seeded,
     undeletable, uneditable). Read-only; ignored on create/update."""
 
+    position: int | None = None
+    """0-based display order within the experiment. ``None`` (unset) sorts after
+    every positioned schema, in the store's default creation-time order (newest first)."""
+
     @classmethod
     def _convert_databricks_input(cls, input_obj):
         """Convert a Databricks input type to the corresponding MLflow input type."""
@@ -399,6 +403,8 @@ class LabelSchema:
             # `last_update_time` (matches existing SqlExperiment / SqlRun).
             proto.last_updated_at = self.updated_at
         proto.is_default = self.is_default
+        if self.position is not None:
+            proto.position = self.position
         return proto
 
     @classmethod
@@ -415,6 +421,7 @@ class LabelSchema:
             created_at=proto.created_at if proto.HasField("created_at") else None,
             updated_at=proto.last_updated_at if proto.HasField("last_updated_at") else None,
             is_default=proto.is_default,
+            position=proto.position if proto.HasField("position") else None,
         )
 
 

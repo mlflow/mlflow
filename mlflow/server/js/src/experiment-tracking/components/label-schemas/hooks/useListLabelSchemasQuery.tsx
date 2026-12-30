@@ -11,8 +11,9 @@ interface ListLabelSchemasResponse {
 }
 
 /**
- * List label schemas for an experiment, ordered by
- * `created_at desc` (server-side; see `SqlAlchemyStore.list_label_schemas`).
+ * List label schemas for an experiment, ordered by `position` ascending
+ * (schemas without a position last), then by creation time, newest first
+ * (server-side; see `SqlAlchemyStore.list_label_schemas`).
  *
  * `maxResults` defaults to the server-side default (100); the handler
  * rejects values outside `[1, SEARCH_MAX_RESULTS_THRESHOLD]`.

@@ -6343,7 +6343,14 @@ class SqlAlchemyStore(
                 self
                 ._label_schema_query(session)
                 .filter(SqlLabelSchema.experiment_id == int(experiment_id))
-                .order_by(SqlLabelSchema.created_time.desc(), SqlLabelSchema.schema_id.asc())
+                # Positioned schemas first (the CASE stands in for NULLS LAST, which MySQL and
+                # MSSQL lack); unpositioned ones keep the order they had before `position` existed.
+                .order_by(
+                    case((SqlLabelSchema.position.is_(None), 1), else_=0),
+                    SqlLabelSchema.position.asc(),
+                    SqlLabelSchema.created_time.desc(),
+                    SqlLabelSchema.schema_id.asc(),
+                )
                 .offset(offset)
                 .limit(max_results + 1)
                 .all()
@@ -6419,7 +6426,11 @@ class SqlAlchemyStore(
                 sql_schema.input_type = input_type
                 sql_schema.input_config = input_config
 
-            sql_schema.last_update_time = get_current_time_millis()
+            # Strictly increase the timestamp so batch_update_label_schemas' optimistic check
+            # sees this edit even when both happen within the same millisecond.
+            sql_schema.last_update_time = max(
+                get_current_time_millis(), sql_schema.last_update_time + 1
+            )
             try:
                 session.flush()
             except IntegrityError as e:
@@ -6433,6 +6444,67 @@ class SqlAlchemyStore(
                     error_code=RESOURCE_ALREADY_EXISTS,
                 ) from e
             return sql_schema.to_mlflow_entity()
+
+    def batch_update_label_schemas(self, experiment_id, updates):
+        from mlflow.genai.label_schemas.validation import validate_batch_position_updates
+
+        validate_batch_position_updates(updates)
+        positions = dict(updates)
+
+        with self.ManagedSessionMaker(read_only=False) as session:
+            self._validate_experiment_exists(session, experiment_id)
+            # Reading through the experiment-scoped query is what rejects a name that belongs
+            # to another experiment (or workspace): it is simply not found here.
+            sql_schemas = (
+                self
+                ._label_schema_query(session)
+                .filter(
+                    SqlLabelSchema.experiment_id == int(experiment_id),
+                    SqlLabelSchema.name.in_(list(positions)),
+                )
+                .all()
+            )
+            by_name = {s.name: s for s in sql_schemas}
+            if missing := [name for name in positions if name not in by_name]:
+                raise MlflowException.invalid_parameter_value(
+                    f"Label schemas not found for experiment '{experiment_id}': {missing}."
+                )
+
+            now = get_current_time_millis()
+            # Lock rows in a consistent order so overlapping batches cannot deadlock.
+            for name, position in sorted(
+                positions.items(), key=lambda item: by_name[item[0]].schema_id
+            ):
+                sql_schema = by_name[name]
+                # Optimistic check: apply only if the row is unchanged since it was read above.
+                # The new timestamp always differs from the old one, so a concurrent writer is
+                # caught even within one millisecond and MySQL counts the row as changed.
+                result = session.execute(
+                    sqlalchemy
+                    .update(SqlLabelSchema)
+                    .where(
+                        SqlLabelSchema.schema_id == sql_schema.schema_id,
+                        SqlLabelSchema.last_update_time == sql_schema.last_update_time,
+                    )
+                    .values(
+                        position=position,
+                        last_update_time=max(now, sql_schema.last_update_time + 1),
+                    )
+                    .execution_options(synchronize_session=False)
+                )
+                if result.rowcount != 1:
+                    # Raising rolls back the whole transaction, so no entry is applied.
+                    raise MlflowException(
+                        f"Label schema '{name}' was changed concurrently; no positions were "
+                        "updated. Retry the request.",
+                        error_code=ABORTED,
+                    )
+
+            # The core UPDATE bypassed the ORM objects, so reload them before building entities.
+            self._label_schema_query(session).filter(
+                SqlLabelSchema.schema_id.in_([s.schema_id for s in sql_schemas])
+            ).populate_existing().all()
+            return [by_name[name].to_mlflow_entity() for name in positions]
 
     def delete_label_schema(self, schema_id):
         # No-op when the schema doesn't exist. Assessments whose ``name``
