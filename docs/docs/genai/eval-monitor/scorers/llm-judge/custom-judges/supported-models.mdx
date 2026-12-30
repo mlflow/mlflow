@@ -49,13 +49,13 @@ TypeSafe judge models use TypeSafe's System One evaluation API rather than a cha
 
 `make_judge()` chooses the API from the model provider when `model_api` is omitted:
 
-| Model URI                 | Default API              | Explicit `model_api` choices    |
-| ------------------------- | ------------------------ | ------------------------------- |
-| `openai:/`                | Chat Completions         | `CHAT_COMPLETIONS`, `DECISIONS` |
-| `gemini:/`                | Chat Completions         | `CHAT_COMPLETIONS`, `DECISIONS` |
-| `typesafe:/`              | TypeSafe System One      | `DECISIONS`                     |
-| `gateway:/`               | Detect the endpoint type | `CHAT_COMPLETIONS`, `DECISIONS` |
-| Other supported providers | Chat Completions         | `CHAT_COMPLETIONS`              |
+| Model URI                 | Default API              | Explicit `model_api` choices                 |
+| ------------------------- | ------------------------ | -------------------------------------------- |
+| `openai:/`                | Chat Completions         | `CHAT_COMPLETIONS`, `DECISIONS`, `RESPONSES` |
+| `gemini:/`                | Chat Completions         | `CHAT_COMPLETIONS`, `DECISIONS`              |
+| `typesafe:/`              | TypeSafe System One      | `DECISIONS`                                  |
+| `gateway:/`               | Detect the endpoint type | `CHAT_COMPLETIONS`, `DECISIONS`              |
+| Other supported providers | Chat Completions         | `CHAT_COMPLETIONS`                           |
 
 Use `ModelAPI.DECISIONS` with an OpenAI model that supports the Decision API. This requires `OPENAI_API_KEY` and `openai>=3.26.0`. The example below uses `gpt-6-luna`:
 
@@ -92,6 +92,8 @@ grounded = make_judge(
 A boolean judge asks a `noul` question and returns `True` when its probability is at least 0.5. For a categorical judge, use a `Literal` of 2 to 255 non-empty strings without control characters or surrounding whitespace. Boolean Literals and integer scales are not supported. Feedback metadata includes `gemini.decisions.confidence` and either `gemini.decisions.probability` or the distribution in `gemini.decisions.probabilities`. Safety blocks raise an evaluation error. Like OpenAI Decisions judges, Gemini Decisions judges do not support rationale generation, `inference_params`, or `{{ trace }}` tool calling.
 
 For `typesafe:/` models, MLflow uses System One automatically. For `gateway:/` endpoints, MLflow tries chat first and switches to System One when the endpoint identifies itself as a decision model. Set `model_api=ModelAPI.DECISIONS` to call a System One Gateway endpoint directly, or `model_api=ModelAPI.CHAT_COMPLETIONS` to require the chat route. An explicit choice that the provider cannot serve is rejected.
+
+Use `ModelAPI.RESPONSES` with an `openai:/` model to call OpenAI's Responses API instead of Chat Completions. Some reasoning models accept tools together with `reasoning_effort` only on this API, so it suits `{{ trace }}` judges that run tool calls with `inference_params={"reasoning_effort": "medium"}`. MLflow sends `store=false` unless you set `store` in `inference_params`. For Responses, MLflow maps `reasoning_effort` to `reasoning.effort`, `max_tokens` and `max_completion_tokens` to `max_output_tokens`, and `response_format` to `text.format`, and drops `n=1`; other `inference_params` keys are sent unchanged, so Chat-only keys such as `stop`, `seed` or `logprobs` are rejected by the API. A `base_url` is rewritten to its `/responses` path. Built-in judges do not support `RESPONSES`.
 
 Gateway endpoints backed by TypeSafe provider models or OpenRouter Jev decision models (such as `typesafe/jev-1.13`) can also back structured MLflow judges. OpenRouter `typesafe/jev-router` is a chat model and remains on normal chat routes. Do not send Jev decision models to chat-completion APIs.
 

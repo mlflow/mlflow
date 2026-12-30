@@ -21,6 +21,7 @@ from mlflow.genai.judges.adapters.databricks_managed_judge_adapter import (
 )
 from mlflow.genai.judges.adapters.utils import get_adapter
 from mlflow.genai.judges.constants import _DATABRICKS_DEFAULT_JUDGE_MODEL
+from mlflow.genai.judges.model_api import ModelAPI, _parse_model_api, _select_model_api_mode
 from mlflow.genai.judges.utils.parsing_utils import _strip_markdown_code_blocks
 from mlflow.telemetry.events import InvokeCustomJudgeModelEvent
 from mlflow.telemetry.track import record_usage_event
@@ -47,6 +48,7 @@ def invoke_judge_model(
     inference_params: dict[str, Any] | None = None,
     base_url: str | None = None,
     extra_headers: dict[str, str] | None = None,
+    model_api: ModelAPI | None = None,
     max_iterations: int | None = None,
     tool_registry: "JudgeToolRegistry | None" = None,
 ) -> Feedback:
@@ -77,6 +79,7 @@ def invoke_judge_model(
             requests to the LLM provider will be routed through this URL.
         extra_headers: Optional dictionary of additional HTTP headers to include in
             requests to the LLM provider.
+        model_api: Optional API route. ``ModelAPI.RESPONSES`` uses the OpenAI Responses API.
         max_iterations: Optional cap on the tool-calling loop. None uses the
             MLFLOW_JUDGE_MAX_ITERATIONS environment variable.
         tool_registry: Optional registry whose tools are offered and invoked when a trace is
@@ -88,6 +91,8 @@ def invoke_judge_model(
     Raises:
         MlflowException: If the model cannot be invoked or dependencies are missing.
     """
+    # Validate only: the returned mode is discarded so routing is unchanged.
+    _select_model_api_mode(model_uri, _parse_model_api(model_api))
     adapter = get_adapter(model_uri=model_uri, prompt=prompt)
 
     input_params = AdapterInvocationInput(
@@ -101,6 +106,7 @@ def invoke_judge_model(
         inference_params=inference_params,
         base_url=base_url,
         extra_headers=extra_headers,
+        model_api=model_api,
         max_iterations=max_iterations,
         tool_registry=tool_registry,
     )

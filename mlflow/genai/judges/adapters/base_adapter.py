@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 
 from mlflow.entities.assessment import Feedback
 from mlflow.exceptions import MlflowException
+from mlflow.genai.judges.model_api import ModelAPI
 
 _logger = logging.getLogger(__name__)
 
@@ -39,6 +40,8 @@ class AdapterInvocationInput:
             requests to the LLM provider will be routed through this URL.
         extra_headers: Optional dictionary of additional HTTP headers to include in
             requests to the LLM provider.
+        model_api: Optional API route. ``ModelAPI.RESPONSES`` makes the gateway adapter call
+            the OpenAI Responses API instead of Chat Completions.
         max_iterations: Optional cap on the tool-calling loop. None uses the
             MLFLOW_JUDGE_MAX_ITERATIONS environment variable.
         tool_registry: Optional registry whose tools are offered to (and invoked for) the
@@ -55,6 +58,7 @@ class AdapterInvocationInput:
     inference_params: dict[str, Any] | None = None
     base_url: str | None = None
     extra_headers: dict[str, str] | None = None
+    model_api: ModelAPI | None = None
     max_iterations: int | None = None
     tool_registry: "JudgeToolRegistry | None" = None
 

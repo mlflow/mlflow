@@ -11,6 +11,7 @@ from mlflow.entities.trace_location import TraceLocation
 from mlflow.entities.trace_state import TraceState
 from mlflow.exceptions import MlflowException
 from mlflow.genai.judges.adapters.gateway_adapter import InvokeOutput
+from mlflow.genai.judges.model_api import ModelAPI
 from mlflow.genai.judges.utils.invocation_utils import (
     _invoke_databricks_structured_output,
     get_chat_completions_with_structured_output,
@@ -305,6 +306,16 @@ def test_invoke_judge_model_base_url_and_extra_headers_not_supported_for_endpoin
             prompt="Evaluate this",
             assessment_name="test",
             **extra_kwargs,
+        )
+
+
+def test_invoke_judge_model_rejects_responses_api_for_unsupported_provider():
+    with pytest.raises(MlflowException, match="not supported for anthropic"):
+        invoke_judge_model(
+            model_uri="anthropic:/claude-x",
+            prompt="Evaluate this",
+            assessment_name="test",
+            model_api=ModelAPI.RESPONSES,
         )
 
 

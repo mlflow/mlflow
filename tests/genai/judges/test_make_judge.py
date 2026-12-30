@@ -134,6 +134,7 @@ def mock_invoke_judge_model(monkeypatch):
         inference_params=None,
         base_url=None,
         extra_headers=None,
+        model_api=None,
         max_iterations=None,
         tool_registry=None,
     ):
@@ -672,6 +673,7 @@ def test_call_with_trace_supported(mock_trace, monkeypatch):
         inference_params=None,
         base_url=None,
         extra_headers=None,
+        model_api=None,
         max_iterations=None,
         tool_registry=None,
     ):
@@ -1606,6 +1608,7 @@ def test_trace_prompt_augmentation(mock_trace, monkeypatch):
         inference_params=None,
         base_url=None,
         extra_headers=None,
+        model_api=None,
         max_iterations=None,
         tool_registry=None,
     ):

@@ -769,6 +769,7 @@ class InstructionsJudge(Judge):
                 inference_params=self._inference_params,
                 base_url=self._base_url,
                 extra_headers=self._extra_headers,
+                model_api=self._model_api_mode,
                 max_iterations=self._max_iterations if is_trace_based else None,
                 tool_registry=tool_registry,
             )

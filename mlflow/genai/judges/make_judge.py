@@ -238,7 +238,13 @@ def make_judge(
                         ``ModelAPI.DECISIONS`` and Databricks workspace authentication.
                         Decision models return probabilities but no rationale and do not support
                         ``{{ trace }}`` tool calling. ``ModelAPI.CHAT_COMPLETIONS`` requires
-                        the chat route. String values are also accepted.
+                        the chat route. ``ModelAPI.RESPONSES`` uses OpenAI's Responses API
+                        (``openai:/`` models only), including for ``{{ trace }}`` tool calling,
+                        for reasoning models that accept tools with ``reasoning_effort`` only
+                        there. With ``RESPONSES``, a ``base_url`` ending in
+                        ``/chat/completions`` has that suffix replaced by ``/responses``, and any
+                        other ``base_url`` not ending in ``/responses`` gets ``/responses``
+                        appended. String values are also accepted.
         max_iterations: Optional cap on the tool-calling loop for this judge, as a positive
                         integer. Only applies to ``{{ trace }}`` judges, which call tools to
                         inspect the trace. The loop raises an error once the model has made

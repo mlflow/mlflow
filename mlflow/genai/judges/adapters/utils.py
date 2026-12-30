@@ -360,7 +360,13 @@ def _safe_parse_error(resp: requests.Response) -> str:
 
 def is_context_window_error(error_message: str) -> bool:
     lower = error_message.lower()
-    return "context length" in lower or "too many tokens" in lower or "maximum context" in lower
+    return (
+        "context length" in lower
+        or "too many tokens" in lower
+        or "maximum context" in lower
+        # OpenAI Responses API: "Your input exceeds the context window of this model."
+        or "exceeds the context window" in lower
+    )
 
 
 def is_response_format_error(error_message: str) -> bool:
