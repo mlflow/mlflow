@@ -381,6 +381,10 @@ def align_scorer(
             include_spans=False,
             return_type="list",
         )
+        if not traces:
+            raise MlflowException.invalid_parameter_value(
+                f"No traces found in experiment {experiment_id!r}."
+            )
         labeled_ids = {trace.info.trace_id for trace in labeled}
         if pending := [trace for trace in traces if trace.info.trace_id not in labeled_ids]:
             queue = _queue_traces_for_review(

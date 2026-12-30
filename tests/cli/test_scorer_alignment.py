@@ -235,6 +235,13 @@ def test_align_requires_ten_test_traces(experiment, model_calls, monkeypatch):
     assert result["status"] == "aligned"
 
 
+def test_align_rejects_experiment_with_no_traces(experiment):
+    _register_scorer(experiment)
+
+    with pytest.raises(MlflowException, match="No traces found in experiment"):
+        align_scorer(experiment_id=experiment, scorer_name="quality")
+
+
 def test_split_keeps_traces_on_same_side_when_labels_are_added(
     experiment, model_calls, monkeypatch
 ):
