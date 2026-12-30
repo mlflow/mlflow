@@ -271,3 +271,11 @@ export const shouldShowEvalRunsIssuesPanel = () => {
 export const shouldSupportRunningDatabricksProviderJudgesFromUI = () => {
   return false;
 };
+
+/**
+ * Enables the in-progress review queue improvements, starting with focused review: each answer is
+ * validated against its question's schema before Submit, and a Close review button.
+ */
+export const shouldEnableReviewQueueManagedParity = () => {
+  return false;
+};
