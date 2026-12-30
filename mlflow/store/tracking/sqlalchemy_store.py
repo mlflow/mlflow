@@ -2560,6 +2560,7 @@ class SqlAlchemyStore(
 
             # add inputs and outputs to runs
             inputs = self._get_run_inputs(run_uuids=run_ids, session=session)
+            model_inputs_map = self._get_model_inputs_bulk(run_ids=run_ids, session=session)
             model_outputs_map = self._get_model_outputs_bulk(run_ids=run_ids, session=session)
             runs_with_inputs_outputs = []
             for i, run in enumerate(runs):
@@ -2567,7 +2568,10 @@ class SqlAlchemyStore(
                     Run(
                         run.info,
                         run.data,
-                        RunInputs(dataset_inputs=inputs[i]),
+                        RunInputs(
+                            dataset_inputs=inputs[i],
+                            model_inputs=model_inputs_map[run.info.run_id],
+                        ),
                         RunOutputs(model_outputs_map[run.info.run_id]),
                     )
                 )
@@ -2823,6 +2827,35 @@ class SqlAlchemyStore(
                 .all()
             )
         ]
+
+    def _get_model_inputs_bulk(
+        self,
+        run_ids: list[str],
+        session: sqlalchemy.orm.Session,
+    ) -> dict[str, list[LoggedModelInput]]:
+        """
+        Fetch model inputs for multiple runs in a single query.
+        Returns a dict mapping run_id to list of LoggedModelInput.
+        """
+        inputs = (
+            session
+            .query(SqlInput)
+            .filter(
+                SqlInput.source_type == "RUN_INPUT",
+                SqlInput.source_id.in_(run_ids),
+                SqlInput.destination_type == "MODEL_INPUT",
+            )
+            .all()
+        )
+
+        inputs_per_run = defaultdict(list)
+        for model_input in inputs:
+            inputs_per_run[model_input.source_id].append(
+                LoggedModelInput(model_id=model_input.destination_id)
+            )
+
+        # Ensure all run_ids are present in the result, even if they have no inputs
+        return {run_id: inputs_per_run.get(run_id, []) for run_id in run_ids}
 
     def _get_model_outputs(
         self,
