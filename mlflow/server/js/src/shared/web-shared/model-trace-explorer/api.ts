@@ -13,14 +13,46 @@ import type {
   ModelTraceSpanV3,
 } from './ModelTrace.types';
 import { fetchAPI, getAjaxUrl } from './ModelTraceExplorer.request.utils';
+import { encodeAssessmentIdPathSegment } from '../utils/encodeAssessmentIdPathSegment';
+import { createTraceResponseParser, TraceResponseWorkerLostError } from './traceResponseParser';
+import type { TraceResponseParseOptions } from './traceResponseParsing';
 import {
   createTraceV4SerializedLocation,
   parseTraceV4SerializedLocation,
   parseV4TraceId,
 } from './ModelTraceExplorer.utils';
 
-export const deleteAssessment = ({ traceId, assessmentId }: { traceId: string; assessmentId: string }) =>
-  fetchAPI(getAjaxUrl(`ajax-api/3.0/mlflow/traces/${traceId}/assessments/${assessmentId}`), 'DELETE');
+let traceResponseParser: ReturnType<typeof createTraceResponseParser> | undefined;
+const fetchTraceJSON = (url: string, signal?: AbortSignal, options?: TraceResponseParseOptions) => {
+  // Bulk consumers need raw payload strings and should not queue behind the drawer worker.
+  if (!options?.compactPayloads) return fetchAPI(url, 'GET', undefined, signal);
+  if (!traceResponseParser) {
+    traceResponseParser = createTraceResponseParser();
+    window.addEventListener(
+      'pagehide',
+      () => {
+        traceResponseParser?.dispose();
+        traceResponseParser = undefined;
+      },
+      { once: true },
+    );
+  }
+  const parser = traceResponseParser;
+  return fetchAPI(url, 'GET', undefined, signal, (response) => parser.parse(response, signal, options)).catch(
+    (error) => {
+      if (error instanceof TraceResponseWorkerLostError && !signal?.aborted) {
+        return fetchAPI(url, 'GET', undefined, signal);
+      }
+      throw error;
+    },
+  );
+};
+
+export const deleteAssessment = async ({ traceId, assessmentId }: { traceId: string; assessmentId: string }) =>
+  fetchAPI(
+    getAjaxUrl(`ajax-api/3.0/mlflow/traces/${traceId}/assessments/${encodeAssessmentIdPathSegment(assessmentId)}`),
+    'DELETE',
+  );
 
 // these fields are set by the server on create
 export type CreateAssessmentPayload = {
@@ -78,7 +110,7 @@ export type UpdateAssessmentV3Response = {
   assessment: Assessment;
 };
 
-export const updateAssessment = ({
+export const updateAssessment = async ({
   traceId,
   assessmentId,
   payload,
@@ -86,7 +118,12 @@ export const updateAssessment = ({
   traceId: string;
   assessmentId: string;
   payload: UpdateAssessmentPayload;
-}) => fetchAPI(getAjaxUrl(`ajax-api/3.0/mlflow/traces/${traceId}/assessments/${assessmentId}`), 'PATCH', payload);
+}) =>
+  fetchAPI(
+    getAjaxUrl(`ajax-api/3.0/mlflow/traces/${traceId}/assessments/${encodeAssessmentIdPathSegment(assessmentId)}`),
+    'PATCH',
+    payload,
+  );
 
 export type CreateAssessmentV4Response = Assessment;
 
@@ -141,7 +178,7 @@ export type UpdateAssessmentV4Response = Assessment;
  *     - UC Schema location: catalog.schema
  * @param sqlWarehouseId - Optional SQL warehouse ID
  */
-const updateAssessmentV4 = ({
+const updateAssessmentV4 = async ({
   traceId,
   assessmentId,
   payload,
@@ -160,7 +197,7 @@ const updateAssessmentV4 = ({
   const queryParams = new URLSearchParams();
   queryParams.append('update_mask', update_mask);
   const endpointPath = getAjaxUrl(
-    `ajax-api/4.0/mlflow/traces/${serializedLocation}/${traceId}/assessments/${assessmentId}`,
+    `ajax-api/4.0/mlflow/traces/${serializedLocation}/${traceId}/assessments/${encodeAssessmentIdPathSegment(assessmentId)}`,
   );
   const urlWithParams = `${endpointPath}?${queryParams.toString()}`;
   return fetchAPI(urlWithParams, 'PATCH', assessment);
@@ -178,7 +215,7 @@ const updateAssessmentV4 = ({
  *     - UC Schema location: catalog.schema
  * @param sqlWarehouseId - Optional SQL warehouse ID
  */
-const deleteAssessmentV4 = ({
+const deleteAssessmentV4 = async ({
   traceId,
   sqlWarehouseId,
   assessmentId,
@@ -194,7 +231,7 @@ const deleteAssessmentV4 = ({
   const serializedLocation = isString(traceLocation) ? traceLocation : createTraceV4SerializedLocation(traceLocation);
   invariant(serializedLocation, 'Trace location could not be resolved');
   const endpointPath = getAjaxUrl(
-    `ajax-api/4.0/mlflow/traces/${serializedLocation}/${traceId}/assessments/${assessmentId}`,
+    `ajax-api/4.0/mlflow/traces/${serializedLocation}/${traceId}/assessments/${encodeAssessmentIdPathSegment(assessmentId)}`,
   );
   const urlWithParams = `${endpointPath}?${queryParams.toString()}`;
   return fetchAPI(urlWithParams, 'DELETE');
@@ -229,6 +266,8 @@ export const searchTracesV4 = async ({
 export const getBatchTracesV4 = async ({
   traceIds,
   traceLocation,
+  signal,
+  compactPayloads,
 }: {
   /**
    * List of trace IDs to fetch.
@@ -238,6 +277,8 @@ export const getBatchTracesV4 = async ({
    * Location descriptor of the traces. All provided trace ID must correspond to and share the same location.
    */
   traceLocation: ModelTraceLocation | string;
+  signal?: AbortSignal;
+  compactPayloads?: boolean;
 }) => {
   const locationString = isString(traceLocation) ? traceLocation : createTraceV4SerializedLocation(traceLocation);
 
@@ -255,7 +296,7 @@ export const getBatchTracesV4 = async ({
       trace_info: ModelTraceInfoV3;
       spans: ModelTraceSpanV3[];
     }[];
-  } = await fetchAPI(urlWithParams, 'GET');
+  } = await fetchTraceJSON(urlWithParams, signal, { compactPayloads });
 
   return data;
 };
@@ -264,7 +305,15 @@ export const getBatchTracesV4 = async ({
  * Traces API: get a single trace (info + spans) with optional partial support. Only supported
  * by OSS SQLAlchemyStore now.
  */
-export const getExperimentTraceV3 = ({ traceId }: { traceId: string }) => {
+export const getExperimentTraceV3 = ({
+  traceId,
+  signal,
+  compactPayloads,
+}: {
+  traceId: string;
+  signal?: AbortSignal;
+  compactPayloads?: boolean;
+}) => {
   const endpointPath = getAjaxUrl(`ajax-api/3.0/mlflow/traces/get`);
 
   const queryParams = new URLSearchParams();
@@ -272,7 +321,7 @@ export const getExperimentTraceV3 = ({ traceId }: { traceId: string }) => {
   queryParams.append('allow_partial', 'true');
   const urlWithParams = `${endpointPath}?${queryParams.toString()}`;
 
-  return fetchAPI(urlWithParams, 'GET');
+  return fetchTraceJSON(urlWithParams, signal, { compactPayloads });
 };
 
 /**
@@ -282,6 +331,8 @@ export const getExperimentTraceV3 = ({ traceId }: { traceId: string }) => {
 const getTraceV4 = async (
   traceInput: Partial<ModelTraceInfoV3> | string,
   sqlWarehouseId?: string,
+  signal?: AbortSignal,
+  options?: TraceResponseParseOptions,
 ): Promise<{
   info: ModelTraceInfoV3;
   data: {
@@ -308,6 +359,8 @@ const getTraceV4 = async (
   const traceResponse = await getBatchTracesV4({
     traceIds: [traceId],
     traceLocation: traceLocation,
+    signal,
+    compactPayloads: options?.compactPayloads,
   });
 
   const trace = first(
@@ -380,25 +433,47 @@ export const setTraceTagV3 = async ({ tag, traceId }: { tag: { key: string; valu
   return fetchAPI(endpointPath, 'PATCH', tag);
 };
 
-export const getTraceV3Data = (traceId: string) => {
+export const getTraceV3Data = (traceId: string, signal?: AbortSignal, options?: TraceResponseParseOptions) => {
   const endpointPath = getAjaxUrl(`ajax-api/3.0/mlflow/get-trace-artifact`);
   const searchParams = new URLSearchParams();
   searchParams.append('request_id', traceId);
   const queryString = searchParams.toString();
   const uri = `${endpointPath}?${queryString}`;
-  return fetchAPI(uri, 'GET');
+  return fetchTraceJSON(uri, signal, options);
 };
 
-export const getTraceV3Info = (traceId: string) => {
+export const getTraceSpanOutline = async (traceId: string, signal?: AbortSignal): Promise<ModelTraceSpanV3[]> => {
+  const endpointPath = getAjaxUrl('ajax-api/3.0/mlflow/get-trace-artifact');
+  const params = new URLSearchParams({ request_id: traceId, span_projection: 'outline' });
+  const response = await fetchAPI(`${endpointPath}?${params}`, 'GET', undefined, signal);
+  return response.span_outline ?? [];
+};
+
+export const getTraceSpanContent = async (
+  traceId: string,
+  spanIds: string[],
+  signal: AbortSignal,
+): Promise<ModelTraceSpan[]> => {
+  const endpointPath = getAjaxUrl('ajax-api/3.0/mlflow/get-trace-artifact');
+  const params = new URLSearchParams({ request_id: traceId, span_projection: 'content' });
+  spanIds.forEach((spanId) => params.append('span_id', spanId));
+  const response = await fetchTraceJSON(`${endpointPath}?${params}`, signal, { compactPayloads: true });
+  return response.spans ?? [];
+};
+
+export const getTraceV3Info = (traceId: string, signal?: AbortSignal) => {
   const endpointPath = getAjaxUrl(`ajax-api/3.0/mlflow/traces/${traceId}`);
-  return fetchAPI(endpointPath, 'GET');
+  return fetchAPI(endpointPath, 'GET', undefined, signal);
 };
 
 /**
  * Combines two requests (info and data) into a single response to get the full trace.
  */
-export const getTraceV3 = async (traceId: string) => {
-  const [traceInfoResponse, traceDataResponse] = await Promise.all([getTraceV3Info(traceId), getTraceV3Data(traceId)]);
+export const getTraceV3 = async (traceId: string, signal?: AbortSignal, options?: TraceResponseParseOptions) => {
+  const [traceInfoResponse, traceDataResponse] = await Promise.all([
+    getTraceV3Info(traceId, signal),
+    getTraceV3Data(traceId, signal, options),
+  ]);
   const traceInfo = traceInfoResponse?.trace?.trace_info;
   return {
     info: traceInfo,

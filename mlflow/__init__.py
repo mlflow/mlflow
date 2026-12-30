@@ -59,6 +59,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.utils.lazy_load import LazyLoader
 from mlflow.utils.logging_utils import (
     _configure_mlflow_loggers,
+    _install_repeated_sdk_client_setup_log_filter,
     _install_sensitive_query_param_filter,
 )
 
@@ -167,6 +168,7 @@ if TYPE_CHECKING:
     )
 
 _install_sensitive_query_param_filter()
+_install_repeated_sdk_client_setup_log_filter()
 
 if MLFLOW_CONFIGURE_LOGGING.get() is True:
     _configure_mlflow_loggers(root_module_name=__name__)
@@ -204,13 +206,19 @@ from mlflow.tracking import (
     is_tracking_uri_set,
     set_tracking_uri,
 )
-from mlflow.tracking.fluent import active_run, flush_trace_async_logging, set_experiment
+from mlflow.tracking.fluent import (
+    active_run,
+    flush_trace_async_logging,
+    set_agent,
+    set_experiment,
+)
 
 # These are minimal set of APIs to be exposed via `mlflow-tracing` package.
 # APIs listed here must not depend on dependencies that are not part of `mlflow-tracing` package.
 __all__ = [
     "MlflowException",
     # Minimal tracking APIs required for tracing core functionality
+    "set_agent",
     "set_experiment",
     "set_tracking_uri",
     "get_tracking_uri",

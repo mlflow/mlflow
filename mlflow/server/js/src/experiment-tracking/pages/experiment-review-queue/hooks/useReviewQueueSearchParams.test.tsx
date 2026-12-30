@@ -22,13 +22,21 @@ describe('getReviewQueuePageRoute', () => {
       '/experiments/exp-1/review-queue?startReview=true',
     );
   });
+
+  test('keeps the personal view separate from a stored queue named my-reviews', () => {
+    expect(getReviewQueuePageRoute('exp-1', 'my-reviews')).toContain('selectedQueueId=my-reviews');
+    expect(getReviewQueuePageRoute('exp-1', undefined, { myReviews: true })).toContain('reviewView=my-reviews');
+  });
 });
 
 describe('useReviewQueueSearchParams', () => {
   let mockSearchParams = new URLSearchParams();
-  const mockSetSearchParams = jest.fn((setter) => {
-    // @ts-expect-error 'setter' is of type 'unknown'
-    mockSearchParams = setter(mockSearchParams);
+  const mockSetSearchParams = jest.fn<ReturnType<typeof useSearchParams>[1]>((next) => {
+    const params = typeof next === 'function' ? next(mockSearchParams) : next;
+    if (!(params instanceof URLSearchParams)) {
+      throw new Error('Expected URLSearchParams from the review queue hook');
+    }
+    mockSearchParams = params;
   });
 
   const mockParams = (init?: Record<string, string>) => {
@@ -51,6 +59,23 @@ describe('useReviewQueueSearchParams', () => {
     expect(result.current.startReviewRequested).toBe(true);
   });
 
+  test('preserves queue search through queue selection and clears only the search param', () => {
+    mockParams({ queueSearch: 'quality' });
+    const { result } = renderHook(() => useReviewQueueSearchParams());
+
+    expect(result.current.queueSearch).toBe('quality');
+    act(() => result.current.selectQueue('rq-1'));
+    expect(mockSearchParams.get('queueSearch')).toBe('quality');
+
+    act(() => result.current.setQueueSearch('queue one'));
+    expect(mockSearchParams.get('queueSearch')).toBe('queue one');
+    expect(mockSetSearchParams).toHaveBeenLastCalledWith(expect.any(Function), { replace: true });
+
+    act(() => result.current.setQueueSearch(''));
+    expect(mockSearchParams.get('queueSearch')).toBeNull();
+    expect(mockSearchParams.get('selectedQueueId')).toBe('rq-1');
+  });
+
   test('selecting a queue closes the open item and voids the start-review intent', () => {
     mockParams({ selectedQueueId: 'rq-1', selectedItemId: 'tr-1', startReview: 'true' });
 
@@ -70,6 +95,17 @@ describe('useReviewQueueSearchParams', () => {
 
     expect(mockSearchParams.get('selectedQueueId')).toEqual('rq-1');
     expect(mockSearchParams.get('startReview')).toEqual('true');
+  });
+
+  test('selecting the personal view clears a stored queue selection', () => {
+    mockParams({ selectedQueueId: 'my-reviews' });
+
+    const { result } = renderHook(() => useReviewQueueSearchParams());
+    expect(result.current.myReviewsRequested).toBe(false);
+    act(() => result.current.selectMyReviews());
+
+    expect(mockSearchParams.get('selectedQueueId')).toBeNull();
+    expect(mockSearchParams.get('reviewView')).toEqual('my-reviews');
   });
 
   test('clearing the queue selection drops all selection params', () => {

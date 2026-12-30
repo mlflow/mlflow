@@ -1,5 +1,5 @@
 import React from 'react';
-import { TitleSkeleton, Typography, useDesignSystemTheme } from '@databricks/design-system';
+import { TitleSkeleton, Typography } from '@databricks/design-system';
 
 /**
  * Props for the StatCard component
@@ -17,18 +17,16 @@ export interface StatCardProps {
  * Reusable stat card component for displaying metrics with an icon
  */
 export const StatCard: React.FC<StatCardProps> = ({ icon, iconColor, iconBgColor, value, label, isLoading }) => {
-  const { theme } = useDesignSystemTheme();
-
   return (
     <div
       css={{
         display: 'flex',
         alignItems: 'center',
-        gap: theme.spacing.sm,
-        padding: `${theme.spacing.sm}px ${theme.spacing.md}px`,
-        backgroundColor: theme.colors.backgroundPrimary,
-        borderRadius: theme.borders.borderRadiusMd,
-        border: `1px solid ${theme.colors.border}`,
+        gap: 'var(--db-space-2)',
+        padding: 'var(--db-space-2) var(--db-space-4)',
+        backgroundColor: 'var(--db-surface-base)',
+        borderRadius: 'var(--db-shape-container-small)',
+        border: '1px solid var(--db-border-base)',
         flex: 1,
         minWidth: 160,
       }}
@@ -38,9 +36,9 @@ export const StatCard: React.FC<StatCardProps> = ({ icon, iconColor, iconBgColor
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          width: theme.general.iconSize,
-          height: theme.general.iconSize,
-          borderRadius: theme.borders.borderRadiusMd,
+          width: 'var(--db-size-6)',
+          height: 'var(--db-size-6)',
+          borderRadius: 'var(--db-shape-container-small)',
           backgroundColor: iconBgColor,
           color: iconColor,
           flexShrink: 0,
@@ -68,14 +66,13 @@ export const StatCard: React.FC<StatCardProps> = ({ icon, iconColor, iconBgColor
  * Reusable container for tab content with consistent styling
  */
 export const TabContentContainer: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
-  const { theme } = useDesignSystemTheme();
   return (
     <div
       css={{
         display: 'flex',
         flexDirection: 'column',
-        gap: theme.spacing.lg,
-        padding: `${theme.spacing.md}px ${theme.spacing.md}px ${theme.spacing.md}px 0`,
+        gap: 'var(--db-space-6)',
+        padding: 'var(--db-space-4) var(--db-space-4) var(--db-space-4) 0',
       }}
     >
       {children}
@@ -87,13 +84,12 @@ export const TabContentContainer: React.FC<{ children?: React.ReactNode }> = ({ 
  * Reusable grid layout for side-by-side charts
  */
 export const ChartGrid: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { theme } = useDesignSystemTheme();
   return (
     <div
       css={{
         display: 'grid',
         gridTemplateColumns: 'repeat(auto-fit, minmax(400px, 1fr))',
-        gap: theme.spacing.lg,
+        gap: 'var(--db-space-6)',
       }}
     >
       {children}

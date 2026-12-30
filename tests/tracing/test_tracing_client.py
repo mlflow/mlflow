@@ -83,6 +83,34 @@ def test_issue_client_routes_experiment_context(tracking_uri, context):
     )
 
 
+@pytest.mark.parametrize(
+    ("tracking_uri", "context"),
+    [("http://localhost:5000", {}), ("databricks", {"experiment_id": "1"})],
+)
+def test_issue_detection_client_routes_experiment_context(tracking_uri, context):
+    store = Mock()
+    with patch("mlflow.tracing.client._get_store", return_value=store):
+        client = TracingClient(tracking_uri=tracking_uri)
+        assert (
+            client._detect_issues("1", trace_ids=["trace-1"], idempotency_token="retry-1")
+            is store.detect_issues.return_value
+        )
+        assert (
+            client._get_issue_detection_run("run-1", experiment_id="1")
+            is store.get_issue_detection_run.return_value
+        )
+        assert (
+            client._cancel_issue_detection_run("run-1", experiment_id="1")
+            is store.cancel_issue_detection_run.return_value
+        )
+
+    store.detect_issues.assert_called_once_with(
+        "1", filter_string=None, model=None, trace_ids=["trace-1"], idempotency_token="retry-1"
+    )
+    store.get_issue_detection_run.assert_called_once_with("run-1", **context)
+    store.cancel_issue_detection_run.assert_called_once_with("run-1", **context)
+
+
 def test_get_trace_v4_retry():
     mock_store = Mock()
     mock_store.batch_get_traces.side_effect = [[], ["dummy_trace"]]
@@ -202,6 +230,69 @@ def test_batch_get_traces_without_location():
     assert traces == ["trace1"]
     mock_store.batch_get_trace_infos.assert_called_once_with(["id1"])
     mock_store.batch_get_traces.assert_called_once_with(["id1"], None)
+
+
+@skip_when_testing_trace_sdk
+def test_batch_get_traces_scopes_every_store_read_to_experiment_ids(db_uri):
+    mlflow.set_tracking_uri(db_uri)
+    experiment_id = mlflow.set_experiment("own").experiment_id
+    other_experiment_id = mlflow.create_experiment("other")
+    trace_ids = []
+    for i in range(2):
+        with mlflow.start_span(name=f"span_{i}") as span:
+            span.set_inputs({"question": i})
+        trace_ids.append(span.trace_id)
+    mlflow.flush_trace_async_logging()
+    client = TracingClient()
+    client.store.set_trace_tag(
+        trace_ids[1], TraceTagKey.SPANS_LOCATION, SpansLocation.ARTIFACT_REPO
+    )
+
+    with (
+        patch.object(
+            client.store, "batch_get_trace_infos", wraps=client.store.batch_get_trace_infos
+        ) as mock_get_infos,
+        patch.object(
+            client.store, "batch_get_traces", wraps=client.store.batch_get_traces
+        ) as mock_get_traces,
+        patch.object(
+            TracingClient, "_download_spans_from_artifact_repo", return_value=None
+        ) as mock_download,
+    ):
+        assert client.batch_get_traces(trace_ids, experiment_ids=[other_experiment_id]) == []
+        mock_get_infos.assert_called_once_with(trace_ids, experiment_ids=[other_experiment_id])
+        mock_download.assert_not_called()
+
+        # Control: in their own experiment, both the DB-backed and artifact-backed reads happen.
+        traces = client.batch_get_traces(trace_ids, experiment_ids=[experiment_id])
+        assert [t.info.trace_id for t in traces] == trace_ids[:1]
+        mock_get_traces.assert_called_once_with(trace_ids[:1], None, experiment_ids=[experiment_id])
+        mock_download.assert_called_once()
+        assert mock_download.call_args.args[0].trace_id == trace_ids[1]
+
+
+def test_batch_get_traces_scopes_archive_and_fallback_reads_to_experiment_ids():
+    mock_store = Mock()
+    archived_info = TraceInfo(
+        trace_id="id1",
+        trace_location=TraceLocation.from_experiment_id("0"),
+        request_time=1000,
+        state=TraceState.OK,
+        tags={TraceTagKey.SPANS_LOCATION: SpansLocation.ARCHIVE_REPO},
+    )
+    mock_store.batch_get_trace_infos.return_value = [archived_info]
+    mock_store.batch_get_traces.return_value = ["trace1"]
+
+    with patch("mlflow.tracing.client._get_store", return_value=mock_store):
+        client = TracingClient()
+        assert client.batch_get_traces(["id1"], experiment_ids=["0"]) == ["trace1"]
+        mock_store.batch_get_trace_infos.assert_called_once_with(["id1"], experiment_ids=["0"])
+        mock_store.batch_get_traces.assert_called_once_with(["id1"], None, experiment_ids=["0"])
+
+        mock_store.reset_mock()
+        mock_store.batch_get_trace_infos.side_effect = MlflowNotImplementedException()
+        assert client.batch_get_traces(["id1"], experiment_ids=["0"]) == ["trace1"]
+        mock_store.batch_get_traces.assert_called_once_with(["id1"], None, experiment_ids=["0"])
 
 
 _REQUEST_CTX = contextvars.ContextVar("request_ctx", default=None)
@@ -864,3 +955,62 @@ def test_issue_client_forwards_extended_options():
             include_total_count=True,
             view="basic",
         )
+
+
+@pytest.mark.parametrize(
+    ("tracking_uri", "expected_server_uri"),
+    [
+        ("databricks://my-profile", "databricks://my-profile"),
+        ("http://localhost:5000", "databricks"),
+    ],
+)
+def test_volume_files_uses_databricks_credentials_for_the_tracking_uri(
+    tracking_uri, expected_server_uri
+):
+    with (
+        patch(
+            "mlflow.utils.databricks_utils.get_databricks_workspace_client_config"
+        ) as mock_config,
+        patch("databricks.sdk.WorkspaceClient") as mock_workspace_client,
+    ):
+        files = TracingClient(tracking_uri)._volume_files
+
+    mock_config.assert_called_once_with(expected_server_uri)
+    mock_workspace_client.assert_called_once_with(config=mock_config.return_value)
+    assert files is mock_workspace_client.return_value.files
+
+
+@pytest.mark.parametrize(
+    ("content_length", "expected"),
+    [
+        (2048, 2048),
+        # databricks-sdk 0.20.0 returns the header's value as a string.
+        ("2048", 2048),
+        (None, None),
+    ],
+)
+def test_get_volume_file_size_returns_an_int(content_length, expected):
+    files = Mock()
+    files.get_metadata.return_value.content_length = content_length
+
+    with patch.object(TracingClient, "_volume_files", files):
+        size = TracingClient("databricks")._get_volume_file_size(
+            "/Volumes/main/claims/photos/claim_1.png"
+        )
+
+    assert size == expected
+
+
+def test_download_volume_file_wraps_unexpected_errors():
+    client = TracingClient("databricks")
+    files = Mock()
+    files.download.side_effect = ConnectionError("connection reset")
+
+    with (
+        patch.object(TracingClient, "_volume_files", files),
+        pytest.raises(
+            MlflowException,
+            match="from the Unity Catalog Volume main.claims.photos: connection reset",
+        ),
+    ):
+        client._download_volume_file("/Volumes/main/claims/photos/claim_1.png")

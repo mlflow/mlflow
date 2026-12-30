@@ -1,6 +1,7 @@
 import { compact, keyBy } from 'lodash';
 import { useMemo } from 'react';
 import type { LoggedModelProto } from '../../../types';
+import { sortLoggedModelMetricsByRecency } from '../../../utils/MetricsUtils';
 import { getStableColorForRun } from '../../../utils/RunNameUtils';
 import type { RunsChartsRunData } from '../../runs-charts/components/RunsCharts.common';
 import { useExperimentLoggedModelListPageRowVisibilityContext } from './useExperimentLoggedModelListPageRowVisibility';
@@ -23,15 +24,18 @@ export const useExperimentLoggedModelsChartsData = (loggedModels: LoggedModelPro
                 displayName: model.info?.name ?? model.info?.model_id ?? 'Unknown',
                 images: {},
 
+                // `keyBy` keeps the last entry for each key, which is the latest one after sorting
                 metrics: keyBy(
-                  model.data?.metrics?.map(({ dataset_name, key, value, timestamp, step }) => ({
-                    // Instead of using plain metric key, we will use specific data access key generated based on metric key and dataset
-                    dataKey: getMetricByDatasetChartDataKey(key, dataset_name),
-                    key: key ?? '',
-                    value: value ?? 0,
-                    timestamp: timestamp ?? 0,
-                    step: step ?? 0,
-                  })),
+                  sortLoggedModelMetricsByRecency(model.data?.metrics).map(
+                    ({ dataset_name, key, value, timestamp, step }) => ({
+                      // Instead of using plain metric key, we will use specific data access key generated based on metric key and dataset
+                      dataKey: getMetricByDatasetChartDataKey(key, dataset_name),
+                      key: key ?? '',
+                      value: value ?? 0,
+                      timestamp: timestamp ?? 0,
+                      step: step ?? 0,
+                    }),
+                  ),
                   'dataKey',
                 ),
                 params: keyBy(

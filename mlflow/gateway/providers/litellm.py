@@ -11,11 +11,29 @@ from mlflow.gateway.providers.base import BaseProvider, PassthroughAction, Provi
 from mlflow.gateway.schemas import chat, embeddings
 from mlflow.gateway.utils import parse_sse_lines
 from mlflow.tracing.constant import TokenUsageKey
-from mlflow.utils.validation import (
-    GATEWAY_CREDENTIAL_KEYS,
-    GATEWAY_DESTINATION_KEYS,
-    GATEWAY_REGION_KEYS,
-)
+from mlflow.utils.validation import GATEWAY_DESTINATION_KEYS, GATEWAY_REGION_KEYS
+
+# Credential selectors can take precedence over configured keys or select credentials from
+# the server's filesystem. They belong to endpoint configuration, never inference payloads.
+# The ``oauth_*`` keys switch on litellm's client-credentials flow, which posts to a token
+# endpoint before the model call and replaces the configured API key with the token it returns.
+_LITELLM_CREDENTIAL_KEYS = frozenset({
+    "aws_access_key_id",
+    "aws_secret_access_key",
+    "aws_session_token",
+    "aws_session_name",
+    "aws_profile_name",
+    "aws_role_name",
+    "aws_web_identity_token",
+    "aws_external_id",
+    "aws_session_tags",
+    "vertex_credentials",
+    "vertex_ai_credentials",
+    "oauth_client_credentials",
+    "oauth_client_id",
+    "oauth_client_secret",
+    "oauth_scope",
+})
 
 
 def _usage_to_dict(usage: Any) -> dict[str, Any]:
@@ -156,7 +174,7 @@ class LiteLLMProvider(BaseProvider):
                 detail=f"The request must not set {', '.join(map(repr, caller_keys))}: the "
                 "upstream destination is fixed by the endpoint configuration.",
             )
-        if credential_keys := sorted(GATEWAY_CREDENTIAL_KEYS & set(payload)):
+        if credential_keys := sorted(_LITELLM_CREDENTIAL_KEYS & set(payload)):
             raise HTTPException(
                 status_code=400,
                 detail=f"The request must not set {', '.join(map(repr, credential_keys))}: "
@@ -244,11 +262,7 @@ class LiteLLMProvider(BaseProvider):
         )
         kwargs["stream"] = True
 
-        if self._enable_tracing:
-            if kwargs.get("stream_options") is None:
-                kwargs["stream_options"] = {"include_usage": True}
-            elif "include_usage" not in kwargs["stream_options"]:
-                kwargs["stream_options"]["include_usage"] = True
+        self._set_stream_usage_default(kwargs)
 
         response = await litellm.acompletion(**kwargs)
 
@@ -552,12 +566,7 @@ class LiteLLMProvider(BaseProvider):
 
     def _stream_openai_responses(self, kwargs: dict[str, Any]) -> AsyncIterable[Any]:
         """Stream OpenAI Response API responses."""
-        # Inject stream_options.include_usage=true to get usage in final chunk (only when tracing)
-        if self._enable_tracing:
-            if kwargs.get("stream_options") is None:
-                kwargs["stream_options"] = {"include_usage": True}
-            elif "include_usage" not in kwargs["stream_options"]:
-                kwargs["stream_options"]["include_usage"] = True
+        self._set_stream_usage_default(kwargs)
 
         async def stream_generator():
             import litellm
@@ -624,12 +633,7 @@ class LiteLLMProvider(BaseProvider):
 
     def _stream_openai_chat(self, kwargs: dict[str, Any]) -> AsyncIterable[Any]:
         """Stream OpenAI Chat Completions API responses."""
-        # Inject stream_options.include_usage=true to get usage in final chunk (only when tracing)
-        if self._enable_tracing:
-            if kwargs.get("stream_options") is None:
-                kwargs["stream_options"] = {"include_usage": True}
-            elif "include_usage" not in kwargs["stream_options"]:
-                kwargs["stream_options"]["include_usage"] = True
+        self._set_stream_usage_default(kwargs)
 
         async def stream_generator():
             import litellm

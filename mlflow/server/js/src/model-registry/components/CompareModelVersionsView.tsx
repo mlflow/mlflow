@@ -11,7 +11,16 @@ import { Link } from '../../common/utils/RoutingUtils';
 import { every, isEmpty, uniq } from 'lodash';
 import type { IntlShape } from 'react-intl';
 import { FormattedMessage, injectIntl } from 'react-intl';
-import { Switch, Tabs, useDesignSystemTheme } from '@databricks/design-system';
+import {
+  ChartLineIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  MinusSquareIcon,
+  PlusSquareIcon,
+  Switch,
+  Tabs,
+  useDesignSystemTheme,
+} from '@databricks/design-system';
 
 import { getParams, getRunInfo } from '../../experiment-tracking/reducers/Reducers';
 import '../../experiment-tracking/components/CompareRunView.css';
@@ -129,11 +138,11 @@ export class CompareModelVersionsViewImpl extends Component<
   };
 
   icons = {
-    plusIcon: <i className="fa fa-plus-square-o" />,
-    minusIcon: <i className="fa fa-minus-square-o" />,
-    downIcon: <i className="fa fa-caret-down" />,
-    rightIcon: <i className="fa fa-caret-right" />,
-    chartIcon: <i className="fa fa-line-chart padding-left-text" />,
+    plusIcon: <PlusSquareIcon />,
+    minusIcon: <MinusSquareIcon />,
+    downIcon: <ChevronDownIcon />,
+    rightIcon: <ChevronRightIcon />,
+    chartIcon: <ChartLineIcon className="padding-left-text" />,
   };
 
   onToggleClick = (active: any) => {

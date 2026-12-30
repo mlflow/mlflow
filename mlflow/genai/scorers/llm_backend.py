@@ -25,6 +25,7 @@ from mlflow.genai.judges.constants import (
     _DATABRICKS_DEFAULT_JUDGE_MODEL,
 )
 from mlflow.genai.utils.gateway_utils import get_gateway_caller_headers
+from mlflow.genai.utils.llm_utils import _adapt_chat_params
 from mlflow.metrics.genai.model_utils import (
     _call_llm_provider_api,
     _get_provider_instance,
@@ -245,7 +246,7 @@ class ScorerLLMClient:
             self._provider,
             self._model_name,
             messages=messages,
-            eval_parameters=kwargs or None,
+            eval_parameters=_adapt_chat_params(self._provider, self._model_name, kwargs) or None,
             response_format=response_format_dict,
             **gateway_kwargs,
         )

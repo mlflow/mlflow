@@ -685,6 +685,20 @@ def test_upload_archived_trace_data_bytes(local_artifact_repo):
     assert restored.to_dict() == trace_data.to_dict()
 
 
+def test_upload_archived_trace_data_file_honors_bytes_override(tmp_path):
+    uploads = []
+
+    class BytesOnlyRepository(LocalArtifactRepository):
+        def upload_archived_trace_data_bytes(self, data):
+            uploads.append(data)
+
+    archive_file = tmp_path / TRACE_ARCHIVAL_FILENAME
+    archive_file.write_bytes(b"protobuf-bytes")
+    BytesOnlyRepository(tmp_path.as_uri())._upload_archived_trace_data_file(archive_file)
+
+    assert uploads == [b"protobuf-bytes"]
+
+
 @pytest.fixture
 def external_secret_dir(tmp_path):
     secret_dir = tmp_path.parent / "secrets_outside"

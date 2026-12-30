@@ -2,7 +2,7 @@
  * Tag key validation aligned with MLflow backend (utils/validation.py).
  * Backend allows: alphanumerics, underscores (_), dashes (-), periods (.),
  * spaces ( ), colons (:) and slashes (/). Keys must not start with "/",
- * must not be "." or start with "..".
+ * must not be "." or "..", and must not start with "../".
  * Path-like patterns (e.g. "/.", "/..", "//") are not validated here; the backend
  * will reject invalid keys and the UI displays the backend error message.
  */
@@ -22,7 +22,7 @@ export function isValidTagKey(key: string): boolean {
   if (key === '') return true;
   if (!TAG_KEY_ALLOWED_CHARS_REGEX.test(key)) return false;
   if (key.startsWith('/')) return false;
-  if (key === '.') return false;
-  if (key.startsWith('..')) return false;
+  if (key === '.' || key === '..') return false;
+  if (key.startsWith('../')) return false;
   return true;
 }

@@ -222,12 +222,12 @@ export const GenAIOverviewIssueSeverityChart = ({
             />
           )}
         </TraceRequestsBarChart>
-        <div css={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: theme.spacing.sm }}>
+        <div css={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 'var(--db-space-2)' }}>
           {legendItems.map(({ label, color }) => (
-            <div key={label} css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.xs }}>
+            <div key={label} css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-1)' }}>
               <span
                 aria-hidden="true"
-                css={{ width: theme.spacing.sm, height: theme.spacing.sm, borderRadius: 1, backgroundColor: color }}
+                css={{ width: 'var(--db-size-2)', height: 'var(--db-size-2)', borderRadius: 1, backgroundColor: color }}
               />
               <Typography.Text color="secondary" size="sm">
                 {label}

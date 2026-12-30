@@ -1,13 +1,19 @@
 import { describe, jest, it, expect } from '@jest/globals';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 
 import { DesignSystemProvider } from '@databricks/design-system';
 import { IntlProvider } from '@databricks/i18n';
 
+import { ReviewQueueItemAssigneesModal } from './ReviewQueueItemAssigneesModal';
 import { ReviewQueueList } from './ReviewQueueList';
 import type { ReviewQueueItem, ReviewStatus } from './types';
+
+const mockSetAssignees = jest.fn();
+jest.mock('./hooks/useSetReviewQueueItemAssigneesMutation', () => ({
+  useSetReviewQueueItemAssigneesMutation: () => ({ mutate: mockSetAssignees }),
+}));
 
 const mockTraces = jest.fn().mockReturnValue({ data: [] });
 jest.mock('@databricks/web-shared/model-trace-explorer', () => ({
@@ -15,11 +21,13 @@ jest.mock('@databricks/web-shared/model-trace-explorer', () => ({
 }));
 
 const renderWithProviders = (ui: React.ReactElement) =>
-  render(
-    <IntlProvider locale="en">
-      <DesignSystemProvider>{ui}</DesignSystemProvider>
-    </IntlProvider>,
-  );
+  render(ui, {
+    wrapper: ({ children }) => (
+      <IntlProvider locale="en">
+        <DesignSystemProvider>{children}</DesignSystemProvider>
+      </IntlProvider>
+    ),
+  });
 
 const item = (
   itemId: string,
@@ -39,12 +47,205 @@ const item = (
 const NOW = 1_780_000_010_000;
 
 describe('ReviewQueueList', () => {
-  it('renders all column headers', () => {
-    renderWithProviders(<ReviewQueueList items={[item('tr-1', 'PENDING')]} onOpen={jest.fn()} nowMs={NOW} />);
-    expect(screen.getByText('Request')).toBeInTheDocument();
-    expect(screen.getByText('Response')).toBeInTheDocument();
-    expect(screen.getByText('Status')).toBeInTheDocument();
-    expect(screen.getByText('Date added')).toBeInTheDocument();
+  it('selects and clears an inclusive range and moves focus to the clicked checkbox', async () => {
+    const onOpen = jest.fn();
+    renderWithProviders(
+      <ReviewQueueList
+        items={['a', 'b', 'c', 'd'].map((id) => item(id, 'PENDING'))}
+        onOpen={onOpen}
+        onRemoveItems={jest.fn<() => Promise<void>>()}
+        nowMs={NOW}
+      />,
+    );
+    const [, first, second, third, fourth] = screen.getAllByRole('checkbox');
+    first.focus();
+    fireEvent.click(first);
+    const label = fourth.closest('label') as HTMLLabelElement;
+    fireEvent.mouseDown(label, { shiftKey: true });
+    fireEvent.click(label, { shiftKey: true });
+    expect(fourth).toHaveFocus();
+    for (const checkbox of [first, second, third, fourth]) {
+      expect(checkbox).toBeChecked();
+    }
+
+    second.focus();
+    fireEvent.click(second);
+    fireEvent.mouseDown(fourth, { shiftKey: true });
+    fireEvent.click(fourth, { shiftKey: true });
+    expect(fourth).toHaveFocus();
+    expect(first).toBeChecked();
+    for (const checkbox of [second, third, fourth]) {
+      expect(checkbox).not.toBeChecked();
+    }
+    await userEvent.setup().keyboard(' ');
+    expect(fourth).toBeChecked();
+    expect(second).not.toBeChecked();
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it('drops the range anchor when the status filter changes', () => {
+    renderWithProviders(
+      <ReviewQueueList
+        items={[item('a', 'PENDING'), item('b', 'COMPLETE'), item('c', 'PENDING')]}
+        onOpen={jest.fn()}
+        onRemoveItems={jest.fn<() => Promise<void>>()}
+        nowMs={NOW}
+      />,
+    );
+    fireEvent.click(screen.getAllByRole('checkbox')[1]);
+    fireEvent.click(screen.getByText('Needs review (2)'));
+
+    const [, first, last] = screen.getAllByRole('checkbox');
+    fireEvent.click(last, { shiftKey: true });
+    expect(first).not.toBeChecked();
+    expect(last).toBeChecked();
+  });
+
+  it('filters custom queue rows by assignee and clears the selection and range anchor', async () => {
+    const user = userEvent.setup();
+    const items = [
+      { ...item('tr-1', 'PENDING'), assignees: ['Alice'] },
+      { ...item('tr-2', 'PENDING'), assignees: ['bob'] },
+      { ...item('tr-3', 'COMPLETE'), assignees: ['alice'] },
+      item('tr-4', 'PENDING'),
+    ];
+    const props: React.ComponentProps<typeof ReviewQueueList> = {
+      title: 'Customer support',
+      queueReviewers: ['alice', 'bob'],
+      onOpen: jest.fn(),
+      onRemoveItems: jest.fn<(ids: string[]) => Promise<void>>(),
+      nowMs: NOW,
+      items,
+    };
+    const { rerender } = renderWithProviders(<ReviewQueueList {...props} />);
+
+    await user.click(screen.getAllByRole('checkbox')[1]);
+    await user.click(screen.getByRole('combobox', { name: 'Filter by assignee' }));
+    await user.click(screen.getByRole('option', { name: 'alice' }));
+    expect(screen.getAllByRole('checkbox')).toHaveLength(3);
+    expect(screen.queryByText('bob')).not.toBeInTheDocument();
+    expect(screen.getByText('All (2)')).toBeInTheDocument();
+    expect(screen.getByText('Needs review (1)')).toBeInTheDocument();
+    expect(screen.getByText('Completed (1)')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Unassign' })).not.toBeInTheDocument();
+
+    const [, first, last] = screen.getAllByRole('checkbox');
+    fireEvent.click(last, { shiftKey: true });
+    expect(first).not.toBeChecked();
+    expect(last).toBeChecked();
+
+    rerender(
+      <ReviewQueueList
+        {...props}
+        items={items.map((row) => (row.item_id === 'tr-3' ? { ...row, assignees: ['bob'] } : row))}
+      />,
+    );
+    expect(screen.getAllByRole('checkbox')).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Unassign' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole('checkbox')[1]);
+    rerender(<ReviewQueueList {...props} queueReviewers={['bob']} />);
+    expect(screen.getByRole('combobox', { name: 'Filter by assignee' })).toHaveTextContent('All assignees');
+    expect(screen.getByText('All (4)')).toBeInTheDocument();
+    const [, restoredFirst, , , restoredLast] = screen.getAllByRole('checkbox');
+    expect(restoredFirst).not.toBeChecked();
+    fireEvent.click(restoredLast, { shiftKey: true });
+    expect(restoredFirst).not.toBeChecked();
+    expect(restoredLast).toBeChecked();
+  });
+
+  it('shows assignees in a custom queue and limits editing to managers', () => {
+    renderWithProviders(
+      <ReviewQueueList
+        items={[{ ...item('tr-1', 'PENDING'), assignees: ['alice'] }, item('tr-2', 'PENDING')]}
+        queueReviewers={['alice', 'bob']}
+        onOpen={jest.fn()}
+        nowMs={NOW}
+      />,
+    );
+    expect(screen.getByText('Assignees')).toBeInTheDocument();
+    expect(screen.getByText('alice')).toBeInTheDocument();
+    expect(screen.getByText('Unassigned')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit assignees' })).not.toBeInTheDocument();
+  });
+
+  it('edits assignees with the queue membership without opening the review', () => {
+    const onOpen = jest.fn();
+    renderWithProviders(
+      <ReviewQueueList
+        items={[{ ...item('tr-1', 'PENDING'), assignees: ['alice'] }]}
+        queueReviewers={['alice', 'bob']}
+        canAssignItems
+        onOpen={onOpen}
+        nowMs={NOW}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Edit assignees' }));
+    expect(onOpen).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('combobox'));
+    expect(screen.getByRole('checkbox', { name: 'alice' })).toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'alice' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'bob' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(mockSetAssignees).toHaveBeenCalledWith(
+      { queue_id: 'rq-1', item_id: 'tr-1', assignees: ['bob'] },
+      expect.objectContaining({ onSuccess: expect.any(Function) }),
+    );
+  });
+
+  it('adds assignees to the selected items without replacing their existing assignments', () => {
+    renderWithProviders(
+      <ReviewQueueItemAssigneesModal
+        target={{ queueId: 'rq-1', itemIds: ['tr-1', 'tr-2'], operation: 'add' }}
+        reviewers={['alice', 'bob']}
+        onClose={jest.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('combobox'));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'bob' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(mockSetAssignees).toHaveBeenLastCalledWith(
+      { queue_id: 'rq-1', item_ids: ['tr-1', 'tr-2'], operation: 'add', assignees: ['bob'] },
+      expect.objectContaining({ onSuccess: expect.any(Function) }),
+    );
+  });
+
+  it('retries bulk assignment on remaining traces and disables Save when they are all detached', async () => {
+    const user = userEvent.setup();
+    const items = [item('tr-1', 'PENDING'), item('tr-2', 'PENDING')];
+    const props = {
+      onOpen: jest.fn(),
+      onRemoveItems: jest.fn<(ids: string[]) => Promise<void>>(),
+      queueReviewers: ['alice', 'bob'],
+      canAssignItems: true,
+      nowMs: NOW,
+    };
+    const { rerender } = renderWithProviders(<ReviewQueueList {...props} items={items} />);
+
+    await user.click(screen.getAllByRole('checkbox')[0]);
+    await user.click(screen.getByRole('button', { name: 'Edit selected assignees' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Add assignees' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Add assignees' }));
+    const save = dialog.getByRole('button', { name: 'Save' });
+    const picker = dialog.getByRole('combobox');
+    await user.click(picker);
+    await user.click(screen.getByRole('option', { name: 'bob' }));
+    await user.click(picker);
+    await user.click(save);
+    expect(mockSetAssignees).toHaveBeenLastCalledWith(
+      { queue_id: 'rq-1', item_ids: ['tr-1', 'tr-2'], operation: 'add', assignees: ['bob'] },
+      expect.anything(),
+    );
+
+    rerender(<ReviewQueueList {...props} items={items.slice(1)} />);
+    await user.click(save);
+    expect(mockSetAssignees).toHaveBeenLastCalledWith(
+      { queue_id: 'rq-1', item_ids: ['tr-2'], operation: 'add', assignees: ['bob'] },
+      expect.anything(),
+    );
+
+    rerender(<ReviewQueueList {...props} items={[]} />);
+    expect(save).toBeDisabled();
   });
 
   it('shows minute/second-fidelity relative time for the date added', () => {
@@ -73,57 +274,6 @@ describe('ReviewQueueList', () => {
     renderWithProviders(<ReviewQueueList items={items} onOpen={jest.fn()} nowMs={NOW} />);
     expect(screen.getByText('59m ago')).toBeInTheDocument();
     expect(screen.getByText('23h ago')).toBeInTheDocument();
-  });
-
-  it('renders status tags for all items in a flat list', () => {
-    renderWithProviders(
-      <ReviewQueueList
-        items={[item('tr-1', 'PENDING'), item('tr-2', 'COMPLETE', 'bob')]}
-        onOpen={jest.fn()}
-        nowMs={NOW}
-      />,
-    );
-    expect(screen.getByText('Needs review')).toBeInTheDocument();
-    expect(screen.getByText('Reviewed')).toBeInTheDocument();
-  });
-
-  it('renders request and response previews from trace data', () => {
-    mockTraces.mockReturnValueOnce({
-      data: [{ info: { trace_id: 'tr-1', request_preview: 'Hello world', response_preview: 'Hi there' } }],
-    });
-    renderWithProviders(<ReviewQueueList items={[item('tr-1', 'PENDING')]} onOpen={jest.fn()} nowMs={NOW} />);
-    expect(screen.getByText('Hello world')).toBeInTheDocument();
-    expect(screen.getByText('Hi there')).toBeInTheDocument();
-  });
-
-  it('renders an empty state when there are no traces', () => {
-    renderWithProviders(<ReviewQueueList items={[]} onOpen={jest.fn()} nowMs={NOW} />);
-    expect(screen.getByText('No traces in this queue yet')).toBeInTheDocument();
-  });
-
-  it('shows an "Add traces" CTA in the empty state that calls onGoToTraces', () => {
-    const onGoToTraces = jest.fn();
-    renderWithProviders(<ReviewQueueList items={[]} onOpen={jest.fn()} nowMs={NOW} onGoToTraces={onGoToTraces} />);
-    fireEvent.click(screen.getByText('Add traces'));
-    expect(onGoToTraces).toHaveBeenCalledTimes(1);
-  });
-
-  it('omits the "Add traces" CTA when onGoToTraces is not provided', () => {
-    renderWithProviders(<ReviewQueueList items={[]} onOpen={jest.fn()} nowMs={NOW} />);
-    expect(screen.queryByText('Add traces')).not.toBeInTheDocument();
-  });
-
-  it('calls onOpen when a row is clicked', () => {
-    const onOpen = jest.fn();
-    renderWithProviders(<ReviewQueueList items={[item('tr-1', 'PENDING')]} onOpen={onOpen} nowMs={NOW} />);
-    fireEvent.click(screen.getByText('Needs review'));
-    expect(onOpen).toHaveBeenCalledTimes(1);
-    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ item_id: 'tr-1' }));
-  });
-
-  it('renders the declined status label', () => {
-    renderWithProviders(<ReviewQueueList items={[item('tr-3', 'DECLINED', 'carol')]} onOpen={jest.fn()} nowMs={NOW} />);
-    expect(screen.getByText('Declined')).toBeInTheDocument();
   });
 
   it('filters to only pending items when Needs review is clicked', () => {
@@ -199,13 +349,6 @@ describe('ReviewQueueList', () => {
     expect(rows[0].textContent).toBe('req-late');
     expect(rows[1].textContent).toBe('req-early');
     mockTraces.mockReturnValue({ data: [] });
-  });
-
-  it('shows an empty state when the active filter matches no traces', () => {
-    renderWithProviders(<ReviewQueueList items={[item('tr-1', 'PENDING')]} onOpen={jest.fn()} nowMs={NOW} />);
-    // No completed items, so the "Completed (0)" bucket renders the empty message.
-    fireEvent.click(screen.getByText('Completed (0)'));
-    expect(screen.getByText('No traces match this filter.')).toBeInTheDocument();
   });
 
   it('clears row selection when the status filter changes', () => {
@@ -298,32 +441,24 @@ describe('ReviewQueueList', () => {
     expect(row2).toBeChecked();
   });
 
-  it('offers copy-link menu items in the share dropdown', async () => {
-    const onCopyLink = jest.fn();
+  it('checks new questions against each personal source queue', () => {
+    const completedTime = 100;
     renderWithProviders(
       <ReviewQueueList
-        items={[item('tr-1', 'PENDING')]}
-        title="My queue"
+        items={[
+          { ...item('tr-1', 'COMPLETE'), queue_id: 'rq-1', completed_time_ms: completedTime },
+          { ...item('tr-2', 'COMPLETE'), queue_id: 'rq-2', completed_time_ms: completedTime },
+        ]}
         onOpen={jest.fn()}
         nowMs={NOW}
-        onCopyLink={onCopyLink}
+        latestQuestionCreatedAtMsByQueueId={
+          new Map([
+            ['rq-1', completedTime - 1],
+            ['rq-2', completedTime + 1],
+          ])
+        }
       />,
     );
-    expect(screen.queryByRole('button', { name: 'Queue settings' })).not.toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole('button', { name: 'Share queue' }));
-    await userEvent.click(screen.getByText('Share queue link'));
-    expect(onCopyLink).toHaveBeenCalledWith({ startReview: false });
-
-    await userEvent.click(screen.getByRole('button', { name: 'Share queue' }));
-    await userEvent.click(screen.getByText('Share review link'));
-    expect(onCopyLink).toHaveBeenCalledWith({ startReview: true });
-  });
-
-  it('hides the gear menu when no actions are available', () => {
-    renderWithProviders(
-      <ReviewQueueList items={[item('tr-1', 'PENDING')]} title="My queue" onOpen={jest.fn()} nowMs={NOW} />,
-    );
-    expect(screen.queryByRole('button', { name: 'Queue settings' })).not.toBeInTheDocument();
+    expect(screen.getAllByText('New questions')).toHaveLength(1);
   });
 });

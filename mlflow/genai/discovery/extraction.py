@@ -15,6 +15,7 @@ from mlflow.genai.discovery.constants import (
     FAILURE_LABEL_SYSTEM_PROMPT,
 )
 from mlflow.genai.discovery.entities import _ConversationAnalysis, _TriageResult
+from mlflow.genai.judges.constants import _AFFIRMATIVE_VALUES, _NEGATIVE_VALUES
 from mlflow.genai.utils.llm_utils import _call_llm, _TokenCounter
 from mlflow.tracing.constant import AssessmentMetadataKey, TraceMetadataKey
 
@@ -316,17 +317,37 @@ def extract_failure_labels(
     return labels, label_to_analysis
 
 
-def _parse_assessment_value(value) -> tuple[bool, list[str]]:
+def _read_passed(value) -> bool | None:
+    """Read a pass/fail verdict, or ``None`` when the value doesn't say which.
+
+    A string is read by its word through the judges' shared verdict vocabulary, so ``"no"``
+    (a ``CategoricalRating``), a judge's ``"false"``, ``"fail"`` or ``"0"`` is a failure rather
+    than a truthy non-empty string.
+    """
+    if isinstance(value, (bool, int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in _AFFIRMATIVE_VALUES:
+            return True
+        if normalized in _NEGATIVE_VALUES:
+            return False
+    return None
+
+
+def _parse_assessment_value(value) -> tuple[bool | None, list[str]]:
     """Parse a feedback value into (passed, categories).
 
-    Handles both simple bool values and dict[str, str] structured output
-    with "passed" and "categories" keys.
+    Handles bool, number, and verdict-word string values (yes/no, true/false, pass/fail, 1/0,
+    ...), and dict[str, str] structured output with "passed" and "categories" keys. ``passed``
+    is ``None`` when the value has no readable verdict, such as a dict without "passed" or an
+    unknown word.
     """
     if isinstance(value, dict):
-        passed = str(value.get("passed", "true")).lower() == "true"
-        cats = [c.strip() for c in value.get("categories", "").split(",") if c.strip()]
+        passed = _read_passed(value.get("passed"))
+        cats = [c.strip() for c in str(value.get("categories") or "").split(",") if c.strip()]
         return passed, cats
-    return bool(value), []
+    return _read_passed(value), []
 
 
 def _counts_for_run(assessment, run_id: str | None) -> bool:
@@ -357,13 +378,15 @@ def extract_failing_traces(
     assessments to find failures.
 
     ``scorer_names`` can be a single scorer name or a list. A trace is
-    considered failing if ANY scorer's most-recent Feedback has a falsy
-    value, and rationales from all failing scorers are combined.
+    considered failing if ANY scorer's most-recent Feedback reads as a
+    failure (``False``, ``0``, or a negative word such as ``"no"``, ``"false"`` or ``"fail"``),
+    and rationales from all failing scorers are combined.
 
     A scorer that errored says nothing about the trace: the judge failed, so the trace is
-    recorded as a scorer problem rather than classified. A scorer that returned no value
-    leaves the trace unclassified. Neither is a pass, and both are counted so a run cannot
-    report a clean scan over a sample it never judged.
+    recorded as a scorer problem rather than classified. A scorer that returned no value, or a
+    value with no readable verdict (a dict without "passed", or a word outside the judges'
+    verdict vocabulary), leaves the trace unclassified. Neither is a pass, and both are counted
+    so a run cannot report a clean scan over a sample it never judged.
 
     With ``run_id``, only the verdicts that run logged count, plus any a human gave. A trace
     keeps every earlier run's verdicts, so without it a trace this run didn't judge is read on a
@@ -415,8 +438,11 @@ def extract_failing_traces(
                 continue
             if assessment.value is None:
                 continue
-            judged = True
             passed, cats = _parse_assessment_value(assessment.value)
+            # A value with no readable verdict is treated like no value: not a pass.
+            if passed is None:
+                continue
+            judged = True
             row_categories.extend(cats)
             if not passed:
                 is_failing = True

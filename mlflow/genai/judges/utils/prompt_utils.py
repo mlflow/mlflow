@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, get_origin
 
+import pydantic
+
 from mlflow.exceptions import MlflowException
+from mlflow.genai.utils.message_utils import pydantic_to_response_format
 from mlflow.protos.databricks_pb2 import BAD_REQUEST
 
 if TYPE_CHECKING:
@@ -30,11 +34,23 @@ def format_prompt(prompt: str, **values) -> str:
     return pattern.sub(lambda match: str(values[match.group(1)]), prompt)
 
 
+def is_pydantic_model_type(t: Any) -> bool:
+    return isinstance(t, type) and issubclass(t, pydantic.BaseModel) and t is not pydantic.BaseModel
+
+
 def format_type(value_type: Any) -> str:
     if value_type in (str, int, float, bool):
         return value_type.__name__
     elif get_origin(value_type) is Literal:
         return str(value_type).replace("typing.", "")
+    elif is_pydantic_model_type(value_type):
+        # Spell out the structure for models that don't get the schema as a response_format.
+        # Use the strict schema so the prompt agrees with the response_format that is sent.
+        # Wrap in an object: a recursive model's root is a bare $ref, and the strict-schema
+        # pass would drop the sibling $defs it points to.
+        wrapper = pydantic.create_model("ResponseFormat", result=(value_type, ...))
+        schema = pydantic_to_response_format(wrapper)["json_schema"]["schema"]
+        return f"JSON value matching the result property of this schema: {json.dumps(schema)}"
     # dict and list
     return str(value_type)
 

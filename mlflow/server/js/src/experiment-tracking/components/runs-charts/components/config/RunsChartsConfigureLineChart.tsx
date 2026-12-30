@@ -571,7 +571,8 @@ export const RunsChartsConfigureLineChart = ({
           </Radio.Group>
         )}
       </RunsChartsConfigureField>
-      {state.xAxisKey === RunsChartsLineChartXAxisType.STEP && (
+      {(state.xAxisKey === RunsChartsLineChartXAxisType.STEP ||
+        state.xAxisKey === RunsChartsLineChartXAxisType.METRIC) && (
         <>
           <RunsChartsConfigureField title="X-axis scale" compact>
             <div css={{ display: 'flex', gap: theme.spacing.sm }}>

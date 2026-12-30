@@ -27,13 +27,13 @@ or `llm/v1/chat`, you can skip this step.
 mlflow gateway start --config-path config.yaml --port 7000
 ```
 
-### Step 2: Connect the MLflow AI Gateway to your MLflow Tracking Server
+### Step 2: Connect the MLflow AI Gateway to your MLflow server
 
 The prompt engineering UI also requires a connection between the MLflow AI Gateway and the MLflow
-Tracking Server. To connect the MLflow AI Gateway with the MLflow Tracking Server, simply set the
+server. To connect the MLflow AI Gateway with the MLflow server, simply set the
 `MLFLOW_DEPLOYMENTS_TARGET` environment variable in the environment where the server is running and
 restart the server. For example, if the MLflow AI Gateway is running at `http://localhost:7000`, you
-can start an MLflow Tracking Server in a shell on your local machine and connect it to the
+can start an MLflow server in a shell on your local machine and connect it to the
 MLflow AI Gateway using the <APILink fn="mlflow.server.cli" hash="mlflow-server">mlflow server</APILink> command as follows:
 
 ```bash

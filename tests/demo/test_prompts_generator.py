@@ -3,7 +3,10 @@ import pytest
 from mlflow.demo.base import DEMO_PROMPT_PREFIX, DemoFeature, DemoResult
 from mlflow.demo.data import DEMO_PROMPTS
 from mlflow.demo.generators.prompts import PromptsDemoGenerator
-from mlflow.genai.prompts import load_prompt, search_prompts
+from mlflow.exceptions import MlflowException
+from mlflow.genai.prompts import load_prompt, register_prompt, search_prompts
+from mlflow.protos.databricks_pb2 import PERMISSION_DENIED
+from mlflow.tracking.client import MlflowClient
 
 
 @pytest.fixture
@@ -82,6 +85,21 @@ def test_data_exists_true_after_generate():
     assert generator._data_exists() is True
 
 
+def test_data_exists_checks_later_prompts_after_lookup_failure(monkeypatch):
+    generator = PromptsDemoGenerator()
+    generator.generate()
+    original_get_prompt = MlflowClient.get_prompt
+
+    def get_prompt(self, name, *args, **kwargs):
+        if name == DEMO_PROMPTS[0].name:
+            raise MlflowException("Permission denied", error_code=PERMISSION_DENIED)
+        return original_get_prompt(self, name, *args, **kwargs)
+
+    monkeypatch.setattr(MlflowClient, "get_prompt", get_prompt)
+
+    assert generator._data_exists() is True
+
+
 def test_delete_demo_removes_prompts():
     generator = PromptsDemoGenerator()
     generator.generate()
@@ -90,6 +108,30 @@ def test_delete_demo_removes_prompts():
     generator.delete_demo()
 
     assert generator._data_exists() is False
+
+
+def test_delete_demo_keeps_other_prompts_with_demo_prefix():
+    other_name = f"{DEMO_PROMPT_PREFIX}.team-notes"
+    register_prompt(name=other_name, template="Hello {{name}}")
+    generator = PromptsDemoGenerator()
+    assert generator._data_exists() is False
+
+    generator.generate()
+    generator.delete_demo()
+
+    assert generator._data_exists() is False
+    assert load_prompt(other_name, version=1).template == "Hello {{name}}"
+
+
+def test_stale_version_cleanup_keeps_other_prompts_with_demo_prefix(prompts_generator):
+    other_name = f"{DEMO_PROMPT_PREFIX}.team-notes"
+    register_prompt(name=other_name, template="Hello {{name}}")
+    prompts_generator.generate()
+
+    assert prompts_generator.is_generated() is False
+
+    assert load_prompt(other_name, version=1).template == "Hello {{name}}"
+    assert all(MlflowClient().get_prompt(p.name) is None for p in DEMO_PROMPTS)
 
 
 def test_prompts_have_demo_tag():

@@ -4,13 +4,26 @@ import { Alert, Modal, Typography, useDesignSystemTheme } from '@databricks/desi
 import { FormattedMessage } from '@databricks/i18n';
 
 import { useModelTraceExplorerRunJudgesContext } from '../contexts/RunJudgesContext';
-import { CodeSnippetRenderMode, type AssessmentError } from '../ModelTrace.types';
+import { CodeSnippetRenderMode, type AssessmentError, type FeedbackAssessment } from '../ModelTrace.types';
 import { ModelTraceExplorerCodeSnippet } from '../ModelTraceExplorerCodeSnippet';
+import { useModelTraceExplorerViewState } from '../ModelTraceExplorerViewStateContext';
+import { useModelTraceExplorerViewState as useV2ModelTraceExplorerViewState } from '../v2/ModelTraceExplorerViewStateContext';
 
-export const FeedbackErrorItem = ({ error }: { error: AssessmentError }) => {
+export const FeedbackErrorItem = ({
+  error,
+  assessment,
+}: {
+  error: AssessmentError;
+  assessment?: FeedbackAssessment;
+}) => {
   const { theme } = useDesignSystemTheme();
   const [isModalVisible, setIsModalVisible] = useState(false);
-  const { formatErrorMessage } = useModelTraceExplorerRunJudgesContext();
+  const { formatErrorMessage, renderRerunScorerButton } = useModelTraceExplorerRunJudgesContext();
+  const { rootNode: legacyRootNode } = useModelTraceExplorerViewState();
+  const { rootNode: v2RootNode } = useV2ModelTraceExplorerViewState();
+  // Both drawers render this shared error card.
+  const rootNode = v2RootNode ?? legacyRootNode;
+  const rootSpanId = rootNode ? String(rootNode.key) : undefined;
 
   // Prefer a feature-provided, user-facing message (e.g. "rewrite without {{ trace }}") over the
   // raw backend detail. The raw text and stack trace remain available via "View stack trace".
@@ -37,6 +50,7 @@ export const FeedbackErrorItem = ({ error }: { error: AssessmentError }) => {
                 />
               </Typography.Link>
             )}
+            {assessment && renderRerunScorerButton?.({ assessment, rootSpanId })}
           </div>
         }
       />

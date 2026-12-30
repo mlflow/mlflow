@@ -16,6 +16,8 @@ export interface ReorderableTraceColumnOption extends GenericColumnOption {
   reorderLabel: string;
   /** Locks visibility while leaving the column available for reordering. */
   disabled?: boolean;
+  /** Keeps a fixed column outside pointer and keyboard reordering. */
+  reorderDisabled?: boolean;
 }
 
 export interface ReorderableTraceColumnListProps {
@@ -47,10 +49,11 @@ const ReorderableTraceColumnItem = ({
   const { theme } = useDesignSystemTheme();
   const { attributes, listeners, setActivatorNodeRef, setNodeRef, transform, transition, isDragging } = useSortable({
     id: column.id,
+    disabled: column.reorderDisabled,
   });
 
   const handleKeyboardReorder = (event: React.KeyboardEvent) => {
-    if (!event.ctrlKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) {
+    if (column.reorderDisabled || !event.ctrlKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) {
       return;
     }
     const targetIndex = event.key === 'ArrowUp' ? index - 1 : index + 1;
@@ -77,7 +80,7 @@ const ReorderableTraceColumnItem = ({
         componentId={componentId}
         checked={checked}
         disabled={column.disabled}
-        aria-keyshortcuts="Control+ArrowUp Control+ArrowDown"
+        aria-keyshortcuts={column.reorderDisabled ? undefined : 'Control+ArrowUp Control+ArrowDown'}
         css={{ flex: 1 }}
         onKeyDown={handleKeyboardReorder}
         onSelect={(event) => {
@@ -94,6 +97,7 @@ const ReorderableTraceColumnItem = ({
         type="tertiary"
         icon={<DragIcon css={{ color: theme.colors.textSecondary }} />}
         aria-label={column.reorderLabel}
+        disabled={column.reorderDisabled}
         ref={setActivatorNodeRef}
         css={{
           cursor: 'grab',
@@ -124,10 +128,17 @@ export const ReorderableTraceColumnList = ({
     }),
   );
   const visible = new Set(visibleColumns);
-  const columnOrder = columns.map(({ id }) => id);
+  const columnOrder = columns.filter((column) => !column.reorderDisabled).map(({ id }) => id);
 
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
-    if (over !== null && active.id !== over.id && typeof active.id === 'string' && typeof over.id === 'string') {
+    if (
+      over !== null &&
+      active.id !== over.id &&
+      typeof active.id === 'string' &&
+      typeof over.id === 'string' &&
+      columnOrder.includes(active.id) &&
+      columnOrder.includes(over.id)
+    ) {
       onReorderColumn(active.id, over.id);
     }
   };
@@ -140,13 +151,13 @@ export const ReorderableTraceColumnList = ({
       onDragEnd={handleDragEnd}
     >
       <SortableContext items={columnOrder} strategy={verticalListSortingStrategy}>
-        {columns.map(({ componentId, ...column }, index) => (
+        {columns.map(({ componentId, ...column }) => (
           <ReorderableTraceColumnItem
             key={column.id}
             column={column}
             componentId={componentId}
             checked={column.disabled ? true : visible.has(column.id)}
-            index={index}
+            index={columnOrder.indexOf(column.id)}
             columnOrder={columnOrder}
             onToggleColumn={onToggleColumn}
             onReorderColumn={onReorderColumn}

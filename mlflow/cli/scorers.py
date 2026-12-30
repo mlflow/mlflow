@@ -1,74 +1,23 @@
 import json
+import sys
+from contextlib import redirect_stdout
 from typing import Any, Literal
 
 import click
-from pydantic_core import PydanticUndefined
 
 from mlflow.environment_variables import MLFLOW_EXPERIMENT_ID
 from mlflow.genai.judges import make_judge
 from mlflow.genai.scorers import list_scorers as list_scorers_api
-from mlflow.genai.scorers.builtin_scorers import (
-    BuiltInScorer,
-    SessionLevelScorer,
-    _get_all_concrete_builtin_scorers,
-)
+from mlflow.genai.scorers.builtin_scorers import _builtin_scorer_catalog
 from mlflow.mcp.decorator import mlflow_mcp
 from mlflow.utils.string_utils import _create_table
-
-# Fields shared by all built-in scorers (name, description, required_columns,
-# inference_params, extra_headers). Excluded when deriving the constructor arguments a
-# specific scorer requires, so only scorer-specific required fields (e.g. Guidelines'
-# ``guidelines``) are reported.
-_SHARED_SCORER_FIELDS = set(BuiltInScorer.model_fields)
-
-
-def _builtin_scorer_catalog() -> list[dict[str, Any]]:
-    """Describe every built-in scorer by reading its class, without instantiating it.
-
-    ``get_all_scorers()`` only returns scorers instantiable with no arguments, so
-    scorers with required constructor arguments (``Guidelines``, ``RegexMatch``,
-    ``ResponseLength``, ``ConversationalGuidelines``) never appear. Reading fields off
-    the class instead surfaces all of them, along with the data contract and the
-    arguments needed to construct each one.
-
-    Reports the statically declared requirements only. Some scorers enforce
-    additional, alternative, or conditional requirements at construction or evaluation
-    time that this flat view does not represent:
-
-    - ``required_columns`` reflects the field default; scorers such as ``correctness``,
-      ``equivalence``, and ``expectations_guidelines`` require one of
-      ``expectations/expected_response`` or ``expectations/expected_facts`` (enforced in
-      ``validate_columns()``).
-    - ``required_args`` lists individually required constructor fields; it does not
-      capture one-of requirements such as ``response_length`` needing at least one of
-      ``min_length`` or ``max_length`` (enforced by a model validator).
-    """
-    catalog = []
-    for cls in _get_all_concrete_builtin_scorers():
-        fields = cls.model_fields
-        required_columns_field = fields.get("required_columns")
-        required_columns = (
-            required_columns_field.default
-            if required_columns_field is not None
-            and required_columns_field.default is not PydanticUndefined
-            else None
-        )
-        catalog.append({
-            "name": fields["name"].default,
-            "description": fields["description"].default,
-            "required_columns": sorted(required_columns) if required_columns else [],
-            "session_level": issubclass(cls, SessionLevelScorer),
-            "required_args": sorted(
-                name
-                for name, field in fields.items()
-                if field.is_required() and name not in _SHARED_SCORER_FIELDS
-            ),
-        })
-    return sorted(catalog, key=lambda s: s["name"])
 
 
 class DictParamType(click.ParamType):
     name = "dict"
+
+    def __init__(self, *, require_str_values: bool = True) -> None:
+        self.require_str_values = require_str_values
 
     def convert(self, value, param, ctx):
         if isinstance(value, dict):
@@ -84,6 +33,8 @@ class DictParamType(click.ParamType):
             )
         if not isinstance(parsed, dict):
             self.fail("Expected a JSON object (dict), not an array or scalar.", param, ctx)
+        if not self.require_str_values:
+            return parsed
         for k, v in parsed.items():
             if not isinstance(k, str) or not isinstance(v, str):
                 self.fail(
@@ -272,6 +223,14 @@ def list_scorers(
         "Note: This value is not persisted when the judge is registered."
     ),
 )
+@click.option(
+    "--inference-params",
+    type=DictParamType(require_str_values=False),
+    help=(
+        "JSON object of inference parameters for the judge model. "
+        'Example: \'{"temperature": 0, "max_tokens": 256}\'.'
+    ),
+)
 def register_llm_judge(
     name: str,
     instructions: str,
@@ -280,6 +239,7 @@ def register_llm_judge(
     description: str | None,
     base_url: str | None,
     extra_headers: dict[str, str] | None,
+    inference_params: dict[str, Any] | None,
 ) -> None:
     """
     Register an LLM judge scorer in the specified experiment.
@@ -321,9 +281,188 @@ def register_llm_judge(
         feedback_value_type=str,
         base_url=base_url,
         extra_headers=extra_headers,
+        inference_params=inference_params,
     )
     registered_judge = judge.register(experiment_id=experiment_id)
     click.echo(
         f"Successfully created and registered judge scorer '{registered_judge.name}' "
         f"in experiment {experiment_id}"
     )
+
+
+@commands.command("align")
+@mlflow_mcp(tool_name="align_scorer")
+@click.option(
+    "--experiment-id",
+    "-x",
+    envvar=MLFLOW_EXPERIMENT_ID.name,
+    required=True,
+    help="Experiment containing the traces. Can be set via MLFLOW_EXPERIMENT_ID env var.",
+)
+@click.option("--scorer-name", "-n", required=True, help="Name of the registered scorer to align.")
+@click.option("--model", "-m", default=None, help="Model URI for the alignment optimizer.")
+@click.option(
+    "--embedding-model",
+    default=None,
+    help="Embedding model URI for MemAlign. Defaults to MemAlign's default.",
+)
+@click.option(
+    "--optimizer",
+    type=click.Choice(["memalign", "gepa", "simba"]),
+    default="memalign",
+    help="Alignment optimizer to use.",
+)
+@click.option("--max-traces", type=click.INT, default=50, help="Maximum recent traces to review.")
+@click.option("--filter-string", default=None, help="Trace search filter.")
+@click.option(
+    "--test-fraction",
+    type=click.FLOAT,
+    default=0.3,
+    help="Fraction of labeled traces held out for testing.",
+)
+@click.option(
+    "--seed",
+    type=int,
+    default=0,
+    help=(
+        "Seed for the train/test split; keep it fixed across reruns so traces stay on the "
+        "same side."
+    ),
+)
+@click.option(
+    "--output",
+    type=click.Choice(["table", "json"]),
+    default="table",
+    help="Output format: 'table' for formatted table (default) or 'json' for JSON format",
+)
+def align(
+    experiment_id: str,
+    scorer_name: str,
+    model: str | None,
+    embedding_model: str | None,
+    optimizer: Literal["memalign", "gepa", "simba"],
+    max_traces: int,
+    filter_string: str | None,
+    test_fraction: float,
+    seed: int,
+    output: Literal["table", "json"],
+) -> None:
+    """[Experimental] Align a registered scorer with human feedback from review queues.
+
+    Register the scorer first with ``mlflow scorers register-llm-judge``.
+
+    \b
+    Examples:
+
+    .. code-block:: bash
+
+        mlflow scorers align -x 123 --scorer-name relevance --optimizer gepa
+    """
+    click.secho(
+        "[Experimental] `mlflow scorers align` is experimental and may change without notice.",
+        fg="yellow",
+        err=True,
+    )
+    from mlflow.cli.scorer_alignment import align_scorer
+
+    with redirect_stdout(sys.stderr):
+        result = align_scorer(
+            experiment_id=experiment_id,
+            scorer_name=scorer_name,
+            model=model,
+            embedding_model=embedding_model,
+            optimizer=optimizer,
+            max_traces=max_traces,
+            filter_string=filter_string,
+            test_fraction=test_fraction,
+            seed=seed,
+        )
+    if output == "json":
+        click.echo(json.dumps(result, indent=2))
+    elif result["status"] == "awaiting_labels":
+        click.echo(result["message"])
+    else:
+        rows = [
+            [
+                key,
+                f"{result[key]['agreement']:.3f}" if "agreement" in result[key] else "n/a",
+                str(result[key]["n_scored"]),
+                str(result[key]["n_errored"]),
+            ]
+            for key in ("baseline", "aligned")
+        ]
+        click.echo(_create_table(rows, headers=["Scorer", "Test agreement", "Traces", "Errors"]))
+        click.echo(result["message"])
+
+
+@commands.command("evaluate")
+@mlflow_mcp(tool_name="evaluate_scorer")
+@click.option(
+    "--experiment-id",
+    "-x",
+    envvar=MLFLOW_EXPERIMENT_ID.name,
+    required=True,
+    help=(
+        "Experiment containing the traces to evaluate. Can be set via MLFLOW_EXPERIMENT_ID env var."
+    ),
+)
+@click.option(
+    "--scorer-name", "-n", required=True, help="Name of the registered scorer to evaluate."
+)
+@click.option("--repeats", type=click.INT, default=5, help="Scorer runs per trace.")
+@click.option("--max-traces", type=click.INT, default=50, help="Maximum human-labeled traces.")
+@click.option(
+    "--output",
+    type=click.Choice(["table", "json"]),
+    default="table",
+    help="Output format: 'table' for formatted table (default) or 'json' for JSON format",
+)
+def evaluate(
+    experiment_id: str,
+    scorer_name: str,
+    repeats: int,
+    max_traces: int,
+    output: Literal["table", "json"],
+) -> None:
+    """[Experimental] Measure a scorer's agreement with human feedback on traces.
+
+    Scores all labeled traces, including ones used to align the scorer.
+
+    \b
+    Examples:
+
+    .. code-block:: bash
+
+        mlflow scorers evaluate -x 123 --scorer-name relevance --output json
+    """
+    click.secho(
+        "[Experimental] `mlflow scorers evaluate` is experimental and may change without notice.",
+        fg="yellow",
+        err=True,
+    )
+    from mlflow.cli.scorer_alignment import evaluate_scorer
+
+    with redirect_stdout(sys.stderr):
+        summary = evaluate_scorer(
+            experiment_id=experiment_id,
+            scorer_name=scorer_name,
+            repeats=repeats,
+            max_traces=max_traces,
+        )
+    if output == "json":
+        click.echo(json.dumps(summary, indent=2))
+        return
+    rows = [
+        [
+            key.replace("_", " "),
+            f"{value:.3f}"
+            if isinstance(value, float)
+            else str(value if value is not None else "n/a"),
+        ]
+        for key, value in summary.items()
+        if key != "per_class"
+    ]
+    for label, metrics in summary.get("per_class", {}).items():
+        for metric, value in metrics.items():
+            rows.append([f"class {label!r} {metric}", f"{value:.3f}"])
+    click.echo(_create_table(rows, headers=["metric", "value"]))

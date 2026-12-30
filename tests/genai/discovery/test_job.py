@@ -12,11 +12,54 @@ from mlflow.genai.discovery.job import (
 )
 from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_ERROR
 
+_OPENAI_REMOVED = {
+    "OPENAI_ORGANIZATION": None,
+    "OPENAI_ORG_ID": None,
+    "OPENAI_PROJECT": None,
+    "OPENAI_PROJECT_ID": None,
+}
+_AZURE_REMOVED = {
+    "AZURE_OPENAI_API_KEY": None,
+    "AZURE_AD_TOKEN": None,
+    "AZURE_OPENAI_AD_TOKEN": None,
+    "AZURE_USERNAME": None,
+    "AZURE_PASSWORD": None,
+    "OPENAI_ORG_ID": None,
+    "OPENAI_PROJECT_ID": None,
+}
+_BEDROCK_SELECTORS_REMOVED = {
+    "AWS_PROFILE_NAME": None,
+    "AWS_ROLE_NAME": None,
+    "AWS_WEB_IDENTITY_TOKEN": None,
+    "AWS_SESSION_NAME": None,
+    "AWS_EXTERNAL_ID": None,
+}
+_BEDROCK_REMOVED = {
+    "AWS_SECURITY_TOKEN": None,
+    "AWS_BEARER_TOKEN_BEDROCK": None,
+    **_BEDROCK_SELECTORS_REMOVED,
+}
+_BEDROCK_ROLE_REMOVED = {"AWS_BEARER_TOKEN_BEDROCK": None, "AWS_EXTERNAL_ID": None}
+
+
+def _mock_store(secret_value, auth_config, provider=None):
+    mock_store = mock.MagicMock()
+    mock_store._get_decrypted_secret.return_value = secret_value
+    mock_store.get_secret_info.return_value.auth_config = auth_config
+    # The provider the secret was saved for. Unset on a secret saved without one.
+    mock_store.get_secret_info.return_value.provider = provider
+    return mock_store
+
 
 @pytest.mark.parametrize(
     ("provider", "secret_value", "auth_config", "expected_credentials"),
     [
-        ("openai", {"api_key": "test-key"}, {}, {"OPENAI_API_KEY": "test-key"}),
+        (
+            "openai",
+            {"api_key": "test-key"},
+            {},
+            {"OPENAI_API_KEY": "test-key", **_OPENAI_REMOVED},
+        ),
         (
             "openai",
             {"api_key": "test-key"},
@@ -24,10 +67,49 @@ from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_ERROR
             {
                 "OPENAI_API_KEY": "test-key",
                 "OPENAI_API_BASE": "https://custom.example.com/v1",
+                # LiteLLM reads OPENAI_BASE_URL ahead of OPENAI_API_BASE.
+                "OPENAI_BASE_URL": "https://custom.example.com/v1",
+                **_OPENAI_REMOVED,
             },
         ),
-        ("anthropic", {"api_key": "test-key"}, {}, {"ANTHROPIC_API_KEY": "test-key"}),
-        ("gemini", {"api_key": "test-key"}, {}, {"GEMINI_API_KEY": "test-key"}),
+        (
+            "anthropic",
+            {"api_key": "test-key"},
+            {},
+            {"ANTHROPIC_API_KEY": "test-key", "ANTHROPIC_AUTH_TOKEN": None},
+        ),
+        (
+            "gemini",
+            {"api_key": "test-key"},
+            {},
+            # LiteLLM reads GOOGLE_API_KEY ahead of GEMINI_API_KEY.
+            {"GEMINI_API_KEY": "test-key", "GOOGLE_API_KEY": None},
+        ),
+        (
+            "mistral",
+            {"api_key": "test-key"},
+            {},
+            # LiteLLM reads MISTRAL_AZURE_API_KEY ahead of MISTRAL_API_KEY.
+            {"MISTRAL_API_KEY": "test-key", "MISTRAL_AZURE_API_KEY": None},
+        ),
+        (
+            "openrouter",
+            {"api_key": "test-key"},
+            {},
+            {"OPENROUTER_API_KEY": "test-key", "OR_API_KEY": None},
+        ),
+        (
+            "togetherai",
+            {"api_key": "test-key"},
+            {},
+            # LiteLLM reads TOGETHER_API_KEY and TOGETHER_AI_API_KEY ahead of TOGETHERAI_API_KEY.
+            {
+                "TOGETHERAI_API_KEY": "test-key",
+                "TOGETHER_API_KEY": None,
+                "TOGETHER_AI_API_KEY": None,
+                "TOGETHER_AI_TOKEN": None,
+            },
+        ),
         (
             "azure",
             {"api_key": "test-key"},
@@ -36,6 +118,7 @@ from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_ERROR
                 "AZURE_API_KEY": "test-key",
                 "AZURE_API_BASE": "https://my-resource.openai.azure.com",
                 "AZURE_API_VERSION": "2024-02-01",
+                **_AZURE_REMOVED,
             },
         ),
         (
@@ -50,6 +133,81 @@ from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_ERROR
                 "AWS_ACCESS_KEY_ID": "access-key",
                 "AWS_SECRET_ACCESS_KEY": "secret-key",
                 "AWS_SESSION_TOKEN": "session-token",
+                **_BEDROCK_REMOVED,
+            },
+        ),
+        (
+            "bedrock",
+            {"aws_access_key_id": "access-key", "aws_secret_access_key": "secret-key"},
+            {"auth_mode": "access_keys", "aws_region_name": "eu-west-1"},
+            {
+                "AWS_ACCESS_KEY_ID": "access-key",
+                "AWS_SECRET_ACCESS_KEY": "secret-key",
+                "AWS_REGION_NAME": "eu-west-1",
+                "AWS_SESSION_TOKEN": None,
+                **_BEDROCK_REMOVED,
+            },
+        ),
+        # Bearer mode leaves the server's SigV4 keys and session tokens in place for boto3
+        # artifact/trace access, since LiteLLM prefers AWS_BEARER_TOKEN_BEDROCK over SigV4.
+        (
+            "bedrock",
+            {"api_key": "bearer-token"},
+            {"auth_mode": "api_key", "aws_region_name": "eu-west-1"},
+            {
+                "AWS_BEARER_TOKEN_BEDROCK": "bearer-token",
+                "AWS_REGION_NAME": "eu-west-1",
+                **_BEDROCK_SELECTORS_REMOVED,
+            },
+        ),
+        # A secret saved without an auth_mode defaults to the bearer token, as in the gateway.
+        (
+            "bedrock",
+            {"api_key": "bearer-token"},
+            {},
+            {
+                "AWS_BEARER_TOKEN_BEDROCK": "bearer-token",
+                **_BEDROCK_SELECTORS_REMOVED,
+            },
+        ),
+        # These modes run on the server's own AWS identity, which is left in place.
+        ("bedrock", {}, {"auth_mode": "default_chain"}, {}),
+        (
+            "bedrock",
+            {},
+            {"auth_mode": "default_chain", "aws_region_name": "eu-west-1"},
+            {"AWS_REGION_NAME": "eu-west-1"},
+        ),
+        (
+            "bedrock",
+            {},
+            {
+                "auth_mode": "default_chain",
+                "aws_role_name": "arn:aws:iam::123456789012:role/cross-account",
+                "aws_session_name": "detection",
+                "aws_region_name": "eu-west-1",
+            },
+            {
+                "AWS_ROLE_NAME": "arn:aws:iam::123456789012:role/cross-account",
+                "AWS_SESSION_NAME": "detection",
+                "AWS_REGION_NAME": "eu-west-1",
+                **_BEDROCK_ROLE_REMOVED,
+            },
+        ),
+        # Access keys left over from an earlier auth mode are not used, and a server bearer
+        # token or external ID is removed so role assumption runs as configured.
+        (
+            "bedrock",
+            {"aws_access_key_id": "stale-key", "aws_secret_access_key": "stale-secret"},
+            {
+                "auth_mode": "iam_role",
+                "aws_role_name": "arn:aws:iam::123456789012:role/r",
+                "aws_region_name": "eu-west-1",
+            },
+            {
+                "AWS_ROLE_NAME": "arn:aws:iam::123456789012:role/r",
+                "AWS_REGION_NAME": "eu-west-1",
+                **_BEDROCK_ROLE_REMOVED,
             },
         ),
     ],
@@ -57,9 +215,7 @@ from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_ERROR
 def test_fetch_provider_credentials_success(
     provider, secret_value, auth_config, expected_credentials
 ):
-    mock_store = mock.MagicMock()
-    mock_store._get_decrypted_secret.return_value = secret_value
-    mock_store.get_secret_info.return_value.auth_config = auth_config
+    mock_store = _mock_store(secret_value, auth_config)
     credentials = _fetch_provider_credentials(mock_store, provider, "secret-123")
     mock_store._get_decrypted_secret.assert_called_once_with("secret-123")
     mock_store.get_secret_info.assert_called_once_with(secret_id="secret-123")
@@ -73,63 +229,149 @@ def test_fetch_provider_credentials_unknown_provider():
 
 
 def test_fetch_provider_credentials_case_insensitive():
-    mock_store = mock.MagicMock()
-    mock_store._get_decrypted_secret.return_value = {"api_key": "test-key"}
-    mock_store.get_secret_info.return_value.auth_config = {}
+    mock_store = _mock_store({"api_key": "test-key"}, {})
     credentials = _fetch_provider_credentials(mock_store, "OpenAI", "secret-123")
-    mock_store._get_decrypted_secret.assert_called_once_with("secret-123")
-    mock_store.get_secret_info.assert_called_once_with(secret_id="secret-123")
-    assert credentials == {"OPENAI_API_KEY": "test-key"}
+    assert credentials == {"OPENAI_API_KEY": "test-key", **_OPENAI_REMOVED}
 
 
-def test_fetch_provider_credentials_missing_api_key():
-    mock_store = mock.MagicMock()
-    mock_store._get_decrypted_secret.return_value = {}
-    mock_store.get_secret_info.return_value.auth_config = {}
+def test_fetch_provider_credentials_rejects_a_secret_saved_for_another_provider():
+    # Otherwise an OpenAI key would be sent to Anthropic's API as its key.
+    mock_store = _mock_store({"api_key": "test-key"}, {}, provider="openai")
+
+    with pytest.raises(
+        MlflowException, match="The stored secret is for provider 'openai', not 'anthropic'"
+    ) as e:
+        _fetch_provider_credentials(mock_store, "anthropic", "secret-123")
+
+    assert e.value.error_code == "INVALID_PARAMETER_VALUE"
+    mock_store._get_decrypted_secret.assert_not_called()
+
+
+@pytest.mark.parametrize("secret_provider", ["openai", "OpenAI", None])
+def test_fetch_provider_credentials_accepts_a_secret_for_the_same_or_no_provider(secret_provider):
+    mock_store = _mock_store({"api_key": "test-key"}, {}, provider=secret_provider)
+
     credentials = _fetch_provider_credentials(mock_store, "openai", "secret-123")
-    mock_store._get_decrypted_secret.assert_called_once_with("secret-123")
-    mock_store.get_secret_info.assert_called_once_with(secret_id="secret-123")
-    assert credentials == {}
+
+    assert credentials == {"OPENAI_API_KEY": "test-key", **_OPENAI_REMOVED}
+
+
+@pytest.mark.parametrize(
+    ("provider", "secret_value", "auth_config", "missing"),
+    [
+        ("openai", {}, {}, "OPENAI_API_KEY"),
+        # A secret that names a destination but supplies no key would otherwise send the
+        # server's own key to that destination.
+        ("openai", {}, {"api_base": "https://caller.example/v1"}, "OPENAI_API_KEY"),
+        ("anthropic", {"api_key": ""}, {}, "ANTHROPIC_API_KEY"),
+        # A whitespace-only key is treated as unset by LiteLLM and must not bypass validation.
+        ("anthropic", {"api_key": "   "}, {}, "ANTHROPIC_API_KEY"),
+        # With no key, LiteLLM's Azure route would request a token for the server's own
+        # Microsoft Entra ID identity and send it to the secret's api_base.
+        (
+            "azure",
+            {},
+            {"api_base": "https://caller.example", "api_version": "2024-02-01"},
+            "AZURE_API_KEY",
+        ),
+        (
+            "azure",
+            {"api_key": "   "},
+            {"api_base": "https://caller.example", "api_version": "2024-02-01"},
+            "AZURE_API_KEY",
+        ),
+        # Without its access key id, botocore would fall back to the server's own profile or
+        # instance identity.
+        (
+            "bedrock",
+            {"aws_secret_access_key": "secret-key", "aws_session_token": "session-token"},
+            {},
+            "AWS_ACCESS_KEY_ID",
+        ),
+        ("bedrock", {}, {"auth_mode": "api_key"}, "AWS_BEARER_TOKEN_BEDROCK"),
+        ("bedrock", {}, {"auth_mode": "iam_role"}, "AWS_ROLE_NAME"),
+    ],
+)
+def test_fetch_provider_credentials_rejects_secret_without_credential(
+    provider, secret_value, auth_config, missing
+):
+    mock_store = _mock_store(secret_value, auth_config)
+    with pytest.raises(MlflowException, match=f"is missing its credential \\({missing}\\)") as e:
+        _fetch_provider_credentials(mock_store, provider, "secret-123")
+    assert e.value.error_code == "INVALID_PARAMETER_VALUE"
+
+
+@pytest.mark.parametrize(
+    ("secret_value", "auth_config"),
+    [
+        ({}, {"auth_mode": "default_chain", "aws_region_name": "us-east-1.attacker.example/x#"}),
+        (
+            {},
+            {
+                "auth_mode": "iam_role",
+                "aws_role_name": "arn:aws:iam::123456789012:role/r",
+                "aws_region_name": "us-east-1.attacker.example/x#",
+            },
+        ),
+        (
+            {"api_key": "bearer-token"},
+            {"auth_mode": "api_key", "aws_region_name": "US_EAST_1"},
+        ),
+        (
+            {"aws_access_key_id": "access-key", "aws_secret_access_key": "secret-key"},
+            {"auth_mode": "access_keys", "aws_region_name": "us-east-1/evil"},
+        ),
+    ],
+)
+def test_fetch_provider_credentials_rejects_invalid_bedrock_region(secret_value, auth_config):
+    mock_store = _mock_store(secret_value, auth_config)
+    with pytest.raises(
+        MlflowException, match="must contain only lowercase letters, digits, and hyphens"
+    ) as e:
+        _fetch_provider_credentials(mock_store, "bedrock", "secret-123")
+    assert e.value.error_code == "INVALID_PARAMETER_VALUE"
+
+
+def test_fetch_provider_credentials_rejects_invalid_bedrock_region_in_secret_value_without_echo():
+    bad_region = "us-east-1.attacker.example/x#"
+    mock_store = _mock_store({"aws_region_name": bad_region}, {"auth_mode": "default_chain"})
+    with pytest.raises(
+        MlflowException, match="must contain only lowercase letters, digits, and hyphens"
+    ) as e:
+        _fetch_provider_credentials(mock_store, "bedrock", "secret-123")
+    assert e.value.error_code == "INVALID_PARAMETER_VALUE"
+    assert bad_region not in str(e.value)
 
 
 def test_fetch_provider_credentials_bedrock_missing_optional_token():
-    mock_store = mock.MagicMock()
-    mock_store._get_decrypted_secret.return_value = {
-        "aws_access_key_id": "access-key",
-        "aws_secret_access_key": "secret-key",
-    }
-    mock_store.get_secret_info.return_value.auth_config = {}
+    mock_store = _mock_store(
+        {"aws_access_key_id": "access-key", "aws_secret_access_key": "secret-key"}, {}
+    )
     credentials = _fetch_provider_credentials(mock_store, "bedrock", "secret-123")
-    mock_store._get_decrypted_secret.assert_called_once_with("secret-123")
-    mock_store.get_secret_info.assert_called_once_with(secret_id="secret-123")
+    # The omitted optional token is removed so the keys are not paired with the server's own.
     assert credentials == {
         "AWS_ACCESS_KEY_ID": "access-key",
         "AWS_SECRET_ACCESS_KEY": "secret-key",
+        "AWS_SESSION_TOKEN": None,
+        **_BEDROCK_REMOVED,
     }
 
 
 def test_fetch_provider_credentials_none_auth_config():
-    mock_store = mock.MagicMock()
-    mock_store._get_decrypted_secret.return_value = {"api_key": "test-key"}
-    mock_store.get_secret_info.return_value.auth_config = None
+    mock_store = _mock_store({"api_key": "test-key"}, None)
     credentials = _fetch_provider_credentials(mock_store, "openai", "secret-123")
-    mock_store._get_decrypted_secret.assert_called_once_with("secret-123")
-    mock_store.get_secret_info.assert_called_once_with(secret_id="secret-123")
-    assert credentials == {"OPENAI_API_KEY": "test-key"}
+    assert credentials == {"OPENAI_API_KEY": "test-key", **_OPENAI_REMOVED}
 
 
 def test_fetch_provider_credentials_azure_partial_auth_config():
-    mock_store = mock.MagicMock()
-    mock_store._get_decrypted_secret.return_value = {"api_key": "test-key"}
-    mock_store.get_secret_info.return_value.auth_config = {
-        "api_base": "https://my-resource.openai.azure.com"
-    }
+    mock_store = _mock_store(
+        {"api_key": "test-key"}, {"api_base": "https://my-resource.openai.azure.com"}
+    )
     credentials = _fetch_provider_credentials(mock_store, "azure", "secret-123")
-    mock_store._get_decrypted_secret.assert_called_once_with("secret-123")
-    mock_store.get_secret_info.assert_called_once_with(secret_id="secret-123")
     assert credentials == {
         "AZURE_API_KEY": "test-key",
         "AZURE_API_BASE": "https://my-resource.openai.azure.com",
+        **_AZURE_REMOVED,
     }
 
 

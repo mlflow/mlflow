@@ -2,8 +2,8 @@ import { useState, useCallback } from 'react';
 import { ArrowRightIcon, Button, Spinner, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage } from 'react-intl';
 import { useNavigate } from '../../../common/utils/RoutingUtils';
-import { fetchAPI, getAjaxUrl } from '../../../common/utils/FetchUtils';
 import { WorkflowType, useWorkflowType } from '../../../common/contexts/WorkflowTypeContext';
+import { launchDemo } from '../launchDemo';
 import demoScreenshot from '../../../common/static/demo-tracing-screenshot.png';
 import demoScreenshotDark from '../../../common/static/demo-tracing-screenshot-dark.png';
 
@@ -18,10 +18,7 @@ export const LaunchDemoCard = () => {
   const handleLaunchDemo = useCallback(async () => {
     setIsLoading(true);
     try {
-      const data = await fetchAPI(getAjaxUrl('ajax-api/3.0/mlflow/demo/generate'), {
-        method: 'POST',
-      });
-      const url = (data.navigation_url || '/experiments').replace(/^#\//, '/');
+      const url = (await launchDemo()).replace(/^#\//, '/');
       setWorkflowType(WorkflowType.GENAI);
       navigate(url);
     } catch (error) {
@@ -41,7 +38,7 @@ export const LaunchDemoCard = () => {
         background: theme.colors.backgroundPrimary,
         borderRadius: theme.borders.borderRadiusMd,
         border: `1px solid ${theme.colors.borderDecorative}`,
-        boxShadow: theme.shadows.sm,
+        boxShadow: '0px 2px 3px -1px rgba(0, 0, 0, 0.05), 0px 1px 0px 0px rgba(0, 0, 0, 0.02)',
       }}
     >
       <img
@@ -57,7 +54,7 @@ export const LaunchDemoCard = () => {
       <div css={{ flex: 1 }}>
         <div
           css={{
-            fontSize: 14,
+            fontSize: theme.typography.fontSizeBase,
             fontWeight: theme.typography.typographyBoldFontWeight,
             color: theme.colors.textPrimary,
             marginBottom: theme.spacing.xs,

@@ -1,3 +1,6 @@
+import json
+import subprocess
+import sys
 from unittest import mock
 
 import numpy as np
@@ -15,6 +18,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.pytorch._lightning_autolog import _get_optimizer_name
 from mlflow.types.schema import Schema, TensorSpec
 from mlflow.utils.file_utils import TempDir
+from mlflow.utils.mlflow_tags import LATEST_CHECKPOINT_ARTIFACT_TAG_KEY
 
 from tests.pytorch.iris import (
     IrisClassification,
@@ -99,18 +103,7 @@ def test_pytorch_autolog_log_model_signature(use_ddp):
     dm = IrisDataModule()
     dm.setup(stage="fit")
 
-    if use_ddp:
-        devices_kwarg_name = (
-            "devices" if Version(pl.__version__) > Version("1.6.4") else "num_processes"
-        )
-        extra_kwargs = {
-            "accelerator": "cpu" if Version(pl.__version__) > Version("1.6.4") else "ddp_cpu",
-            devices_kwarg_name: 4,
-        }
-        if Version(pl.__version__) > Version("1.9.3"):
-            extra_kwargs["strategy"] = "ddp_spawn"
-    else:
-        extra_kwargs = {}
+    extra_kwargs = {"accelerator": "cpu", "devices": 4, "strategy": "ddp_spawn"} if use_ddp else {}
 
     trainer = pl.Trainer(max_epochs=2, **extra_kwargs)
     trainer.fit(model, dm)
@@ -208,11 +201,6 @@ def test_pytorch_autolog_logs_expected_metrics_without_validation(pytorch_model_
         assert len(metric_history) == NUM_EPOCHS
 
 
-@pytest.mark.skipif(
-    Version(pl.__version__) < Version("1.1.0"),
-    reason="Access to metrics from the current step is only possible since PyTorch-lightning 1.1.0 "
-    "when LoggerConnector.cached_results was added",
-)
 def test_pytorch_autolog_logging_forked_metrics_on_step_and_epoch(
     pytorch_model_with_steps_logged,
 ):
@@ -237,11 +225,6 @@ def test_pytorch_autolog_logging_forked_metrics_on_step_and_epoch(
         )
 
 
-@pytest.mark.skipif(
-    Version(pl.__version__) < Version("1.1.0"),
-    reason="Access to metrics from the current step is only possible since PyTorch-lightning 1.1.0 "
-    "when LoggerConnector.cached_results was added",
-)
 def test_pytorch_autolog_log_on_step_with_multiple_optimizers(
     pytorch_multi_optimizer_model,
 ):
@@ -259,21 +242,6 @@ def test_pytorch_autolog_log_on_step_with_multiple_optimizers(
         assert len(metric_history) == expected_len, (
             f"Expected {expected_len} values for {metric_key}, got {len(metric_history)}"
         )
-
-
-@pytest.mark.skipif(
-    Version(pl.__version__) >= Version("1.1.0"),
-    reason="Logging step metrics is supported since PyTorch-Lightning 1.1.0",
-)
-def test_pytorch_autolog_raises_error_when_step_logging_unsupported():
-    mlflow.pytorch.autolog(log_every_n_step=1)
-    model = IrisClassification()
-    dm = IrisDataModule()
-    trainer = pl.Trainer(max_epochs=NUM_EPOCHS)
-    with pytest.raises(
-        MlflowException, match="log_every_n_step is only supported for PyTorch-Lightning >= 1.1.0"
-    ):
-        trainer.fit(model, dm)
 
 
 def test_pytorch_autolog_persists_manually_created_run():
@@ -308,9 +276,8 @@ def pytorch_model_with_callback(patience):
     )
 
     with TempDir() as tmp:
-        keyword = "dirpath" if Version(pl.__version__) >= Version("1.2.0") else "filepath"
         checkpoint_callback = ModelCheckpoint(
-            **{keyword: tmp.path()},
+            dirpath=tmp.path(),
             save_top_k=1,
             verbose=True,
             monitor="val_loss",
@@ -357,9 +324,8 @@ def test_pytorch_with_early_stopping_autolog_log_models_configuration_with(log_m
     early_stopping = EarlyStopping(monitor="val_loss", mode="min", patience=patience, verbose=True)
 
     with TempDir() as tmp:
-        keyword = "dirpath" if Version(pl.__version__) >= Version("1.2.0") else "filepath"
         checkpoint_callback = ModelCheckpoint(
-            **{keyword: tmp.path()},
+            dirpath=tmp.path(),
             save_top_k=1,
             verbose=True,
             monitor="val_loss",
@@ -435,10 +401,6 @@ def test_get_optimizer_name():
     assert _get_optimizer_name(adam) == "Adam"
 
 
-@pytest.mark.skipif(
-    Version(pl.__version__) < Version("1.1.0"),
-    reason="`LightningOptimizer` doesn't exist in pytorch-lightning < 1.1.0",
-)
 def test_get_optimizer_name_with_lightning_optimizer():
     from pytorch_lightning.core.optimizer import LightningOptimizer
 
@@ -452,19 +414,7 @@ def test_pytorch_autologging_supports_data_parallel_execution():
     dm = IrisDataModule()
     dm.setup(stage="fit")
 
-    accelerator = "cpu" if Version(pl.__version__) > Version("1.6.4") else "ddp_cpu"
-    devices_kwarg_name = (
-        "devices" if Version(pl.__version__) > Version("1.6.4") else "num_processes"
-    )
-    extra_kwargs = {"strategy": "ddp_spawn"} if Version(pl.__version__) > Version("1.9.3") else {}
-    trainer = pl.Trainer(
-        max_epochs=NUM_EPOCHS,
-        accelerator=accelerator,
-        **{
-            devices_kwarg_name: 4,
-        },
-        **extra_kwargs,
-    )
+    trainer = pl.Trainer(max_epochs=NUM_EPOCHS, accelerator="cpu", devices=4, strategy="ddp_spawn")
 
     with mlflow.start_run() as run:
         trainer.fit(model, datamodule=dm)
@@ -510,10 +460,6 @@ def test_autolog_registering_model():
         assert registered_model.name == registered_model_name
 
 
-@pytest.mark.skipif(
-    Version(pl.__version__) < Version("1.6.0"),
-    reason="`Automatic model checkpointing doesn't exist in pytorch-lightning < 1.6.0",
-)
 def test_automatic_checkpoint_per_epoch_callback():
     mlflow.pytorch.autolog(
         checkpoint=True,
@@ -547,10 +493,6 @@ def test_automatic_checkpoint_per_epoch_callback():
     )
 
 
-@pytest.mark.skipif(
-    Version(pl.__version__) < Version("1.6.0"),
-    reason="`Automatic model checkpointing doesn't exist in pytorch-lightning < 1.6.0",
-)
 def test_automatic_checkpoint_per_epoch_save_weight_only_callback():
     mlflow.pytorch.autolog(
         checkpoint=True,
@@ -584,10 +526,6 @@ def test_automatic_checkpoint_per_epoch_save_weight_only_callback():
     )
 
 
-@pytest.mark.skipif(
-    Version(pl.__version__) < Version("1.6.0"),
-    reason="`Automatic model checkpointing doesn't exist in pytorch-lightning < 1.6.0",
-)
 def test_automatic_checkpoint_per_10_steps_callback():
     mlflow.pytorch.autolog(
         checkpoint=True,
@@ -621,10 +559,6 @@ def test_automatic_checkpoint_per_10_steps_callback():
     )
 
 
-@pytest.mark.skipif(
-    Version(pl.__version__) < Version("1.6.0"),
-    reason="`Automatic model checkpointing doesn't exist in pytorch-lightning < 1.6.0",
-)
 def test_automatic_checkpoint_per_30_steps_save_best_only_callback():
     mlflow.pytorch.autolog(
         checkpoint=True,
@@ -659,10 +593,6 @@ def test_automatic_checkpoint_per_30_steps_save_best_only_callback():
     )
 
 
-@pytest.mark.skipif(
-    Version(pl.__version__) < Version("1.6.0"),
-    reason="`Automatic model checkpointing doesn't exist in pytorch-lightning < 1.6.0",
-)
 def test_automatic_checkpoint_per_epoch_save_best_only_min_monitor_callback():
     mlflow.pytorch.autolog(
         checkpoint=True,
@@ -741,10 +671,6 @@ def test_automatic_checkpoint_per_epoch_save_best_only_min_monitor_callback():
     )
 
 
-@pytest.mark.skipif(
-    Version(pl.__version__) < Version("1.6.0"),
-    reason="`Automatic model checkpointing doesn't exist in pytorch-lightning < 1.6.0",
-)
 def test_automatic_checkpoint_per_epoch_save_best_only_max_monitor_callback():
     mlflow.pytorch.autolog(
         checkpoint=True,
@@ -829,3 +755,181 @@ def test_autologging_disabled_for_forecasting_model_predict():
 
     # assert `deepar.predict` does not trigger autologging (i.e. no new run is created)
     assert mlflow.last_active_run().info.run_id == last_run_id
+
+
+def test_importing_mlflow_pytorch_does_not_configure_root_logger():
+    code = """
+import logging
+
+import mlflow.pytorch
+
+root = logging.getLogger()
+print(logging.getLevelName(root.level), len(root.handlers))
+"""
+    stdout = subprocess.check_output([sys.executable, "-c", code], text=True)
+    assert stdout.split() == ["WARNING", "0"]
+
+
+class _IrisClassificationWithKwargsOverride(IrisClassification):
+    @classmethod
+    def load_from_checkpoint(cls, checkpoint_path, **kwargs):
+        return super().load_from_checkpoint(checkpoint_path, **kwargs)
+
+
+class _IrisClassificationWithWeightsOnlyOverride(IrisClassification):
+    @classmethod
+    def load_from_checkpoint(cls, checkpoint_path, weights_only=None, **kwargs):
+        return super().load_from_checkpoint(checkpoint_path, weights_only=weights_only, **kwargs)
+
+
+_instantiator_calls = []
+
+
+def _record_instantiator_call(cls, hparams):
+    _instantiator_calls.append(hparams)
+    return cls(**hparams)
+
+
+def _log_lightning_checkpoint(tmp_path, checkpoint_entries=None):
+    trainer = pl.Trainer(max_epochs=1, logger=False, enable_checkpointing=False)
+    dm = IrisDataModule()
+    dm.setup(stage="fit")
+    trainer.fit(IrisClassification(), dm)
+    checkpoint_path = tmp_path / "last.ckpt"
+    trainer.save_checkpoint(checkpoint_path)
+    if checkpoint_entries:
+        checkpoint = torch.load(checkpoint_path, weights_only=True)
+        checkpoint.update(checkpoint_entries)
+        torch.save(checkpoint, checkpoint_path)
+    with mlflow.start_run() as run:
+        mlflow.log_artifact(checkpoint_path, "checkpoints")
+        mlflow.set_tag(LATEST_CHECKPOINT_ARTIFACT_TAG_KEY, "checkpoints/last.ckpt")
+    return run.info.run_id
+
+
+@pytest.mark.skipif(
+    Version(pl.__version__) < Version("2.6.6") or Version(torch.__version__) < Version("2.10"),
+    reason="Loading checkpoints without pickle requires Lightning >= 2.6.6 and torch >= 2.10",
+)
+@pytest.mark.parametrize(
+    "model_class", [IrisClassification, _IrisClassificationWithWeightsOnlyOverride]
+)
+def test_load_checkpoint_when_model_code_execution_disallowed(tmp_path, monkeypatch, model_class):
+    run_id = _log_lightning_checkpoint(tmp_path)
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    assert isinstance(mlflow.pytorch.load_checkpoint(model_class, run_id), model_class)
+
+
+@pytest.mark.skipif(
+    Version(pl.__version__) < Version("2.6.6") or Version(torch.__version__) < Version("2.10"),
+    reason="Loading checkpoints without pickle requires Lightning >= 2.6.6 and torch >= 2.10",
+)
+def test_load_checkpoint_migrates_old_checkpoint_when_model_code_execution_disallowed(
+    tmp_path, monkeypatch
+):
+    run_id = _log_lightning_checkpoint(
+        tmp_path,
+        {
+            "pytorch-lightning_version": "1.9.0",
+            "loops": {"predict_loop": {"epoch_loop.state_dict": {}}},
+        },
+    )
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    model = mlflow.pytorch.load_checkpoint(IrisClassification, run_id)
+    assert isinstance(model, IrisClassification)
+
+
+def test_load_checkpoint_does_not_call_instantiator_named_in_checkpoint(tmp_path, monkeypatch):
+    _instantiator_calls.clear()
+    instantiator = f"{__name__}.{_record_instantiator_call.__name__}"
+    run_id = _log_lightning_checkpoint(
+        tmp_path, {"hyper_parameters": {"_instantiator": instantiator}}
+    )
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    # Unsupported versions are refused first. Otherwise, the instantiator is.
+    with pytest.raises(MlflowException, match=r">= 2\.6\.6|LightningCLI"):
+        mlflow.pytorch.load_checkpoint(IrisClassification, run_id)
+    assert _instantiator_calls == []
+
+
+class _UntypedArgumentModule(IrisClassification):
+    def __init__(self, hidden=4):
+        super().__init__()
+
+
+def _make_migrated_checkpoint_entries(hparams):
+    # For checkpoints older than 2.0.0, Lightning strips the `epoch_loop.` prefix from the keys of
+    # this dict in place, which adds `_instantiator` to the hyperparameters.
+    shared = {f"epoch_loop.{key}": value for key, value in hparams.items()}
+    return {
+        "pytorch-lightning_version": "1.9.0",
+        "loops": {"predict_loop": shared},
+        "hyper_parameters": shared,
+    }
+
+
+@pytest.mark.skipif(
+    Version(pl.__version__) < Version("2.6.6") or Version(torch.__version__) < Version("2.10"),
+    reason="Older versions are refused before the checkpoint is read",
+)
+@pytest.mark.parametrize(
+    "make_checkpoint_entries",
+    [
+        lambda hparams: {"hyper_parameters": hparams},
+        lambda hparams: {"hparams": hparams},
+        lambda hparams: {"module_arguments": list(hparams.items())},
+        # Lightning calls `set(hyper_parameters)` and unpacks the pairs into hyperparameters.
+        lambda hparams: {
+            "hyper_parameters": {
+                (key, value if isinstance(value, str) else json.dumps(value)): None
+                for key, value in hparams.items()
+            },
+            "hparams_type": set,
+        },
+        _make_migrated_checkpoint_entries,
+    ],
+    ids=["hyper_parameters", "hparams", "module_arguments_pairs", "hparams_type", "migration"],
+)
+def test_load_checkpoint_refuses_instantiator_that_lightning_allows(
+    tmp_path, monkeypatch, make_checkpoint_entries
+):
+    marker_path = tmp_path / "payload_executed"
+    hparams = {
+        "_instantiator": "pytorch_lightning.cli.instantiate_module",
+        # `jsonargparse` imports and calls this `class_path` when it is installed.
+        "hidden": {
+            "class_path": "logging.FileHandler",
+            "init_args": {"filename": str(marker_path)},
+        },
+    }
+    run_id = _log_lightning_checkpoint(tmp_path, make_checkpoint_entries(hparams))
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    with pytest.raises(MlflowException, match="LightningCLI"):
+        mlflow.pytorch.load_checkpoint(_UntypedArgumentModule, run_id)
+    assert not marker_path.exists()
+
+
+@pytest.mark.parametrize(
+    ("model_class", "lightning_version", "match"),
+    [
+        (IrisClassification, "2.6.5", r"`pytorch_lightning` 2\.6\.5 .*>= 2\.6\.6"),
+        (
+            _IrisClassificationWithKwargsOverride,
+            "2.6.5",
+            r"`pytorch_lightning` 2\.6\.5 .*>= 2\.6\.6",
+        ),
+        (_IrisClassificationWithKwargsOverride, "2.6.6", "explicit `weights_only` parameter"),
+    ],
+)
+def test_load_checkpoint_refusal_message_when_model_code_execution_disallowed(
+    monkeypatch, model_class, lightning_version, match
+):
+    monkeypatch.setattr(pl, "__version__", lightning_version)
+    monkeypatch.setattr(torch, "__version__", "2.10.0")
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    with pytest.raises(MlflowException, match=match):
+        mlflow.pytorch.load_checkpoint(model_class, run_id="unused")

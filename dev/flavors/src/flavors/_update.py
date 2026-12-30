@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from packaging.specifiers import SpecifierSet
 from packaging.version import Version as PkgVersion
 from pypi import Package, get_packages
 
@@ -281,10 +282,12 @@ def update(skip_yml: bool = False) -> None:
                     continue
 
                 max_ver = config[category]["maximum"]
-                version_strs = [v.version for v in versions_and_upload_times]
-                unsupported = config[category].get("unsupported", [])
-                # exclude unsupported versions
-                supported_versions = set(version_strs).difference(unsupported)
+                unsupported = [SpecifierSet(s) for s in config[category].get("unsupported", [])]
+                supported_versions = [
+                    v.version
+                    for v in versions_and_upload_times
+                    if not any(v.version in s for s in unsupported)
+                ]
                 latest_version = max(supported_versions, key=PkgVersion)
 
                 if PkgVersion(latest_version) <= PkgVersion(max_ver):

@@ -68,7 +68,7 @@ class MigrationStats:
 
 def safe_read_yaml(root: Path, file_name: str) -> dict[str, Any] | None:
     try:
-        return yaml.safe_load((root / file_name).read_text())
+        return yaml.safe_load((root / file_name).read_text(encoding="utf-8"))
     except Exception as e:
         _logger.warning("Failed to read %s: %s", root / file_name, e)
         return None
@@ -94,7 +94,7 @@ def read_tag_files(tag_dir: Path) -> dict[str, str]:
         if not p.is_file():
             continue
         key = p.relative_to(tag_dir).as_posix()
-        result[key] = (tag_dir / key).read_text()
+        result[key] = (tag_dir / key).read_text(encoding="utf-8")
     return result
 
 
@@ -106,7 +106,7 @@ def read_metric_lines(metrics_dir: Path) -> dict[str, list[str]]:
         if not p.is_file():
             continue
         key = p.relative_to(metrics_dir).as_posix()
-        result[key] = (metrics_dir / key).read_text().splitlines()
+        result[key] = (metrics_dir / key).read_text(encoding="utf-8").splitlines()
     return result
 
 

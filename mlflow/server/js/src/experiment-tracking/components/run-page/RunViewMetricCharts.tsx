@@ -9,6 +9,10 @@ import type { MetricEntitiesByName, RunInfoEntity } from '../../types';
 import type { KeyValueEntity } from '../../../common/types';
 
 import { RunsChartsTooltipWrapper } from '../runs-charts/hooks/useRunsChartsTooltip';
+import {
+  ModelMetricsChartPresentationProvider,
+  useModelMetricsChartPresentation,
+} from '../runs-charts/hooks/useModelMetricsChartPresentation';
 import { RunViewChartTooltipBody } from './RunViewChartTooltipBody';
 import { RunsChartType, RunsChartsCardConfig } from '../runs-charts/runs-charts.types';
 import type { RunsChartsRunData } from '../runs-charts/components/RunsCharts.common';
@@ -81,6 +85,17 @@ const RunViewMetricChartsImpl = ({
   const { formatMessage } = useIntl();
 
   const { compareRunCharts, compareRunSections, chartsSearchFilter } = chartUIState;
+  const modelMetricsPresentation = useModelMetricsChartPresentation();
+  const presentedSections = useMemo(
+    () =>
+      modelMetricsPresentation
+        ? compareRunSections?.map((section) => ({
+            ...section,
+            autoFillSparse: section.columns === undefined,
+          }))
+        : compareRunSections,
+    [compareRunSections, modelMetricsPresentation],
+  );
 
   // For the draggable grid layout, we filter visible cards on this level
   const visibleChartCards = useMemo(() => {
@@ -253,9 +268,13 @@ const RunViewMetricChartsImpl = ({
           display: 'flex',
           gap: theme.spacing.sm,
           flex: '0 0 auto',
+          ...(modelMetricsPresentation && { flexWrap: 'wrap', alignItems: 'center' }),
         }}
       >
-        <RunsChartsFilterInput chartsSearchFilter={chartsSearchFilter} />
+        <RunsChartsFilterInput
+          chartsSearchFilter={chartsSearchFilter}
+          css={modelMetricsPresentation && { flex: '1 1 16rem', minWidth: 0 }}
+        />
         <ToggleButton
           componentId="codegen_mlflow_app_src_experiment-tracking_components_run-page_runviewmetricchartsv2.tsx_244"
           pressed={chartUIState.autoRefreshEnabled}
@@ -294,7 +313,7 @@ const RunViewMetricChartsImpl = ({
           <RunsChartsTooltipWrapper contextData={tooltipContextValue} component={RunViewChartTooltipBody}>
             <RunsChartsDraggableCardsGridContextProvider visibleChartCards={visibleChartCards}>
               <RunsChartsSectionAccordion
-                compareRunSections={compareRunSections}
+                compareRunSections={presentedSections}
                 compareRunCharts={visibleChartCards}
                 reorderCharts={reorderCharts}
                 insertCharts={insertCharts}
@@ -377,9 +396,11 @@ export const RunViewMetricCharts = (props: RunViewMetricChartsProps) => {
   }, [chartUIState, localStore]);
 
   return (
-    <RunsChartsUIConfigurationContextProvider updateChartsUIState={updateChartsUIState}>
-      <RunViewMetricChartsImpl {...props} chartUIState={chartUIState} updateChartsUIState={updateChartsUIState} />
-    </RunsChartsUIConfigurationContextProvider>
+    <ModelMetricsChartPresentationProvider value={props.mode === 'model'}>
+      <RunsChartsUIConfigurationContextProvider updateChartsUIState={updateChartsUIState}>
+        <RunViewMetricChartsImpl {...props} chartUIState={chartUIState} updateChartsUIState={updateChartsUIState} />
+      </RunsChartsUIConfigurationContextProvider>
+    </ModelMetricsChartPresentationProvider>
   );
 };
 

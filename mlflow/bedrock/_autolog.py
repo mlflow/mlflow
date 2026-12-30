@@ -124,7 +124,11 @@ def _patched_invoke_model_with_response_stream(original, self, *args, **kwargs):
 
     _extract_and_set_model_name(span, kwargs)
 
-    result = original(self, *args, **kwargs)
+    try:
+        result = original(self, *args, **kwargs)
+    except Exception as e:
+        _end_span_on_exception(span, e)
+        raise
 
     # To avoid consuming the stream during serialization, set dummy outputs for the span.
     span.set_outputs({**result, "body": "EventStream"})
@@ -208,7 +212,11 @@ def _patched_converse_stream(original, self, *args, **kwargs):
     )
     _set_tool_attributes(span, kwargs)
 
-    result = original(self, *args, **kwargs)
+    try:
+        result = original(self, *args, **kwargs)
+    except Exception as e:
+        _end_span_on_exception(span, e)
+        raise
 
     if span:
         result["stream"] = ConverseStreamWrapper(
@@ -218,6 +226,16 @@ def _patched_converse_stream(original, self, *args, **kwargs):
         )
 
     return result
+
+
+def _end_span_on_exception(span: LiveSpan, e: Exception):
+    # The stream wrapper ends the span for streaming APIs, but no wrapper is created
+    # when the call itself fails, so end the span here.
+    try:
+        span.record_exception(e)
+        span.end()
+    except Exception as inner_e:
+        _logger.debug(f"Failed to end span on exception: {inner_e}")
 
 
 def _set_tool_attributes(span, kwargs):

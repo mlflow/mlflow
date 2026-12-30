@@ -1,19 +1,12 @@
 # Visual aids in comments
 
-Add an explanatory diagram when the verdict is `triage: reproduced` or `triage: already-fixed`,
-unless screenshots or recordings already show the symptom. Make it after the reproduction and
-any fix are verified.
-
-1. **Takeaway:** Choose one finding the reader should understand. State it in a short,
+1. **Takeaway:** Choose one point the reader should understand. State it in a short,
    plain-language headline that makes sense without reading the issue.
-2. **Mechanism:** Identify the events, values, or resources the reader must relate to
-   understand why the failure occurs. Choose the visual relationship first, then the shapes.
-   Make the failure visible through position, order, connections, or scale. Use only
-   verified values and names, and mark steps that were not measured as illustrative.
-3. **Fix:** When proposing a PR, also show how the fix changes the failing path: put the
-   fixed path next to the broken one with the same inputs, mark the point where the fix
-   intervenes, and show the verified result after the fix. Do not reduce the fix to a
-   caption.
+2. **Mechanism:** Use position, order, connections, or scale to show how events, values,
+   or resources relate. Use verified names and values. Mark illustrative steps clearly.
+3. **Changes:** When proposing a PR, show the current and updated behavior side by side
+   with the same inputs. Mark where the change takes effect and show the verified result
+   in the diagram.
 4. **Size:** Design the figure 800px wide, the width GitHub shows it at, and keep every label
    at least 14px. Never break an identifier, path, or ID mid-token.
 5. **Theme:** Always use a dark theme. Keep secondary text at least as light as `#9da7b3` so
@@ -25,7 +18,8 @@ contrast with their background, escape any text copied from the issue, and load 
 nothing. Open it with `file://` in its own `agent-browser` session (`--session viz`), set the
 viewport to 800px wide at device scale factor 2, and screenshot just the figure element into
 `$out_dir/media`. Check the screenshot for clipped or overlapping text and close the session.
-Cite the screenshot in the Summary, right after the verdict line, with alt text that states
-the takeaway.
-When proposing a PR, also cite the same screenshot in `pull_request.body`, with the same alt
-text.
+
+When including a diagram in an issue comment, place it right after the verdict line in
+the initial Summary or at the end of a follow-up reply. The image Markdown counts toward
+the comment length limit. If the same run includes a diagram in both the comment and
+`pull_request.body`, reuse the same screenshot.

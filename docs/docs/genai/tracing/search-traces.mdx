@@ -63,25 +63,29 @@ The `search_traces` API uses a SQL-like Domain Specific Language (DSL) for query
 
 ### Supported Filters and Comparators
 
-| Field Type                                | Fields                                                               | Operators                                                     | Examples                                    |
-| ----------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------- |
-| **Trace Status**                          | `trace.status`                                                       | `=`, `!=`                                                     | trace.status = "OK"                         |
-| **Trace Timestamps**                      | `trace.timestamp_ms`, `trace.execution_time_ms`, `trace.end_time_ms` | `=`, `!=`, `>`, `<`, `>=`, `<=`                               | trace.end_time_ms > 1762408895531           |
-| **Trace IDs**                             | `trace.run_id`                                                       | `=`                                                           | trace.run_id = "run_id"                     |
-| **String Fields**                         | `trace.client_request_id`, `trace.name`                              | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`                           | trace.name LIKE "%Generate%"                |
-| **Linked Prompts**                        | `prompt`                                                             | `=` (format: `"name/version"`)                                | prompt = "qa-system-prompt/4"               |
-| **Span Name/Type**                        | `span.name`, `span.type`                                             | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`                           | span.type RLIKE "^LLM"                      |
-| **Tags**                                  | `tag.<key>`                                                          | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`, `IS NULL`, `IS NOT NULL` | tag.key = "value"                           |
-| **Metadata**                              | `metadata.<key>`                                                     | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`, `IS NULL`, `IS NOT NULL` | metadata.\`mlflow.trace.user\` = "user_123" |
-| **Feedback**                              | `feedback.<name>`                                                    | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`                           | feedback.rating = "excellent"               |
-| **Expectations**                          | `expectation.<name>`                                                 | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`                           | expectation.result = "pass"                 |
-| **Full Text** (OSS SQLAlchemy store only) | `trace.text`                                                         | `LIKE` (with `%` wildcards)                                   | trace.text LIKE "%tell me a story"          |
+| Field Type                                | Fields                                                               | Operators                                                                           | Examples                                    |
+| ----------------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------- |
+| **Trace Status**                          | `trace.status`                                                       | `=`, `!=`                                                                           | trace.status = "OK"                         |
+| **Trace Timestamps**                      | `trace.timestamp_ms`, `trace.execution_time_ms`, `trace.end_time_ms` | `=`, `!=`, `>`, `<`, `>=`, `<=`                                                     | trace.end_time_ms > 1762408895531           |
+| **Trace IDs**                             | `trace.run_id`                                                       | `=`                                                                                 | trace.run_id = "run_id"                     |
+| **Trace Name**                            | `trace.name`                                                         | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`, `IN`, `NOT IN`                                 | trace.name IN ('plan', 'summarize')         |
+| **Client Request ID**                     | `trace.client_request_id`                                            | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`                                                 | trace.client_request_id = 'request-id'      |
+| **Request and Response Previews**         | `trace.request`, `trace.response`                                    | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`                                                 | trace.request RLIKE '^"?Order [0-9]+"?$'    |
+| **Linked Prompts**                        | `prompt`                                                             | `=` (format: `"name/version"`)                                                      | prompt = "qa-system-prompt/4"               |
+| **Span Name/Type**                        | `span.name`, `span.type`                                             | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`                                                 | span.type RLIKE "^LLM"                      |
+| **Tags**                                  | `tag.<key>`                                                          | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`, `IS NULL`, `IS NOT NULL`                       | tag.key = "value"                           |
+| **Metadata**                              | `metadata.<key>`                                                     | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`, `IS NULL`, `IS NOT NULL`                       | metadata.\`mlflow.trace.user\` = "user_123" |
+| **Feedback**                              | `feedback.<name>`                                                    | `=`, `!=`, `>`, `<`, `>=`, `<=`, `LIKE`, `ILIKE`, `RLIKE`, `IS NULL`, `IS NOT NULL` | feedback.rating = "excellent"               |
+| **Expectations**                          | `expectation.<name>`                                                 | `=`, `!=`, `>`, `<`, `>=`, `<=`, `LIKE`, `ILIKE`, `RLIKE`, `IS NULL`, `IS NOT NULL` | expectation.result = "pass"                 |
+| **Full Text** (OSS SQLAlchemy store only) | `trace.text`                                                         | `LIKE` (with `%` wildcards)                                                         | trace.text LIKE "%tell me a story"          |
 
 **Value Syntax:**
 
 - String values must be quoted: `status = 'OK'`
 - Numeric values don't need quotes: `execution_time_ms > 1000`
 - Tag and metadata values must be quoted as strings
+- Feedback and expectation values must be quoted for `=`, `!=`, and pattern matching, even when the stored value is a number: `feedback.rating = '5'`
+- Feedback and expectation values must be unquoted numbers for `>`, `<`, `>=`, and `<=`: `feedback.rating >= 4`. These operators only match numeric values
 - Full text search must use `LIKE` with `%` wildcards
 
 **Pattern Matching Operators:**
@@ -89,6 +93,13 @@ The `search_traces` API uses a SQL-like Domain Specific Language (DSL) for query
 - `LIKE`: Case-sensitive pattern matching (use `%` for wildcards)
 - `ILIKE`: Case-insensitive pattern matching (use `%` for wildcards)
 - `RLIKE`: Regular expression matching
+
+Request and response predicates match stored previews, which may be truncated.
+Previews of plain strings and other JSON values keep their JSON encoding. For example, the string
+`Order 42` is stored as `"Order 42"` with quotes. Text extracted from chat messages is stored without
+quotes. The request regex in the table matches both forms.
+Regular expressions on these previews are supported on SQLite, MySQL, and PostgreSQL.
+SQL Server and the local FileStore return an unsupported-filter error.
 
 ### Example Queries
 
@@ -246,6 +257,12 @@ mlflow.search_traces(filter_string="feedback.rating = 'positive'")
 
 # Pattern matching on feedback
 mlflow.search_traces(filter_string="feedback.user_comment LIKE '%helpful%'")
+
+# Numeric comparison on feedback
+mlflow.search_traces(filter_string="feedback.relevance_score >= 0.8")
+
+# Traces that have no feedback with the given name
+mlflow.search_traces(filter_string="feedback.rating IS NULL")
 ```
 
 #### Filter by Expectations
@@ -256,6 +273,9 @@ mlflow.search_traces(filter_string="expectation.accuracy = 'high'")
 
 # Pattern matching on expectations
 mlflow.search_traces(filter_string="expectation.label ILIKE '%success%'")
+
+# Numeric comparison on expectations
+mlflow.search_traces(filter_string="expectation.max_tool_calls <= 3")
 ```
 
 #### Filter by End Time

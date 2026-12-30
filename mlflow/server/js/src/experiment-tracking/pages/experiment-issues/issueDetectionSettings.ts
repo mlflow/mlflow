@@ -52,8 +52,9 @@ export const readIssueDetectionSettingsFromTags = (
     return {
       instructions: typeof parsed['instructions'] === 'string' ? parsed['instructions'] : '',
       // Taken as-is, matching upstream: a focus area is selected only where the tag says so
-      // explicitly. A built-in the tag does not mention is therefore not selected, and a tag
-      // that selects nothing resolves to every category in `selectedDetectionCategories`.
+      // explicitly. A built-in the tag does not mention is therefore not selected. A tag that
+      // selects nothing is kept as it is: the server runs every category for it, which
+      // `noFocusAreaSelected` lets the dialogs disclose.
       categories: normalizeCategories(parsed['categories']),
     };
   } catch {
@@ -82,32 +83,14 @@ export const saveIssueDetectionSettings = async (
   return normalized;
 };
 
-/** Whether the settings restrict detection to nothing at all, which no run can honour literally. */
+/**
+ * Whether the settings restrict detection to nothing at all, which no run can honour literally.
+ *
+ * The server, which reads the saved settings when a run starts, runs every category for them:
+ * "detect none of these" and "detect all of these" both mean "do not restrict by category". The
+ * state stays storable, since a tag written by hand or by another client can hold it. Both
+ * surfaces that can produce or launch it say so before the run starts: the settings modal while
+ * nothing is selected, and the detection modal when the saved settings select nothing.
+ */
 export const noFocusAreaSelected = (settings: IssueDetectionSettings | undefined): boolean =>
   Boolean(settings) && !Object.values(settings?.categories ?? {}).some(Boolean);
-
-/**
- * The categories a detection run should be given.
- *
- * Replaces the upstream prompt builder: detection runs server-side here, so settings travel as
- * a category list and free-text priorities on the invoke request rather than being spliced into
- * a prompt in the browser.
- *
- * **The stored value and the sent value can differ in exactly one case**: settings with every
- * focus area deselected are sent as every built-in category. An all-deselected state is kept
- * storable -- a tag written by hand or by another client can hold it, and the reader has to
- * mean something by it -- but it cannot be sent as-is, because a run with no categories can
- * report nothing.
- *
- * This is a resolution rather than an override. "Detect none of these" and "detect all of
- * these" encode the same intent, "do not restrict by category", since restricting to the empty
- * set is not a thing detection can usefully do. Both surfaces that can produce or launch that
- * state say so before the run starts: the settings modal while nothing is selected, and the
- * detection modal when the saved settings select nothing (see ``noFocusAreaSelected``).
- */
-export const selectedDetectionCategories = (settings: IssueDetectionSettings | undefined): string[] => {
-  const selected = Object.entries(settings?.categories ?? {})
-    .filter(([, isSelected]) => isSelected)
-    .map(([category]) => category);
-  return selected.length > 0 ? selected : [...ALL_ISSUE_CATEGORIES];
-};

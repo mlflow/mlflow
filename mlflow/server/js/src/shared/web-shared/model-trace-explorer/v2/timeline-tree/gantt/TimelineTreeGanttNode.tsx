@@ -49,6 +49,8 @@ export const TimelineTreeGanttNode = ({
         key={node.key}
         data-testid={`timeline-tree-gantt-node-${node.key}`}
         css={{
+          // Leave room for the sticky time axis when scrollIntoView aligns the row at the top.
+          scrollMarginTop: theme.typography.lineHeightBase,
           display: 'flex',
           flexDirection: 'row',
           cursor: 'pointer',

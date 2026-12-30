@@ -131,7 +131,7 @@ pip install mlflow
 mlflow server
 ```
 
-2. Navigate to your experiment and select the **Judges** tab, then click **New LLM judge**
+2. Navigate to your experiment, select the **Judges** tab, and click **New judge**. Choose **Custom judge** to write your own instructions.
 
 <ImageBox src="/images/mlflow-3/eval-monitor/scorers/judges-tab.png" alt="Judges Tab" />
 
@@ -140,7 +140,6 @@ mlflow server
    - **Sessions**: Evaluate entire multi-turn conversations for conversation quality and outcomes
 
 4. **Configure the judge**:
-   - **LLM judge**: Select a built-in judge or "Custom judge" to create your own. Selecting a built-in judge pre-populates the instructions, which you can then modify to customize the evaluation criteria.
    - **Name**: A unique identifier for your judge
    - **Instructions**: Define your evaluation criteria using [template variables](/genai/eval-monitor/scorers/llm-judge/custom-judges/#prompts-and-template-variables). Use the **Add variable** button to insert variables into your prompt.
    - **Output type**: Select the return type
@@ -432,7 +431,8 @@ def rag_pipeline(query):
 
 
 result = rag_pipeline("What is MLflow?")
-trace = mlflow.get_last_active_trace()
+trace_id = mlflow.get_last_active_trace_id()
+trace = mlflow.get_trace(trace_id=trace_id, flush=True)
 evaluation = rag_judge(trace=trace)
 ```
 
@@ -466,13 +466,18 @@ To see the actual MCP tool calls that the Agent-as-a-Judge makes while analyzing
 ```python
 import logging
 
+import mlflow
+
 # Enable debug logging to see agent tool calls
 logging.basicConfig(level=logging.DEBUG)
 logger = logging.getLogger("mlflow.genai.judges")
 logger.setLevel(logging.DEBUG)
 
+trace_id = mlflow.get_last_active_trace_id()
+trace = mlflow.get_trace(trace_id=trace_id, flush=True)
+
 # Now when you run the judge, you'll see detailed tool usage
-feedback = performance_judge(trace=trace)
+feedback = tool_call_judge(trace=trace)
 ```
 
 With debug logging enabled, you'll see output like:

@@ -18,7 +18,12 @@ from mlflow.entities.issue_evidence import (
     IssueEvidenceStep,
 )
 from mlflow.exceptions import MlflowException
-from mlflow.protos.databricks_pb2 import BAD_REQUEST, RESOURCE_DOES_NOT_EXIST
+from mlflow.protos.databricks_pb2 import (
+    BAD_REQUEST,
+    NOT_FOUND,
+    PERMISSION_DENIED,
+    RESOURCE_DOES_NOT_EXIST,
+)
 from mlflow.tracing.client import TracingClient
 from mlflow.tracing.distributed import (
     get_tracing_context_headers_for_http_request,
@@ -947,7 +952,11 @@ def test_log_assessment_on_finished_trace_not_yet_exported():
     assert assessments["expectation"].value == "MLflow"
 
 
-def test_log_assessment_flushes_and_retries_when_trace_not_yet_exported(trace_id):
+@pytest.mark.parametrize("error_code", [RESOURCE_DOES_NOT_EXIST, NOT_FOUND, PERMISSION_DENIED])
+@pytest.mark.parametrize("log_assessment", [mlflow.log_feedback, mlflow.log_expectation])
+def test_log_assessment_flushes_and_retries_when_trace_not_yet_exported(
+    trace_id, error_code, log_assessment
+):
     store_cls = type(TracingClient().store)
     original_create_assessment = store_cls.create_assessment
     calls = []
@@ -959,7 +968,7 @@ def test_log_assessment_flushes_and_retries_when_trace_not_yet_exported(trace_id
         if len(calls) == 1:
             raise MlflowException(
                 f"Trace with ID '{assessment.trace_id}' not found.",
-                error_code=RESOURCE_DOES_NOT_EXIST,
+                error_code=error_code,
             )
         return original_create_assessment(self, assessment)
 
@@ -967,7 +976,7 @@ def test_log_assessment_flushes_and_retries_when_trace_not_yet_exported(trace_id
         mock.patch.object(store_cls, "create_assessment", create_assessment),
         mock.patch("mlflow.flush_trace_async_logging") as mock_flush,
     ):
-        feedback = mlflow.log_feedback(trace_id=trace_id, name="feedback", value=1.0)
+        feedback = log_assessment(trace_id=trace_id, name="feedback", value=1.0)
 
     mock_flush.assert_called_once()
     assert calls == [trace_id, trace_id]
@@ -982,6 +991,21 @@ def test_log_assessment_on_nonexistent_trace_raises():
         mlflow.log_feedback(trace_id="tr-nonexistent", name="feedback", value=1.0)
 
 
+def test_log_assessment_raises_after_one_retry_when_permission_denied(trace_id):
+    with (
+        mock.patch.object(
+            type(TracingClient().store),
+            "create_assessment",
+            side_effect=MlflowException("Permission denied", error_code=PERMISSION_DENIED),
+        ) as mock_create_assessment,
+        mock.patch("mlflow.flush_trace_async_logging") as mock_flush,
+        pytest.raises(MlflowException, match=r"Permission denied"),
+    ):
+        mlflow.log_feedback(trace_id=trace_id, name="feedback", value=1.0)
+    assert mock_create_assessment.call_count == 2
+    mock_flush.assert_called_once()
+
+
 def test_log_assessment_with_missing_override_target_raises_without_flush(trace_id):
     with (
         mock.patch("mlflow.flush_trace_async_logging") as mock_flush,
@@ -991,7 +1015,10 @@ def test_log_assessment_with_missing_override_target_raises_without_flush(trace_
     mock_flush.assert_not_called()
 
 
-def test_log_issue_with_evidence_flushes_when_trace_not_yet_exported(trace_id, tracking_uri):
+@pytest.mark.parametrize("error_code", [RESOURCE_DOES_NOT_EXIST, NOT_FOUND, PERMISSION_DENIED])
+def test_log_issue_with_evidence_flushes_when_trace_not_yet_exported(
+    trace_id, tracking_uri, error_code
+):
     if tracking_uri.startswith("file:"):
         pytest.skip("Issue APIs are not supported with file-based tracking URI")
 
@@ -1011,9 +1038,7 @@ def test_log_issue_with_evidence_flushes_when_trace_not_yet_exported(trace_id, t
     def get_trace(self, trace_id):
         calls.append(trace_id)
         if len(calls) == 1:
-            raise MlflowException(
-                f"Trace with ID '{trace_id}' not found.", error_code=RESOURCE_DOES_NOT_EXIST
-            )
+            raise MlflowException(f"Trace with ID '{trace_id}' not found.", error_code=error_code)
         return original_get_trace(self, trace_id)
 
     with (
@@ -1037,7 +1062,7 @@ def test_log_issue_with_evidence_flushes_when_trace_not_yet_exported(trace_id, t
     assert assessment.span_id == span_id
 
 
-def test_log_issue_with_evidence_raises_without_flush_on_non_not_found_error(trace_id):
+def test_log_issue_with_evidence_raises_without_flush_on_unrelated_error(trace_id):
     issue = mlflow.MlflowClient()._tracing_client._create_issue(
         experiment_id="0",
         name="empty_retrieval",

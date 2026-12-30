@@ -37,6 +37,11 @@ class _FakeRunResult:
         self.usage = usage
 
 
+class _FakeCallableRunUsage(_FakeRunUsageNoCache):
+    def __call__(self):
+        raise AssertionError("usage must be read as a property")
+
+
 def test_parse_usage_emits_anthropic_cache_keys_when_populated():
     assert parse_usage(_FakeRunResult(_FakeRunUsageWithCache())) == {
         TokenUsageKey.INPUT_TOKENS: 1500,
@@ -59,6 +64,16 @@ def test_parse_usage_streamed_result_callable_usage_path():
     usage = parse_usage(_FakeStreamedResult(_FakeRunUsageWithCache()))
     assert usage[TokenUsageKey.CACHE_READ_INPUT_TOKENS] == 1200
     assert usage[TokenUsageKey.CACHE_CREATION_INPUT_TOKENS] == 300
+
+
+# Pydantic AI versions that expose `usage` as a property return a callable `RunUsage` whose
+# `__call__` emits a deprecation warning.
+def test_parse_usage_does_not_call_callable_usage_object():
+    assert parse_usage(_FakeRunResult(_FakeCallableRunUsage())) == {
+        TokenUsageKey.INPUT_TOKENS: 1500,
+        TokenUsageKey.OUTPUT_TOKENS: 50,
+        TokenUsageKey.TOTAL_TOKENS: 1550,
+    }
 
 
 def test_parse_usage_skips_cache_keys_when_attrs_missing():

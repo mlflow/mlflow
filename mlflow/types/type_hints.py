@@ -3,7 +3,17 @@ import logging
 from datetime import datetime
 from functools import lru_cache
 from types import UnionType
-from typing import Any, NamedTuple, Optional, TypeVar, Union, get_args, get_origin
+from typing import (
+    Annotated,
+    Any,
+    Literal,
+    NamedTuple,
+    Optional,
+    TypeVar,
+    Union,
+    get_args,
+    get_origin,
+)
 
 import pydantic
 import pydantic.fields
@@ -394,6 +404,7 @@ def _validate_data_against_type_hint(data: Any, type_hint: type[Any]) -> Any:
     Validate the data against provided type hint.
     The allowed conversions are:
         dictionary data with Pydantic model type hint -> Pydantic model instance
+        int data (excluding bool) with float type hint -> float
 
     Args:
         data: The data to validate
@@ -428,6 +439,15 @@ def _validate_data_against_type_hint(data: Any, type_hint: type[Any]) -> Any:
             data = _parse_data_for_datatype_hint(data=data, type_hint=type_hint)
         if isinstance(data, type_hint):
             return data
+        # JSON clients may serialize whole-number floats as integers (e.g. 1.0 -> 1).
+        # bool is a subclass of int, but should not be treated as a number.
+        if type_hint is float and isinstance(data, int) and not isinstance(data, bool):
+            try:
+                return float(data)
+            except OverflowError as e:
+                raise MlflowException.invalid_parameter_value(
+                    f"Failed to convert int to float: {e}"
+                ) from e
         raise MlflowException.invalid_parameter_value(
             f"Expected type {_type_hint_repr(type_hint)}, but got {type(data).__name__}"
         )
@@ -592,6 +612,8 @@ def _convert_data_to_type_hint(data: Any, type_hint: type[Any]) -> Any:
                 result = data.iloc[:, 0].tolist()
             else:
                 result = data.to_dict(orient="records")
+                if not is_dict_element:
+                    result = _drop_missing_fields_with_default(result, element_type)
         else:
             if len(data.columns) != 1:
                 # TODO: remove the warning and raise Exception once the bug about evaluate
@@ -608,6 +630,112 @@ def _convert_data_to_type_hint(data: Any, type_hint: type[Any]) -> Any:
         return _sanitize_data(result)
 
     return data
+
+
+def _annotation_accepts_none(annotation: Any) -> bool:
+    if annotation in (Any, object, NONE_TYPE):
+        return True
+    if isinstance(annotation, TypeVar):
+        if annotation.__constraints__:
+            return any(_annotation_accepts_none(c) for c in annotation.__constraints__)
+        if annotation.__bound__ is not None:
+            return _annotation_accepts_none(annotation.__bound__)
+        return True
+    origin = get_origin(annotation)
+    if origin is Annotated:
+        return _annotation_accepts_none(get_args(annotation)[0])
+    if origin in UNION_TYPES:
+        return any(_annotation_accepts_none(arg) for arg in get_args(annotation))
+    if origin is Literal:
+        return None in get_args(annotation)
+    return False
+
+
+def _get_droppable_keys(model: type[pydantic.BaseModel]) -> set[str]:
+    """
+    Get the input keys of the fields that have a default and whose annotation rejects None. Only the
+    keys that pydantic reads are included, since any other key may be an extra or belong to another
+    field.
+    """
+    config = model.model_config
+    use_name = config.get("validate_by_name") or config.get("populate_by_name")
+    use_alias = config.get("validate_by_alias") is not False
+
+    keys = set()
+    for name, field in model_fields(model).items():
+        if field_required(field) or _annotation_accepts_none(field.annotation):
+            continue
+        # `alias` (and `alias_generator`) is also stored as `validation_alias`
+        alias = field.validation_alias
+        if alias is None or use_name:
+            keys.add(name)
+        if use_alias:
+            if isinstance(alias, str):
+                keys.add(alias)
+            elif isinstance(alias, pydantic.AliasChoices):
+                keys.update(choice for choice in alias.choices if isinstance(choice, str))
+    return keys
+
+
+def _drop_missing_fields_with_default(
+    records: list[dict[str, Any]], model: type[pydantic.BaseModel]
+) -> list[dict[str, Any]]:
+    """
+    Drop missing values (None, NaN, NaT, NA) of non-nullable fields that have a default from
+    records converted from a pandas DataFrame, so that pydantic applies the default. pandas fills
+    in a missing value when a record omits a field. A None that the model accepts, through its
+    annotation or a validator, is kept, since a DataFrame cannot distinguish an omitted value from
+    an explicit None.
+    """
+    import pandas as pd
+
+    droppable_keys = _get_droppable_keys(model)
+    if not droppable_keys:
+        return records
+
+    result = []
+    for record in records:
+        missing_keys = {
+            key
+            for key, value in record.items()
+            # pd.isna returns an array for list-like values
+            if key in droppable_keys and pd.api.types.is_scalar(value) and pd.isna(value)
+        }
+        if missing_keys:
+            record = record | dict.fromkeys(missing_keys)
+            rejected_keys = _get_rejected_keys(record, model)
+            if rejected_keys is not None:
+                # A validator may accept None even if the annotation rejects it, so drop only the
+                # rejected missing values first, then all of them if that isn't enough
+                rejected_keys &= missing_keys
+                candidate = {k: v for k, v in record.items() if k not in rejected_keys}
+                if (
+                    rejected_keys != missing_keys
+                    and _get_rejected_keys(candidate, model) is not None
+                ):
+                    candidate = {k: v for k, v in record.items() if k not in missing_keys}
+                record = candidate
+        result.append(record)
+    return result
+
+
+def _get_rejected_keys(
+    record: dict[str, Any], model: type[pydantic.BaseModel]
+) -> set[int | str] | None:
+    """
+    Get the keys whose values the model rejects, or None if the record is valid. The set is empty
+    if the error doesn't point to a key, e.g. if a model validator raises it.
+    """
+    try:
+        # _sanitize_data rebuilds nested lists and dicts, so a validator can't mutate the record
+        model_validate(model, _sanitize_data(record))
+    except pydantic.ValidationError as e:
+        return {error["loc"][0] for error in e.errors() if error["loc"]}
+    # pydantic only wraps ValueError and AssertionError, so a validator that doesn't expect None
+    # can raise anything, e.g. AttributeError from `value.strip()`
+    except Exception:
+        return set()
+    return None
 
 
 def _sanitize_data(data: Any) -> Any:

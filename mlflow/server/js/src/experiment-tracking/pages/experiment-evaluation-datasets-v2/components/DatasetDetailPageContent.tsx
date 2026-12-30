@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import React, { lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, DangerModal, type InputRef, useDesignSystemTheme } from '@databricks/design-system';
 import { Global } from '@emotion/react';
 import { ResizableBox } from 'react-resizable';
@@ -14,6 +14,8 @@ import { useGuardedTransition } from '../hooks/useGuardedTransition';
 import { useSlashFocusSearch } from '../hooks/useSlashFocusSearch';
 import { DatasetsBreadcrumbs } from './DatasetsBreadcrumbs';
 import { DatasetRecordsToolbar } from './DatasetRecordsToolbar';
+import { AddDatasetRecordButton } from './AddDatasetRecordButton';
+import { DatasetRecordsSelectionBar } from './DatasetRecordsSelectionBar';
 import { DatasetRecordsTable } from './DatasetRecordsTable';
 import { DatasetRecordsEmptyState, DatasetRecordsNoResultsEmptyState } from './DatasetRecordsEmptyState';
 import { DatasetRecordsLoadingSkeleton } from './DatasetRecordsLoadingSkeleton';
@@ -25,6 +27,7 @@ import { DatasetDetailKebabMenu } from './DatasetDetailKebabMenu';
 import { SidePanelResizeHandle } from './SidePanelResizeHandle';
 import { TraceModal } from './TraceModal';
 import { DEFAULT_RECORD_PAGE_SIZE } from '../utils/constants';
+import { detectDatasetSchema } from '../utils/datasetSchemaUtils';
 import { useExperimentPageRevampContext } from '../../experiment-page-tabs/ExperimentPageRevampContext';
 import { shouldEnableNewEvalRunsUi } from '../../../../common/utils/FeatureUtils';
 import { DatasetUsedByRunsButton, DatasetUsedByRunsPanel } from './DatasetUsedByRunsDrawer';
@@ -61,6 +64,10 @@ const useNavigationBlock = () => {
     };
   };
 };
+
+const AddTracesToDatasetModal = lazy(() =>
+  import('./AddTracesToDatasetModal').then((module) => ({ default: module.AddTracesToDatasetModal })),
+);
 
 const SIDE_PANEL_DEFAULT_WIDTH = 640;
 const SIDE_PANEL_MIN_WIDTH = 400;
@@ -108,6 +115,7 @@ export const DatasetDetailPageContent = ({ experimentId, datasetId, dataset }: D
   // overlay the entire page.
   const [isTraceModalOpen, setIsTraceModalOpen] = useState(false);
   const [selectedTraceId, setSelectedTraceId] = useState<string>('');
+  const [isImportOpen, setIsImportOpen] = useState(false);
 
   // Side panel width persists globally (one preference across all datasets / experiments),
   // since it expresses the user's preferred layout — not anything dataset-specific. React
@@ -241,6 +249,14 @@ export const DatasetDetailPageContent = ({ experimentId, datasetId, dataset }: D
     });
   }, [requestTransition, url]);
 
+  const handleAddFromTraces = () => {
+    requestTransition(() => {
+      setPendingNewRecord(null);
+      url.setRecordId(undefined);
+      setIsImportOpen(true);
+    });
+  };
+
   const handleRecordSelected = useCallback(
     (record: DatasetRecord) => {
       requestTransition(() => {
@@ -293,6 +309,14 @@ export const DatasetDetailPageContent = ({ experimentId, datasetId, dataset }: D
       }),
     );
   }, [intl, notify, records]);
+
+  const addRecordControl = (
+    <AddDatasetRecordButton
+      onAddManually={handleAddRecord}
+      onAddFromTraces={handleAddFromTraces}
+      isMultiturn={detectDatasetSchema(records.allRecords) === 'multiturn'}
+    />
+  );
 
   return (
     <div
@@ -350,7 +374,7 @@ export const DatasetDetailPageContent = ({ experimentId, datasetId, dataset }: D
             // Hide the empty state once the user clicks "Add record" on an empty dataset so
             // the toolbar + table render and the phantom row preview appears alongside the
             // open side panel — same continuous-create flow as the non-empty case.
-            <DatasetRecordsEmptyState onAddRecord={handleAddRecord} />
+            <DatasetRecordsEmptyState addRecordControl={addRecordControl} />
           ) : (
             <>
               <DatasetRecordsToolbar
@@ -360,7 +384,7 @@ export const DatasetDetailPageContent = ({ experimentId, datasetId, dataset }: D
                 onRefresh={records.refetch}
                 isRefreshing={records.isFetching && !records.isLoading}
                 lastRefreshTime={records.dataUpdatedAt > 0 ? records.dataUpdatedAt : undefined}
-                onAddRecord={handleAddRecord}
+                addRecordControl={addRecordControl}
                 beforeAddRecordControl={
                   enableNewEvalRunsUi && dataset.name ? <DatasetUsedByRunsButton onClick={handleOpenRunsPanel} /> : null
                 }
@@ -387,9 +411,6 @@ export const DatasetDetailPageContent = ({ experimentId, datasetId, dataset }: D
                     </>
                   )
                 }
-                selectionCount={bulk.selected.size}
-                onBulkDelete={handleOpenBulkDelete}
-                onBulkClear={bulk.clear}
               />
               {flags.hasNoSearchResults ? (
                 <DatasetRecordsNoResultsEmptyState searchQuery={url.search} onClearSearch={() => url.setSearch('')} />
@@ -436,6 +457,13 @@ export const DatasetDetailPageContent = ({ experimentId, datasetId, dataset }: D
                     />
                   </div>
                 </div>
+              )}
+              {bulk.selected.size > 0 && (
+                <DatasetRecordsSelectionBar
+                  count={bulk.selected.size}
+                  onDelete={handleOpenBulkDelete}
+                  onClear={bulk.clear}
+                />
               )}
             </>
           )}
@@ -554,6 +582,17 @@ export const DatasetDetailPageContent = ({ experimentId, datasetId, dataset }: D
       </DangerModal>
 
       <TraceModal visible={isTraceModalOpen} onClose={() => setIsTraceModalOpen(false)} traceId={selectedTraceId} />
+
+      {isImportOpen && (
+        <React.Suspense fallback={null}>
+          <AddTracesToDatasetModal
+            datasetId={datasetId}
+            datasetName={dataset.name}
+            notify={notify}
+            onClose={() => setIsImportOpen(false)}
+          />
+        </React.Suspense>
+      )}
 
       {notificationContainer}
     </div>

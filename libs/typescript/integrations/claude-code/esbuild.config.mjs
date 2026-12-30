@@ -33,7 +33,18 @@ chmodSync('bundle/daemon.cjs', 0o755);
 // alone — the daemon ships as its own binary inside @mlflow/core (and,
 // as a sibling copy above, inside this plugin) and must be loaded from
 // the installed files on disk, not inlined into the hook bundle.
-const external = ['node:*', '@mlflow/core/package.json', '@mlflow/core/bundle/daemon.cjs'];
+//
+// `@aws-sdk/client-s3` stays external too, to keep the hook bundle small.
+// Synchronous exports load it from node_modules, so installs without
+// node_modules (e.g. the plugin cache) cannot write `traces.json` to `s3://`
+// artifact locations and rely on span ingestion, as background trace logging
+// always does.
+const external = [
+  'node:*',
+  '@mlflow/core/package.json',
+  '@mlflow/core/bundle/daemon.cjs',
+  '@aws-sdk/client-s3',
+];
 
 for (const [entryPoint, outfile] of [
   ['dist/hooks/stop.js', 'bundle/stop.cjs'],
