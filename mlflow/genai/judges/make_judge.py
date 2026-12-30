@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Any, Literal, Union, get_args, get_origin
 from mlflow.genai.judges.base import Judge
 from mlflow.genai.judges.instructions_judge import InstructionsJudge
 from mlflow.genai.judges.model_api import ModelAPI
+from mlflow.genai.judges.utils.prompt_utils import is_pydantic_model_type
 from mlflow.telemetry.events import MakeJudgeEvent
 from mlflow.telemetry.track import record_usage_event
 
@@ -36,9 +37,22 @@ def _validate_feedback_value_type(feedback_value_type: Any) -> None:
     - Literal types with PbValueType values
     - dict[str, PbValueType]
     - list[PbValueType]
+    - a pydantic BaseModel subclass (the value is the validated answer as a dict)
     """
 
     from mlflow.entities.assessment import PbValueType
+
+    if is_pydantic_model_type(feedback_value_type):
+        try:
+            feedback_value_type.model_json_schema()
+        except Exception as e:
+            from mlflow.exceptions import MlflowException
+
+            raise MlflowException.invalid_parameter_value(
+                f"feedback_value_type {feedback_value_type.__name__} has no JSON schema, so the "
+                f"judge can't ask the model for it: {e}"
+            ) from e
+        return
 
     # Check for basic PbValueType (float, int, str, bool)
     pb_value_types = get_args(PbValueType)
@@ -108,8 +122,7 @@ def _validate_feedback_value_type(feedback_value_type: Any) -> None:
     raise MlflowException.invalid_parameter_value(
         f"Unsupported feedback_value_type: {feedback_value_type}. "
         f"Supported types (FeedbackValueType): str, int, float, bool, Literal[...], "
-        f"as well as a dict and list of these types. "
-        f"Pydantic BaseModel types are not supported."
+        f"a dict and list of these types, or a pydantic BaseModel subclass."
     )
 
 
@@ -160,8 +173,22 @@ def make_judge(
                         - dict[str, int | float | str | bool]: Dictionary with string keys and
                           int, float, str, or bool values.
                         - list[int | float | str | bool]: List of int, float, str, or bool values
-
-                        Note: Pydantic BaseModel types are not supported.
+                        - A pydantic ``BaseModel`` subclass: the model must answer in that
+                          structure (a strict JSON schema), and ``Feedback.value`` is the
+                          validated answer as a JSON-compatible dict
+                          (``model_dump(mode="json")``). Use it to answer several items in
+                          one call, e.g. a model with a ``units: list[Answer]`` field. An answer
+                          that fails validation raises an ``MlflowException``. Keys follow
+                          field aliases where set. The bare ``BaseModel`` class is rejected.
+                          A judge with a BaseModel type cannot be serialized or registered:
+                          ``evaluate()`` records no scorer definition digest for it, and
+                          ensembles or optimizers that serialize their judges raise.
+                          Limitations: a field whose ``validation_alias`` differs from its
+                          serialization alias (including ``AliasPath``) cannot be answered, and
+                          neither can ``validate_by_alias=False`` on pydantic before 2.13.
+                          OpenAI strict mode can reject ``dict[str, X]`` fields, discriminated
+                          unions and fixed tuples; on the gateway path a rejected schema
+                          disables structured output for that model for the rest of the process.
         inference_params: Optional dictionary of inference parameters to pass to the model
                         (e.g., temperature, top_p, max_tokens). These parameters allow
                         fine-grained control over the model's behavior during evaluation.

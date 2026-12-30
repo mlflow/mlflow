@@ -44,6 +44,7 @@ from mlflow.genai.judges.utils import (
     invoke_judge_model,
     validate_judge_model,
 )
+from mlflow.genai.judges.utils.prompt_utils import is_pydantic_model_type
 from mlflow.genai.scorers.base import (
     _SERIALIZATION_VERSION,
     ScorerKind,
@@ -156,7 +157,8 @@ class InstructionsJudge(Judge):
             description: A description of what the judge evaluates
             feedback_value_type: Optional type for the 'value' field in the Feedback response.
                            Default is str. Supported types (FeedbackValueType): int, float,
-                           str, bool, Literal types, as well as a dict and list of these types.
+                           str, bool, Literal types, a dict and list of these types, or a pydantic
+                           BaseModel subclass.
             generate_rationale_first: Whether to generate rationale before the final value
             include_tool_calls_in_conversation: If True, include tool call information from
                            TOOL type spans when extracting conversation from session traces.
@@ -847,6 +849,20 @@ class InstructionsJudge(Judge):
         else:
             feedback = _invoke_chat()
 
+        if is_pydantic_model_type(self._feedback_value_type) and feedback.error is None:
+            try:
+                # Validate as JSON so strict models accept JSON-typed values (date, UUID, tuple).
+                answer = self._feedback_value_type.model_validate_json(json.dumps(feedback.value))
+                # Feedback values are logged as JSON, so keep the plain dict, not the model. Use
+                # the aliases so the keys match the schema the model was asked to answer in.
+                feedback.value = answer.model_dump(mode="json", by_alias=True)
+            except Exception as e:
+                # Also wraps errors a user validator or serializer raises that pydantic doesn't
+                # (e.g. TypeError).
+                raise MlflowException(
+                    f"Judge answer does not match {self._feedback_value_type.__name__}: {e}"
+                ) from e
+
         # Surface the judge instructions in assessment metadata so the UI can
         # show the criterion that was evaluated alongside each result.
         feedback.metadata = {**(feedback.metadata or {}), "guideline": self._instructions}
@@ -1135,6 +1151,12 @@ class InstructionsJudge(Judge):
             "instructions": self._instructions,
             "model": self._model,
         }
+        if is_pydantic_model_type(self._feedback_value_type):
+            raise MlflowException.invalid_parameter_value(
+                f"Judge '{self.name}' uses a pydantic BaseModel feedback_value_type "
+                f"({self._feedback_value_type.__name__}) and cannot be serialized or registered. "
+                "Use a primitive, Literal, dict or list feedback_value_type to register it."
+            )
         if self._feedback_value_type is not None:
             pydantic_data["feedback_value_type"] = self._serialize_feedback_value_type(
                 self._feedback_value_type
