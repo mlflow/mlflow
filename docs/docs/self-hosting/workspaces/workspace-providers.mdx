@@ -19,6 +19,8 @@ class AbstractStore(ABC):
     @abstractmethod
     def list_workspaces(self) -> Iterable[Workspace]: ...
 
+    def list_artifact_roots(self) -> Iterable[str]: ...
+
     @abstractmethod
     def get_workspace(self, workspace_name: str) -> Workspace: ...
 
@@ -39,6 +41,8 @@ class AbstractStore(ABC):
     ) -> tuple[str | None, bool]:
         return default_artifact_root, True
 ```
+
+Providers must implement `list_artifact_roots()` to validate physical model version sources when workspaces are enabled. Return every server-managed workspace artifact root, including roots selected by `resolve_artifact_root()` and roots of workspaces hidden from the caller. This server-scoped inventory must not use a caller-filtered `list_workspaces()`. Providers without this inventory reject physical model version source validation.
 
 Concrete providers may implement the optional methods to support provisioning, updates, or custom artifact routing.
 
