@@ -188,7 +188,7 @@ def test_from_huggingface_dataset_digest_is_consistent_for_large_ordered_dataset
 
     ds = datasets.load_dataset(str(tmp_path), data_dir=data_dir, name="default", split="train")
     mlflow_ds = mlflow.data.from_huggingface(ds, path=str(tmp_path), data_dir=data_dir)
-    assert mlflow_ds.digest == "1dda4ce8"
+    assert mlflow_ds.digest == "f3c1e1e9"
 
 
 def test_from_huggingface_dataset_with_no_rows():

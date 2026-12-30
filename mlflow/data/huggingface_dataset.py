@@ -64,7 +64,7 @@ class HuggingFaceDataset(Dataset, PyFuncConvertibleDatasetMixin):
         Computes a digest for the dataset. Called if the user doesn't supply
         a digest when constructing the dataset.
         """
-        return compute_pandas_digest(self._first_rows_as_pandas())
+        return compute_pandas_digest(self._first_rows_as_pandas(), num_rows=self._ds.num_rows)
 
     def _first_rows_as_pandas(self) -> "pd.DataFrame":
         if self._ds.num_rows == 0:
