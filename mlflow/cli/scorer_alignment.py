@@ -25,6 +25,7 @@ from mlflow.tracing.fluent import search_traces
 from mlflow.tracking import MlflowClient, get_tracking_uri
 from mlflow.tracking.fluent import set_experiment
 from mlflow.utils import get_results_from_paginated_fn
+from mlflow.utils.annotations import experimental
 from mlflow.utils.uri import is_databricks_uri
 
 # Fewer test traces make the baseline-vs-aligned comparison too noisy to register on.
@@ -288,6 +289,7 @@ def _is_test_trace(*, trace_id: str, seed: int, test_fraction: float) -> bool:
     return bucket < test_fraction * 10_000
 
 
+@experimental(version="3.20.0")
 def align_scorer(
     *,
     experiment_id: str,
@@ -424,6 +426,7 @@ def align_scorer(
     }
 
 
+@experimental(version="3.20.0")
 def evaluate_scorer(
     *, experiment_id: str, scorer_name: str, repeats: int = 5, max_traces: int = 50
 ) -> dict[str, Any]:
