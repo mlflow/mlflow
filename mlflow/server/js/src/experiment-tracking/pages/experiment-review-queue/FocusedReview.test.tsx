@@ -679,6 +679,64 @@ describe('FocusedReview with review queue managed parity on', () => {
     expect(screen.queryByText('Must be at most 5.')).not.toBeInTheDocument();
   });
 
+  it('hides validation errors when the reviewer cannot review the trace', () => {
+    mockPriorAnswersResult = {
+      priorAnswers: [{ name: 'Score', kind: 'feedback', value: 7, valid: true }],
+      isLoading: false,
+      isFetching: false,
+    };
+    renderFocused([scoreSchema], onSetStatus, { canReview: false });
+
+    expect(screen.queryByText('Must be at most 5.')).not.toBeInTheDocument();
+    expect(submitButton()).toBeDisabled();
+  });
+
+  it('blocks Save changes on a completed trace while a prior answer is out of range', () => {
+    mockPriorAnswersResult = {
+      priorAnswers: [{ name: 'Score', kind: 'feedback', value: 7, valid: true, assessmentId: 'a-prior' }],
+      isLoading: false,
+      isFetching: false,
+    };
+    renderFocused([scoreSchema, passFailSchema('s2', 'Also good?')], onSetStatus, { item: completeItem });
+    const saveButton = () => screen.getByText('Save changes').closest('button');
+
+    fireEvent.click(screen.getByText('Pass'));
+    expect(screen.getByText('Must be at most 5.')).toBeInTheDocument();
+    expect(saveButton()).toBeDisabled();
+
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '3' } });
+    expect(screen.queryByText('Must be at most 5.')).not.toBeInTheDocument();
+    expect(saveButton()).not.toBeDisabled();
+  });
+
+  it('keeps a single Pass/Fail with a non-boolean prior answer from submitting until the reviewer picks', async () => {
+    mockPriorAnswersResult = {
+      priorAnswers: [{ name: 'Looks good?', kind: 'feedback', value: 'yes', valid: true }],
+      isLoading: false,
+      isFetching: false,
+    };
+    renderFocused([passFailSchema()], onSetStatus);
+
+    expect(screen.getByText('Enter a valid answer.')).toBeInTheDocument();
+    expect(submitButton()).toBeDisabled();
+    expect(mockCreateAssessment).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText('Fail'));
+    await waitFor(() => expect(onSetStatus).toHaveBeenCalledWith('COMPLETE'));
+    expect(mockCreateAssessment).toHaveBeenCalledWith(expect.objectContaining({ name: 'Looks good?', value: false }));
+  });
+
+  it('flags a numeric answer that overflows to Infinity', () => {
+    renderFocused([numericSchema('s1', 'Count')], onSetStatus);
+
+    // jsdom sanitizes a number input's value to '' when it overflows, but browsers keep '1e400'.
+    const spinbutton = screen.getByRole('spinbutton');
+    Object.defineProperty(spinbutton, 'value', { configurable: true, get: () => '1e400', set: () => {} });
+    fireEvent.change(spinbutton);
+    expect(screen.getByText('Enter a valid answer.')).toBeInTheDocument();
+    expect(submitButton()).toBeDisabled();
+  });
+
   it('flags a categorical answer that is not a listed option and keeps Submit disabled', () => {
     mockPriorAnswersResult = {
       priorAnswers: [{ name: 'Tone', kind: 'feedback', value: 'medium', valid: true }],
