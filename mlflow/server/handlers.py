@@ -9618,37 +9618,51 @@ def _create_prompt_optimization_job():
     )
     run_id = run.info.run_id
 
-    # Log optimization config as run parameters
-    params_to_log = [
-        Param("source_prompt_uri", prompt_uri),
-        Param("optimizer_type", optimizer_type),
-        Param("dataset_id", dataset_id),
-        Param("scorer_names", json.dumps(scorers)),
-    ]
-    if config.optimizer_config_json:
-        params_to_log.append(Param("optimizer_config_json", config.optimizer_config_json))
-    tracking_store.log_batch(run_id=run_id, metrics=[], params=params_to_log, tags=[])
+    try:
+        # Log optimization config as run parameters
+        params_to_log = [
+            Param("source_prompt_uri", prompt_uri),
+            Param("optimizer_type", optimizer_type),
+            Param("dataset_id", dataset_id),
+            Param("scorer_names", json.dumps(scorers)),
+        ]
+        if config.optimizer_config_json:
+            params_to_log.append(Param("optimizer_config_json", config.optimizer_config_json))
+        tracking_store.log_batch(run_id=run_id, metrics=[], params=params_to_log, tags=[])
 
-    # Link the evaluation dataset to the run for lineage tracking (if dataset_id is provided)
-    if dataset_id:
-        dataset = get_genai_dataset(dataset_id=dataset_id)
-        dataset_input = DatasetInput(
-            dataset=dataset._to_mlflow_entity(),
-            tags=[InputTag(key="mlflow.data.context", value="optimization")],
-        )
-        tracking_store.log_inputs(run_id=run_id, datasets=[dataset_input])
+        # Link the evaluation dataset to the run for lineage tracking (if dataset_id is provided)
+        if dataset_id:
+            dataset = get_genai_dataset(dataset_id=dataset_id)
+            dataset_input = DatasetInput(
+                dataset=dataset._to_mlflow_entity(),
+                tags=[InputTag(key="mlflow.data.context", value="optimization")],
+            )
+            tracking_store.log_inputs(run_id=run_id, datasets=[dataset_input])
 
-    params = {
-        "run_id": run_id,
-        "experiment_id": experiment_id,
-        "prompt_uri": prompt_uri,
-        "dataset_id": dataset_id,
-        "optimizer_type": optimizer_type,
-        "optimizer_config": optimizer_config,
-        "scorer_names": scorers,
-    }
+        params = {
+            "run_id": run_id,
+            "experiment_id": experiment_id,
+            "prompt_uri": prompt_uri,
+            "dataset_id": dataset_id,
+            "optimizer_type": optimizer_type,
+            "optimizer_config": optimizer_config,
+            "scorer_names": scorers,
+        }
 
-    job_entity = submit_job(optimize_prompts_job, params)
+        job_entity = submit_job(optimize_prompts_job, params)
+    except Exception:
+        # No job was queued to end the run, so mark it as failed. Best effort, so that the caller
+        # still gets the original error if this update fails too.
+        try:
+            tracking_store.update_run_info(
+                run_id=run_id,
+                run_status=RunStatus.FAILED,
+                end_time=get_current_time_millis(),
+                run_name=None,
+            )
+        except Exception:
+            _logger.warning("Failed to mark run %s as failed", run_id, exc_info=True)
+        raise
 
     response_message = CreatePromptOptimizationJob.Response()
     optimization_job = PromptOptimizationJobProto()

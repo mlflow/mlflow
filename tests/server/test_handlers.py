@@ -326,6 +326,7 @@ from mlflow.store.model_registry.rest_store import RestStore as ModelRegistryRes
 from mlflow.store.model_registry.sqlalchemy_store import SqlAlchemyStore as RegistryStore
 from mlflow.store.tracking import MAX_RESULTS_QUERY_TRACE_METRICS, SEARCH_MAX_RESULTS_THRESHOLD
 from mlflow.store.tracking.databricks_rest_store import DatabricksTracingRestStore
+from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.telemetry.schemas import Record, Status
 from mlflow.tracing.analysis import TraceFilterCorrelationResult
 from mlflow.tracing.constant import SpansLocation, TraceTagKey
@@ -8953,6 +8954,80 @@ def test_create_prompt_optimization_job_zero_shot(mock_tracking_store):
     param_dict = {p.key: p.value for p in logged_params}
     assert param_dict["dataset_id"] == ""  # Empty string for None
     assert param_dict["scorer_names"] == "[]"  # Empty list
+
+
+@pytest.fixture
+def optimization_store(tmp_path, db_uri):
+    store = SqlAlchemyStore(db_uri, str(tmp_path / "artifacts"))
+    mlflow.set_tracking_uri(db_uri)
+    with mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store):
+        yield store
+
+
+def _submit_optimization_job(store, dataset_id=None):
+    """Submit a prompt optimization job and return the response with the run it created."""
+    experiment_id = store.create_experiment("optimization")
+    config = {"optimizer_type": "OPTIMIZER_TYPE_METAPROMPT"}
+    if dataset_id:
+        config["dataset_id"] = dataset_id
+    with app.test_client() as client:
+        response = client.post(
+            "/ajax-api/3.0/mlflow/prompt-optimization/jobs",
+            json={
+                "experiment_id": experiment_id,
+                "source_prompt_uri": "prompts:/my-prompt/1",
+                "config": config,
+            },
+        )
+    [run] = store.search_runs([experiment_id], "", ViewType.ALL)
+    return response, run
+
+
+def test_create_prompt_optimization_job_fails_run_when_dataset_is_missing(optimization_store):
+    response, run = _submit_optimization_job(optimization_store, dataset_id="d-missing")
+    assert response.status_code == 404
+    assert "d-missing" in response.get_json()["message"]
+    assert run.info.status == RunStatus.to_string(RunStatus.FAILED)
+    assert run.info.end_time is not None
+
+
+def test_create_prompt_optimization_job_fails_run_when_job_is_not_submitted(
+    optimization_store, monkeypatch
+):
+    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "false")
+    response, run = _submit_optimization_job(optimization_store)
+    assert response.status_code == 500
+    assert "MLFLOW_SERVER_ENABLE_JOB_EXECUTION" in response.get_json()["message"]
+    assert run.info.status == RunStatus.to_string(RunStatus.FAILED)
+    assert run.info.end_time is not None
+
+
+def test_create_prompt_optimization_job_keeps_original_error_when_run_update_fails(
+    optimization_store,
+):
+    with (
+        mock.patch("mlflow.server.jobs.submit_job", side_effect=MlflowException("submit failed")),
+        mock.patch.object(
+            optimization_store, "update_run_info", side_effect=MlflowException("update failed")
+        ) as mock_update,
+    ):
+        response, _ = _submit_optimization_job(optimization_store)
+    mock_update.assert_called_once()
+    assert response.status_code == 500
+    assert response.get_json()["message"] == "submit failed"
+
+
+def test_create_prompt_optimization_job_leaves_run_running_when_job_is_submitted(
+    optimization_store,
+):
+    job = mock.MagicMock(job_id="job-1", creation_time=1234567890)
+    with mock.patch("mlflow.server.jobs.submit_job", return_value=job) as mock_submit:
+        response, run = _submit_optimization_job(optimization_store)
+    mock_submit.assert_called_once()
+    assert response.status_code == 200
+    assert response.get_json()["job"]["run_id"] == run.info.run_id
+    assert run.info.status == RunStatus.to_string(RunStatus.RUNNING)
+    assert run.info.end_time is None
 
 
 def test_create_prompt_optimization_job_missing_prompt_uri(mock_tracking_store):
