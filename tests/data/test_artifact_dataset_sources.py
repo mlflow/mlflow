@@ -1,5 +1,6 @@
 import json
 import os
+from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -7,6 +8,14 @@ import pytest
 from mlflow.data.dataset_source_registry import get_dataset_source_from_json, resolve_dataset_source
 from mlflow.data.filesystem_dataset_source import FileSystemDatasetSource
 from mlflow.store.artifact.s3_artifact_repo import S3ArtifactRepository
+
+
+@pytest.mark.filterwarnings(
+    "error:The specified dataset source can be interpreted in multiple ways"
+)
+@pytest.mark.parametrize("source", ["foo", "/tmp/foo", "file:///tmp/foo", Path("foo")])
+def test_local_dataset_source_is_unambiguous(source):
+    assert resolve_dataset_source(source).uri == str(source)
 
 
 @pytest.mark.parametrize(

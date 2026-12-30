@@ -32,6 +32,9 @@ def register_artifact_dataset_sources():
     for scheme, artifact_repo in schemes_to_artifact_repos.items():
         if scheme in artifact_schemes_to_exclude or scheme in registered_source_schemes:
             continue
+        # The file dataset source also resolves paths without a scheme.
+        if scheme == "" and artifact_repo is schemes_to_artifact_repos.get("file"):
+            continue
 
         if "ArtifactRepository" in artifact_repo.__name__:
             # Artifact repository name is something like "LocalArtifactRepository",
