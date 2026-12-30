@@ -242,6 +242,19 @@ def test_align_rejects_experiment_with_no_traces(experiment):
         align_scorer(experiment_id=experiment, scorer_name="quality")
 
 
+@pytest.mark.parametrize(
+    ("command", "error_message"),
+    [("align", "No traces found in experiment"), ("evaluate", "No human feedback")],
+)
+def test_cli_commands_render_mlflow_errors_without_tracebacks(experiment, command, error_message):
+    _register_scorer(experiment)
+    result = CliRunner().invoke(commands, [command, "-x", experiment, "-n", "quality"])
+
+    assert result.exit_code != 0
+    assert error_message in result.output
+    assert "Traceback" not in result.output
+
+
 def test_split_keeps_traces_on_same_side_when_labels_are_added(
     experiment, model_calls, monkeypatch
 ):
