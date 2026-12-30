@@ -1548,8 +1548,20 @@ def _litellm_validates_response_schemas() -> bool:
     return litellm.enable_json_schema_validation is True
 
 
+def _has_json_schema_reference(schema: Any) -> bool:
+    if isinstance(schema, dict):
+        if any(isinstance(schema.get(k), str) for k in ("$ref", "$dynamicRef", "$recursiveRef")):
+            return True
+        schema = schema.values()
+    elif not isinstance(schema, list):
+        return False
+    return any(_has_json_schema_reference(nested) for nested in schema)
+
+
 def _validate_local_json_schema(schema: Any, field_name: str) -> None:
-    """Require a JSON schema to be self-contained: local references and a single schema root."""
+    """Require a JSON schema to be self-contained: local references, resolved against a single
+    schema root.
+    """
     dialect = schema.get("$schema") if isinstance(schema, dict) else None
     root_only_keywords = ["$id", "$schema"]
     if isinstance(dialect, str) and dialect.rstrip("#").endswith((
@@ -1558,6 +1570,9 @@ def _validate_local_json_schema(schema: Any, field_name: str) -> None:
     )):
         # These drafts spell `$id` as `id`.
         root_only_keywords.append("id")
+    # Nested declarations only change how references are resolved.
+    if not _has_json_schema_reference(schema):
+        root_only_keywords = []
 
     def check(value: Any, is_root: bool) -> None:
         if isinstance(value, dict):
@@ -1576,7 +1591,7 @@ def _validate_local_json_schema(schema: Any, field_name: str) -> None:
                         raise MlflowException.invalid_parameter_value(
                             f"Invalid JSON schema in {field_name!r}: when response schema "
                             f"validation is enabled, the {keyword!r} keyword is only allowed at "
-                            "the top level of the schema."
+                            "the top level of a schema that contains references."
                         )
             value = value.values()
         elif not isinstance(value, list):

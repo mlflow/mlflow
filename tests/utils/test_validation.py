@@ -1769,6 +1769,15 @@ _EXTERNAL_REF_SCHEMA = {
 }
 
 
+_NESTED_DECLARATION_SCHEMAS = [
+    ({"$defs": {"Name": {"$id": "name.json", "type": "string"}}}, "$id"),
+    ({"$defs": {"Name": {"$schema": _DRAFT_7, "type": "string"}}}, "$schema"),
+    ({"$schema": _DRAFT_4, "definitions": {"Name": {"id": "name.json"}}}, "id"),
+    ({"$schema": f"{_DRAFT_4}#", "definitions": {"Name": {"id": "name.json"}}}, "id"),
+    ({"properties": {"schema": {"$id": "name.json"}}}, "$id"),
+]
+
+
 def _json_schema_options(schema, **options):
     return {
         "response_format": {"type": "json_schema", "json_schema": {"name": "s", "schema": schema}},
@@ -1796,11 +1805,19 @@ def litellm_schema_validation(monkeypatch):
         ({"anyOf": [{"type": "null"}, {"$ref": "definitions.json"}]}, "$ref"),
         # A local reference can point at any value in the document.
         ({"$ref": "#/const", "const": {"$ref": "definitions.json"}}, "$ref"),
-        ({"$defs": {"Name": {"$id": "name.json", "type": "string"}}}, "$id"),
-        ({"$defs": {"Name": {"$schema": _DRAFT_7, "type": "string"}}}, "$schema"),
-        ({"$schema": _DRAFT_4, "definitions": {"Name": {"id": "name.json"}}}, "id"),
-        ({"$schema": f"{_DRAFT_4}#", "definitions": {"Name": {"id": "name.json"}}}, "id"),
-        ({"properties": {"schema": {"$id": "name.json"}}}, "$id"),
+        # Declarations below the top level change how a reference anywhere in the schema resolves.
+        *(
+            (schema | reference, keyword)
+            for schema, keyword in _NESTED_DECLARATION_SCHEMAS
+            for reference in (
+                {"$ref": "#"},
+                {"items": {"$dynamicRef": "#node"}},
+                {"anyOf": [{"$recursiveRef": "#"}]},
+                {"const": {"$ref": "#"}},
+                {"examples": [{"$ref": "#"}]},
+            )
+        ),
+        ({"$defs": {"Name": {"$id": "name.json", "items": {"$ref": "#"}}}}, "$id"),
     ],
 )
 def test_validate_response_schemas_rejects_schemas_that_are_not_self_contained(
@@ -1836,6 +1853,9 @@ def test_validate_response_schemas_rejects_schemas_that_are_not_self_contained(
                 "$schema": {"type": "string"},
             },
         },
+        *(schema for schema, _ in _NESTED_DECLARATION_SCHEMAS),
+        # A property named like a reference keyword is not a reference.
+        {"properties": {"$ref": {"type": "string"}, "name": {"$id": "name.json"}}},
         True,
         None,
     ],
