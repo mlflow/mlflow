@@ -125,6 +125,7 @@ from mlflow.genai.discovery.schedule import scheduled_detection_available
 from mlflow.genai.discovery.settings import read_detection_settings
 from mlflow.genai.label_schemas.label_schemas import LabelSchemaType, _input_from_proto
 from mlflow.genai.review_queues import ReviewItemType, ReviewQueueType, ReviewStatus
+from mlflow.genai.review_queues.parity import is_review_queue_parity_enabled
 from mlflow.genai.review_queues.validation import validate_item_ids_for_attach
 from mlflow.genai.scorers.scorer_utils import (
     DECORATOR_SCORER_REGISTRATION_NOT_SUPPORTED_ERROR,
@@ -1603,6 +1604,20 @@ def _disable_if_gateway_disabled(func):
     def wrapper(*args, **kwargs):
         if not MLFLOW_ENABLE_AI_GATEWAY.get():
             raise MlflowException(GATEWAY_DISABLED_MESSAGE, NOT_IMPLEMENTED)
+        return func(*args, **kwargs)
+
+    return wrapper
+
+
+def _disable_if_review_queue_parity_disabled(func):
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        if not is_review_queue_parity_enabled():
+            raise MlflowException(
+                "This review queue feature is disabled. To enable it, set the "
+                "MLFLOW_ENABLE_REVIEW_QUEUE_PARITY environment variable to true.",
+                FEATURE_DISABLED,
+            )
         return func(*args, **kwargs)
 
     return wrapper
@@ -8706,6 +8721,7 @@ def build_server_info_payload(*, tracking_mcp_enabled: bool = False) -> dict[str
             "gateway": MLFLOW_ENABLE_AI_GATEWAY.get(),
             "tracking_mcp": tracking_mcp_enabled,
             "scheduled_issue_detection": scheduled_issue_detection_enabled,
+            "review_queue_parity": is_review_queue_parity_enabled(),
         },
         SERVER_INFO_TRACKING_AUTH: MLFLOW_SERVER_INFO_TRACKING_AUTH.get() or "",
         SERVER_INFO_ARTIFACTS_PRESIGNED_ONLY: MLFLOW_ARTIFACTS_PRESIGNED_ONLY.get(),

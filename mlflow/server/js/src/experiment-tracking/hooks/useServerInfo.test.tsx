@@ -562,6 +562,40 @@ describe('useFeatureEnabled and getFeatureEnabledSync', () => {
     expect(screen.getByTestId('gateway-enabled').textContent).toBe('false');
     expect(getFeatureEnabledSync(SERVER_FEATURE_KEYS.GATEWAY, false)).toBe(false);
   });
+
+  test.each([
+    { scenario: 'reports it as on', status: 200, featuresEnabled: { review_queue_parity: true }, expected: true },
+    { scenario: 'omits it', status: 200, featuresEnabled: { gateway: true }, expected: false },
+    { scenario: 'fails', status: 500, featuresEnabled: { review_queue_parity: true }, expected: false },
+  ])(
+    'review queue parity with a false default is $expected when server-info $scenario',
+    async ({ status, featuresEnabled, expected }) => {
+      server.use(
+        rest.get('/ajax-api/3.0/mlflow/server-info', (_req, res, ctx) => {
+          return res(
+            ctx.status(status),
+            ctx.json({
+              store_type: 'SqlStore',
+              workspaces_enabled: false,
+              trace_archival_enabled: false,
+              multipart_uploads_enabled: false,
+              multipart_downloads_enabled: false,
+              features_enabled: featuresEnabled,
+            }),
+          );
+        }),
+      );
+
+      const { result } = renderHook(() => useFeatureEnabled(SERVER_FEATURE_KEYS.REVIEW_QUEUE_PARITY, false), {
+        wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+      });
+
+      await waitFor(() => {
+        expect(queryClient.getQueryState(['serverInfo'])?.status).toBe('success');
+      });
+      expect(result.current).toBe(expected);
+    },
+  );
 });
 
 describe('useServerInfo when the browser reports being offline', () => {
