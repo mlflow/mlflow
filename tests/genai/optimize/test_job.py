@@ -21,6 +21,7 @@ from mlflow.genai.optimize.job import (
     optimize_prompts_job,
 )
 from mlflow.genai.optimize.optimizers import GepaPromptOptimizer, MetaPromptOptimizer
+from mlflow.genai.optimize.types import EvaluationResultRecord
 from mlflow.genai.scorers import scorer
 from mlflow.genai.scorers.builtin_scorers import Correctness, Safety
 from mlflow.protos.prompt_optimization_pb2 import (
@@ -83,7 +84,14 @@ def test_job_rejects_unsupported_gepa_kwargs(mock_gepa, gepa_kwargs, unsupported
     mock_gepa.optimize.assert_not_called()
 
 
-@pytest.mark.parametrize("gepa_kwargs", [None, {}, dict.fromkeys(_ALLOWED_JOB_GEPA_KWARGS, "x")])
+@pytest.mark.parametrize(
+    "gepa_kwargs",
+    [
+        None,
+        {},
+        {**dict.fromkeys(_ALLOWED_JOB_GEPA_KWARGS, "x"), "reflection_lm_kwargs": {"seed": 1}},
+    ],
+)
 def test_job_passes_allowed_gepa_kwargs(mock_gepa, gepa_kwargs):
     _optimize_with_gepa_kwargs(gepa_kwargs)
     mock_gepa.optimize.assert_called_once()
@@ -119,6 +127,114 @@ def test_create_metaprompt_optimizer_missing_reflection_model():
     config = {"guidelines": "Be concise"}
     with pytest.raises(MlflowException, match="'reflection_model' must be specified"):
         _create_optimizer("metaprompt", config)
+
+
+def _optimizer_config(optimizer_type, llm_options, model="openai:/gpt-4o"):
+    if optimizer_type == "gepa":
+        options = {"gepa_kwargs": {"reflection_lm_kwargs": llm_options}, "max_metric_calls": 3}
+    else:
+        options = {"lm_kwargs": llm_options}
+    return {"reflection_model": model, **options}
+
+
+@pytest.mark.parametrize("optimizer_type", ["gepa", "metaprompt"])
+@pytest.mark.parametrize(
+    ("llm_options", "error"),
+    [
+        *(
+            ({"temperature": 0.5, option: "x"}, f"does not support '{option}'")
+            for option in [
+                "anthropic_identity_source",
+                "anthropic_keycloak_client_secret_ref",
+                "anthropic_keycloak_token_url",
+                "api_base",
+                "api_key",
+                "base_url",
+                "fallbacks",
+                "openai_identity_token_file",
+                "response_format",
+                "url",
+                "vertex_ai_credentials",
+                "vertex_credentials",
+                "watsonx_credentials",
+                "wx_credentials",
+            ]
+        ),
+        ([["temperature", 0.5]], "must be a JSON object, got list"),
+        ([], "must be a JSON object, got list"),
+        ({"aws_region_name": "h.test/"}, "must contain only lowercase letters"),
+        ({"aws_region_name": "s3"}, "must be an AWS region"),
+        ({"aws_region_name": "s3-us-west-2"}, "must be an AWS region"),
+        ({"vertex_location": "h.test/"}, "must contain only lowercase letters"),
+        ({"vertex_ai_location": "h.test/"}, "must contain only lowercase letters"),
+    ],
+)
+def test_create_optimizer_rejects_unsupported_llm_options(optimizer_type, llm_options, error):
+    with pytest.raises(MlflowException, match=error):
+        _create_optimizer(optimizer_type, _optimizer_config(optimizer_type, llm_options))
+
+
+@pytest.mark.parametrize("optimizer_type", ["gepa", "metaprompt"])
+@pytest.mark.parametrize(
+    "region", ["us-east-1", "ap-southeast-2", "us-gov-west-1", "cn-north-1", "eusc-de-east-1"]
+)
+def test_create_optimizer_accepts_aws_regions(optimizer_type, region):
+    options = {"aws_region_name": region}
+    _create_optimizer(optimizer_type, _optimizer_config(optimizer_type, options))
+
+
+@pytest.mark.parametrize("config", [[["lm_kwargs", {}]], {"gepa_kwargs": [["seed", 1]]}])
+def test_create_optimizer_rejects_non_object_config(config):
+    with pytest.raises(MlflowException, match="must be a JSON object, got list"):
+        _create_optimizer("gepa", config)
+
+
+@pytest.mark.parametrize("model", ["openai:/gpt-4o", "gateway:/my-endpoint"])
+@pytest.mark.parametrize("optimizer_type", ["gepa", "metaprompt"])
+def test_create_optimizer_passes_supported_llm_options(optimizer_type, model, monkeypatch):
+    if optimizer_type == "gepa":
+        pytest.importorskip("gepa.lm")
+    monkeypatch.setenv("MLFLOW_GATEWAY_URI", "http://localhost:5000")
+    options = {
+        "aws_region_name": "us-east-1",
+        "frequency_penalty": 0.1,
+        "max_completion_tokens": 10,
+        "max_retries": 1,
+        "max_tokens": 10,
+        "num_retries": 1,
+        "presence_penalty": 0.1,
+        "reasoning_effort": "low",
+        "seed": 1,
+        "stop": ["END"],
+        "temperature": 0.5,
+        "thinking": {"type": "enabled", "budget_tokens": 1024},
+        "timeout": 5,
+        "top_k": 5,
+        "top_p": 0.5,
+        "vertex_ai_location": "us-central1",
+        "vertex_location": "us-central1",
+    }
+    config = _optimizer_config(optimizer_type, options, model)
+    row = {"inputs": {"base_url": "https://example.com"}, "expectations": {}}
+    if optimizer_type == "gepa":
+        config["gepa_kwargs"]["valset"] = [row]
+    result = EvaluationResultRecord(
+        inputs=row["inputs"], outputs="x", expectations={}, score=0.5, trace=None, rationales={}
+    )
+    message = mock.Mock(content='{"prompt": "Read {{base_url}}"}')
+    response = mock.Mock(choices=[mock.Mock(message=message)], usage=None)
+
+    with mock.patch("litellm.completion", return_value=response) as mock_completion:
+        _create_optimizer(optimizer_type, config).optimize(
+            lambda prompts, data, *args, **kwargs: [result] * len(data),
+            [row],
+            {"prompt": "Read {{base_url}}"},
+            enable_tracking=False,
+        )
+
+    mock_completion.assert_called()
+    for call in mock_completion.call_args_list:
+        assert {k: call.kwargs.get(k) for k in options} == options
 
 
 def test_create_optimizer_unsupported_type():

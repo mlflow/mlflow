@@ -30,6 +30,7 @@ from mlflow.tracking.client import MlflowClient
 from mlflow.tracking.fluent import set_experiment, start_run
 from mlflow.utils.validation import (
     _validate_judge_inference_params,
+    _validate_prompt_optimizer_config,
     _validate_third_party_scorer_data,
 )
 
@@ -169,6 +170,7 @@ def _create_optimizer(
     Raises:
         MlflowException: If the optimizer type or one of its options is not supported.
     """
+    _validate_prompt_optimizer_config(optimizer_config)
     config = optimizer_config or {}
     optimizer_type_lower = optimizer_type.lower() if optimizer_type else ""
 
