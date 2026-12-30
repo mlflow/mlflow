@@ -1,3 +1,5 @@
+import subprocess
+import sys
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,6 +22,7 @@ from mlflow.store._unity_catalog.registry.uc_oss_rest_store import UnityCatalogO
 from mlflow.store.model_registry.file_store import FileStore
 from mlflow.store.model_registry.rest_store import RestStore
 from mlflow.store.model_registry.sqlalchemy_store import SqlAlchemyStore
+from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore as SqlAlchemyTrackingStore
 from mlflow.utils.file_utils import local_file_uri_to_path
 
 from tests.server.auth.auth_test_utils import (
@@ -185,6 +188,9 @@ def _create_versions(url, tmp_path, monkeypatch, put):
             "encoded alias of run root": create(encoded_root, run_id),
             "private model, with run": create(private_model_of_run.artifact_location, run_id),
             "logged model path, other run": create(model.artifact_location, private_run.run_id),
+            "model of other run, same experiment": create(
+                model_of_private_run.artifact_location, run_id
+            ),
         }
         for name in ("run path", "runs:/ folder", "models:/ ID", "models:/ ID, no run"):
             source = f"models:/model/{versions[name].version}"
@@ -211,6 +217,8 @@ def _create_versions(url, tmp_path, monkeypatch, put):
     return SimpleNamespace(
         put=put,
         url=url,
+        backend_uri=store.db_uri,
+        shared=shared,
         client=client,
         users={"owner": owner, "reader": reader, "member": member, "denied": denied},
         versions=versions,
@@ -251,6 +259,7 @@ def test_versions_from_runs_and_logged_models_download(s3_server, user, version,
         "encoded alias of run root",
         "private model, with run",
         "logged model path, other run",
+        "model of other run, same experiment",
         "logged model path, no run",
         "copy of models:/ ID, no run",
         "runs:/ of another run",
@@ -307,6 +316,60 @@ def test_runs_source_resolution(s3_server, user, version, path, streamed, presig
 def test_logged_model_denial_applies_to_versions(s3_server, version, path, expected):
     denied = s3_server.users["denied"]
     assert _both(s3_server.url, denied, s3_server.versions[version], path) == expected
+
+
+@pytest.fixture(scope="module")
+def purged_run_versions(s3_server):
+    """Versions that record a run which `mlflow gc` has permanently deleted."""
+    client = s3_server.client
+    with pytest.MonkeyPatch.context() as monkeypatch, User(*s3_server.users["owner"], monkeypatch):
+        run = client.create_run(s3_server.shared).info
+        run_id = run.run_id
+        s3_server.put(f"{run.artifact_uri}/dir/MLmodel", "purged run file")
+        model = client.create_logged_model(s3_server.shared, name="kept", source_run_id=run_id)
+        s3_server.put(f"{model.artifact_location}/MLmodel", "kept model")
+        missing_model = model.artifact_location.replace(model.model_id, f"m-{'0' * 32}")
+        s3_server.put(f"{missing_model}/MLmodel", "missing model")
+
+        def create(source, model_id=None):
+            return client.create_model_version("model", source, run_id, model_id=model_id)
+
+        by_id = create(f"models:/{model.model_id}", model.model_id)
+        versions = {
+            "logged model path": create(model.artifact_location, model.model_id),
+            "promoted copy": client.copy_model_version(f"models:/model/{by_id.version}", "copies"),
+            "model of other run": create(s3_server.model_of_private_run.artifact_location),
+            "missing model": create(missing_model),
+            "run path": create(f"{run.artifact_uri}/dir"),
+            "runs:/ folder": create(f"runs:/{run_id}/dir"),
+            "runs:/ logged model": create(f"runs:/{run_id}/other"),
+        }
+        client.delete_run(run_id)
+    uri = s3_server.backend_uri
+    gc = [sys.executable, "-m", "mlflow", "gc", "--backend-store-uri", uri, "--tracking-uri", uri]
+    subprocess.check_call([*gc, "--run-ids", run_id])
+    with pytest.raises(MlflowException, match="not found"):
+        SqlAlchemyTrackingStore(uri, "s3://root").get_run(run_id)
+    return versions
+
+
+@pytest.mark.parametrize(
+    ("user", "version", "expected"),
+    [
+        ("reader", "logged model path", "kept model"),
+        ("reader", "promoted copy", "kept model"),
+        ("denied", "logged model path", 403),
+        ("denied", "promoted copy", 403),
+        ("reader", "model of other run", 403),
+        ("reader", "missing model", 403),
+        ("reader", "run path", 403),
+        ("reader", "runs:/ folder", 403),
+        ("reader", "runs:/ logged model", 403),
+    ],
+)
+def test_versions_of_purged_run(s3_server, purged_run_versions, user, version, expected):
+    result = _both(s3_server.url, s3_server.users[user], purged_run_versions[version])
+    assert result == (expected, expected)
 
 
 def test_admin_downloads_external_source(s3_server):

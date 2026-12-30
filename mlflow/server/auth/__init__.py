@@ -3015,7 +3015,7 @@ def validate_can_create_model_version():
         if (
             run
             and not _is_uri_within_artifact_root(msg.source, model.artifact_location)
-            and _locate_in_run(run, msg.source)
+            and _locate_in_run(model.source_run_id, run, msg.source)
         ):
             return _authorize_run_id(model.source_run_id, "read")
     return True
@@ -3046,21 +3046,21 @@ def _is_uri_within_artifact_root(uri: str, root: str) -> bool:
     )
 
 
-def _locate_in_run(run, uri: str, presigned: bool = False):
+def _locate_in_run(run_id: str, run, uri: str, presigned: bool = False):
     """
     The location `uri` names and the logged model holding it, if any. None when that is outside both
-    `run`'s artifact root and the logged models the run produced in its own experiment.
+    `run`'s artifact root and the logged models the run produced in its own experiment. `run` is
+    None if it was permanently deleted, and then any logged model naming it as its source counts.
     """
     store = _get_tracking_store()
-    root = run.info.artifact_uri
-    if RunsArtifactRepository.is_runs_uri(uri):
-        run_id, path = RunsArtifactRepository.parse_runs_uri(uri)
-        if run_id != run.info.run_id or urllib.parse.urlsplit(uri).netloc:
+    if run and RunsArtifactRepository.is_runs_uri(uri):
+        source_run_id, path = RunsArtifactRepository.parse_runs_uri(uri)
+        if source_run_id != run_id or urllib.parse.urlsplit(uri).netloc:
             return None
         # Signing decodes this path, while the byte stream reads it as written.
         path = validate_path_is_safe(path or "") if presigned else path or ""
-        uri = append_to_uri_path(root, path)
-    if _is_uri_within_artifact_root(uri, root):
+        uri = append_to_uri_path(run.info.artifact_uri, path)
+    if run and _is_uri_within_artifact_root(uri, run.info.artifact_uri):
         return uri, None
     # The server puts the model ID in every logged model's artifact location.
     get_model = functools.partial(store.get_logged_model, allow_deleted=True)
@@ -3068,8 +3068,8 @@ def _locate_in_run(run, uri: str, presigned: bool = False):
         model = _fetch_or_none(get_model, model_id)
         if (
             model
-            and model.source_run_id == run.info.run_id
-            and model.experiment_id == run.info.experiment_id
+            and model.source_run_id == run_id
+            and (run is None or model.experiment_id == run.info.experiment_id)
             and _is_uri_within_artifact_root(uri, model.artifact_location)
         ):
             return uri, model
@@ -3097,8 +3097,10 @@ def _authorized_model_version_uri(name: str, version: str, presigned: bool) -> s
         if not _is_uri_within_artifact_root(uri, model.artifact_location):
             return None
     else:
-        run = _fetch_or_none(store.get_run, mv.run_id) if mv.run_id else None
-        if run is None or (located := _locate_in_run(run, source, presigned)) is None:
+        if not mv.run_id:
+            return None
+        run = _fetch_or_none(store.get_run, mv.run_id)
+        if (located := _locate_in_run(mv.run_id, run, source, presigned)) is None:
             return None
         uri, model = located
         if model is None and (presigned or not RunsArtifactRepository.is_runs_uri(source)):
