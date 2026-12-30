@@ -9654,7 +9654,7 @@ def _create_prompt_optimization_job():
         # A saved job owns the run, even if it could not be queued, so only fail the run if there is
         # none. Best effort, so that the caller still gets the original error if this fails too.
         try:
-            if not _has_prompt_optimization_job(run_id, start_time):
+            if not _has_prompt_optimization_job(run_id):
                 tracking_store.update_run_info(
                     run_id=run_id,
                     run_status=RunStatus.FAILED,
@@ -9684,18 +9684,13 @@ def _create_prompt_optimization_job():
     return _wrap_response(response_message)
 
 
-def _has_prompt_optimization_job(run_id: str, run_start_time: int) -> bool:
+def _has_prompt_optimization_job(run_id: str) -> bool:
     try:
         job_store = _get_job_store()
     except Exception:
         # Saving a job caches the store, so if there is no store, no job was saved.
         return False
-    # The job is created after the run, which bounds the search.
-    jobs = job_store.list_jobs(
-        job_name="optimize_prompts",
-        begin_timestamp=run_start_time,
-        params={"run_id": run_id},
-    )
+    jobs = job_store.list_jobs(job_name="optimize_prompts", params={"run_id": run_id})
     return any(True for _ in jobs)
 
 

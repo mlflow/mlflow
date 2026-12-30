@@ -9030,10 +9030,15 @@ def test_create_prompt_optimization_job_fails_run_without_job_store(
     assert run.info.status == RunStatus.to_string(RunStatus.FAILED)
 
 
-@pytest.mark.parametrize("worker_finishes_first", [True, False])
+@pytest.mark.parametrize(
+    ("worker_finishes_first", "clock_steps_back"), [(True, False), (False, False), (True, True)]
+)
 def test_create_prompt_optimization_job_leaves_run_to_saved_job_when_enqueue_fails(
-    optimization_store, worker_finishes_first
+    optimization_store, worker_finishes_first, clock_steps_back, monkeypatch
 ):
+    if clock_steps_back:
+        # The job then has an earlier creation time than its run's start time.
+        monkeypatch.setattr("mlflow.store.jobs.sqlalchemy_store.get_current_time_millis", lambda: 1)
     job_store = mlflow.server.handlers._get_job_store()
 
     def submit_task(job_id, workspace, job_name, params, *args):
@@ -9051,6 +9056,7 @@ def test_create_prompt_optimization_job_leaves_run_to_saved_job_when_enqueue_fai
     assert response.status_code == 500
     assert response.get_json()["message"] == "queue timed out"
     [job] = job_store.list_jobs()
+    assert (job.creation_time < run.info.start_time) == clock_steps_back
     if worker_finishes_first:
         assert job.status == JobStatus.SUCCEEDED
         assert run.info.status == RunStatus.to_string(RunStatus.FINISHED)
