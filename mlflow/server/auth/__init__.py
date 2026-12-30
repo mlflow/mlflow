@@ -3089,24 +3089,23 @@ def _authorized_model_version_uri(name: str, version: str, presigned: bool) -> s
 
     source_model_id = _model_id_from_source_uri(mv.source)
     if model_id := source_model_id or mv.model_id:
-        # A recorded model is the narrower root: the store may have filled in its run on its own.
         get_model = functools.partial(store.get_logged_model, allow_deleted=True)
-        if (model := _fetch_or_none(get_model, model_id)) is None:
-            return None
-        uri = model.artifact_location if source_model_id else source
-        if not _is_uri_within_artifact_root(uri, model.artifact_location):
-            return None
-    else:
-        if not mv.run_id:
-            return None
-        run = _fetch_or_none(store.get_run, mv.run_id)
-        if (located := _locate_in_run(mv.run_id, run, source, presigned)) is None:
-            return None
-        uri, model = located
-        if model is None and (presigned or not RunsArtifactRepository.is_runs_uri(source)):
-            return uri
+        if model := _fetch_or_none(get_model, model_id):
+            uri = model.artifact_location if source_model_id else source
+            if _is_uri_within_artifact_root(uri, model.artifact_location):
+                # Registering a version with this source and model requires READ on the model.
+                return uri
+    if source_model_id or not mv.run_id:
+        return None
 
-    # Logged models need no READ of their own here, but an explicit denial still applies.
+    run = _fetch_or_none(store.get_run, mv.run_id)
+    if (located := _locate_in_run(mv.run_id, run, source, presigned)) is None:
+        return None
+    uri, model = located
+    if model is None and (presigned or not RunsArtifactRepository.is_runs_uri(source)):
+        return uri
+
+    # READ on a run doesn't cover its logged models, so a denial of logged models still applies.
     experiment_id = model.experiment_id if model else run.info.experiment_id
     not_denied = authorize(
         authenticate_request().username,

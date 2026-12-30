@@ -303,7 +303,8 @@ def test_runs_source_resolution(s3_server, user, version, path, streamed, presig
 @pytest.mark.parametrize(
     ("version", "path", "expected"),
     [
-        ("models:/ ID", "MLmodel", (403, 403)),
+        # Registering this version required READ on the logged model
+        ("models:/ ID", "MLmodel", ("logged", "logged")),
         ("logged model path", "MLmodel", (403, 403)),
         ("copy of models:/ ID", "MLmodel", (403, 403)),
         ("run path", "MLmodel", ("run file", "run file")),
@@ -317,6 +318,24 @@ def test_runs_source_resolution(s3_server, user, version, path, streamed, presig
 def test_logged_model_denial_applies_to_versions(s3_server, version, path, expected):
     denied = s3_server.users["denied"]
     assert _both(s3_server.url, denied, s3_server.versions[version], path) == expected
+
+
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [("logged model path", (403, 403)), ("runs:/ logged model", (404, 404))],
+)
+def test_logged_model_denial_applies_to_own_versions(s3_server, monkeypatch, version, expected):
+    client = s3_server.client
+    denied = s3_server.users["denied"]
+    model_id = s3_server.versions["models:/ ID"].source.removeprefix("models:/")
+    source = s3_server.versions[version].source
+    name = f"own {expected[0]}"
+    with User(*denied, monkeypatch):
+        client.create_registered_model(name)
+        own_version = client.create_model_version(name, source, s3_server.run.run_id)
+        with pytest.raises(MlflowException, match="Permission denied"):
+            client.create_model_version(name, source, model_id=model_id)
+    assert _both(s3_server.url, denied, own_version) == expected
 
 
 @pytest.fixture(scope="module")
@@ -617,11 +636,13 @@ def test_renamed_model_never_serves_another_versions_location(registry_store, so
     [
         ("s3://root/run/dir", None, "s3://root/run/dir", "s3://root/run/dir"),
         ("runs:/run/dir", None, "runs:/run/dir", "s3://root/run/dir"),
-        ("s3://models/m/dir", "m", "s3://models/m/dir", None),
-        ("models:/m", None, "s3://models/m", None),
-        # The recorded model is the root, even if the source is inside the recorded run
-        ("s3://root/run/dir", "m", None, None),
+        ("s3://models/m/dir", "m", "s3://models/m/dir", "s3://models/m/dir"),
+        ("models:/m", None, "s3://models/m", "s3://models/m"),
+        # Outside the recorded model, but inside the recorded run
+        ("s3://root/run/dir", "m", "s3://root/run/dir", "s3://root/run/dir"),
+        ("runs:/run/dir", "m", "runs:/run/dir", "s3://root/run/dir"),
         ("s3://external/dir", None, None, None),
+        ("s3://external/dir", "m", None, None),
         ("runs:/other/dir", None, None, None),
         ("runs:/run/../dir", None, None, None),
         # Resolving a copy would need a second lookup by name
