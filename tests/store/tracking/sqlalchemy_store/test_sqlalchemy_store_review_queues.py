@@ -42,7 +42,7 @@ def _assert_error_code(exc_info, error_code):
     assert exc_info.value.error_code == ErrorCode.Name(error_code)
 
 
-def _fill_queue(store, queue_id, count):
+def _insert_pending_items(store, queue_id, count):
     with store.ManagedSessionMaker(read_only=False) as session:
         session.add_all(
             SqlReviewQueueItem(
@@ -963,7 +963,7 @@ def test_add_traces_rejects_empty_list(store):
 def test_add_traces_rejects_whole_batch_over_queue_item_cap(store):
     exp_id = _create_experiments(store, "item_cap")
     queue = store.create_review_queue(exp_id, name="q", queue_type="custom")
-    _fill_queue(store, queue.queue_id, MAX_ITEMS_PER_QUEUE - 1)
+    _insert_pending_items(store, queue.queue_id, MAX_ITEMS_PER_QUEUE - 1)
 
     with pytest.raises(MlflowException, match="999 of at most 1000 items") as exc:
         store.add_items_to_review_queue(queue.queue_id, item_ids=["tr-a", "tr-b"])
