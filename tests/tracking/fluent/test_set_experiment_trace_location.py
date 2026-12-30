@@ -586,10 +586,74 @@ def test_warns_with_created_location_skip_reason_when_link_returns_no_location(c
 
 
 @pytest.mark.parametrize(
+    "linked",
+    [
+        # Attachment volumes aren't available in the workspace.
+        None,
+        # Setting up the volume failed unexpectedly.
+        UnityCatalog("catalog", "schema", "prefix"),
+    ],
+    ids=["empty_link_response", "link_response_without_volume"],
+)
+@pytest.mark.parametrize(
+    ("requested_kwargs", "expected_volume", "expected_call"),
+    [
+        (
+            {"attachment_volume": "catalog.schema.media"},
+            "`catalog.schema.media` as the attachment volume of experiment 'test-experiment'",
+            "`mlflow.tracing.enable_attachments(attachment_volume='catalog.schema.media')`",
+        ),
+        (
+            {"enable_attachments": True},
+            "an attachment volume for experiment 'test-experiment'",
+            "`mlflow.tracing.enable_attachments()`",
+        ),
+    ],
+)
+def test_warns_when_requested_volume_is_not_set_up_without_a_reason(
+    requested_kwargs, expected_volume, expected_call, linked, caplog
+):
+    requested = UnityCatalog("catalog", "schema", "prefix", **requested_kwargs)
+
+    with caplog.at_level(logging.WARNING, logger="mlflow.tracking.fluent"):
+        result, _ = _resolve_new_link(
+            requested, UnityCatalog("catalog", "schema", "prefix"), linked
+        )
+
+    (warning,) = _warnings(caplog)
+    assert f"Databricks didn't set up {expected_volume}." in warning
+    assert "stored inline" in warning
+    assert "may not be available in your workspace yet" in warning
+    assert expected_call in warning
+    assert result.attachment_volume is None
+
+
+@pytest.mark.parametrize(
+    "requested_kwargs",
+    [
+        {},
+        {"enable_attachments": False},
+        {"attachment_volume": "catalog.schema.media", "enable_attachments": False},
+    ],
+)
+def test_no_warning_when_link_returns_no_location_and_no_volume_was_requested(
+    requested_kwargs, caplog
+):
+    requested = UnityCatalog("catalog", "schema", "prefix", **requested_kwargs)
+
+    with caplog.at_level(logging.WARNING, logger="mlflow.tracking.fluent"):
+        _resolve_new_link(requested, UnityCatalog("catalog", "schema", "prefix"), None)
+
+    assert _warnings(caplog) == []
+
+
+@pytest.mark.parametrize(
     ("requested_kwargs", "linked_volume"),
     [
         ({}, "catalog.schema.prefix_attachments"),
         ({"enable_attachments": False}, None),
+        ({"enable_attachments": True}, "catalog.schema.prefix_attachments"),
+        ({"attachment_volume": "catalog.schema.media"}, "catalog.schema.media"),
     ],
 )
 def test_no_warning_without_skip_reason(requested_kwargs, linked_volume, caplog):
@@ -639,9 +703,15 @@ def _resolve_linked(experiment, requested):
         (
             None,
             {"attachment_volume": "catalog.schema.other"},
-            "mlflow.tracing.enable_attachments(attachment_volume='catalog.schema.other')",
+            "`mlflow.tracing.enable_attachments(attachment_volume='catalog.schema.other')`. This "
+            "fails if trace attachments aren't available in your workspace yet.",
         ),
-        (None, {"enable_attachments": True}, "mlflow.tracing.enable_attachments()"),
+        (
+            None,
+            {"enable_attachments": True},
+            "`mlflow.tracing.enable_attachments()`. This fails if trace attachments aren't "
+            "available in your workspace yet.",
+        ),
     ],
 )
 def test_warns_when_attachment_choice_doesnt_apply_to_linked_experiment(

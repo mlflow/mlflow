@@ -382,6 +382,23 @@ def _warn_if_attachment_volume_skipped(
     """Warns that the experiment's traces keep media inline because no volume could be set up."""
     reason = location._attachment_volume_skip_reason
     if not reason:
+        # The backend gives no reason when attachment volumes aren't available in the workspace, or
+        # setting one up failed unexpectedly. Only a user who asked for a volume needs to know.
+        asked_for_volume = requested.enable_attachments is not False and (
+            requested.attachment_volume or requested.enable_attachments
+        )
+        if asked_for_volume and not location.attachment_volume:
+            volume = (
+                f"`{requested.attachment_volume}` as the attachment volume of"
+                if requested.attachment_volume
+                else "an attachment volume for"
+            )
+            _logger.warning(
+                f"Databricks didn't set up {volume} experiment '{experiment.name}'. Media in its "
+                "traces, such as images and PDFs, is stored inline in the trace data. Trace "
+                "attachments may not be available in your workspace yet. Once they are, call "
+                f"{_enable_attachments_call(requested)} to store media in the volume."
+            )
         return
     volume = requested.attachment_volume or f"{location.full_table_prefix}_attachments"
     match reason:
@@ -437,17 +454,19 @@ def _warn_if_attachment_choice_ignored(
             f"so `attachment_volume={requested.attachment_volume!r}` is ignored."
         )
     elif not volume and (requested.attachment_volume or requested.enable_attachments):
-        args = (
-            f"attachment_volume={requested.attachment_volume!r}"
-            if requested.attachment_volume
-            else ""
-        )
         _logger.warning(
             f"Experiment '{experiment.name}' is already linked to "
             f"`{linked.full_table_prefix}` without an attachment volume, and attachment choices "
             "only apply when an experiment is first linked. To store media from its traces in a "
-            f"volume, call `mlflow.tracing.enable_attachments({args})`."
+            f"volume, call {_enable_attachments_call(requested)}. This fails if trace attachments "
+            "aren't available in your workspace yet."
         )
+
+
+def _enable_attachments_call(requested: UnityCatalog) -> str:
+    volume = requested.attachment_volume
+    args = f"attachment_volume={volume!r}" if volume else ""
+    return f"`mlflow.tracing.enable_attachments({args})`"
 
 
 @experimental(version="3.19.0")
