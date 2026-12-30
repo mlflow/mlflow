@@ -1524,6 +1524,85 @@ def _iter_key_values(value: Any, keys: frozenset[str]) -> Iterator[tuple[str, An
             yield from _iter_key_values(nested, keys)
 
 
+# LiteLLM validates a response against the request's JSON schema (``post_call_processing`` in
+# ``litellm/utils.py``) when ``enable_json_schema_validation`` is True, in the request or as
+# ``litellm.enable_json_schema_validation``, or when a ``json_object`` response format has
+# ``enforce_validation`` set to True.
+_SCHEMA_VALIDATION_OPTIONS = frozenset({"enable_json_schema_validation", "enforce_validation"})
+_RESPONSE_SCHEMA_KEYS = frozenset({
+    "schema",
+    "response_schema",
+    "responseSchema",
+    "response_json_schema",
+    "responseJsonSchema",
+})
+# Top-level LLM options that carry content or tool definitions rather than a response schema.
+_NON_RESPONSE_SCHEMA_OPTIONS = frozenset({"messages", "input", "contents", "tools"})
+
+
+def _litellm_validates_response_schemas() -> bool:
+    try:
+        import litellm
+    except ImportError:
+        return False
+    return litellm.enable_json_schema_validation is True
+
+
+def _validate_local_json_schema(schema: Any, field_name: str) -> None:
+    """Require a JSON schema to be self-contained: local references and a single schema root."""
+    dialect = schema.get("$schema") if isinstance(schema, dict) else None
+    root_only_keywords = ["$id", "$schema"]
+    if isinstance(dialect, str) and dialect.rstrip("#").endswith((
+        "/draft-03/schema",
+        "/draft-04/schema",
+    )):
+        # These drafts spell `$id` as `id`.
+        root_only_keywords.append("id")
+
+    def check(value: Any, is_root: bool) -> None:
+        if isinstance(value, dict):
+            # Only strings are keywords: an object property of the same name maps to a schema.
+            for keyword in ("$ref", "$dynamicRef"):
+                ref = value.get(keyword)
+                if isinstance(ref, str) and not ref.startswith("#"):
+                    raise MlflowException.invalid_parameter_value(
+                        f"Invalid JSON schema in {field_name!r}: when response schema validation "
+                        f"is enabled, the {keyword!r} keyword must be a local reference that "
+                        "starts with '#', such as '#/$defs/Name'."
+                    )
+            if not is_root:
+                for keyword in root_only_keywords:
+                    if isinstance(value.get(keyword), str):
+                        raise MlflowException.invalid_parameter_value(
+                            f"Invalid JSON schema in {field_name!r}: when response schema "
+                            f"validation is enabled, the {keyword!r} keyword is only allowed at "
+                            "the top level of the schema."
+                        )
+            value = value.values()
+        elif not isinstance(value, list):
+            return
+        for nested in value:
+            check(nested, is_root=False)
+
+    check(schema, is_root=True)
+
+
+def _validate_response_schemas(options: dict[str, Any] | None) -> None:
+    """Require the response schemas in LLM options to be self-contained if they will be used to
+    validate the response. Nothing is checked when response schema validation is off.
+    """
+    options = {k: v for k, v in (options or {}).items() if k not in _NON_RESPONSE_SCHEMA_OPTIONS}
+    schemas = list(_iter_key_values(options, _RESPONSE_SCHEMA_KEYS))
+    if not schemas:
+        return
+    enabled = any(
+        value is True for _, value in _iter_key_values(options, _SCHEMA_VALIDATION_OPTIONS)
+    )
+    if enabled or _litellm_validates_response_schemas():
+        for key, schema in schemas:
+            _validate_local_json_schema(schema, key)
+
+
 def _iter_third_party_scorer_data(value: Any) -> Iterator[dict[str, Any]]:
     """Yield every ``third_party_scorer_data`` mapping nested anywhere in a serialized scorer.
 
@@ -1585,6 +1664,7 @@ def _validate_third_party_scorer_data(
                 _load_gateway_vertex_credentials(
                     value, f"third_party_scorer_data.kwargs {key!r}", allow_file=False
                 )
+        _validate_response_schemas(kwargs)
 
 
 # Serialized judges whose data carries ``inference_params``: ``InstructionsJudge`` (``make_judge``)
@@ -1641,6 +1721,7 @@ def _validate_judge_inference_params(
         _validate_gateway_region_keys(params, f"{field}.inference_params", show_value=show_value)
         # Like third-party scorer kwargs, these are used as stored, so a path is never accepted.
         _validate_gateway_vertex_credentials(params, f"{field}.inference_params", allow_file=False)
+        _validate_response_schemas(params)
 
 
 def _validate_scorer_destination_options(

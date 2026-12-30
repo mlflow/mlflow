@@ -41,6 +41,7 @@ from mlflow.utils.validation import (
     _validate_model_renaming,
     _validate_param_name,
     _validate_public_https_url,
+    _validate_response_schemas,
     _validate_run_id,
     _validate_scorer_destination_options,
     _validate_tag_name,
@@ -1758,3 +1759,172 @@ def test_validate_text_field_rejects_values_the_database_would_refuse(value, mat
     with pytest.raises(MlflowException, match=match) as exc:
         _validate_text_field("Field", value, 5)
     assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+_DRAFT_4 = "http://json-schema.org/draft-04/schema"
+_DRAFT_7 = "http://json-schema.org/draft-07/schema#"
+_EXTERNAL_REF_SCHEMA = {
+    "type": "object",
+    "properties": {"name": {"$ref": "definitions.json#/$defs/Name"}},
+}
+
+
+def _json_schema_options(schema, **options):
+    return {
+        "response_format": {"type": "json_schema", "json_schema": {"name": "s", "schema": schema}},
+        **options,
+    }
+
+
+@pytest.fixture
+def litellm_schema_validation(monkeypatch):
+    litellm = pytest.importorskip("litellm")
+
+    def set_enabled(enabled):
+        monkeypatch.setattr(litellm, "enable_json_schema_validation", enabled)
+
+    set_enabled(False)
+    return set_enabled
+
+
+@pytest.mark.parametrize(
+    ("schema", "keyword"),
+    [
+        ({"$ref": "definitions.json"}, "$ref"),
+        (_EXTERNAL_REF_SCHEMA, "$ref"),
+        ({"items": {"$dynamicRef": "definitions.json#node"}}, "$dynamicRef"),
+        ({"anyOf": [{"type": "null"}, {"$ref": "definitions.json"}]}, "$ref"),
+        # A local reference can point at any value in the document.
+        ({"$ref": "#/const", "const": {"$ref": "definitions.json"}}, "$ref"),
+        ({"$defs": {"Name": {"$id": "name.json", "type": "string"}}}, "$id"),
+        ({"$defs": {"Name": {"$schema": _DRAFT_7, "type": "string"}}}, "$schema"),
+        ({"$schema": _DRAFT_4, "definitions": {"Name": {"id": "name.json"}}}, "id"),
+        ({"$schema": f"{_DRAFT_4}#", "definitions": {"Name": {"id": "name.json"}}}, "id"),
+        ({"properties": {"schema": {"$id": "name.json"}}}, "$id"),
+    ],
+)
+def test_validate_response_schemas_rejects_schemas_that_are_not_self_contained(
+    schema, keyword, litellm_schema_validation
+):
+    options = _json_schema_options(schema, enable_json_schema_validation=True)
+    with pytest.raises(MlflowException, match="Invalid JSON schema in 'schema'") as exc:
+        _validate_response_schemas(options)
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    assert f"the '{keyword}' keyword" in exc.value.message
+    assert ".json" not in exc.value.message
+
+    _validate_response_schemas(_json_schema_options(schema))
+    _validate_response_schemas(_json_schema_options(schema, enable_json_schema_validation=False))
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"$defs": {"Name": {"type": "string"}}, "properties": {"n": {"$ref": "#/$defs/Name"}}},
+        {"$ref": "#"},
+        {"$id": "root.json", "$schema": _DRAFT_7, "type": "object"},
+        {"$schema": f"{_DRAFT_4}#", "id": "root.json", "type": "object"},
+        # `id` is an ordinary value after draft 4.
+        {"$schema": _DRAFT_7, "examples": [{"id": "a"}]},
+        # Object properties can share a keyword's name.
+        {
+            "$schema": _DRAFT_4,
+            "properties": {
+                "id": {"type": "string"},
+                "$id": {"type": "string"},
+                "$ref": {"type": "string"},
+                "$schema": {"type": "string"},
+            },
+        },
+        True,
+        None,
+    ],
+)
+def test_validate_response_schemas_accepts_self_contained_schemas(schema):
+    _validate_response_schemas(_json_schema_options(schema, enable_json_schema_validation=True))
+
+
+@pytest.mark.parametrize(
+    ("options", "field"),
+    [
+        (
+            {
+                "response_format": {
+                    "type": "json_object",
+                    "response_schema": _EXTERNAL_REF_SCHEMA,
+                    "enforce_validation": True,
+                }
+            },
+            "response_schema",
+        ),
+        (
+            {
+                "enable_json_schema_validation": True,
+                "extra_body": [["response_schema", _EXTERNAL_REF_SCHEMA]],
+            },
+            "response_schema",
+        ),
+        *(
+            (
+                {
+                    "enable_json_schema_validation": True,
+                    "generationConfig": {key: _EXTERNAL_REF_SCHEMA},
+                },
+                key,
+            )
+            for key in ("responseSchema", "response_json_schema", "responseJsonSchema")
+        ),
+    ],
+)
+def test_validate_response_schemas_finds_schemas_in_every_option(
+    options, field, litellm_schema_validation
+):
+    with pytest.raises(MlflowException, match=f"Invalid JSON schema in '{field}'"):
+        _validate_response_schemas(options)
+
+
+@pytest.mark.parametrize("option", ["messages", "input", "contents", "tools"])
+def test_validate_response_schemas_ignores_content_and_tools(option):
+    _validate_response_schemas({
+        "enable_json_schema_validation": True,
+        option: [{"schema": _EXTERNAL_REF_SCHEMA}],
+    })
+
+
+@pytest.mark.parametrize("options", [{}, {"enable_json_schema_validation": False}])
+def test_validate_response_schemas_follows_litellm_setting(options, litellm_schema_validation):
+    options = _json_schema_options(_EXTERNAL_REF_SCHEMA, **options)
+    _validate_response_schemas(options)
+    litellm_schema_validation(True)
+    with pytest.raises(MlflowException, match="Invalid JSON schema in 'schema'"):
+        _validate_response_schemas(options)
+
+
+def test_validate_response_schemas_ignores_properties_named_like_the_options(
+    litellm_schema_validation,
+):
+    schema = {
+        "properties": {"enforce_validation": {"type": "boolean"}},
+        "$ref": "definitions.json",
+    }
+    _validate_response_schemas(_json_schema_options(schema))
+
+
+@pytest.mark.parametrize("options", [None, {}, {"temperature": 0.0}])
+def test_validate_response_schemas_accepts_options_without_a_schema(options):
+    _validate_response_schemas(options)
+
+
+@pytest.mark.parametrize(
+    "make_scorer",
+    [
+        _instructions_judge,
+        _builtin_judge,
+        _trulens_scorer,
+        lambda options: _trulens_scorer({"completion_kwargs": options}),
+    ],
+)
+def test_validate_scorer_destination_options_checks_response_schemas(make_scorer):
+    options = _json_schema_options(_EXTERNAL_REF_SCHEMA, enable_json_schema_validation=True)
+    with pytest.raises(MlflowException, match="Invalid JSON schema in 'schema'"):
+        _validate_scorer_destination_options(make_scorer(options))

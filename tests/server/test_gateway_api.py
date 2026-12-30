@@ -2839,6 +2839,104 @@ async def test_stream_usage_without_tracking(store, provider, handler, target, o
     assert not TracingClient().search_traces(locations=locations)
 
 
+def _response_schema(ref):
+    return {
+        "type": "object",
+        "properties": {"name": {"$ref": ref}},
+        "$defs": {"Name": {"type": "string"}},
+    }
+
+
+_MESSAGES = {"messages": [{"role": "user", "content": "hello"}]}
+_CONTENTS = {"contents": [{"role": "user", "parts": [{"text": "hello"}]}]}
+
+
+def _chat_body(schema):
+    json_schema = {"name": "s", "schema": schema}
+    return _MESSAGES | {"response_format": {"type": "json_schema", "json_schema": json_schema}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enabled_by", ["request", "litellm"])
+@pytest.mark.parametrize(
+    ("handler", "make_body"),
+    [
+        (chat_completions, _chat_body),
+        (invocations, _chat_body),
+        (openai_passthrough_chat, _chat_body),
+        (
+            openai_passthrough_responses,
+            lambda s: {
+                "input": "hello",
+                "text": {"format": {"type": "json_schema", "name": "s", "schema": s}},
+            },
+        ),
+        (
+            anthropic_passthrough_messages,
+            lambda s: _MESSAGES | {"output_format": {"type": "json_schema", "schema": s}},
+        ),
+        (
+            anthropic_passthrough_messages,
+            lambda s: (
+                _MESSAGES | {"output_config": {"format": {"type": "json_schema", "schema": s}}}
+            ),
+        ),
+        (
+            gemini_passthrough_generate_content,
+            lambda s: _CONTENTS | {"generationConfig": {"responseSchema": s}},
+        ),
+        (
+            gemini_passthrough_generate_content,
+            lambda s: _CONTENTS | {"generationConfig": {"responseJsonSchema": s}},
+        ),
+    ],
+)
+async def test_litellm_routes_require_local_schema_references(
+    store, monkeypatch, handler, make_body, enabled_by
+):
+    endpoint = _create_endpoint(store, "schema", "hosted_vllm")
+    monkeypatch.setattr("litellm.enable_json_schema_validation", enabled_by == "litellm")
+
+    class ProviderCalled(Exception):
+        pass
+
+    async def call(ref):
+        body = make_body(_response_schema(ref))
+        if enabled_by == "request":
+            body["enable_json_schema_validation"] = True
+        request = create_mock_request(cached_body=body)
+        if handler in (invocations, gemini_passthrough_generate_content):
+            await handler(endpoint.name, request)
+        else:
+            body["model"] = endpoint.name
+            await handler(request)
+
+    with (
+        mock.patch(
+            "litellm.acompletion", side_effect=ProviderCalled("provider called")
+        ) as completion,
+        mock.patch(
+            "litellm.aresponses", side_effect=ProviderCalled("provider called")
+        ) as responses,
+        mock.patch(
+            "litellm.anthropic.messages.acreate", side_effect=ProviderCalled("provider called")
+        ) as messages,
+        mock.patch(
+            "litellm.google_genai.agenerate_content",
+            side_effect=ProviderCalled("provider called"),
+        ) as generate_content,
+    ):
+        provider_calls = (completion, responses, messages, generate_content)
+        with pytest.raises(HTTPException, match="Invalid JSON schema in") as exc:
+            await call("definitions.json#/$defs/Name")
+        assert exc.value.status_code == 400
+        assert sum(m.call_count for m in provider_calls) == 0
+
+        with pytest.raises(ProviderCalled, match="provider called"):
+            await call("#/$defs/Name")
+        assert sum(m.call_count for m in provider_calls) == 1
+
+
 @pytest.mark.asyncio
 async def test_openai_passthrough_chat_streaming(store: SqlAlchemyStore):
     secret = store.create_gateway_secret(
