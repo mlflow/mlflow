@@ -14,11 +14,7 @@ from mlflow.server import (
     HUEY_STORAGE_PATH_ENV_VAR,
     handlers,
 )
-from mlflow.server.jobs import (
-    _ALLOWED_JOB_NAME_LIST,
-    _SUPPORTED_JOB_FUNCTION_LIST,
-    get_job,
-)
+from mlflow.server.jobs import get_job
 from mlflow.server.jobs.utils import _launch_job_runner
 from mlflow.store.jobs.sqlalchemy_store import SqlAlchemyJobStore
 
@@ -62,10 +58,10 @@ def _setup_job_runner(
         monkeypatch.setenv(HUEY_STORAGE_PATH_ENV_VAR, str(huey_store_path))
         monkeypatch.setenv("_MLFLOW_SUPPORTED_JOB_FUNCTION_LIST", ",".join(supported_job_functions))
         monkeypatch.setenv("_MLFLOW_ALLOWED_JOB_NAME_LIST", ",".join(allowed_job_names))
-        _SUPPORTED_JOB_FUNCTION_LIST.clear()
-        _SUPPORTED_JOB_FUNCTION_LIST.extend(supported_job_functions)
-        _ALLOWED_JOB_NAME_LIST.clear()
-        _ALLOWED_JOB_NAME_LIST.extend(allowed_job_names)
+        monkeypatch.setattr(
+            "mlflow.server.jobs._SUPPORTED_JOB_FUNCTION_LIST", list(supported_job_functions)
+        )
+        monkeypatch.setattr("mlflow.server.jobs._ALLOWED_JOB_NAME_LIST", list(allowed_job_names))
 
         # Pre-initialize the database before launching the job runner subprocess
         # to prevent race conditions during concurrent Alembic migrations
