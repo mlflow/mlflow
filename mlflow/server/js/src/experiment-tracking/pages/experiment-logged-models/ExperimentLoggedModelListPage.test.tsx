@@ -319,6 +319,63 @@ describe('ExperimentLoggedModelListPage', () => {
     jest.restoreAllMocks();
   });
 
+  test.each([
+    ['common-metric', false],
+    ['common-metric', true],
+    ['quality.score / validation', false],
+    ['quality.score / validation', true],
+  ] as const)('sends the decoded metric key for %s (dataset: %s)', async (metricKey, withDataset) => {
+    const requestSpy = jest.fn();
+    server.use(
+      rest.post<any>('/ajax-api/2.0/mlflow/logged-models/search', (req, res, ctx) => {
+        requestSpy(req.body);
+        const response = createTestLoggedModelsResponse('test-experiment');
+        for (const model of response.models) {
+          const metric = model.data.metrics[0];
+          metric.key = metricKey;
+          if (withDataset) {
+            metric.dataset_name = 'validation';
+            metric.dataset_digest = 'abc123';
+          }
+        }
+        return res(ctx.json(response));
+      }),
+    );
+    renderTestComponent();
+    await screen.findByText('Test model 6');
+    expect(requestSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ order_by: [{ field_name: 'creation_time', ascending: false }] }),
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Sort: Creation time' }));
+    await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: metricKey }));
+    const datasetFields = withDataset ? { dataset_name: 'validation', dataset_digest: 'abc123' } : {};
+    await waitFor(() => {
+      expect(requestSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          order_by: [{ field_name: `metrics.${metricKey}`, ascending: false, ...datasetFields }],
+        }),
+      );
+    });
+
+    await userEvent.click(screen.getByRole('button', { name: `Sort: ${metricKey}` }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sort ascending' }));
+    await waitFor(() => {
+      expect(requestSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          order_by: [{ field_name: `metrics.${metricKey}`, ascending: true, ...datasetFields }],
+        }),
+      );
+    });
+
+    await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Creation time' }));
+    await waitFor(() => {
+      expect(requestSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({ order_by: [{ field_name: 'creation_time', ascending: true }] }),
+      );
+    });
+  });
+
   test('should allow filtering by datasets', async () => {
     const requestSpy = jest.fn();
     server.use(

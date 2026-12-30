@@ -4,6 +4,7 @@ from mlflow import MlflowClient
 from mlflow.exceptions import MlflowException
 from mlflow.genai.labeling.stores import UnsupportedLabelingStoreURIException
 from mlflow.genai.scorers.registry import UnsupportedScorerStoreURIException
+from mlflow.tracking._tracking_service.registry import UnsupportedTrackingStoreURIException
 from mlflow.tracking._workspace.registry import UnsupportedWorkspaceStoreURIException
 from mlflow.tracking.registry import UnsupportedModelRegistryStoreURIException
 
@@ -12,6 +13,7 @@ from mlflow.tracking.registry import UnsupportedModelRegistryStoreURIException
     "exception",
     [
         UnsupportedModelRegistryStoreURIException,
+        UnsupportedTrackingStoreURIException,
         UnsupportedWorkspaceStoreURIException,
         UnsupportedLabelingStoreURIException,
         UnsupportedScorerStoreURIException,
@@ -64,3 +66,12 @@ def test_client_unsupported_store_uri_error_redacts_credentials(method):
     assert "user:password" not in str(exc.value)
     assert "secret" not in str(exc.value)
     assert exc.value.error_code == "FEATURE_DISABLED"
+
+
+def test_client_unsupported_tracking_uri_error_names_tracking_store():
+    with pytest.raises(
+        UnsupportedTrackingStoreURIException,
+        match="Tracking functionality is unavailable; got unsupported URI 'htpp://localhost:5000'",
+    ) as exc:
+        MlflowClient(tracking_uri="htpp://localhost:5000")
+    assert "Model registry" not in str(exc.value)

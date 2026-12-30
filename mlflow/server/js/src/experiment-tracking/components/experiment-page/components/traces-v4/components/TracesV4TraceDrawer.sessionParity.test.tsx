@@ -45,8 +45,14 @@ const PAGE_TRACES = [TURNS[0], makeTrace('tr-other'), TURNS[1], TURNS[2]];
 const searchFilters: string[] = [];
 const server = setupServer(
   rest.post('/ajax-api/3.0/mlflow/traces/search', async (req, res, ctx) => {
-    searchFilters.push((await req.json()).filter);
-    return res(ctx.json({ traces: TURNS }));
+    const { filter, max_results } = (await req.json()) as { filter: string; max_results?: number };
+    searchFilters.push(filter);
+    const start = Number(filter.match(/timestamp_ms >= (-?\d+)/)?.[1] ?? -Infinity);
+    const end = Number(filter.match(/timestamp_ms < (-?\d+)/)?.[1] ?? Infinity);
+    const turns = TURNS.filter(
+      ({ request_time }) => Date.parse(request_time) >= start && Date.parse(request_time) < end,
+    );
+    return res(ctx.json({ traces: turns.slice(0, max_results ?? turns.length) }));
   }),
   rest.get('/ajax-api/3.0/mlflow/traces/get', (req, res, ctx) => {
     const traceInfo = TURNS.find((turn) => turn.trace_id === req.url.searchParams.get('trace_id'));

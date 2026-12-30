@@ -1,4 +1,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FAILSAFE_SCHEMA, safeLoad, Schema, Type } from 'js-yaml';
+
+// js-yaml 3's JSON_SCHEMA still resolves YAML 1.1 numbers such as 10:30.
+const recordYamlSchemaDefinition = {
+  include: [FAILSAFE_SCHEMA],
+  implicit: [
+    new Type('tag:yaml.org,2002:null', {
+      kind: 'scalar',
+      resolve: (value: string | null) => value === null || value === 'null',
+      construct: () => null,
+    }),
+    new Type('tag:yaml.org,2002:bool', {
+      kind: 'scalar',
+      resolve: (value: string | null) => value === 'true' || value === 'false',
+      construct: (value: string) => value === 'true',
+    }),
+    new Type('tag:yaml.org,2002:float', {
+      kind: 'scalar',
+      // js-yaml 3 emits small numbers as 1.e-7.
+      resolve: (value: string | null) => value !== null && /^-?(0|[1-9]\d*)(\.\d*)?([eE][+-]?\d+)?$/.test(value),
+      construct: Number,
+    }),
+  ],
+};
+const recordYamlSchema = new Schema(recordYamlSchemaDefinition);
 
 interface UseDatasetRecordEditorStateParams {
   /**
@@ -15,7 +40,9 @@ interface UseDatasetRecordEditorStateResult {
   /** JSON string the editor displays (and mutates via onChange). */
   text: string;
   setText: (next: string) => void;
-  /** Parsed value when the text is valid JSON. Empty text parses to `{}`. */
+  yamlDraft: string | undefined;
+  setYamlText: (next: string) => void;
+  /** Parsed record when the draft is valid. Empty text parses to `{}`. */
   parsed: Record<string, unknown> | undefined;
   isDirty: boolean;
   isValid: boolean;
@@ -32,6 +59,12 @@ interface UseDatasetRecordEditorStateResult {
    * the upstream re-render flushes.
    */
   reset: (nextBaseline?: string) => void;
+}
+
+interface RecordDraft {
+  text: string;
+  yamlDraft?: string;
+  yamlError?: string;
 }
 
 interface ParseResult {
@@ -56,8 +89,8 @@ const parseRecordObject = (text: string): ParseResult => {
 };
 
 /**
- * Tracks local editor text for one JSON field (inputs, expectations). Surfaces parsed value when
- * valid JSON, dirty flag for save-button enablement, and `reset` for the drawer's Discard button.
+ * Tracks an inputs or expectations draft and its canonical JSON representation. Both editors
+ * share the same save, discard, and dirty-state handling.
  *
  * The dirty comparison uses a `baseline` snapshot that only advances on `recordId` change or
  * explicit `reset()` — never on server-side refetch. That way a concurrent edit landing in the
@@ -79,24 +112,57 @@ export const useDatasetRecordEditorState = ({
     latestInitialTextRef.current = initialTextForCurrentRecord;
   }, [initialTextForCurrentRecord]);
 
-  const [text, setText] = useState(initialTextForCurrentRecord);
+  const [draft, setDraft] = useState<RecordDraft>({ text: initialTextForCurrentRecord });
   const [baseline, setBaseline] = useState(initialTextForCurrentRecord);
 
   // Reset only when the underlying record changes — not on every refetch.
   useEffect(() => {
-    setText(latestInitialTextRef.current);
+    setDraft({ text: latestInitialTextRef.current });
     setBaseline(latestInitialTextRef.current);
   }, [recordId]);
 
-  const { value: parsed, error: parseError } = useMemo(() => parseRecordObject(text), [text]);
+  const setText = useCallback((text: string) => setDraft({ text }), []);
+  const setYamlText = useCallback((yamlDraft: string) => {
+    try {
+      if (!yamlDraft.trim()) {
+        setDraft({ text: '', yamlDraft });
+        return;
+      }
+      const value: unknown = safeLoad(yamlDraft, { schema: recordYamlSchema });
+      if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        throw new Error('YAML must be an object');
+      }
+      // JSON serialization rejects cycles from YAML aliases. Reject non-finite values
+      // explicitly so they cannot be silently converted to null.
+      const text = JSON.stringify(
+        value,
+        (_key, item) => {
+          if (typeof item === 'number' && !Number.isFinite(item)) {
+            throw new Error('YAML numbers must be finite');
+          }
+          return item;
+        },
+        2,
+      );
+      setDraft({ text, yamlDraft });
+    } catch (error) {
+      const yamlError = error instanceof Error ? error.message : 'Invalid YAML';
+      setDraft((previous) => ({ ...previous, yamlDraft, yamlError }));
+    }
+  }, []);
+
+  const { text, yamlDraft, yamlError } = draft;
+  const { value: parsedJson, error: jsonError } = useMemo(() => parseRecordObject(text), [text]);
+  const parsed = yamlError === undefined ? parsedJson : undefined;
+  const parseError = yamlError ?? jsonError;
   const isValid = parsed !== undefined;
-  const isDirty = text !== baseline;
+  const isDirty = text !== baseline || yamlError !== undefined;
 
   const reset = useCallback((nextBaseline?: string) => {
     const next = nextBaseline ?? latestInitialTextRef.current;
-    setText(next);
+    setDraft({ text: next });
     setBaseline(next);
   }, []);
 
-  return { text, setText, parsed, isDirty, isValid, parseError, reset };
+  return { text, setText, yamlDraft, setYamlText, parsed, isDirty, isValid, parseError, reset };
 };

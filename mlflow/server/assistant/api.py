@@ -656,7 +656,6 @@ async def stream_response(request: Request, session_id: str) -> StreamingRespons
     is_remote = is_remote_caller()
 
     async def event_generator() -> AsyncGenerator[str, None]:
-        nonlocal session
         # The stream request (an EventSource) cannot carry the workspace header, so the turn runs
         # in the workspace of the message that started it. A resumed turn skips `send_message`, so
         # gate the saved workspace here too in case workspaces were turned off since it was saved.
@@ -703,8 +702,11 @@ async def stream_response(request: Request, session_id: str) -> StreamingRespons
             # provider conversation instead of losing its history.
             provider_session_id = event.data.get("session_id")
             if event.type in {EventType.DONE, EventType.ERROR} and provider_session_id:
-                session.provider_session_id = provider_session_id
-                SessionManager.save(session_id, session)
+                # A new message may have arrived while the provider was streaming. Update
+                # the latest session so this turn's snapshot cannot overwrite that message.
+                if current_session := _load_owned_session(session_id, username):
+                    current_session.provider_session_id = provider_session_id
+                    SessionManager.save(session_id, current_session)
 
             yield event.to_sse_event()
 

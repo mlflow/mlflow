@@ -3,6 +3,10 @@ import { flushSync } from 'react-dom';
 
 import { InfoFillIcon, InfoPopover, Tooltip, useDesignSystemTheme } from '@databricks/design-system';
 import { UnifiedSearch, type UnifiedSearchOption } from '../../components/UnifiedSearch';
+import {
+  isSearchRunsExpression,
+  RunsAiFilterButton,
+} from '../../components/experiment-page/components/runs/RunsAiFilterButton';
 import { RunsSearchTooltipContent } from '../../components/experiment-page/components/runs/RunsSearchTooltipContent';
 import { FormattedMessage, useIntl } from 'react-intl';
 
@@ -19,6 +23,7 @@ import {
   quoteFilterValue,
 } from './evalRunsFilterFields';
 import { useEvalRunsFilterLabels } from './hooks/useEvalRunsFilterLabels';
+import { getDisplayedEvalRunDatasetInput } from '../eval-run-details/datasetLineage';
 
 const MAX_OPTIONS = 5;
 const MAX_RECENT_OPTIONS = 2;
@@ -117,11 +122,6 @@ const parseQuery = (query: string, fields: EvalRunsFilterFieldDef[]): ParsedQuer
   };
 };
 
-// Accepts every form shown in the search help (`RunsSearchTooltipContent`), e.g. `metric.` and `IN (...)`.
-const isSearchRunsExpression = (value: string) =>
-  /^(?:attributes?|metrics?|params?|tags?|datasets?)\./i.test(value) &&
-  /\s(?:=|!=|>=|<=|>|<|(?:NOT\s+)?(?:LIKE|ILIKE|RLIKE|IN)|IS\s+(?:NOT\s+)?NULL)(?:\s|$|\()/i.test(value);
-
 const buildObservedExamples = (runs: RunEntity[], fields: EvalRunsFilterFieldDef[]): EvalRunsFilterClause[] => {
   const examples: EvalRunsFilterClause[] = [];
   const seen = new Set<string>();
@@ -162,7 +162,7 @@ const buildObservedExamples = (runs: RunEntity[], fields: EvalRunsFilterFieldDef
         value: String(run.info.startTime),
       });
     }
-    const datasetName = run.inputs?.datasetInputs?.[0]?.dataset?.name;
+    const datasetName = getDisplayedEvalRunDatasetInput(run.inputs?.datasetInputs)?.dataset?.name;
     if (datasetName) {
       add({
         field: 'dataset.name',
@@ -459,6 +459,7 @@ export const EvalRunsUnifiedSearch = ({
       chips={chips}
       suffix={
         <div css={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          {!isAIMode && <RunsAiFilterButton onApply={runTextSearch} />}
           {requestErrorMessage ? (
             <Tooltip componentId="mlflow.eval-runs.unified-search.error" content={requestErrorMessage}>
               <InfoFillIcon aria-label={requestErrorMessage} css={{ color: theme.colors.textValidationDanger }} />

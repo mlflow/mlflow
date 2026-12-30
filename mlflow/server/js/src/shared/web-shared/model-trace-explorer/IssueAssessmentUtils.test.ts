@@ -6,6 +6,7 @@ import {
   getNonIssueAssessmentCount,
 } from './IssueAssessmentUtils';
 import type { Assessment, IssueReferenceAssessment } from './ModelTrace.types';
+import { INTERNAL_ASSESSMENT_TRACE_ANALYSIS } from './constants';
 
 const reference = (
   overrides: Partial<IssueReferenceAssessment> & Pick<IssueReferenceAssessment, 'assessment_id'>,
@@ -89,7 +90,7 @@ describe('getUniqueIssueReferenceAssessments', () => {
 });
 
 describe('getNonIssueAssessmentCount', () => {
-  test('counts feedback assessments and excludes issue references', () => {
+  test('counts feedback assessments and excludes issue references and internal assessments', () => {
     const feedback: Assessment = {
       assessment_id: 'a-feedback',
       assessment_name: 'quality',
@@ -102,6 +103,7 @@ describe('getNonIssueAssessmentCount', () => {
     };
     const issueRef = reference({ assessment_id: 'a-issue' });
 
-    expect(getNonIssueAssessmentCount([feedback, issueRef])).toBe(1);
+    const analysis = { ...feedback, assessment_id: 'a-analysis', assessment_name: INTERNAL_ASSESSMENT_TRACE_ANALYSIS };
+    expect(getNonIssueAssessmentCount([feedback, issueRef, analysis])).toBe(1);
   });
 });

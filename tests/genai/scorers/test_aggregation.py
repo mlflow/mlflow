@@ -197,6 +197,41 @@ def test_compute_aggregated_metrics_matches_scorer_name_containing_slash():
     }
 
 
+def test_compute_aggregated_metrics_excludes_same_name_feedback_from_other_scorers():
+    own = [Feedback(name="relevance", value=0.5), Feedback(name="relevance", value=0.7)]
+    other = [Feedback(name="relevance", value=1.0), Feedback(name="clarity", value=1.0)]
+    eval_result = EvalResult(
+        eval_item=_EVAL_ITEM,
+        assessments=[*other, *own],
+        feedback_scorer_names=[
+            *((feedback, "rubric") for feedback in other),
+            *((feedback, "relevance") for feedback in own),
+        ],
+    )
+
+    with mock.patch("mlflow.genai.scorers.aggregation._logger.warning") as mock_warning:
+        result = compute_aggregated_metrics(
+            [eval_result, eval_result], [Scorer(name="relevance"), Scorer(name="rubric")]
+        )
+
+    assert result == {"relevance/mean": pytest.approx(0.6), "clarity/mean": pytest.approx(1.0)}
+    mock_warning.assert_called_once()
+    assert "Scorer 'rubric' returned feedback named 'relevance'" in mock_warning.call_args[0][0]
+
+
+def test_compute_aggregated_metrics_pools_shared_name_that_is_not_a_scorer():
+    feedbacks = [Feedback(name="quality", value=0.6), Feedback(name="quality", value=1.0)]
+    eval_result = EvalResult(
+        eval_item=_EVAL_ITEM,
+        assessments=feedbacks,
+        feedback_scorer_names=list(zip(feedbacks, ["a", "b"])),
+    )
+
+    result = compute_aggregated_metrics([eval_result], [Scorer(name="a"), Scorer(name="b")])
+
+    assert result == {"quality/mean": pytest.approx(0.8)}
+
+
 @pytest.mark.parametrize(
     ("values", "expected"),
     [

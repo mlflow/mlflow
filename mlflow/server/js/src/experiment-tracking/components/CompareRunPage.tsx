@@ -158,11 +158,9 @@ const mapStateToProps = (state: any, ownProps: WithRouterNextProps) => {
   try {
     const { location } = ownProps;
     const locationSearchDecoded = decodeURI(location.search);
-    const searchValues = qs.parse(locationSearchDecoded);
-    // @ts-expect-error TS(2345): Argument of type 'string | string[] | ParsedQs | P... Remove this comment to see the full error message
-    const runUuids = JSON.parse(searchValues['?runs']);
-    // @ts-expect-error TS(2345): Argument of type 'string | string[] | ParsedQs | P... Remove this comment to see the full error message
-    const experimentIds = JSON.parse(searchValues['experiments']);
+    const searchValues = qs.parse(locationSearchDecoded, { ignoreQueryPrefix: true });
+    const runUuids = JSON.parse(String(searchValues['runs']));
+    const experimentIds = JSON.parse(String(searchValues['experiments']));
     return { experimentIds, runUuids };
   } catch (e) {
     if (e instanceof SyntaxError) {

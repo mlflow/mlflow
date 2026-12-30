@@ -370,3 +370,24 @@ def test_labeling_session_migration_issue_from_dict_defaults():
         count=0,
         message="",
     )
+
+
+def test_review_queue_item_from_dict_with_assignees():
+    item = ReviewQueueItem.from_dict({
+        "name": "experiments/1/reviewQueues/rq1/items/i1",
+        "kind": "V4_TRACE",
+        "status": "PENDING",
+        "v4_trace": {"trace_id": "tr-1"},
+        "assignees": ["alice@example.com", "Bob@example.com"],
+    })
+    assert item.assignees == ["alice@example.com", "Bob@example.com"]
+
+
+def test_review_queue_item_from_dict_without_assignees_is_a_pool_item():
+    item = ReviewQueueItem.from_dict({
+        "name": "experiments/1/reviewQueues/rq1/items/i1",
+        "kind": "V4_TRACE",
+        "status": "PENDING",
+        "v4_trace": {"trace_id": "tr-1"},
+    })
+    assert item.assignees == []

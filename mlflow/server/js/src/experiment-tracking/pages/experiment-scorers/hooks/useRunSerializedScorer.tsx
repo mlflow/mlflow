@@ -51,6 +51,7 @@ export const useRunSerializedScorer = ({
           ...baseParams,
           judgeInstructions: scorer.instructions || '',
           serializedScorer: scorerConfig.serialized_scorer,
+          registeredScorer: scorer.version === undefined ? undefined : { name: scorer.name, version: scorer.version },
         };
       }
 

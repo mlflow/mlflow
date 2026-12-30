@@ -113,7 +113,6 @@ from mlflow.protos.service_pb2 import (
     GetGatewayModelDefinition,
     GetGatewaySecretInfo,
     GetLoggedModel,
-    GetScorer,
     GetTrace,
     GetTraceInfoV3,
     LinkPromptsToTrace,
@@ -121,8 +120,6 @@ from mlflow.protos.service_pb2 import (
     ListGatewayEndpoints,
     ListGatewayModelDefinitions,
     ListGatewaySecretInfos,
-    ListScorers,
-    ListScorerVersions,
     LogBatch,
     LogInputs,
     LogLoggedModelParamsRequest,
@@ -152,6 +149,7 @@ from mlflow.protos.service_pb2 import (
 from mlflow.protos.service_pb2 import (
     FallbackConfig as ProtoFallbackConfig,
 )
+from mlflow.protos.service_pb2 import GatewayEndpoint as ProtoGatewayEndpoint
 from mlflow.protos.service_pb2 import (
     GatewayEndpointModelConfig as ProtoGatewayEndpointModelConfig,
 )
@@ -1400,6 +1398,17 @@ def test_log_assessment_expectation(is_databricks):
                 "update_mask": "feedback,rationale,metadata",
             },
         ),
+        (
+            {"metadata": {"confidence": 0.99}},
+            {
+                "assessment": {
+                    "assessment_id": "1234",
+                    "trace_id": "tr-1234",
+                    "metadata": {"confidence": "0.99"},
+                },
+                "update_mask": "metadata",
+            },
+        ),
     ],
 )
 def test_update_assessment(updates, expected_request_json, is_databricks):
@@ -2126,12 +2135,12 @@ def test_set_evaluation_dataset_tags():
         )
 
 
-def test_delete_dataset_tag():
+@pytest.mark.parametrize("key", ["a/b?#%", "/leading", "", ".", ".."])
+def test_delete_dataset_tag(key):
     creds = MlflowHostCreds("https://test-server")
     store = RestStore(lambda: creds)
 
     dataset_id = "d-1234567890abcdef1234567890abcdef"
-    key = "deprecated_tag"
 
     with mock.patch.object(store, "_call_endpoint") as mock_call:
         mock_call.return_value = mock.Mock()
@@ -2142,9 +2151,30 @@ def test_delete_dataset_tag():
 
         mock_call.assert_called_once_with(
             DeleteDatasetTag,
-            None,
-            endpoint=f"/api/3.0/mlflow/datasets/{dataset_id}/tags/{key}",
+            message_to_json(DeleteDatasetTag(key=key)),
+            endpoint=f"/api/3.0/mlflow/datasets/{dataset_id}/tags",
         )
+
+
+@pytest.mark.parametrize(
+    ("key", "encoded_key"),
+    [
+        ("deprecated_tag", "deprecated_tag"),
+        ("a#b?c", "a%23b%3Fc"),
+        ("%2F", "%252F"),
+        ("space key", "space%20key"),
+        ("資料", "%E8%B3%87%E6%96%99"),
+    ],
+)
+def test_delete_dataset_tag_legacy_endpoint(key, encoded_key):
+    store = RestStore(lambda: MlflowHostCreds("https://test-server"))
+    with mock.patch.object(store, "_call_endpoint") as mock_call:
+        store.delete_dataset_tag("d-test", key)
+    mock_call.assert_called_once_with(
+        DeleteDatasetTag,
+        None,
+        endpoint=f"/api/3.0/mlflow/datasets/d-test/tags/{encoded_key}",
+    )
 
 
 def test_dataset_apis_blocked_in_databricks():
@@ -3065,158 +3095,72 @@ def test_register_scorer():
         )
 
 
-def test_list_scorers():
-    store = RestStore(lambda: None)
+@pytest.mark.parametrize(
+    ("method", "args", "route", "params"),
+    [
+        ("list_scorers", ("123",), "list", {"experiment_id": "123"}),
+        (
+            "list_scorer_versions",
+            ("123", "judge"),
+            "versions",
+            {"experiment_id": "123", "name": "judge"},
+        ),
+        ("get_scorer", ("123", "judge"), "get", {"experiment_id": "123", "name": "judge"}),
+        (
+            "get_scorer",
+            ("123", "judge", 2),
+            "get",
+            {"experiment_id": "123", "name": "judge", "version": 2},
+        ),
+    ],
+)
+@pytest.mark.parametrize("tags", [None, {"team": "quality"}])
+def test_read_scorer_tags(method, args, route, params, tags):
+    creds = MlflowHostCreds("http://localhost")
+    store = RestStore(lambda: creds)
+    record = {
+        "experiment_id": 123,
+        "scorer_name": "judge",
+        "scorer_version": 2,
+        "serialized_scorer": "{}",
+        "creation_time": "9007199254740993",
+    }
+    if tags is not None:
+        record["tags"] = tags
+    body = {"scorer": record} if route == "get" else {"scorers": [record]}
+    response = mock.Mock(status_code=200, text=json.dumps(body), headers={})
+    with mock.patch("mlflow.utils.rest_utils.http_request", return_value=response) as request:
+        result = getattr(store, method)(*args)
 
-    with mock.patch.object(store, "_call_endpoint") as mock_call_endpoint:
-        experiment_id = "123"
-
-        # Mock response
-        mock_scorer1 = mock.MagicMock()
-        mock_scorer1.experiment_id = 123
-        mock_scorer1.scorer_name = "accuracy_scorer"
-        mock_scorer1.scorer_version = 1
-        mock_scorer1.serialized_scorer = "serialized_accuracy_scorer"
-
-        mock_scorer2 = mock.MagicMock()
-        mock_scorer2.experiment_id = 123
-        mock_scorer2.scorer_name = "safety_scorer"
-        mock_scorer2.scorer_version = 2
-        mock_scorer2.serialized_scorer = "serialized_safety_scorer"
-
-        mock_response = mock.MagicMock()
-        mock_response.scorers = [mock_scorer1, mock_scorer2]
-        mock_call_endpoint.return_value = mock_response
-
-        # Call the method
-        scorers = store.list_scorers(experiment_id)
-
-        # Verify result
-        assert len(scorers) == 2
-        assert scorers[0].scorer_name == "accuracy_scorer"
-        assert scorers[0].scorer_version == 1
-        assert scorers[0]._serialized_scorer == "serialized_accuracy_scorer"
-        assert scorers[1].scorer_name == "safety_scorer"
-        assert scorers[1].scorer_version == 2
-        assert scorers[1]._serialized_scorer == "serialized_safety_scorer"
-
-        # Verify API call
-        mock_call_endpoint.assert_called_once_with(
-            ListScorers,
-            message_to_json(ListScorers(experiment_id=experiment_id)),
-            endpoint="/api/3.0/mlflow/scorers/list",
-        )
-
-
-def test_list_scorer_versions():
-    store = RestStore(lambda: None)
-
-    with mock.patch.object(store, "_call_endpoint") as mock_call_endpoint:
-        experiment_id = "123"
-        name = "accuracy_scorer"
-
-        # Mock response
-        mock_scorer1 = mock.MagicMock()
-        mock_scorer1.experiment_id = 123
-        mock_scorer1.scorer_name = "accuracy_scorer"
-        mock_scorer1.scorer_version = 1
-        mock_scorer1.serialized_scorer = "serialized_accuracy_scorer_v1"
-
-        mock_scorer2 = mock.MagicMock()
-        mock_scorer2.experiment_id = 123
-        mock_scorer2.scorer_name = "accuracy_scorer"
-        mock_scorer2.scorer_version = 2
-        mock_scorer2.serialized_scorer = "serialized_accuracy_scorer_v2"
-
-        mock_response = mock.MagicMock()
-        mock_response.scorers = [mock_scorer1, mock_scorer2]
-        mock_call_endpoint.return_value = mock_response
-
-        # Call the method
-        scorers = store.list_scorer_versions(experiment_id, name)
-
-        # Verify result
-        assert len(scorers) == 2
-        assert scorers[0].scorer_version == 1
-        assert scorers[0]._serialized_scorer == "serialized_accuracy_scorer_v1"
-        assert scorers[1].scorer_version == 2
-        assert scorers[1]._serialized_scorer == "serialized_accuracy_scorer_v2"
-
-        # Verify API call
-        mock_call_endpoint.assert_called_once_with(
-            ListScorerVersions,
-            message_to_json(ListScorerVersions(experiment_id=experiment_id, name=name)),
-            endpoint="/api/3.0/mlflow/scorers/versions",
-        )
+    request.assert_called_once_with(
+        host_creds=creds,
+        endpoint=f"/api/3.0/mlflow/scorers/{route}",
+        method="GET",
+        params=params,
+        raise_on_status=False,
+    )
+    scorer = result if route == "get" else result[0]
+    assert scorer.scorer_name == "judge"
+    assert scorer.creation_time == 9007199254740993
+    assert scorer.tags == (tags or {})
 
 
-def test_get_scorer_with_version():
-    store = RestStore(lambda: None)
+def test_update_scorer_tags():
+    creds = MlflowHostCreds("http://localhost")
+    store = RestStore(lambda: creds)
+    with mock.patch("mlflow.store.tracking.rest_store.call_endpoint") as call:
+        store.update_scorer_tags("123", "judge", {"team": "quality"}, ["old"])
 
-    with mock.patch.object(store, "_call_endpoint") as mock_call_endpoint:
-        experiment_id = "123"
-        name = "accuracy_scorer"
-        version = 2
-
-        # Mock response
-        mock_response = mock.MagicMock()
-        mock_scorer = mock.MagicMock()
-        mock_scorer.experiment_id = 123
-        mock_scorer.scorer_name = "accuracy_scorer"
-        mock_scorer.scorer_version = 2
-        mock_scorer.serialized_scorer = "serialized_accuracy_scorer_v2"
-        mock_scorer.creation_time = 1640995200000
-        mock_response.scorer = mock_scorer
-        mock_call_endpoint.return_value = mock_response
-
-        # Call the method
-        result = store.get_scorer(experiment_id, name, version=version)
-
-        # Verify result
-        assert result._serialized_scorer == "serialized_accuracy_scorer_v2"
-        assert result.scorer_version == 2
-        assert result.scorer_name == "accuracy_scorer"
-
-        # Verify API call
-        mock_call_endpoint.assert_called_once_with(
-            GetScorer,
-            message_to_json(GetScorer(experiment_id=experiment_id, name=name, version=version)),
-            endpoint="/api/3.0/mlflow/scorers/get",
-        )
-
-
-def test_get_scorer_without_version():
-    store = RestStore(lambda: None)
-
-    with mock.patch.object(store, "_call_endpoint") as mock_call_endpoint:
-        experiment_id = "123"
-        name = "accuracy_scorer"
-
-        # Mock response
-        mock_response = mock.MagicMock()
-        mock_scorer = mock.MagicMock()
-        mock_scorer.experiment_id = 123
-        mock_scorer.scorer_name = "accuracy_scorer"
-        mock_scorer.scorer_version = 3
-        mock_scorer.serialized_scorer = "serialized_accuracy_scorer_latest"
-        mock_scorer.creation_time = 1640995200000
-        mock_response.scorer = mock_scorer
-        mock_call_endpoint.return_value = mock_response
-
-        # Call the method
-        result = store.get_scorer(experiment_id, name)
-
-        # Verify result
-        assert result._serialized_scorer == "serialized_accuracy_scorer_latest"
-        assert result.scorer_version == 3
-        assert result.scorer_name == "accuracy_scorer"
-
-        # Verify API call
-        mock_call_endpoint.assert_called_once_with(
-            GetScorer,
-            message_to_json(GetScorer(experiment_id=experiment_id, name=name)),
-            endpoint="/api/3.0/mlflow/scorers/get",
-        )
+    sent_creds, endpoint, method, body, _ = call.call_args.args
+    assert sent_creds == creds
+    assert endpoint == "/api/3.0/mlflow/scorers/update-tags"
+    assert method == "POST"
+    assert json.loads(body) == {
+        "experiment_id": "123",
+        "name": "judge",
+        "tags": {"team": "quality"},
+        "delete_keys": ["old"],
+    }
 
 
 def test_delete_scorer_with_version():
@@ -3767,6 +3711,32 @@ def test_create_gateway_endpoint():
             use_v3=True,
             retries_unprocessed_only=True,
         )
+
+
+@pytest.mark.parametrize("server_supports_exclude_content", [True, False])
+@pytest.mark.parametrize("method", ["create", "update"])
+def test_gateway_endpoint_warns_when_server_ignores_exclude_content(
+    method, server_supports_exclude_content
+):
+    store = RestStore(lambda: MlflowHostCreds("https://hello"))
+    endpoint = ProtoGatewayEndpoint(endpoint_id="ep-1", usage_tracking=True)
+    if server_supports_exclude_content:
+        endpoint.exclude_content = True
+    response_cls = (
+        CreateGatewayEndpoint.Response if method == "create" else UpdateGatewayEndpoint.Response
+    )
+    with (
+        mock.patch.object(store, "_call_endpoint", return_value=response_cls(endpoint=endpoint)),
+        mock.patch("mlflow.store.tracking.gateway.rest_mixin._logger.warning") as mock_warning,
+    ):
+        if method == "create":
+            store.create_gateway_endpoint(
+                name="ep", model_configs=[], usage_tracking=True, exclude_content=True
+            )
+        else:
+            store.update_gateway_endpoint(endpoint_id="ep-1", exclude_content=True)
+
+    assert mock_warning.called is not server_supports_exclude_content
 
 
 def test_get_gateway_endpoint():
@@ -4594,10 +4564,16 @@ def test_detect_issues_with_trace_ids():
     with mock.patch(
         "mlflow.utils.rest_utils.http_request", return_value=_detection_run_response()
     ) as mock_http:
-        store.detect_issues("exp-1", trace_ids=["trace-1", "trace-2"], idempotency_token="retry-1")
+        store.detect_issues(
+            "exp-1",
+            model="gateway:/endpoint",
+            trace_ids=["trace-1", "trace-2"],
+            idempotency_token="retry-1",
+        )
 
     assert mock_http.call_args.kwargs["json"] == {
         "experiment_id": "exp-1",
+        "model": "gateway:/endpoint",
         "trace_ids": ["trace-1", "trace-2"],
         "idempotency_token": "retry-1",
     }
@@ -4609,9 +4585,24 @@ def test_detect_issues_omits_unset_fields():
     with mock.patch(
         "mlflow.utils.rest_utils.http_request", return_value=_detection_run_response()
     ) as mock_http:
-        store.detect_issues("exp-1")
+        store.detect_issues("exp-1", model="gateway:/endpoint")
 
-    assert mock_http.call_args.kwargs["json"] == {"experiment_id": "exp-1"}
+    assert mock_http.call_args.kwargs["json"] == {
+        "experiment_id": "exp-1",
+        "model": "gateway:/endpoint",
+    }
+
+
+@pytest.mark.parametrize("model", [None, ""])
+def test_detect_issues_requires_a_model(model):
+    store = RestStore(lambda: MlflowHostCreds("https://hello"))
+
+    with mock.patch("mlflow.utils.rest_utils.http_request") as mock_http:
+        with pytest.raises(MlflowException, match="`model` is required to detect issues") as e:
+            store.detect_issues("exp-1", model=model)
+
+    assert e.value.error_code == "INVALID_PARAMETER_VALUE"
+    mock_http.assert_not_called()
 
 
 def test_get_issue_detection_run():

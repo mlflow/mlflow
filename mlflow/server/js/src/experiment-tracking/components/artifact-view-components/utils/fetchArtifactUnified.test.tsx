@@ -106,4 +106,11 @@ describe('fetchArtifactUnified', () => {
       expect(req.workspaceHeader).toBe('team-a');
     }
   });
+
+  it('rejects the returned promise for an invalid logged model ID', async () => {
+    const result = fetchArtifactUnified({ path, runUuid, isLoggedModelsMode, loggedModelId: '..' }, readArtifactText);
+
+    await expect(result).rejects.toThrow('Invalid logged model ID');
+    expect(capturedRequests).toEqual([]);
+  });
 });

@@ -6,7 +6,7 @@ import { ExperimentLoggedModelTableDateCell } from '../ExperimentLoggedModelTabl
 import { ExperimentLoggedModelStatusIndicator } from '../ExperimentLoggedModelStatusIndicator';
 import { ExperimentLoggedModelTableDatasetCell } from '../ExperimentLoggedModelTableDatasetCell';
 import type { LoggedModelProto } from '../../../types';
-import { compact, isEqual, values, uniq, orderBy, isObject } from 'lodash';
+import { compact, isEqual, last, values, uniq, orderBy, isObject } from 'lodash';
 import { ExperimentLoggedModelTableSourceRunCell } from '../ExperimentLoggedModelTableSourceRunCell';
 import {
   ExperimentLoggedModelActionsCell,
@@ -19,6 +19,7 @@ import {
 } from '../ExperimentLoggedModelTableDatasetColHeader';
 import { ExperimentLoggedModelTableSourceCell } from '../ExperimentLoggedModelTableSourceCell';
 import { shouldUnifyLoggedModelsAndRegisteredModels } from '@mlflow/mlflow/src/common/utils/FeatureUtils';
+import { sortLoggedModelMetricsByRecency } from '../../../utils/MetricsUtils';
 import {
   LoggedModelsTableGroupHeaderRowClass,
   type LoggedModelsTableRow,
@@ -374,14 +375,12 @@ export const useExperimentLoggedModelListPageTableColumns = ({
                   // NB: Looping through metric values might not seem to be most efficient, but considering the number
                   // metrics we render on the screen it might be more efficient than creating a lookup table.
                   // Might be revisited if performance becomes an issue.
-                  for (const metric of data.data?.metrics ?? []) {
-                    if (metric.key === metricKey) {
-                      if (metric.dataset_name === datasetName || (!datasetName && !metric.dataset_name)) {
-                        return metric.value;
-                      }
-                    }
-                  }
-                  return undefined;
+                  const matchingMetrics = data.data?.metrics?.filter(
+                    (metric) =>
+                      metric.key === metricKey &&
+                      (metric.dataset_name === datasetName || (!datasetName && !metric.dataset_name)),
+                  );
+                  return last(sortLoggedModelMetricsByRecency(matchingMetrics))?.value;
                 },
                 resizable: true,
                 sortable: enableSortingByMetrics && !disableOrderBy,

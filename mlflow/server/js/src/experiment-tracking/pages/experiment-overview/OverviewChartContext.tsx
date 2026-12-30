@@ -7,7 +7,13 @@ import React, { createContext, useContext, useMemo } from 'react';
 export interface OverviewChartContextValue {
   /** Array of experiment IDs to query metrics for */
   experimentIds: string[];
+  /** Start of the selected range, used by whole-range queries such as totals and averages */
   startTimeMs?: number;
+  /**
+   * Start used by queries grouped by `timeIntervalSeconds`, typically aligned to the oldest bucket so
+   * that bucket isn't partially counted. Defaults to `startTimeMs`.
+   */
+  timeSeriesStartTimeMs?: number;
   endTimeMs?: number;
   /** Time interval in seconds for grouping metrics by time bucket */
   timeIntervalSeconds: number;
@@ -45,6 +51,7 @@ export const OverviewChartProvider: React.FC<OverviewChartProviderProps> = ({
   children,
   experimentIds,
   startTimeMs,
+  timeSeriesStartTimeMs = startTimeMs,
   endTimeMs,
   timeIntervalSeconds,
   timeBuckets,
@@ -58,6 +65,7 @@ export const OverviewChartProvider: React.FC<OverviewChartProviderProps> = ({
     () => ({
       experimentIds,
       startTimeMs,
+      timeSeriesStartTimeMs,
       endTimeMs,
       timeIntervalSeconds,
       timeBuckets,
@@ -70,6 +78,7 @@ export const OverviewChartProvider: React.FC<OverviewChartProviderProps> = ({
     [
       experimentIds,
       startTimeMs,
+      timeSeriesStartTimeMs,
       endTimeMs,
       timeIntervalSeconds,
       timeBuckets,

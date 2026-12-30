@@ -2,8 +2,8 @@ import { useState, useCallback } from 'react';
 import { ArrowRightIcon, Button, Spinner, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage } from 'react-intl';
 import { useNavigate } from '../../../common/utils/RoutingUtils';
-import { fetchAPI, getAjaxUrl } from '../../../common/utils/FetchUtils';
 import { WorkflowType, useWorkflowType } from '../../../common/contexts/WorkflowTypeContext';
+import { launchDemo } from '../launchDemo';
 import demoScreenshot from '../../../common/static/demo-tracing-screenshot.png';
 import demoScreenshotDark from '../../../common/static/demo-tracing-screenshot-dark.png';
 
@@ -18,10 +18,7 @@ export const LaunchDemoCard = () => {
   const handleLaunchDemo = useCallback(async () => {
     setIsLoading(true);
     try {
-      const data = await fetchAPI(getAjaxUrl('ajax-api/3.0/mlflow/demo/generate'), {
-        method: 'POST',
-      });
-      const url = (data.navigation_url || '/experiments').replace(/^#\//, '/');
+      const url = (await launchDemo()).replace(/^#\//, '/');
       setWorkflowType(WorkflowType.GENAI);
       navigate(url);
     } catch (error) {

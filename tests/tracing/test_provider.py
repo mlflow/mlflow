@@ -37,10 +37,12 @@ from mlflow.tracing.processor.otel import OtelSpanProcessor
 from mlflow.tracing.processor.uc_table import DatabricksUCTableSpanProcessor
 from mlflow.tracing.provider import (
     _add_span_processor_first,
+    _exports_only_to_otlp,
     _get_span_processor,
     _get_tracer,
     _initialize_tracer_provider,
     _IsolatedRandomIdGenerator,
+    _preload_httpx,
     detach_span_from_context,
     is_tracing_enabled,
     start_span_in_context,
@@ -100,6 +102,49 @@ def test_reset_tracer_setup(mock_setup_tracer_provider):
         mock.call(disabled=True),
         mock.call(),
     ])
+
+
+@pytest.mark.parametrize("litellm_installed", [True, False])
+def test_preload_httpx_only_when_litellm_is_installed(litellm_installed: bool):
+    spec = mock.Mock() if litellm_installed else None
+    with mock.patch(
+        "mlflow.tracing.provider.importlib", **{"util.find_spec.return_value": spec}
+    ) as mock_importlib:
+        _preload_httpx()
+
+    mock_importlib.util.find_spec.assert_called_once_with("litellm")
+    assert mock_importlib.import_module.mock_calls == (
+        [mock.call("httpx")] if litellm_installed else []
+    )
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        {"util.find_spec.side_effect": ValueError("litellm.__spec__ is None")},
+        {"import_module.side_effect": ImportError("No module named 'httpx'")},
+    ],
+)
+def test_preload_httpx_does_not_raise(failure: dict[str, Exception]):
+    with mock.patch("mlflow.tracing.provider.importlib", **failure) as mock_importlib:
+        _preload_httpx()
+
+    mock_importlib.util.find_spec.assert_called_once_with("litellm")
+
+
+def test_tracer_initialization_preloads_httpx_on_calling_thread():
+    threads = []
+    with mock.patch(
+        "mlflow.tracing.provider._preload_httpx",
+        side_effect=lambda: threads.append(threading.current_thread()),
+    ) as mock_preload:
+        start_span_in_context("test")
+        # Disabling tracing re-initializes the provider without any span processor, and so
+        # without any thread that could import litellm.
+        mlflow.tracing.disable()
+
+    mock_preload.assert_called_once_with()
+    assert threads == [threading.current_thread()]
 
 
 def test_span_processor_and_exporter_model_serving(mock_databricks_serving_with_tracing_env):
@@ -818,6 +863,28 @@ def test_metrics_export_with_otlp_trace_export(monkeypatch, dual_export):
         assert len(processors) == 1
         assert isinstance(processors[0], OtelSpanProcessor)
         assert processors[0]._export_metrics is True
+
+
+@pytest.mark.parametrize(("dual_export", "expected"), [(False, True), (True, False)])
+def test_exports_only_to_otlp(monkeypatch, dual_export, expected):
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://localhost:4317")
+    monkeypatch.setenv(MLFLOW_TRACE_ENABLE_OTLP_DUAL_EXPORT.name, str(dual_export).lower())
+    with mock.patch(
+        "mlflow.tracing.provider.get_otlp_exporter", return_value=InMemorySpanExporter()
+    ):
+        mlflow.tracing.reset()
+        _get_tracer("test")
+
+        assert _exports_only_to_otlp() is expected
+
+
+def test_exports_only_to_otlp_is_false_without_an_otlp_endpoint(monkeypatch):
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", raising=False)
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
+    mlflow.tracing.reset()
+    _get_tracer("test")
+
+    assert _exports_only_to_otlp() is False
 
 
 @skip_when_testing_trace_sdk

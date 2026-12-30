@@ -1,5 +1,7 @@
 import type { MutableRefObject } from 'react';
 import type { DatasetWithRunType } from '../../components/experiment-page/components/runs/ExperimentViewDatasetDrawer';
+import type { RunEntity } from '../../types';
+import type { EvalRunQualityCriteria } from './EvalRunQualityCriteria';
 
 // The eval-runs table's TanStack `meta` shape; cells read `table.options.meta` cast to this. Not
 // augmenting the global `TableMeta` interface — it's shared app-wide, and fields there break other
@@ -14,6 +16,8 @@ export interface ExperimentEvaluationRunsTableMeta {
   /** Last clicked checkbox row; the start of a shift-click range. */
   selectionAnchorRowIdRef?: MutableRefObject<string | undefined>;
   baselineRunUuid?: string;
+  getQualityCriteria?: (run: RunEntity) => EvalRunQualityCriteria | undefined;
+  onEditQualityCriteria?: (run: RunEntity) => void;
 }
 
 // TanStack types `meta` as the empty `TableMeta`, so cells narrow it here instead of casting.

@@ -31,6 +31,7 @@ from mlflow.environment_variables import (
     MLFLOW_SERVER_JOB_TRANSIENT_ERROR_RETRY_BASE_DELAY,
     MLFLOW_SERVER_JOB_TRANSIENT_ERROR_RETRY_MAX_DELAY,
     MLFLOW_SQL_TRACE_ROLLUPS_ENABLED,
+    MLFLOW_TRACE_STORE_URI,
     MLFLOW_WORKSPACE,
 )
 from mlflow.exceptions import MlflowException
@@ -227,7 +228,7 @@ def _start_huey_consumer_proc(
     max_job_parallelism: int,
 ):
     from mlflow.server.constants import MLFLOW_HUEY_INSTANCE_KEY
-    from mlflow.utils.process import _exec_cmd
+    from mlflow.utils.process import _exec_cmd  # clint: disable=redundant-lazy-import
 
     cmd = [
         sys.executable,
@@ -993,7 +994,7 @@ def _validate_function_parameters(function: Callable[..., Any], params: dict[str
 
 def _check_requirements(backend_store_uri: str | None = None) -> None:
     from mlflow.server.constants import BACKEND_STORE_URI_ENV_VAR
-    from mlflow.utils.uri import extract_db_type_from_uri
+    from mlflow.store.jobs.registry import _get_job_store_registry
 
     if os.name == "nt":
         raise MlflowException("MLflow job backend does not support Windows system.")
@@ -1005,7 +1006,7 @@ def _check_requirements(backend_store_uri: str | None = None) -> None:
             "'--backend-store-uri' is not set"
         )
     try:
-        extract_db_type_from_uri(backend_store_uri)
+        _get_job_store_registry().get_store_builder(backend_store_uri)
     except MlflowException:
         raise MlflowException(
             f"MLflow job backend requires a database backend store URI but got {backend_store_uri}"
@@ -1052,16 +1053,15 @@ def initialize_periodic_tasks_tracking_store():
             "Periodic server tasks require MLFLOW_BACKEND_STORE_URI to be set."
         )
 
+    from mlflow.tracing.trace_rollup_service import validate_sql_trace_rollup_store
     from mlflow.tracking._tracking_service.utils import _get_store
 
     tracking_store = _get_store(
         store_uri=backend_store_uri,
         artifact_uri=os.environ.get("MLFLOW_DEFAULT_ARTIFACT_ROOT"),
+        trace_store_uri=MLFLOW_TRACE_STORE_URI.get(),
     )
-    if MLFLOW_SQL_TRACE_ROLLUPS_ENABLED.get() and getattr(tracking_store, "engine", None) is None:
-        raise MlflowException.invalid_parameter_value(
-            "SQL trace rollups require MLFLOW_BACKEND_STORE_URI to identify a SQL tracking store."
-        )
+    validate_sql_trace_rollup_store(tracking_store)
     return tracking_store
 
 

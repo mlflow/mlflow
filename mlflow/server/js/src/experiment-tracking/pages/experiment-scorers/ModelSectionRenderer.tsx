@@ -1,7 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import type { Control, UseFormSetValue } from 'react-hook-form';
 import { Controller, useWatch } from 'react-hook-form';
-import { useDesignSystemTheme, Typography, Input, FormUI } from '@databricks/design-system';
+import { Typography, Input, FormUI } from '@databricks/design-system';
 import { FormattedMessage } from '@databricks/i18n';
 import { useQueryClient } from '@databricks/web-shared/query-client';
 import { type ScorerFormMode, SCORER_FORM_MODE } from './constants';
@@ -9,10 +9,12 @@ import { EndpointSelector } from '../../components/EndpointSelector';
 import {
   ModelProvider,
   getModelProvider,
+  isExplicitGatewayModel,
   getEndpointNameFromGatewayModel,
   formatGatewayModelFromEndpoint,
 } from '../../../gateway/utils/gatewayUtils';
 import { useExperimentIds } from '../../components/experiment-page/hooks/useExperimentIds';
+import { SERVER_FEATURE_KEYS, useFeatureEnabled } from '../../hooks/useServerInfo';
 import type { LLMScorerFormData } from './LLMScorerFormRenderer';
 
 export interface ModelSectionRendererProps {
@@ -28,7 +30,7 @@ export const ModelSectionRenderer: React.FC<ModelSectionRendererProps> = ({
   setValue,
   onUserSelect,
 }) => {
-  const { theme } = useDesignSystemTheme();
+  const isGatewayEnabled = useFeatureEnabled(SERVER_FEATURE_KEYS.GATEWAY);
   const queryClient = useQueryClient();
   const [experimentId] = useExperimentIds();
 
@@ -92,13 +94,13 @@ export const ModelSectionRenderer: React.FC<ModelSectionRendererProps> = ({
               id="mlflow-experiment-scorers-model"
               disabled={isReadOnly}
               placeholder="openai:/gpt-4.1-mini"
-              css={{ marginTop: theme.spacing.sm }}
+              css={{ marginTop: 'var(--db-space-2)' }}
               onClick={stopPropagationClick}
             />
           )}
         />
-        {!isReadOnly && (
-          <div css={{ marginTop: theme.spacing.sm }}>
+        {!isReadOnly && isGatewayEnabled && (
+          <div css={{ marginTop: 'var(--db-space-2)' }}>
             <Typography.Link
               componentId="mlflow.experiment-scorers.switch-to-endpoint-link"
               onClick={() => handleSwitchProvider(ModelProvider.GATEWAY)}
@@ -121,33 +123,44 @@ export const ModelSectionRenderer: React.FC<ModelSectionRendererProps> = ({
         <FormattedMessage defaultMessage="Model" description="Section header for model selection" />
       </FormUI.Label>
       <FormUI.Hint>
-        <FormattedMessage
-          defaultMessage="Select an endpoint to use for this judge."
-          description="Hint text for endpoint selection"
-        />
+        {isGatewayEnabled ? (
+          <FormattedMessage
+            defaultMessage="Select an endpoint to use for this judge."
+            description="Hint text for endpoint selection"
+          />
+        ) : (
+          <FormattedMessage
+            defaultMessage="AI Gateway is disabled on this server."
+            description="Hint explaining why endpoint selection is unavailable"
+          />
+        )}
       </FormUI.Hint>
       <Controller
         name="model"
         control={control}
         rules={{ required: true }}
-        render={({ field }) => (
-          <div css={{ marginTop: theme.spacing.sm }} onClick={stopPropagationClick}>
-            <EndpointSelector
-              currentEndpointName={currentEndpointName}
-              onEndpointSelect={(endpointName) => {
-                const modelValue = formatGatewayModelFromEndpoint(endpointName);
-                setValue('model', modelValue, { shouldValidate: true, shouldDirty: true });
-                onUserSelect?.('model', modelValue);
-              }}
-              disabled={isReadOnly}
-              componentIdPrefix="mlflow.experiment-scorers.endpoint"
-              onEndpointNotFound={handleEndpointNotFound}
-            />
+        render={() => (
+          <div css={{ marginTop: 'var(--db-space-2)' }} onClick={stopPropagationClick}>
+            {isGatewayEnabled ? (
+              <EndpointSelector
+                currentEndpointName={currentEndpointName}
+                onEndpointSelect={(endpointName) => {
+                  const modelValue = formatGatewayModelFromEndpoint(endpointName);
+                  setValue('model', modelValue, { shouldValidate: true, shouldDirty: true });
+                  onUserSelect?.('model', modelValue);
+                }}
+                disabled={isReadOnly}
+                componentIdPrefix="mlflow.experiment-scorers.endpoint"
+                onEndpointNotFound={handleEndpointNotFound}
+              />
+            ) : (
+              isExplicitGatewayModel(currentModel) && <Typography.Text>{currentModel}</Typography.Text>
+            )}
           </div>
         )}
       />
       {!isReadOnly && (
-        <div css={{ marginTop: theme.spacing.sm }}>
+        <div css={{ marginTop: 'var(--db-space-2)' }}>
           <Typography.Text color="secondary" size="sm">
             <FormattedMessage
               defaultMessage="Or {enterManually}"

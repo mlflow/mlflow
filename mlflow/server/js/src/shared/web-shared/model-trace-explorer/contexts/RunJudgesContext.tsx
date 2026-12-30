@@ -34,6 +34,7 @@ export interface ModelTraceExplorerRunJudgeConfig {
     visible: boolean;
     onClose: () => void;
   }) => React.ReactNode;
+  renderRerunScorerButton?: (params: { assessment: FeedbackAssessment; rootSpanId?: string }) => React.ReactNode;
   /** Current state of all active evaluations */
   evaluations?: Record<
     string,
@@ -77,6 +78,7 @@ const ModelTraceExplorerRunJudgesContext = React.createContext<ModelTraceExplore
 export const ModelTraceExplorerRunJudgesContextProvider = ({
   children,
   renderRunJudgeModal,
+  renderRerunScorerButton,
   evaluations,
   subscribeToScorerFinished,
   reset,
@@ -86,8 +88,24 @@ export const ModelTraceExplorerRunJudgesContextProvider = ({
   children: React.ReactNode;
 }) => {
   const contextValue = useMemo(
-    () => ({ renderRunJudgeModal, evaluations, subscribeToScorerFinished, reset, scope, formatErrorMessage }),
-    [renderRunJudgeModal, evaluations, subscribeToScorerFinished, reset, scope, formatErrorMessage],
+    () => ({
+      renderRunJudgeModal,
+      renderRerunScorerButton,
+      evaluations,
+      subscribeToScorerFinished,
+      reset,
+      scope,
+      formatErrorMessage,
+    }),
+    [
+      renderRunJudgeModal,
+      renderRerunScorerButton,
+      evaluations,
+      subscribeToScorerFinished,
+      reset,
+      scope,
+      formatErrorMessage,
+    ],
   );
   return (
     <ModelTraceExplorerRunJudgesContext.Provider value={contextValue}>

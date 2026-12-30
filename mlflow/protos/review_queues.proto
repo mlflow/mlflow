@@ -75,6 +75,15 @@ message ReviewQueue {
   // treating the no-auth catch-all as the reserved `default` USER queue.
   reserved 10;
   reserved "is_default";
+
+  // Number of items attached to the queue, in any status. Set on GetReviewQueue,
+  // GetReviewQueueByName and ListReviewQueues responses; clients that see it
+  // unset (other RPCs, or an older server) should fall back to counting via
+  // ListReviewQueueItems.
+  optional int64 total_item_count = 11;
+  // Number of attached items whose status is PENDING. Set alongside
+  // `total_item_count`.
+  optional int64 pending_item_count = 12;
 }
 
 // One item attached to a queue plus its shared-pool workflow status.

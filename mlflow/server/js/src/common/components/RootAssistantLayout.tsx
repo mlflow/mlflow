@@ -75,7 +75,7 @@ export const RootAssistantLayout = ({ children }: { children: ReactNode }) => {
               backgroundColor: theme.colors.backgroundPrimary,
               margin: `${theme.spacing.sm}px ${theme.spacing.sm}px ${theme.spacing.sm}px 0`,
               borderRadius: theme.borders.borderRadiusMd,
-              boxShadow: theme.shadows.md,
+              boxShadow: 'var(--db-elevation-low)',
             }}
           >
             <div

@@ -61,6 +61,31 @@ def _validate_dataset_inputs(df: Any) -> None:
         _validate_no_format_options(inputs)
 
 
+# The `gepa.optimize` options that a job may set through `gepa_kwargs`.
+_ALLOWED_JOB_GEPA_KWARGS = frozenset({
+    "acceptance_criterion",
+    "batch_sampler",
+    "cache_evaluation",
+    "candidate_selection_strategy",
+    "frontier_type",
+    "max_merge_invocations",
+    "max_reflection_cost",
+    "merge_val_overlap_floor",
+    "module_selector",
+    "perfect_score",
+    "raise_on_exception",
+    "reflection_lm_kwargs",
+    "reflection_minibatch_size",
+    "reflection_prompt_template",
+    "seed",
+    "skip_perfect_score",
+    "track_best_outputs",
+    "use_merge",
+    "val_evaluation_policy",
+    "valset",
+})
+
+
 class OptimizerType(str, Enum):
     """Supported prompt optimizer types."""
 
@@ -142,7 +167,7 @@ def _create_optimizer(
         An instantiated optimizer.
 
     Raises:
-        MlflowException: If optimizer type is not supported.
+        MlflowException: If the optimizer type or one of its options is not supported.
     """
     config = optimizer_config or {}
     optimizer_type_lower = optimizer_type.lower() if optimizer_type else ""
@@ -154,11 +179,17 @@ def _create_optimizer(
                 "Missing required optimizer configuration: 'reflection_model' must be specified "
                 "in optimizer_config for the GEPA optimizer (e.g., 'openai:/gpt-4o')."
             )
+        gepa_kwargs = config.get("gepa_kwargs")
+        if unsupported := sorted(set(gepa_kwargs or ()) - _ALLOWED_JOB_GEPA_KWARGS):
+            raise MlflowException.invalid_parameter_value(
+                f"Unsupported gepa_kwargs: {unsupported}. "
+                f"Supported keys: {sorted(_ALLOWED_JOB_GEPA_KWARGS)}"
+            )
         return GepaPromptOptimizer(
             reflection_model=reflection_model,
             max_metric_calls=config.get("max_metric_calls", 100),
             display_progress_bar=config.get("display_progress_bar", False),
-            gepa_kwargs=config.get("gepa_kwargs"),
+            gepa_kwargs=gepa_kwargs,
         )
     elif optimizer_type_lower == OptimizerType.METAPROMPT:
         reflection_model = config.get("reflection_model")

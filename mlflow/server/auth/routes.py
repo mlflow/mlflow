@@ -85,6 +85,21 @@ ONLINE_SCORING_CONFIGS = _get_rest_path("/mlflow/scorers/online-configs", versio
 AJAX_ONLINE_SCORING_CONFIGS = _get_ajax_path("/mlflow/scorers/online-configs", version=3)
 ONLINE_SCORING_CONFIG = _get_rest_path("/mlflow/scorers/online-config", version=3)
 AJAX_ONLINE_SCORING_CONFIG = _get_ajax_path("/mlflow/scorers/online-config", version=3)
+UPDATE_SCORER_TAGS = _get_rest_path("/mlflow/scorers/update-tags", version=3)
+AJAX_UPDATE_SCORER_TAGS = _get_ajax_path("/mlflow/scorers/update-tags", version=3)
+
+AUTO_ASSIGN_REVIEW_QUEUE_ITEMS = _get_rest_path(
+    "/mlflow/review-queues/items/auto-assign", version=3
+)
+AJAX_AUTO_ASSIGN_REVIEW_QUEUE_ITEMS = _get_ajax_path(
+    "/mlflow/review-queues/items/auto-assign", version=3
+)
+SET_REVIEW_QUEUE_ITEM_ASSIGNEES = _get_rest_path(
+    "/mlflow/review-queues/items/set-assignees", version=3
+)
+AJAX_SET_REVIEW_QUEUE_ITEM_ASSIGNEES = _get_ajax_path(
+    "/mlflow/review-queues/items/set-assignees", version=3
+)
 
 # Gateway AJAX-only routes
 GATEWAY_SUPPORTED_PROVIDERS = _get_ajax_path("/mlflow/gateway/supported-providers", version=3)
@@ -94,7 +109,6 @@ GATEWAY_SECRETS_CONFIG = _get_ajax_path("/mlflow/gateway/secrets/config", versio
 INVOKE_SCORER = _get_ajax_path("/mlflow/scorer/invoke", version=3)
 JOB_GET = _get_ajax_path("/mlflow/jobs/<job_id>", version=3)
 JOB_CANCEL = _get_ajax_path("/mlflow/jobs/cancel/<job_id>", version=3)
-INVOKE_ISSUE_DETECTION = _get_ajax_path("/mlflow/issues/invoke", version=3)
 SYNC_ISSUE_DETECTION_SCHEDULE_STATE = _get_ajax_path("/mlflow/issues/schedule/state", version=3)
 INVOKE_GENAI_EVALUATE = _get_ajax_path("/mlflow/genai/evaluate/invoke", version=3)
 DEMO_GENERATE = _get_ajax_path("/mlflow/demo/generate", version=3)

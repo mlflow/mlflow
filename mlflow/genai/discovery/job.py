@@ -30,6 +30,7 @@ from mlflow.server.jobs import job
 from mlflow.server.jobs.utils import MLFLOW_SERVER_JOB_ID_ENV_VAR
 from mlflow.store.tracking import MAX_TRACE_LINKS_PER_REQUEST
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
+from mlflow.utils.credentials import read_mlflow_creds
 from mlflow.utils.mlflow_tags import (
     MLFLOW_ISSUE_DETECTION_ERROR,
     MLFLOW_ISSUE_DETECTION_JOB_ID,
@@ -144,8 +145,16 @@ def _fetch_provider_credentials(
             "To use other providers, create an AI Gateway endpoint instead."
         )
 
+    secret_info = store.get_secret_info(secret_id=secret_id)
+    # A key saved for one provider is not sent to another provider's API. Checked before the
+    # secret is decrypted. A secret saved without a provider is taken for any.
+    if secret_info.provider and secret_info.provider.lower() != provider.lower():
+        raise MlflowException.invalid_parameter_value(
+            f"The stored secret is for provider '{secret_info.provider}', not '{provider}'. "
+            f"Use a secret saved for '{provider}'."
+        )
     secret_value = store._get_decrypted_secret(secret_id)
-    auth_config = store.get_secret_info(secret_id=secret_id).auth_config or {}
+    auth_config = secret_info.auth_config or {}
     secret_dict = secret_value | auth_config
     credentials: dict[str, str | None] = {}
     if isinstance(env_var_config, dict):
@@ -314,6 +323,48 @@ def _record_failure(client: MlflowClient, run_id: str, error: BaseException) -> 
     client.set_terminated(run_id, RunStatus.to_string(RunStatus.FAILED))
 
 
+def _identify_to_gateway(username: str | None) -> None:
+    """
+    Make this job's judge calls on a ``gateway:/`` model as ``username``.
+
+    A server with authentication refuses a gateway call that names no user. The job has no
+    password to present, so it vouches for the user with the token the server shares with its own
+    job processes, which the gateway accepts in place of one.
+    """
+    if username is not None:
+        os.environ["MLFLOW_TRACKING_USERNAME"] = username
+        if internal_token := _MLFLOW_INTERNAL_GATEWAY_AUTH_TOKEN.get():
+            os.environ["MLFLOW_TRACKING_PASSWORD"] = internal_token
+
+
+def _unowned_gateway_schedule_error(
+    model: str | None, username: str | None
+) -> MlflowException | None:
+    """
+    Why a scheduled run cannot call its AI Gateway endpoint, when it has no user to call it as.
+
+    Only on a server with authentication, which is the only kind that holds the internal gateway
+    token: any other server's endpoints ask for no identity, and the run goes ahead without one.
+    Said here because the endpoint would only answer "You are not authenticated", which reads as
+    a broken server rather than a schedule that needs saving again.
+    """
+    if username is not None or not model or not model.startswith("gateway:/"):
+        return None
+    if not _MLFLOW_INTERNAL_GATEWAY_AUTH_TOKEN.get():
+        return None
+    creds = read_mlflow_creds()
+    if creds.username and creds.password:
+        # The server was started with MLflow credentials of its own, which its jobs inherit and
+        # the gateway call presents. Such a server's schedules ran before owners were recorded.
+        return None
+    endpoint_name = model.removeprefix("gateway:/")
+    return MlflowException.invalid_parameter_value(
+        f"This schedule runs on the AI Gateway endpoint '{endpoint_name}', but the server has no "
+        "record of which user to call it as. Save the schedule again as a user who can use "
+        "that endpoint."
+    )
+
+
 @job(name=INVOKE_ISSUE_DETECTION_JOB_NAME, max_workers=MLFLOW_SERVER_JUDGE_INVOKE_MAX_WORKERS.get())
 def invoke_issue_detection_job(
     experiment_id: str,
@@ -336,11 +387,7 @@ def invoke_issue_detection_job(
 
     Note: Provider credentials should be passed via environment variables set by submit_job().
     """
-    # Identifies the caller to the gateway for judge calls on a `gateway:/` model.
-    if username is not None:
-        os.environ["MLFLOW_TRACKING_USERNAME"] = username
-        if internal_token := _MLFLOW_INTERNAL_GATEWAY_AUTH_TOKEN.get():
-            os.environ["MLFLOW_TRACKING_PASSWORD"] = internal_token
+    _identify_to_gateway(username)
 
     client = MlflowClient()
     if trace_ids is None:
@@ -468,6 +515,7 @@ def run_scheduled_issue_detection_job(
     instructions: str | None = None,
     trace_filter: str = "",
     model: str | None = None,
+    username: str | None = None,
 ) -> dict[str, Any]:
     """
     Run one scheduled occurrence over the traces in its window.
@@ -480,10 +528,16 @@ def run_scheduled_issue_detection_job(
     failed run leaves the next occurrence to cover this window again.
 
     The experiment's saved detection priorities -- its category selection and its free-text
-    instructions -- are read by the dispatcher and handed over here, since there is no browser to
-    send them, so a scheduled run analyzes an experiment the way its owner configured it. Its
-    credentials arrive the same way, resolved by the dispatcher from the model's provider.
+    instructions -- are read by the dispatcher and handed over here, as the ``DetectIssues``
+    handler hands them to an ad-hoc run, so a scheduled run analyzes an experiment the way its
+    owner configured it. Its credentials arrive the same way, resolved by the dispatcher from the
+    model's provider.
+
+    ``username`` is who the dispatcher found recorded as the schedule's owner. A run on an AI
+    Gateway endpoint calls it as that user, as a manual run calls it as whoever started it.
     """
+    _identify_to_gateway(username)
+
     client = MlflowClient()
     # The bounds arrive fixed at dispatch time, but this job may have waited behind another
     # occurrence for the same experiment -- ``exclusive`` serializes them without refreshing what
@@ -550,6 +604,10 @@ def run_scheduled_issue_detection_job(
         return {"traces_in_window": 0, "run_id": run_id}
 
     run_id = _create_scheduled_run(client, experiment_id, categories, model, len(traces), window)
+    if error := _unowned_gateway_schedule_error(model, username):
+        # Recorded on a run of its own, so the schedule's history shows why nothing was analyzed.
+        _record_failure(client, run_id, error)
+        raise error
     result = _detect_issues_into_run(
         client,
         experiment_id,

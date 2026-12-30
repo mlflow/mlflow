@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, NoReturn
 
 if TYPE_CHECKING:
     from mlflow.entities.trace import Trace
+    from mlflow.genai.judges.tools.registry import JudgeToolRegistry
     from mlflow.types.llm import ChatMessage, ToolCall
 
 from mlflow.environment_variables import MLFLOW_JUDGE_MAX_ITERATIONS
@@ -39,7 +40,8 @@ def _raise_iteration_limit_exceeded(max_iterations: int) -> NoReturn:
         f"analyze the trace. Consider using a more intelligent/powerful model. "
         f"In rare cases, for very complex traces where a large number of completion "
         f"iterations might be required, you can increase the number of iterations by "
-        f"modifying the {MLFLOW_JUDGE_MAX_ITERATIONS.name} environment variable.",
+        f"modifying the {MLFLOW_JUDGE_MAX_ITERATIONS.name} environment variable "
+        f"(for a `make_judge` judge, you can pass `max_iterations` instead).",
         error_code=REQUEST_LIMIT_EXCEEDED,
     )
 
@@ -47,6 +49,7 @@ def _raise_iteration_limit_exceeded(max_iterations: int) -> NoReturn:
 def _process_tool_calls(
     tool_calls: list[ToolCall],
     trace: Trace | None,
+    registry: JudgeToolRegistry | None = None,
 ) -> list[ChatMessage]:
     """
     Process tool calls and return tool response messages.
@@ -54,12 +57,16 @@ def _process_tool_calls(
     Args:
         tool_calls: List of ToolCall objects from the model response.
         trace: Optional trace object for context.
+        registry: Registry to dispatch tool calls to. None uses the global registry.
 
     Returns:
         List of ChatMessage objects containing tool responses.
     """
     from mlflow.genai.judges.tools.get_span_image import SpanImageResult
     from mlflow.genai.judges.tools.registry import _judge_tool_registry
+
+    if registry is None:
+        registry = _judge_tool_registry
 
     # OpenAI requires every role="tool" response for an assistant turn's tool_calls to
     # be consecutive, immediately after the assistant message. So collect all tool
@@ -69,7 +76,7 @@ def _process_tool_calls(
     image_turn_messages = []
     for tool_call in tool_calls:
         try:
-            result = _judge_tool_registry.invoke(tool_call=tool_call, trace=trace)
+            result = registry.invoke(tool_call=tool_call, trace=trace)
         except Exception as e:
             tool_response_messages.append(
                 _create_tool_response_message(

@@ -135,12 +135,10 @@ export const ProviderSelect = ({
         }}
       >
         {defaultContent}
-        <Typography.Text color="secondary" css={{ fontSize: theme.typography.fontSizeSm }}>
-          LiteLLM
-        </Typography.Text>
+        <Typography.Text color="secondary">LiteLLM</Typography.Text>
       </div>
     ),
-    [theme.typography.fontSizeSm],
+    [],
   );
 
   if (queryError) {

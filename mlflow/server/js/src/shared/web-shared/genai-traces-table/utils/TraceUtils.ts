@@ -18,6 +18,7 @@ import { ModelTraceSpanType } from '../../model-trace-explorer/ModelTrace.types'
 
 import { doesTraceSupportV4API } from './TraceLocationUtils';
 import {
+  isInternalAssessmentName,
   MLFLOW_ASSESSMENT_SOURCE_RUN_ID,
   MLFLOW_TRACE_SOURCE_SCORER_NAME_TAG,
 } from '../../model-trace-explorer/constants';
@@ -76,7 +77,7 @@ export const getTagKeyFromColumnId = (columnId: string) => {
 };
 
 export const getCustomMetadataKeyFromColumnId = (columnId: string) => {
-  return columnId.split(':').pop();
+  return columnId.slice(columnId.indexOf(':') + 1);
 };
 
 export const createTagColumnId = (tagKey: string) => {
@@ -255,6 +256,7 @@ export const convertFeedbackAssessmentToRunEvalAssessment = (
   const error = assessment.feedback?.error || assessment.error;
   return {
     name: assessment.assessment_name,
+    timestamp: Date.parse(assessment.last_update_time || assessment.create_time) || 0,
     stringValue: typeof assessmentValue === 'string' ? assessmentValue : undefined,
     booleanValue: typeof assessmentValue === 'boolean' ? assessmentValue : undefined,
     numericValue: typeof assessmentValue === 'number' ? assessmentValue : undefined,
@@ -309,7 +311,7 @@ export const convertTraceInfoV3ToRunEvalEntry = (
   traceInfo.assessments?.forEach((assessment) => {
     const assessmentName = assessment.assessment_name;
 
-    if (LIST_TRACES_IGNORE_ASSESSMENTS.includes(assessmentName)) {
+    if (LIST_TRACES_IGNORE_ASSESSMENTS.includes(assessmentName) || isInternalAssessmentName(assessmentName)) {
       return;
     }
 

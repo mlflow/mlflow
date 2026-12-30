@@ -1176,7 +1176,7 @@ def test_mcp_run(mock_requests, mock_telemetry_client: TelemetryClient):
     from mlflow.mcp.cli import run
 
     runner = CliRunner(catch_exceptions=False)
-    with mock.patch("mlflow.mcp.cli.run_server") as mock_run_server:
+    with mock.patch("mlflow.mcp.server.run_server") as mock_run_server:
         runner.invoke(run)
 
     mock_run_server.assert_called_once()
@@ -1434,7 +1434,9 @@ def test_align_judge(mock_requests, mock_telemetry_client: TelemetryClient):
 
 
 def test_compare_evaluations(mock_requests, mock_telemetry_client: TelemetryClient):
-    with patch("mlflow.genai.evaluation.comparison.comparison._load_eval_rows", return_value=[]):
+    with patch(
+        "mlflow.genai.evaluation.comparison.comparison._load_eval_rows", return_value=([], 0)
+    ):
         mlflow.genai.compare_evaluations("candidate", "baseline", greater_is_better={"a": False})
 
     expected_params = {
@@ -2079,6 +2081,7 @@ def test_gateway_crud_telemetry(mock_requests, mock_telemetry_client: TelemetryC
             "routing_strategy": None,
             "num_model_configs": 1,
             "usage_tracking": True,
+            "exclude_content": False,
         },
     )
 
@@ -2118,6 +2121,7 @@ def test_gateway_crud_telemetry(mock_requests, mock_telemetry_client: TelemetryC
             "routing_strategy": None,
             "num_model_configs": None,
             "usage_tracking": None,
+            "exclude_content": None,
         },
     )
 

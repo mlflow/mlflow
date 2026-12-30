@@ -806,6 +806,13 @@
         "input_per_million_tokens": 1.25,
         "output_per_million_tokens": 2.5,
         "cache_read_per_million_tokens": 0.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.0,
+            "output_per_million_tokens": 2.0,
+            "cache_read_per_million_tokens": 0.16
+          }
+        },
         "long_context": [
           {
             "threshold_tokens": 200000,
@@ -827,7 +834,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-09"
     },
     "grok-4.20-beta-0309": {
       "mode": "chat",
@@ -839,6 +846,13 @@
         "input_per_million_tokens": 1.25,
         "output_per_million_tokens": 2.5,
         "cache_read_per_million_tokens": 0.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.0,
+            "output_per_million_tokens": 2.0,
+            "cache_read_per_million_tokens": 0.16
+          }
+        },
         "long_context": [
           {
             "threshold_tokens": 200000,
@@ -860,7 +874,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-09"
     },
     "grok-4.20-beta-0309-non-reasoning": {
       "mode": "chat",
@@ -872,6 +886,13 @@
         "input_per_million_tokens": 1.25,
         "output_per_million_tokens": 2.5,
         "cache_read_per_million_tokens": 0.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.0,
+            "output_per_million_tokens": 2.0,
+            "cache_read_per_million_tokens": 0.16
+          }
+        },
         "long_context": [
           {
             "threshold_tokens": 200000,
@@ -893,7 +914,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-09"
     },
     "grok-4.20-beta-0309-reasoning": {
       "mode": "chat",
@@ -905,6 +926,13 @@
         "input_per_million_tokens": 1.25,
         "output_per_million_tokens": 2.5,
         "cache_read_per_million_tokens": 0.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.0,
+            "output_per_million_tokens": 2.0,
+            "cache_read_per_million_tokens": 0.16
+          }
+        },
         "long_context": [
           {
             "threshold_tokens": 200000,
@@ -926,7 +954,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-09"
     },
     "grok-4.20-beta-latest": {
       "mode": "chat",
@@ -938,6 +966,13 @@
         "input_per_million_tokens": 1.25,
         "output_per_million_tokens": 2.5,
         "cache_read_per_million_tokens": 0.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.0,
+            "output_per_million_tokens": 2.0,
+            "cache_read_per_million_tokens": 0.16
+          }
+        },
         "long_context": [
           {
             "threshold_tokens": 200000,
@@ -959,7 +994,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-09"
     },
     "grok-4.20-beta-latest-non-reasoning": {
       "mode": "chat",
@@ -971,6 +1006,13 @@
         "input_per_million_tokens": 1.25,
         "output_per_million_tokens": 2.5,
         "cache_read_per_million_tokens": 0.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.0,
+            "output_per_million_tokens": 2.0,
+            "cache_read_per_million_tokens": 0.16
+          }
+        },
         "long_context": [
           {
             "threshold_tokens": 200000,
@@ -992,7 +1034,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-09"
     },
     "grok-4.20-beta-latest-reasoning": {
       "mode": "chat",
@@ -1004,6 +1046,13 @@
         "input_per_million_tokens": 1.25,
         "output_per_million_tokens": 2.5,
         "cache_read_per_million_tokens": 0.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.0,
+            "output_per_million_tokens": 2.0,
+            "cache_read_per_million_tokens": 0.16
+          }
+        },
         "long_context": [
           {
             "threshold_tokens": 200000,
@@ -1025,7 +1074,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-09"
     },
     "grok-4.20-beta-non-reasoning": {
       "mode": "chat",
@@ -1037,6 +1086,13 @@
         "input_per_million_tokens": 1.25,
         "output_per_million_tokens": 2.5,
         "cache_read_per_million_tokens": 0.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.0,
+            "output_per_million_tokens": 2.0,
+            "cache_read_per_million_tokens": 0.16
+          }
+        },
         "long_context": [
           {
             "threshold_tokens": 200000,
@@ -1058,7 +1114,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-09"
     },
     "grok-4.20-beta-reasoning": {
       "mode": "chat",
@@ -1070,6 +1126,13 @@
         "input_per_million_tokens": 1.25,
         "output_per_million_tokens": 2.5,
         "cache_read_per_million_tokens": 0.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.0,
+            "output_per_million_tokens": 2.0,
+            "cache_read_per_million_tokens": 0.16
+          }
+        },
         "long_context": [
           {
             "threshold_tokens": 200000,
@@ -1091,7 +1154,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-09"
     },
     "grok-4.20-experimental-beta-0304": {
       "mode": "chat",
@@ -1103,6 +1166,13 @@
         "input_per_million_tokens": 1.25,
         "output_per_million_tokens": 2.5,
         "cache_read_per_million_tokens": 0.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.0,
+            "output_per_million_tokens": 2.0,
+            "cache_read_per_million_tokens": 0.16
+          }
+        },
         "long_context": [
           {
             "threshold_tokens": 200000,
@@ -1124,7 +1194,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-09"
     },
     "grok-4.20-experimental-beta-0304-non-reasoning": {
       "mode": "chat",
@@ -1136,6 +1206,13 @@
         "input_per_million_tokens": 1.25,
         "output_per_million_tokens": 2.5,
         "cache_read_per_million_tokens": 0.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.0,
+            "output_per_million_tokens": 2.0,
+            "cache_read_per_million_tokens": 0.16
+          }
+        },
         "long_context": [
           {
             "threshold_tokens": 200000,
@@ -1157,7 +1234,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-09"
     },
     "grok-4.20-experimental-beta-0304-reasoning": {
       "mode": "chat",
@@ -1169,6 +1246,13 @@
         "input_per_million_tokens": 1.25,
         "output_per_million_tokens": 2.5,
         "cache_read_per_million_tokens": 0.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.0,
+            "output_per_million_tokens": 2.0,
+            "cache_read_per_million_tokens": 0.16
+          }
+        },
         "long_context": [
           {
             "threshold_tokens": 200000,
@@ -1190,7 +1274,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-09"
     },
     "grok-4.20-experimental-beta-latest": {
       "mode": "chat",
@@ -1202,6 +1286,13 @@
         "input_per_million_tokens": 1.25,
         "output_per_million_tokens": 2.5,
         "cache_read_per_million_tokens": 0.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.0,
+            "output_per_million_tokens": 2.0,
+            "cache_read_per_million_tokens": 0.16
+          }
+        },
         "long_context": [
           {
             "threshold_tokens": 200000,
@@ -1223,7 +1314,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-09"
     },
     "grok-4.20-experimental-beta-non-reasoning-latest": {
       "mode": "chat",
@@ -1235,6 +1326,13 @@
         "input_per_million_tokens": 1.25,
         "output_per_million_tokens": 2.5,
         "cache_read_per_million_tokens": 0.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.0,
+            "output_per_million_tokens": 2.0,
+            "cache_read_per_million_tokens": 0.16
+          }
+        },
         "long_context": [
           {
             "threshold_tokens": 200000,
@@ -1256,7 +1354,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-09"
     },
     "grok-4.20-experimental-beta-reasoning-latest": {
       "mode": "chat",
@@ -1268,6 +1366,13 @@
         "input_per_million_tokens": 1.25,
         "output_per_million_tokens": 2.5,
         "cache_read_per_million_tokens": 0.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.0,
+            "output_per_million_tokens": 2.0,
+            "cache_read_per_million_tokens": 0.16
+          }
+        },
         "long_context": [
           {
             "threshold_tokens": 200000,
@@ -1289,7 +1394,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-09"
     },
     "grok-4.20-multi-agent": {
       "mode": "responses",
@@ -1381,6 +1486,13 @@
         "input_per_million_tokens": 1.25,
         "output_per_million_tokens": 2.5,
         "cache_read_per_million_tokens": 0.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.0,
+            "output_per_million_tokens": 2.0,
+            "cache_read_per_million_tokens": 0.16
+          }
+        },
         "long_context": [
           {
             "threshold_tokens": 200000,
@@ -1402,7 +1514,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-09"
     },
     "grok-4.20-multi-agent-beta-latest": {
       "mode": "responses",
@@ -1414,6 +1526,13 @@
         "input_per_million_tokens": 1.25,
         "output_per_million_tokens": 2.5,
         "cache_read_per_million_tokens": 0.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.0,
+            "output_per_million_tokens": 2.0,
+            "cache_read_per_million_tokens": 0.16
+          }
+        },
         "long_context": [
           {
             "threshold_tokens": 200000,
@@ -1435,7 +1554,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-19"
+      "last_updated_at": "2026-12-09"
     },
     "grok-4.20-multi-agent-experimental-beta-0304": {
       "mode": "responses",
@@ -1447,6 +1566,13 @@
         "input_per_million_tokens": 1.25,
         "output_per_million_tokens": 2.5,
         "cache_read_per_million_tokens": 0.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.0,
+            "output_per_million_tokens": 2.0,
+            "cache_read_per_million_tokens": 0.16
+          }
+        },
         "long_context": [
           {
             "threshold_tokens": 200000,
@@ -1468,7 +1594,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-19"
+      "last_updated_at": "2026-12-09"
     },
     "grok-4.20-multi-agent-experimental-beta-latest": {
       "mode": "responses",
@@ -1480,6 +1606,13 @@
         "input_per_million_tokens": 1.25,
         "output_per_million_tokens": 2.5,
         "cache_read_per_million_tokens": 0.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.0,
+            "output_per_million_tokens": 2.0,
+            "cache_read_per_million_tokens": 0.16
+          }
+        },
         "long_context": [
           {
             "threshold_tokens": 200000,
@@ -1501,7 +1634,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-19"
+      "last_updated_at": "2026-12-09"
     },
     "grok-4.20-multi-agent-latest": {
       "mode": "responses",
@@ -1593,6 +1726,13 @@
         "input_per_million_tokens": 1.25,
         "output_per_million_tokens": 2.5,
         "cache_read_per_million_tokens": 0.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.0,
+            "output_per_million_tokens": 2.0,
+            "cache_read_per_million_tokens": 0.16
+          }
+        },
         "long_context": [
           {
             "threshold_tokens": 200000,
@@ -1614,7 +1754,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-09"
     },
     "grok-4.20-non-reasoning-latest": {
       "mode": "chat",
@@ -1706,6 +1846,13 @@
         "input_per_million_tokens": 1.25,
         "output_per_million_tokens": 2.5,
         "cache_read_per_million_tokens": 0.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.0,
+            "output_per_million_tokens": 2.0,
+            "cache_read_per_million_tokens": 0.16
+          }
+        },
         "long_context": [
           {
             "threshold_tokens": 200000,
@@ -1727,7 +1874,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-09"
     },
     "grok-4.20-reasoning-latest": {
       "mode": "chat",
@@ -1859,6 +2006,13 @@
         "input_per_million_tokens": 2.0,
         "output_per_million_tokens": 6.0,
         "cache_read_per_million_tokens": 0.3,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.6,
+            "output_per_million_tokens": 4.8,
+            "cache_read_per_million_tokens": 0.24
+          }
+        },
         "long_context": [
           {
             "threshold_tokens": 200000,
@@ -1880,7 +2034,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-09"
     },
     "grok-4.5-latest": {
       "mode": "chat",
@@ -1892,6 +2046,13 @@
         "input_per_million_tokens": 2.0,
         "output_per_million_tokens": 6.0,
         "cache_read_per_million_tokens": 0.3,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.6,
+            "output_per_million_tokens": 4.8,
+            "cache_read_per_million_tokens": 0.24
+          }
+        },
         "long_context": [
           {
             "threshold_tokens": 200000,
@@ -1913,7 +2074,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-09"
     },
     "grok-4.6": {
       "mode": "chat",
@@ -2138,6 +2299,13 @@
         "input_per_million_tokens": 2.0,
         "output_per_million_tokens": 6.0,
         "cache_read_per_million_tokens": 0.3,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.6,
+            "output_per_million_tokens": 4.8,
+            "cache_read_per_million_tokens": 0.24
+          }
+        },
         "long_context": [
           {
             "threshold_tokens": 200000,
@@ -2159,7 +2327,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-09"
     },
     "grok-code-fast": {
       "mode": "chat",

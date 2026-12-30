@@ -207,7 +207,7 @@ In this example, we use three different types of scorers:
 - <APILink fn="mlflow.genai.scorers.RelevanceToQuery">RelevanceToQuery</APILink>: Built-in scorer checks if the output is relevant to the user's request.
 - <APILink fn="mlflow.genai.scorers.Guidelines">Guidelines</APILink>: Built-in scorer that allows you to judge the output against custom guidelines using LLMs.
 
-These scorers uses LLM for judging the criteria. The default model is `openai:/gpt-4.1-mini`. You can also specify a different model by passing the `model` parameter to the scorer constructor.
+These scorers uses LLM for judging the criteria. The default model is `openai:/gpt-6-luna`. You can also specify a different model by passing the `model` parameter to the scorer constructor.
 
 ```python
 email_scorers = [

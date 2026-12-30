@@ -25,11 +25,11 @@ export const ModelRow = ({ model, isSelected, onSelect }: ModelRowProps) => {
         gap: theme.spacing.sm,
         padding: `${theme.spacing.sm}px ${theme.spacing.md}px`,
         cursor: 'pointer',
-        backgroundColor: isSelected ? theme.colors.actionTertiaryBackgroundPress : 'transparent',
+        backgroundColor: isSelected ? theme.colors.actionDefaultBackgroundHover : 'transparent',
         '&:hover': {
           backgroundColor: isSelected
-            ? theme.colors.actionTertiaryBackgroundPress
-            : theme.colors.actionTertiaryBackgroundHover,
+            ? theme.colors.actionDefaultBackgroundHover
+            : theme.colors.tableBackgroundUnselectedHover,
         },
         borderBottom: `1px solid ${theme.colors.borderDecorative}`,
         '&:last-child': {

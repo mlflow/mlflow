@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, SparkleIcon, Typography, useDesignSystemTheme } from '@databricks/design-system';
+import { Alert, SparkleIcon, Typography } from '@databricks/design-system';
 import { useLocalStorage } from '@databricks/web-shared/hooks';
 import { FormattedMessage, useIntl } from 'react-intl';
 import type { GenAIOverviewIssueDetectionPhase } from '../hooks/useGenAIOverviewIssueDetectionProgress';
@@ -20,7 +20,6 @@ export const GenAIOverviewStaleIssueDetectionAlert = ({
   canStartDetection,
   onDetectNewIssues,
 }: GenAIOverviewStaleIssueDetectionAlertProps) => {
-  const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const [dismissedRunUuid, setDismissedRunUuid] = useLocalStorage({
     key: `mlflow.experiment.${experimentId}.genaiOverview.staleIssueDetectionDismissedRunUuid`,
@@ -55,9 +54,9 @@ export const GenAIOverviewStaleIssueDetectionAlert = ({
   return (
     <div
       css={{
-        padding: `0 ${theme.spacing.lg}px ${theme.spacing.md}px`,
+        padding: '0 var(--db-space-6) var(--db-space-4)',
         '@media (max-width: 800px)': {
-          padding: `0 ${theme.spacing.md}px ${theme.spacing.md}px`,
+          padding: '0 var(--db-space-4) var(--db-space-4)',
         },
       }}
     >

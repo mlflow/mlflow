@@ -245,7 +245,11 @@ class Routes {
   }
 
   static getExperimentPageTabSingleChatSessionRoute(experimentId: string, sessionId: string) {
-    return generatePath(RoutePaths.experimentPageTabSingleChatSession, { experimentId, sessionId });
+    // generatePath does not encode params; useParams decodes them, so encode here to keep `/`, `#`, `?`, `%` intact.
+    return generatePath(RoutePaths.experimentPageTabSingleChatSession, {
+      experimentId,
+      sessionId: encodeURIComponent(sessionId),
+    });
   }
 
   static getExperimentPageDatasetDetailRoute(experimentId: string, datasetId: string) {
@@ -285,7 +289,8 @@ class Routes {
 
   static getRunPageRoute(experimentId: string, runUuid: string, artifactPath: string | null = null) {
     if (artifactPath) {
-      return this.getRunPageTabRoute(experimentId, runUuid, ['artifacts', artifactPath].join('/'));
+      const encodedArtifactPath = artifactPath.split('/').map(encodeURIComponent).join('/');
+      return this.getRunPageTabRoute(experimentId, runUuid, ['artifacts', encodedArtifactPath].join('/'));
     }
     return generatePath(RoutePaths.runPage, { experimentId, runUuid });
   }

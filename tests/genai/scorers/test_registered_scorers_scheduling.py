@@ -224,6 +224,27 @@ def test_scorer_stop():
     assert mock_update.call_args.kwargs["sample_rate"] == 0.0
 
 
+@pytest.mark.parametrize(("method", "hinted"), [("start", True), ("update", False)])
+def test_only_start_hints_agent_about_monitoring_wait(method, hinted):
+    with (
+        patch(
+            "mlflow.genai.scorers.registry.DatabricksStore.update_registered_scorer"
+        ) as mock_update,
+        patch("mlflow.agent.hint.maybe_warn_agent") as warn,
+    ):
+        mock_update.return_value = length_check._create_copy()
+        getattr(length_check, method)(sampling_config=ScorerSamplingConfig(sample_rate=0.5))
+
+    mock_update.assert_called_once()
+    if hinted:
+        warn.assert_called_once()
+        issue_id, message = warn.call_args.args
+        assert issue_id == "databricks-monitoring-started"
+        assert "\n" not in message
+    else:
+        warn.assert_not_called()
+
+
 def test_scorer_register_with_experiment_id(mock_register_scorer):
     my_scorer = length_check
     my_scorer.register(name="test_scorer", experiment_id="exp123")

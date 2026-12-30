@@ -1,6 +1,12 @@
 import { TableSkeleton, TitleSkeleton, useDesignSystemTheme } from '@databricks/design-system';
 
-export const ModelTraceExplorerSkeleton = ({ label }: { label?: React.ReactNode }) => {
+export const ModelTraceExplorerSkeleton = ({
+  label,
+  preview,
+}: {
+  label?: React.ReactNode;
+  preview?: React.ReactNode;
+}) => {
   const { theme } = useDesignSystemTheme();
   return (
     <div css={{ display: 'flex', height: '100%' }}>
@@ -24,7 +30,7 @@ export const ModelTraceExplorerSkeleton = ({ label }: { label?: React.ReactNode 
         </div>
       </div>
       <div css={{ padding: theme.spacing.md, overflowY: 'auto', flex: 1 }}>
-        <TableSkeleton lines={12} />
+        {preview ?? <TableSkeleton lines={12} />}
       </div>
     </div>
   );

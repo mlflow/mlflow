@@ -596,6 +596,111 @@ def test_unassign_role_not_found(store, user):
         store.unassign_role_from_user(user.id, 99999)
 
 
+# ---- Synthetic per-user roles are not writable through the role API ----
+
+
+def _synthetic_role(store, user):
+    store.grant_user_permission(user.username, "experiment", "1", "READ")
+    return store.get_role_by_name(DEFAULT_WORKSPACE_NAME, f"__user_{user.id}__")
+
+
+def _role_rows(store, role_id):
+    return [
+        (p.resource_type, p.resource_pattern, p.permission)
+        for p in store.list_role_permissions(role_id)
+    ]
+
+
+def test_add_role_permission_rejects_synthetic_role(store, user):
+    role = _synthetic_role(store, user)
+    with pytest.raises(MlflowException, match="per-user role"):
+        store.add_role_permission(role.id, "workspace", "*", "MANAGE")
+    with pytest.raises(MlflowException, match="per-user role"):
+        store.add_role_permission(role.id, "experiment", "2", "READ")
+    assert _role_rows(store, role.id) == [("experiment", "1", "READ")]
+
+
+def test_add_role_permission_accepts_reserved_prefix_role_outside_synthetic_pattern(store):
+    # Names matching only the reserved prefix (not ``__user_<int>__``) are not per-user roles,
+    # e.g. rows created before the prefix reservation.
+    role = store.create_role(name="viewer", workspace="ws1")
+    with store.ManagedSessionMaker(read_only=False) as session:
+        store._get_role(session, role.id).name = "__user_alice"
+    store.add_role_permission(role.id, "experiment", "1", "READ")
+    assert _role_rows(store, role.id) == [("experiment", "1", "READ")]
+
+
+def test_create_role_rejects_reserved_user_prefix_case_insensitively(store):
+    with pytest.raises(MlflowException, match="reserved '__user_' prefix"):
+        store.create_role(name="__USER_1__", workspace="ws1")
+    role = store.create_role(name="viewer", workspace="ws1")
+    with pytest.raises(MlflowException, match="reserved '__user_' prefix"):
+        store.update_role(role.id, name="__User_1__")
+
+
+def test_role_api_rejects_synthetic_role_name_in_other_case(store, user, user2):
+    # Case-insensitive collations resolve the per-user lookup for ``__user_<id>__`` to a role
+    # stored with different casing, so the guards must treat it as the per-user role too.
+    role = store.create_role(name="viewer", workspace=DEFAULT_WORKSPACE_NAME)
+    rp = store.add_role_permission(role.id, "experiment", "1", "READ")
+    with store.ManagedSessionMaker(read_only=False) as session:
+        store._get_role(session, role.id).name = f"__USER_{user.id}__"
+    with pytest.raises(MlflowException, match="per-user role"):
+        store.add_role_permission(role.id, "experiment", "2", "READ")
+    with pytest.raises(MlflowException, match="per-user role"):
+        store.update_role_permission(rp.id, "MANAGE")
+    with pytest.raises(MlflowException, match="per-user role of another user"):
+        store.assign_role_to_user(user2.id, role.id)
+    store.assign_role_to_user(user.id, role.id)
+
+
+def test_update_role_permission_rejects_synthetic_role(store, user):
+    role = _synthetic_role(store, user)
+    [rp] = store.list_role_permissions(role.id)
+    with pytest.raises(MlflowException, match="per-user role"):
+        store.update_role_permission(rp.id, "MANAGE")
+    assert store.get_role_permission(rp.id).permission == "READ"
+
+
+def test_update_role_rejects_renaming_synthetic_role(store, user):
+    role = _synthetic_role(store, user)
+    with pytest.raises(MlflowException, match="per-user role"):
+        store.update_role(role.id, name="x")
+    assert store.get_role(role.id).name == f"__user_{user.id}__"
+    updated = store.update_role(role.id, description="notes")
+    assert updated.name == f"__user_{user.id}__"
+    assert updated.description == "notes"
+
+
+def test_assign_role_to_user_rejects_another_users_synthetic_role(store, user, user2):
+    role = _synthetic_role(store, user)
+    with pytest.raises(MlflowException, match="per-user role of another user"):
+        store.assign_role_to_user(user2.id, role.id)
+    assert store.list_user_roles(user2.id) == []
+    # The owner can still receive direct grants.
+    store.grant_user_permission(user.username, "experiment", "2", "EDIT")
+    assert _role_rows(store, role.id) == [
+        ("experiment", "1", "READ"),
+        ("experiment", "2", "EDIT"),
+    ]
+
+
+def test_assign_role_to_user_accepts_own_synthetic_role(store, user):
+    role = _synthetic_role(store, user)
+    store.unassign_role_from_user(user.id, role.id)
+    assignment = store.assign_role_to_user(user.id, role.id)
+    assert assignment.role_id == role.id
+
+
+def test_synthetic_role_rows_stay_removable_through_role_api(store, user):
+    role = _synthetic_role(store, user)
+    [rp] = store.list_role_permissions(role.id)
+    store.remove_role_permission(rp.id)
+    store.unassign_role_from_user(user.id, role.id)
+    store.delete_role(role.id)
+    assert store.list_user_roles(user.id) == []
+
+
 def test_list_user_roles(store, user):
     r1 = store.create_role(name="viewer", workspace="ws1")
     r2 = store.create_role(name="editor", workspace="ws2")

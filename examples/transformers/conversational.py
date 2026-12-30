@@ -2,7 +2,12 @@ import transformers
 
 import mlflow
 
-conversational_pipeline = transformers.pipeline(model="microsoft/DialoGPT-medium")
+# The main branch only has a legacy PyTorch checkpoint that recent versions of torch refuse to
+# load safely. Pin the safetensors conversion of the same weights instead.
+conversational_pipeline = transformers.pipeline(
+    model="microsoft/DialoGPT-medium",
+    revision="169716c2f0052ed69970c8f6914817afb3acde65",
+)
 
 with mlflow.start_run():
     model_info = mlflow.transformers.log_model(

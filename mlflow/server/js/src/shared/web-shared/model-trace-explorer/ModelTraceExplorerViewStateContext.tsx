@@ -10,6 +10,12 @@ import {
 import { getTimelineTreeNodesMap } from './timeline-tree/TimelineTree.utils';
 import { useModelTraceExplorerPreferences } from './ModelTraceExplorerPreferencesContext';
 
+const isTabAvailable = (node: ModelTraceSpanNode | undefined, tab: ModelTraceExplorerTab) => {
+  if (tab === 'chat') return Boolean(node?.chatMessages);
+  if (tab === 'content') return !isNil(node?.inputs) || !isNil(node?.outputs);
+  return true;
+};
+
 type PaneSizeRatios = {
   summarySidebar: number;
   detailsSidebar: number;
@@ -163,11 +169,12 @@ export const ModelTraceExplorerViewStateProvider = ({
   // Associating the bypass with a node prevents a stale bypass when React skips a
   // selectedNode update because that node is already selected.
   const explicitTabNodeRef = useRef<{ node: ModelTraceSpanNode | undefined } | null>(null);
+  const previousSelectedNodeRef = useRef(selectedNode);
 
   const setSelectedNodeAndTab = useCallback((node: ModelTraceSpanNode | undefined, tab: ModelTraceExplorerTab) => {
     explicitTabNodeRef.current = { node };
     setSelectedNode(node);
-    setActiveTab(tab);
+    setActiveTab(isTabAvailable(node, tab) ? tab : getDefaultActiveTab(node));
   }, []);
   const [showGraph, setShowGraph] = useState(Boolean(rootNode));
   const [showTimelineTreeGantt, setShowTimelineTreeGantt] = useState(false);
@@ -217,13 +224,18 @@ export const ModelTraceExplorerViewStateProvider = ({
   }, []);
 
   useEffect(() => {
+    const previous = previousSelectedNodeRef.current;
+    previousSelectedNodeRef.current = selectedNode;
     const explicitTabNode = explicitTabNodeRef.current;
     explicitTabNodeRef.current = null;
-    if (explicitTabNode?.node === selectedNode) {
-      return;
+    if (explicitTabNode?.node === selectedNode) return;
+
+    const defaultTab = getDefaultActiveTab(selectedNode);
+    if (selectedNode && previous?.key === selectedNode.key && previous.traceId === selectedNode.traceId) {
+      setActiveTab((tab) => (isTabAvailable(selectedNode, tab) ? tab : defaultTab));
+    } else {
+      setActiveTab(defaultTab);
     }
-    const defaultActiveTab = getDefaultActiveTab(selectedNode);
-    setActiveTab(defaultActiveTab);
   }, [selectedNode]);
 
   // Switch to detail view if currently on summary and rootNode becomes null

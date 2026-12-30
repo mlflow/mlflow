@@ -12,7 +12,7 @@ import {
   useDesignSystemTheme,
 } from '@databricks/design-system';
 import type { LoggedModelProto, MetricEntitiesByName, MetricEntity, RunInfoEntity } from '../../../types';
-import { compact, flatMap, groupBy, isEmpty, keyBy, mapValues, sum, values } from 'lodash';
+import { compact, flatMap, groupBy, isEmpty, keyBy, mapValues, sum, uniq, values } from 'lodash';
 import { useMemo, useState } from 'react';
 import { Link } from '../../../../common/utils/RoutingUtils';
 import Routes from '../../../routes';
@@ -172,7 +172,8 @@ export const RunViewMetricsTable = ({
       flatMap(loggedModels, (model) => model.data?.metrics?.map(({ key }) => ({ key, model }))),
     );
     const groupedMetrics = groupBy(metricsWithModels, 'key');
-    return mapValues(groupedMetrics, (group) => group.map(({ model }) => model));
+    // A model has one entry per logged step and dataset, so list each model only once
+    return mapValues(groupedMetrics, (group) => uniq(group.map(({ model }) => model)));
   }, [loggedModels]);
 
   /**
@@ -378,7 +379,7 @@ export const RunViewMetricsTable = ({
         css={{
           padding: theme.spacing.sm,
           border: `1px solid ${theme.colors.borderDecorative}`,
-          borderRadius: theme.general.borderRadiusBase,
+          borderRadius: theme.borders.borderRadiusMd,
           display: 'flex',
           flexDirection: 'column',
           flex: expandToParentContainer ? 1 : '0 0 auto',

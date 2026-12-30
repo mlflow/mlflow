@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { Button, CloseIcon, Typography, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from 'react-intl';
 import type { DatasetRecord } from '../hooks/useDatasetsQueries';
-import { LazyJsonRecordEditor } from './LazyJsonRecordEditor';
+import { DatasetRecordField } from './DatasetRecordField';
 import { DatasetRecordDetailFooter } from './DatasetRecordDetailFooter';
 import { DatasetRecordCollapsibleSection } from './DatasetRecordCollapsibleSection';
 import { DatasetRecordDetailHeader } from './DatasetRecordDetailHeader';
@@ -194,12 +194,6 @@ export const DatasetRecordSidePanel = ({
     return () => document.removeEventListener('keydown', handler);
   }, [open, onClose]);
 
-  const invalidJsonMessage = intl.formatMessage({
-    defaultMessage: 'Invalid JSON',
-    description:
-      'Inline error shown under a dataset record JSON editor when the contents do not parse as a JSON object',
-  });
-
   const closeLabel = intl.formatMessage({
     defaultMessage: 'Close',
     description: 'Aria label for the close button on the V2 dataset record side panel',
@@ -295,15 +289,14 @@ export const DatasetRecordSidePanel = ({
             />
           }
         >
-          <LazyJsonRecordEditor
-            value={active.inputs.text}
-            onChange={active.inputs.setText}
+          <DatasetRecordField
+            key={record?.dataset_record_id ?? mode}
+            field={active.inputs}
             ariaLabel={intl.formatMessage({
               defaultMessage: 'Dataset record inputs',
               description: 'Aria label for the dataset record inputs JSON editor',
             })}
-            errorMessage={active.inputs.isValid ? undefined : invalidJsonMessage}
-            onSaveShortcut={active.save}
+            onSave={active.save}
           />
         </DatasetRecordCollapsibleSection>
 
@@ -315,15 +308,14 @@ export const DatasetRecordSidePanel = ({
             />
           }
         >
-          <LazyJsonRecordEditor
-            value={active.expectations.text}
-            onChange={active.expectations.setText}
+          <DatasetRecordField
+            key={record?.dataset_record_id ?? mode}
+            field={active.expectations}
             ariaLabel={intl.formatMessage({
               defaultMessage: 'Dataset record expectations',
               description: 'Aria label for the dataset record expectations JSON editor',
             })}
-            errorMessage={active.expectations.isValid ? undefined : invalidJsonMessage}
-            onSaveShortcut={active.save}
+            onSave={active.save}
           />
         </DatasetRecordCollapsibleSection>
 

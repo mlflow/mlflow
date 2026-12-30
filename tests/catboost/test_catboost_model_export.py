@@ -9,7 +9,6 @@ import numpy as np
 import pandas as pd
 import pytest
 import yaml
-from packaging.version import Version
 from sklearn import datasets
 from sklearn.pipeline import Pipeline
 
@@ -116,10 +115,6 @@ def test_init_model(model_type):
     assert model.__class__.__name__ == model_type
 
 
-@pytest.mark.skipif(
-    Version(cb.__version__) < Version("0.26.0"),
-    reason="catboost < 0.26.0 does not support CatBoostRanker",
-)
 def test_log_catboost_ranker():
     """
     This is a separate test for the CatBoostRanker model.

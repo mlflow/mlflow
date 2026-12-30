@@ -42,10 +42,12 @@ _BEDROCK_REMOVED = {
 _BEDROCK_ROLE_REMOVED = {"AWS_BEARER_TOKEN_BEDROCK": None, "AWS_EXTERNAL_ID": None}
 
 
-def _mock_store(secret_value, auth_config):
+def _mock_store(secret_value, auth_config, provider=None):
     mock_store = mock.MagicMock()
     mock_store._get_decrypted_secret.return_value = secret_value
     mock_store.get_secret_info.return_value.auth_config = auth_config
+    # The provider the secret was saved for. Unset on a secret saved without one.
+    mock_store.get_secret_info.return_value.provider = provider
     return mock_store
 
 
@@ -229,6 +231,28 @@ def test_fetch_provider_credentials_unknown_provider():
 def test_fetch_provider_credentials_case_insensitive():
     mock_store = _mock_store({"api_key": "test-key"}, {})
     credentials = _fetch_provider_credentials(mock_store, "OpenAI", "secret-123")
+    assert credentials == {"OPENAI_API_KEY": "test-key", **_OPENAI_REMOVED}
+
+
+def test_fetch_provider_credentials_rejects_a_secret_saved_for_another_provider():
+    # Otherwise an OpenAI key would be sent to Anthropic's API as its key.
+    mock_store = _mock_store({"api_key": "test-key"}, {}, provider="openai")
+
+    with pytest.raises(
+        MlflowException, match="The stored secret is for provider 'openai', not 'anthropic'"
+    ) as e:
+        _fetch_provider_credentials(mock_store, "anthropic", "secret-123")
+
+    assert e.value.error_code == "INVALID_PARAMETER_VALUE"
+    mock_store._get_decrypted_secret.assert_not_called()
+
+
+@pytest.mark.parametrize("secret_provider", ["openai", "OpenAI", None])
+def test_fetch_provider_credentials_accepts_a_secret_for_the_same_or_no_provider(secret_provider):
+    mock_store = _mock_store({"api_key": "test-key"}, {}, provider=secret_provider)
+
+    credentials = _fetch_provider_credentials(mock_store, "openai", "secret-123")
+
     assert credentials == {"OPENAI_API_KEY": "test-key", **_OPENAI_REMOVED}
 
 

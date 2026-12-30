@@ -21,15 +21,7 @@ from tests.helper_functions import (
     pyfunc_serve_and_score_model,
 )
 
-_DSPY_UNDER_2_6 = DSPY_VERSION < Version("2.6.0")
-
-_DSPY_2_6_23_OR_OLDER = DSPY_VERSION <= Version("2.6.23")
-skip_if_2_6_23_or_older = pytest.mark.skipif(
-    _DSPY_2_6_23_OR_OLDER,
-    reason="Streaming API is only supported in dspy 2.6.24 or later.",
-)
-
-_REASONING_KEYWORD = "rationale" if _DSPY_UNDER_2_6 else "reasoning"
+_REASONING_KEYWORD = "reasoning"
 
 # dspy 3.3.0 changed CoT's output field order: reasoning now precedes answer
 _DSPY_3_3_OR_NEWER = DSPY_VERSION >= Version("3.3.0")
@@ -71,9 +63,6 @@ use_dspy_model_save_param = pytest.param(
 
 @pytest.mark.parametrize("use_dspy_model_save", [use_dspy_model_save_param, False])
 def test_basic_save(use_dspy_model_save):
-    if use_dspy_model_save and DSPY_VERSION <= Version("2.6.0"):
-        pytest.skip("'use_dspy_model_save' = True does not support dspy <= 2.6.0")
-
     dspy_model = CoT()
     dspy.settings.configure(lm=dspy.LM(model="openai/gpt-4o-mini", max_tokens=250))
 
@@ -494,7 +483,6 @@ def test_infer_signature_from_input_examples(dummy_model):
             ])
 
 
-@skip_if_2_6_23_or_older
 def test_predict_stream_unsupported_schema(dummy_model):
     dspy_model = NumericalCoT()
     dspy.settings.configure(lm=dummy_model)
@@ -511,7 +499,6 @@ def test_predict_stream_unsupported_schema(dummy_model):
         next(output)
 
 
-@skip_if_2_6_23_or_older
 def test_predict_stream_success(dummy_model):
     dspy_model = CoT()
     dspy.settings.configure(lm=dummy_model)
@@ -525,21 +512,17 @@ def test_predict_stream_success(dummy_model):
     results = []
 
     def dummy_streamify(*args, **kwargs):
-        # In dspy>=3, `StreamResponse` requires `is_last_chunk` argument.
-        # https://github.com/stanfordnlp/dspy/pull/8587
-        extra_kwargs = {"is_last_chunk": False} if DSPY_VERSION.major >= 3 else {}
         yield dspy.streaming.StreamResponse(
             predict_name="prog.predict",
             signature_field_name="answer",
             chunk="2",
-            **extra_kwargs,
+            is_last_chunk=False,
         )
-        extra_kwargs = {"is_last_chunk": True} if DSPY_VERSION.major >= 3 else {}
         yield dspy.streaming.StreamResponse(
             predict_name="prog.predict",
             signature_field_name=_REASONING_KEYWORD,
             chunk="reason",
-            **extra_kwargs,
+            is_last_chunk=True,
         )
 
     with mock.patch("dspy.streamify", return_value=dummy_streamify):
@@ -548,19 +531,17 @@ def test_predict_stream_success(dummy_model):
             results.append(o)
 
     assert len(results) == 2
-    extra_kwargs = {"is_last_chunk": False} if DSPY_VERSION.major >= 3 else {}
     assert results[0] == {
         "predict_name": "prog.predict",
         "signature_field_name": "answer",
         "chunk": "2",
-        **extra_kwargs,
+        "is_last_chunk": False,
     }
-    extra_kwargs = {"is_last_chunk": True} if DSPY_VERSION.major >= 3 else {}
     assert results[1] == {
         "predict_name": "prog.predict",
         "signature_field_name": _REASONING_KEYWORD,
         "chunk": "reason",
-        **extra_kwargs,
+        "is_last_chunk": True,
     }
 
 

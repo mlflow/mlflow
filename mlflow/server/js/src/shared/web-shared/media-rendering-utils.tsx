@@ -13,6 +13,30 @@ const MAX_AUDIO_RENDER_BYTES = 50 * 1024 * 1024; // 50 MB
 const MAX_PDF_RENDER_BYTES = 20 * 1024 * 1024; // 20 MB
 const MAX_VIDEO_RENDER_BYTES = 50 * 1024 * 1024; // 50 MB
 
+// A MIME type essence (`type/subtype`, no parameters) made only of RFC 9110 token characters.
+const MEDIA_TYPE_ESSENCE = /^(image|audio|video)\/[a-z0-9!#$%&'*+.^_`|~-]+$/;
+
+/**
+ * Returns the normalized essence (e.g. `image/png`) of a content type that the UI may render
+ * inline as media, or null if it may not.
+ *
+ * Content types of trace attachments come from whoever wrote the trace, so this is strict:
+ * anything that is not a well-formed image, audio, video or PDF type is rejected. Browsers
+ * read some malformed values as a different type (e.g. `image/png,text/html` as `text/html`),
+ * and the Blob constructor turns values with non-printable characters into an empty type.
+ */
+function getRenderableMediaType(contentType: string): string | null {
+  const essence = contentType.split(';')[0].trim().toLowerCase();
+  // SVG is never rendered inline. `<img>` needs an `image/svg+xml` blob URL to show it, and
+  // opening that URL directly (e.g. "Open image in new tab") runs the SVG's script in the
+  // MLflow origin. Other XML-based subtypes (e.g. `image/foo+xml`) are rejected too, because
+  // some browsers may open them as XML documents, which can also run script.
+  if (essence.startsWith('image/svg') || essence.includes('xml')) {
+    return null;
+  }
+  return essence === 'application/pdf' || MEDIA_TYPE_ESSENCE.test(essence) ? essence : null;
+}
+
 /**
  * Returns the maximum file size (in bytes) that should be auto-rendered
  * inline for a given content type. Files exceeding this should show a
@@ -21,11 +45,12 @@ const MAX_VIDEO_RENDER_BYTES = 50 * 1024 * 1024; // 50 MB
  * Returns 0 for unknown content types (always show download link).
  */
 export function getMaxRenderSize(contentType: string): number {
-  if (contentType.startsWith('image/')) return MAX_IMAGE_RENDER_BYTES;
-  if (contentType.startsWith('audio/')) return MAX_AUDIO_RENDER_BYTES;
-  if (contentType.startsWith('video/')) return MAX_VIDEO_RENDER_BYTES;
-  if (contentType === 'application/pdf') return MAX_PDF_RENDER_BYTES;
-  return 0;
+  const mediaType = getRenderableMediaType(contentType);
+  if (!mediaType) return 0;
+  if (mediaType.startsWith('image/')) return MAX_IMAGE_RENDER_BYTES;
+  if (mediaType.startsWith('audio/')) return MAX_AUDIO_RENDER_BYTES;
+  if (mediaType.startsWith('video/')) return MAX_VIDEO_RENDER_BYTES;
+  return MAX_PDF_RENDER_BYTES;
 }
 
 /**
@@ -33,6 +58,18 @@ export function getMaxRenderSize(contentType: string): number {
  */
 export function exceedsRenderSizeLimit(contentType: string, contentLength: number): boolean {
   return contentLength > getMaxRenderSize(contentType);
+}
+
+/**
+ * Returns the MIME type for a same-origin `blob:` URL that holds attachment bytes.
+ *
+ * Only the normalized essence of a media type the UI can render inline is used (opening
+ * those blob URLs directly does not run script). Everything else is typed as
+ * `application/octet-stream`, so opening the blob URL downloads the bytes instead of
+ * rendering them (e.g. as an HTML document running in the MLflow origin).
+ */
+export function getAttachmentBlobType(contentType: string): string {
+  return getRenderableMediaType(contentType) ?? 'application/octet-stream';
 }
 
 /**
@@ -76,8 +113,9 @@ export function DownloadLink({
   );
 
   if (url) {
+    // Always set `download` so that clicking saves the file instead of navigating to the URL.
     return (
-      <a href={url} download={filename} onClick={onClick}>
+      <a href={url} download={filename ?? 'attachment'} onClick={onClick}>
         {label}
       </a>
     );

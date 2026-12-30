@@ -114,6 +114,34 @@ def test_chat_agent_save_load(tmp_path):
     assert output_schema == CHAT_AGENT_OUTPUT_SCHEMA
 
 
+@pytest.mark.parametrize(
+    "context_input",
+    [
+        pytest.param({}, id="omitted"),
+        pytest.param({"context": None}, id="null"),
+        pytest.param({"context": {}}, id="empty"),
+        pytest.param({"context": {"conversation_id": "test-conversation"}}, id="populated"),
+    ],
+)
+@pytest.mark.parametrize("method", ["predict", "predict_stream"])
+def test_chat_agent_save_load_optional_context(tmp_path, context_input, method):
+    mlflow.pyfunc.save_model(python_model=SimpleChatAgent(), path=tmp_path, pip_requirements=[])
+    loaded_model = mlflow.pyfunc.load_model(tmp_path)
+    request = {
+        "messages": [{"role": "user", "content": "synthetic request"}],
+        **context_input,
+    }
+
+    if method == "predict":
+        response = loaded_model.predict(request)
+        assert response["messages"][0]["content"] == "synthetic request"
+    else:
+        responses = list(loaded_model.predict_stream(request))
+        assert [response["delta"]["content"] for response in responses] == [
+            f"message {i}" for i in range(5)
+        ]
+
+
 def test_chat_agent_save_load_dict_output(tmp_path):
     model = SimpleDictChatAgent()
     mlflow.pyfunc.save_model(python_model=model, path=tmp_path)

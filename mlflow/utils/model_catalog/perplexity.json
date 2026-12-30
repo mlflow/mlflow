@@ -824,17 +824,17 @@
     "openai/gpt-5.6-sol": {
       "mode": "responses",
       "pricing": {
-        "input_per_million_tokens": 4.0,
-        "output_per_million_tokens": 20.0,
-        "cache_read_per_million_tokens": 0.4,
-        "cache_write_per_million_tokens": 5.0,
+        "input_per_million_tokens": 5.0,
+        "output_per_million_tokens": 30.0,
+        "cache_read_per_million_tokens": 0.5,
+        "cache_write_per_million_tokens": 6.25,
         "long_context": [
           {
             "threshold_tokens": 272000,
-            "cache_write_per_million_tokens": 10.0,
-            "input_per_million_tokens": 8.0,
-            "output_per_million_tokens": 30.0,
-            "cache_read_per_million_tokens": 0.8
+            "cache_write_per_million_tokens": 12.5,
+            "input_per_million_tokens": 10.0,
+            "output_per_million_tokens": 45.0,
+            "cache_read_per_million_tokens": 1.0
           }
         ]
       },
@@ -845,7 +845,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-12-02"
+      "last_updated_at": "2026-12-10"
     },
     "openai/gpt-5.6-terra": {
       "mode": "responses",
@@ -1824,12 +1824,14 @@
         "input_per_million_tokens": 2.0,
         "output_per_million_tokens": 6.0,
         "cache_read_per_million_tokens": 0.5,
+        "cache_write_per_million_tokens": 2.0,
         "long_context": [
           {
             "threshold_tokens": 200000,
             "input_per_million_tokens": 4.0,
             "output_per_million_tokens": 12.0,
-            "cache_read_per_million_tokens": 1.0
+            "cache_read_per_million_tokens": 1.0,
+            "cache_write_per_million_tokens": 4.0
           }
         ]
       },
@@ -1840,7 +1842,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-25"
+      "last_updated_at": "2026-12-10"
     }
   }
 }

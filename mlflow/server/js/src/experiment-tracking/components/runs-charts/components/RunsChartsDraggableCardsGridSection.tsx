@@ -104,6 +104,7 @@ export const RunsChartsDraggableCardsGridSection = memo(
     // Otherwise, use section configuration or fall back to 3 columns.
     const isCompactMode = useMediaQuery(`(max-width: ${theme.responsive.breakpoints.md}px)`);
     const columns = isCompactMode ? 1 : (sectionConfig.columns ?? 3);
+    const displayColumns = sectionConfig.autoFillSparse ? Math.min(columns, Math.max(cardsConfig.length, 1)) : columns;
 
     // Use card height from the section configuration or fall back to 360 pixels.
     const cardHeight = sectionConfig.cardHeight ?? 360;
@@ -177,18 +178,18 @@ export const RunsChartsDraggableCardsGridSection = memo(
     const findCoords = useCallback(
       (position) => {
         const gap = theme.spacing.sm;
-        const rowCount = Math.ceil(cardsConfig.length / columns);
+        const rowCount = Math.ceil(cardsConfig.length / displayColumns);
 
-        const row = Math.floor(position / columns);
-        const col = position % columns;
+        const row = Math.floor(position / displayColumns);
+        const col = position % displayColumns;
 
-        const colGapsCount = columns - 1;
+        const colGapsCount = displayColumns - 1;
 
         const passedColGaps = col;
         const passedRowGaps = row;
         const rect = gridBoxRef.current?.getBoundingClientRect();
 
-        const singleWidth = ((rect?.width ?? 0) - colGapsCount * gap) / columns;
+        const singleWidth = ((rect?.width ?? 0) - colGapsCount * gap) / displayColumns;
 
         const overflowing = row >= rowCount;
 
@@ -200,7 +201,7 @@ export const RunsChartsDraggableCardsGridSection = memo(
           y: row * cardHeight + passedRowGaps * gap,
         };
       },
-      [columns, cardHeight, theme, cardsConfig.length],
+      [displayColumns, cardHeight, theme, cardsConfig.length],
     );
 
     const cardsToRender = useMemo(() => {
@@ -273,14 +274,14 @@ export const RunsChartsDraggableCardsGridSection = memo(
         return { x: 0, y: 0, width: '100%', height: '100%' };
       }
       const { x, y } = findCoords(position);
-      const colGapsCount = columns - 1;
+      const colGapsCount = displayColumns - 1;
       const rect = gridBoxRef.current?.getBoundingClientRect();
 
-      const singleWidth = ((rect?.width ?? 0) - colGapsCount * theme.spacing.sm) / columns;
+      const singleWidth = ((rect?.width ?? 0) - colGapsCount * theme.spacing.sm) / displayColumns;
 
       const height = cardHeight;
       return { x, y, width: singleWidth, height };
-    }, [position, findCoords, columns, cardHeight, theme, cardsToRender.length]);
+    }, [position, findCoords, displayColumns, cardHeight, theme, cardsToRender.length]);
 
     const mouseMove = useCallback(
       (e: React.MouseEvent) => {
@@ -289,18 +290,18 @@ export const RunsChartsDraggableCardsGridSection = memo(
         }
 
         const rect = gridBoxRef.current.getBoundingClientRect();
-        const rowCount = Math.ceil(lastElementCount.current / columns);
+        const rowCount = Math.ceil(lastElementCount.current / displayColumns);
 
         setTargetSection(sectionId);
         const pos =
-          Math.floor(((e.clientY - rect.top) / rect.height) * rowCount) * columns +
-          Math.floor(((e.clientX - rect.left) / rect.width) * columns);
+          Math.floor(((e.clientY - rect.top) / rect.height) * rowCount) * displayColumns +
+          Math.floor(((e.clientX - rect.left) / rect.width) * displayColumns);
 
         setPositionInSection(pos);
         setTargetPosition(pos);
       },
 
-      [columns, isDragging, sectionId, setTargetSection, setTargetPosition],
+      [displayColumns, isDragging, sectionId, setTargetSection, setTargetPosition],
     );
 
     const [columnSuggestions, setColumnSuggestions] = useState<{ cols: number; width: number }[]>([]);
@@ -325,10 +326,16 @@ export const RunsChartsDraggableCardsGridSection = memo(
     }, []);
 
     const onResizeStop = useCallback(() => {
-      setColumns(immediateColSuggestion.current ?? columns);
-      setCardHeight(immediateRowSuggestion.current ?? cardHeight);
+      const columnsSuggestion = immediateColSuggestion.current;
+      const heightSuggestion = immediateRowSuggestion.current;
+      if (columnsSuggestion !== null && heightSuggestion !== null) {
+        setColumns(columnsSuggestion);
+        setCardHeight(heightSuggestion);
+      }
+      immediateColSuggestion.current = null;
+      immediateRowSuggestion.current = null;
       setResizePreview(null);
-    }, [cardHeight, columns, setCardHeight, setColumns]);
+    }, [setCardHeight, setColumns]);
 
     const onResize = useCallback(
       (width: number, height: number) => {
@@ -533,7 +540,7 @@ export const RunsChartsDraggableCardsGridSection = memo(
           },
         ]}
         style={{
-          gridTemplateColumns: 'repeat(' + columns + ', 1fr)',
+          gridTemplateColumns: 'repeat(' + displayColumns + ', 1fr)',
           ...(draggedCardUuid && {
             [DRAGGABLE_CARD_TRANSITION_NAME]: 'transform 0.1s',
           }),

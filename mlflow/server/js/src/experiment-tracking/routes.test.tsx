@@ -35,10 +35,31 @@ describe('experiment tracking page routes', () => {
     );
   });
 
+  test('encodes session IDs in single chat session route', () => {
+    expect(Routes.getExperimentPageTabSingleChatSessionRoute('123', 'plain-id')).toEqual(
+      '/experiments/123/chat-sessions/plain-id',
+    );
+    expect(Routes.getExperimentPageTabSingleChatSessionRoute('123', 'web/3f9c2a')).toEqual(
+      '/experiments/123/chat-sessions/web%2F3f9c2a',
+    );
+    expect(Routes.getExperimentPageTabSingleChatSessionRoute('123', 'order#1001')).toEqual(
+      '/experiments/123/chat-sessions/order%231001',
+    );
+    expect(Routes.getExperimentPageTabSingleChatSessionRoute('123', 'a?b')).toEqual(
+      '/experiments/123/chat-sessions/a%3Fb',
+    );
+    expect(Routes.getExperimentPageTabSingleChatSessionRoute('123', '100%')).toEqual(
+      '/experiments/123/chat-sessions/100%25',
+    );
+  });
+
   test('yields correct route paths for run page routes', () => {
     expect(Routes.getRunPageRoute('1234', 'run_uuid_1')).toEqual('/experiments/1234/runs/run_uuid_1');
     expect(Routes.getRunPageRoute('1234', 'run_uuid_1', 'sample/path/to/artifact')).toEqual(
       '/experiments/1234/runs/run_uuid_1/artifacts/sample/path/to/artifact',
+    );
+    expect(Routes.getRunPageRoute('1234', 'run_uuid_1', 'folder/my report%.json')).toEqual(
+      '/experiments/1234/runs/run_uuid_1/artifacts/folder/my%20report%25.json',
     );
     expect(Routes.getCompareRunPageRoute(['run_uuid_1', 'run_uuid_2'], ['123', '124'])).toEqual(
       '/compare-runs?runs=["run_uuid_1","run_uuid_2"]&experiments=["123","124"]',

@@ -11,7 +11,7 @@ import jsonschema  # type: ignore[import-untyped]
 import pytest
 import yaml
 
-ROOT = Path(__file__).resolve().parents[3]
+REVIEW_DIR = Path(__file__).resolve().parents[1] / "review"
 
 # Rows, in order: L3/R3, L4, R4, R5, L5/R6, then a second hunk L20/R21, R22, L21/R23.
 DIFF = """diff --git a/foo.py b/foo.py
@@ -32,10 +32,8 @@ index 1111111..2222222 100644
 
 
 @pytest.fixture(scope="module")
-def validate_review() -> ModuleType:
-    spec = importlib.util.spec_from_file_location(
-        "validate_review", ROOT / ".claude/scripts/validate_review.py"
-    )
+def review_cli() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("review_cli", REVIEW_DIR / "scripts" / "cli.py")
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -44,7 +42,11 @@ def validate_review() -> ModuleType:
 
 
 def review(**comment: Any) -> dict[str, Any]:
-    return {"comments": [{"path": "foo.py", "body": "x", **comment}]}
+    return {
+        "event": "COMMENT",
+        "body": "Review",
+        "comments": [{"path": "foo.py", "body": "x", **comment}],
+    }
 
 
 @pytest.mark.parametrize(
@@ -60,9 +62,9 @@ def review(**comment: Any) -> dict[str, Any]:
     ],
 )
 def test_positions_in_the_diff_are_accepted(
-    validate_review: ModuleType, comment: dict[str, Any]
+    review_cli: ModuleType, comment: dict[str, Any]
 ) -> None:
-    assert validate_review.check_positions(review(**comment), DIFF) == []
+    assert review_cli.check_positions(review(**comment), DIFF) == []
 
 
 @pytest.mark.parametrize(
@@ -94,12 +96,12 @@ def test_positions_in_the_diff_are_accepted(
     ],
 )
 def test_positions_outside_the_diff_are_rejected(
-    validate_review: ModuleType, comment: dict[str, Any], expected: str
+    review_cli: ModuleType, comment: dict[str, Any], expected: str
 ) -> None:
-    assert validate_review.check_positions(review(**comment), DIFF) == [expected]
+    assert review_cli.check_positions(review(**comment), DIFF) == [expected]
 
 
-def test_every_bad_comment_is_reported(validate_review: ModuleType) -> None:
+def test_every_bad_comment_is_reported(review_cli: ModuleType) -> None:
     payload = {
         "comments": [
             {"path": "foo.py", "body": "x", "side": "RIGHT", "line": 99},
@@ -107,18 +109,18 @@ def test_every_bad_comment_is_reported(validate_review: ModuleType) -> None:
             {"path": "foo.py", "body": "x", "side": "LEFT", "line": 99},
         ]
     }
-    assert validate_review.check_positions(payload, DIFF) == [
+    assert review_cli.check_positions(payload, DIFF) == [
         "comments[0]: R99 not in the diff of foo.py",
         "comments[2]: L99 not in the diff of foo.py",
     ]
 
 
-def test_no_newline_marker_is_not_a_row(validate_review: ModuleType) -> None:
+def test_no_newline_marker_is_not_a_row(review_cli: ModuleType) -> None:
     diff = (
         "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,3 @@\n a\n-b\n"
         "\\ No newline at end of file\n+c\n+d\n"
     )
-    hunk = validate_review.read_hunks(diff)["f"][0]
+    hunk = review_cli.read_hunks(diff)["f"][0]
     assert hunk == {
         ("LEFT", 1): 0,
         ("RIGHT", 1): 0,
@@ -128,10 +130,10 @@ def test_no_newline_marker_is_not_a_row(validate_review: ModuleType) -> None:
     }
 
 
-def test_empty_line_is_a_blank_context_row(validate_review: ModuleType) -> None:
+def test_empty_line_is_a_blank_context_row(review_cli: ModuleType) -> None:
     # `diff.suppressBlankEmpty` drops the leading space of a blank context line.
     diff = "--- a/f\n+++ b/f\n@@ -1,3 +1,3 @@\n a\n\n-b\n+c\n"
-    hunk = validate_review.read_hunks(diff)["f"][0]
+    hunk = review_cli.read_hunks(diff)["f"][0]
     assert hunk == {
         ("LEFT", 1): 0,
         ("RIGHT", 1): 0,
@@ -142,22 +144,22 @@ def test_empty_line_is_a_blank_context_row(validate_review: ModuleType) -> None:
     }
 
 
-def test_deleted_file_is_addressed_by_its_old_path(validate_review: ModuleType) -> None:
+def test_deleted_file_is_addressed_by_its_old_path(review_cli: ModuleType) -> None:
     diff = "diff --git a/gone.py b/gone.py\n--- a/gone.py\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-a\n-b\n"
     assert (
-        validate_review.check_positions(
+        review_cli.check_positions(
             {"comments": [{"path": "gone.py", "body": "x", "side": "LEFT", "line": 2}]}, diff
         )
         == []
     )
 
 
-def test_quoted_path_is_decoded(validate_review: ModuleType) -> None:
+def test_quoted_path_is_decoded(review_cli: ModuleType) -> None:
     path = r"\346\227\245 \346\234\254.txt"
     diff = (
         f'diff --git "a/{path}" "b/{path}"\n--- "a/{path}"\n+++ "b/{path}"\n@@ -1 +1,2 @@\n a\n+b\n'
     )
-    assert list(validate_review.read_hunks(diff)) == ["日 本.txt"]
+    assert list(review_cli.read_hunks(diff)) == ["日 本.txt"]
 
 
 @pytest.mark.parametrize(
@@ -171,17 +173,15 @@ def test_quoted_path_is_decoded(validate_review: ModuleType) -> None:
         "--- a/f\n+++ b/f\n@@ -1,1 +1,2 @@\n-a\n-b\n+c\n",
     ],
 )
-def test_hunk_that_contradicts_its_header_is_rejected(
-    validate_review: ModuleType, diff: str
-) -> None:
+def test_hunk_that_contradicts_its_header_is_rejected(review_cli: ModuleType, diff: str) -> None:
     with pytest.raises(ValueError, match="(?i)hunk"):
-        validate_review.read_hunks(diff)
+        review_cli.read_hunks(diff)
 
 
 @pytest.fixture(scope="module")
 def schema() -> jsonschema.Draft202012Validator:
     return jsonschema.Draft202012Validator(
-        yaml.safe_load((ROOT / ".claude/scripts/review.schema.yml").read_text())
+        yaml.safe_load((REVIEW_DIR / "review.schema.yml").read_text())
     )
 
 
@@ -250,82 +250,70 @@ def test_schema_rejects_malformed_payloads(
             pytest.fail(f"Expected one error, got {messages}")
 
 
-def run_main(
-    validate_review: ModuleType,
+@pytest.mark.parametrize(
+    ("line", "diff_text", "schema_exit", "expected_error"),
+    [
+        (4, DIFF, 0, None),
+        (99, DIFF, 0, "R99 not in the diff of foo.py"),
+        (99, None, 0, None),
+        (99, DIFF, 1, "schema says no"),
+        (
+            4,
+            "--- a/foo.py\n+++ b/foo.py\n@@ -1,3 +1,3 @@\n a\n",
+            0,
+            "Invalid diff: Diff ends inside hunk",
+        ),
+    ],
+    ids=["valid", "outside-diff", "no-diff", "invalid-schema", "malformed-diff"],
+)
+def test_validate(
+    review_cli: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    comment: dict[str, Any],
-    *,
-    with_diff: bool,
-    schema_exit: int = 0,
-    diff_text: str = DIFF,
-) -> mock.MagicMock:
+    capsys: pytest.CaptureFixture[str],
+    line: int,
+    diff_text: str | None,
+    schema_exit: int,
+    expected_error: str | None,
+) -> None:
     payload = tmp_path / "payload.json"
-    payload.write_text(json.dumps(review(**comment)))
-    diff = tmp_path / "pr.diff"
-    diff.write_text(diff_text)
-    argv = ["validate_review.py", "--payload", str(payload)]
-    if with_diff:
+    payload.write_text(json.dumps(review(side="RIGHT", line=line)))
+    argv = ["cli.py", "validate", "--payload", str(payload), "--media-dir", str(tmp_path)]
+    if diff_text is not None:
+        diff = tmp_path / "pr.diff"
+        diff.write_text(diff_text)
         argv += ["--diff", str(diff)]
     monkeypatch.setattr(sys, "argv", argv)
-    result = subprocess.CompletedProcess([], schema_exit, stdout="schema says no\n")
-    with mock.patch("subprocess.run", return_value=result) as mock_run:
-        validate_review.main()
-    return mock_run
-
-
-def test_main_checks_the_schema_then_the_positions(
-    validate_review: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    with pytest.raises(SystemExit, match="R99 not in the diff of foo.py"):
-        run_main(
-            validate_review, monkeypatch, tmp_path, {"side": "RIGHT", "line": 99}, with_diff=True
-        )
-
-    mock_run = run_main(
-        validate_review, monkeypatch, tmp_path, {"side": "RIGHT", "line": 4}, with_diff=True
+    error = (
+        subprocess.CalledProcessError(schema_exit, "uvx", output="schema says no\n")
+        if schema_exit
+        else None
     )
-    mock_run.assert_called_once()
-    assert mock_run.call_args.args[0][:4] == [
-        "uvx",
-        "check-jsonschema@0.37.4",
-        "--schemafile",
-        ROOT / ".claude/scripts/review.schema.yml",
-    ]
-
-
-def test_main_reports_a_malformed_diff(
-    validate_review: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    with pytest.raises(SystemExit, match="Invalid diff: Diff ends inside hunk"):
-        run_main(
-            validate_review,
-            monkeypatch,
-            tmp_path,
-            {"side": "RIGHT", "line": 4},
-            with_diff=True,
-            diff_text="--- a/foo.py\n+++ b/foo.py\n@@ -1,3 +1,3 @@\n a\n",
-        )
-
-
-def test_main_skips_positions_without_a_diff(
-    validate_review: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    mock_run = run_main(
-        validate_review, monkeypatch, tmp_path, {"side": "RIGHT", "line": 99}, with_diff=False
+    with mock.patch.object(review_cli, "command", side_effect=error) as command:
+        result = review_cli.main()
+    assert command.call_args_list[0] == mock.call(
+        "uvx", "check-jsonschema@0.37.4", "--schemafile", REVIEW_DIR / "payload.schema.yml", payload
     )
-    mock_run.assert_called_once()
+    if expected_error:
+        assert result == 1
+        assert expected_error in capsys.readouterr().err
+        command.assert_called_once()
+    else:
+        assert result == 0
+        assert command.call_args.args == (*review_cli.media_command(tmp_path), "--check")
 
 
-def test_main_stops_at_a_schema_failure(
-    validate_review: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_validate_with_custom_schema(
+    review_cli: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    with pytest.raises(SystemExit, match="schema says no"):
-        run_main(
-            validate_review,
-            monkeypatch,
-            tmp_path,
-            {"side": "RIGHT", "line": 99},
-            with_diff=True,
-            schema_exit=1,
-        )
+    payload = tmp_path / "payload.json"
+    payload.write_text(json.dumps(review()))
+    schema = REVIEW_DIR / "review.schema.yml"
+    monkeypatch.setattr(
+        sys, "argv", ["cli.py", "validate", "--payload", str(payload), "--schema", str(schema)]
+    )
+    with mock.patch.object(review_cli, "command") as command:
+        assert review_cli.main() == 0
+    command.assert_called_once_with(
+        "uvx", "check-jsonschema@0.37.4", "--schemafile", schema, payload
+    )

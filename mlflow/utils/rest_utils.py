@@ -231,21 +231,9 @@ def http_request(
         MLFLOW_HTTP_REQUEST_BACKOFF_JITTER.get() if backoff_jitter is None else backoff_jitter
     )
 
-    from mlflow.tracking.request_header.registry import resolve_request_headers
-
-    headers = dict(**resolve_request_headers())
-    if extra_headers:
-        headers = dict(**headers, **extra_headers)
-
-    workspace = get_request_workspace()
-    if workspace and _should_include_workspace_header(endpoint):
-        headers.setdefault(WORKSPACE_HEADER_NAME, workspace)
-
-    if traffic_id := _MLFLOW_DATABRICKS_TRAFFIC_ID.get():
-        headers["x-databricks-traffic-id"] = traffic_id
-
-    if host_creds.workspace_id:
-        headers["x-databricks-org-id"] = host_creds.workspace_id
+    headers, request_auth = _resolve_http_request_headers_and_auth(
+        host_creds, endpoint, extra_headers
+    )
 
     if host_creds.use_databricks_sdk:
         from databricks.sdk.errors import DatabricksError
@@ -329,45 +317,10 @@ def http_request(
     )
 
     timeout = MLFLOW_HTTP_REQUEST_TIMEOUT.get() if timeout is None else timeout
-    auth_str = None
-    is_kubernetes_auth = host_creds.auth in {"kubernetes", "kubernetes-namespaced"}
-    if host_creds.username and host_creds.password and not is_kubernetes_auth:
-        basic_auth_str = f"{host_creds.username}:{host_creds.password}".encode()
-        auth_str = "Basic " + base64.standard_b64encode(basic_auth_str).decode("utf-8")
-    elif host_creds.token:
-        auth_str = f"Bearer {host_creds.token}"
-    elif host_creds.client_secret:
-        message = (
-            "OAuth authentication using DATABRICKS_CLIENT_ID and DATABRICKS_CLIENT_SECRET "
-            "requires the Databricks SDK to be enabled and successfully initialized. "
-            f"{MLFLOW_ENABLE_DB_SDK.name} is currently set to "
-            f"'{MLFLOW_ENABLE_DB_SDK.get()}'."
-        )
-        if MLFLOW_ENABLE_DB_SDK.get():
-            message += (
-                " The SDK is enabled but failed to initialize. See the preceding "
-                "'Failed to create databricks SDK workspace client' warning for the "
-                "underlying error."
-            )
-        else:
-            message += f" Set '{MLFLOW_ENABLE_DB_SDK.name}' to true."
-        raise MlflowException(message, error_code=CUSTOMER_UNAUTHORIZED)
-
-    if auth_str:
-        headers["Authorization"] = auth_str
-
+    if request_auth is not None:
+        kwargs["auth"] = request_auth
     if host_creds.client_cert_path is not None:
         kwargs["cert"] = host_creds.client_cert_path
-
-    if host_creds.aws_sigv4:
-        # will overwrite the Authorization header
-        from requests_auth_aws_sigv4 import AWSSigV4
-
-        kwargs["auth"] = AWSSigV4("execute-api")
-    elif host_creds.auth:
-        from mlflow.tracking.request_auth.registry import fetch_auth
-
-        kwargs["auth"] = fetch_auth(host_creds.auth)
 
     try:
         return _get_http_response_with_retries(
@@ -396,6 +349,58 @@ def http_request(
         raise InvalidUrlException(f"Invalid url: {url}") from iu
     except Exception as e:
         raise MlflowException(f"API request to {url} failed with exception {e}")
+
+
+def _resolve_http_request_headers_and_auth(host_creds, endpoint, extra_headers=None):
+    from mlflow.tracking.request_header.registry import resolve_request_headers
+
+    headers = resolve_request_headers(extra_headers)
+    workspace = get_request_workspace()
+    if workspace and _should_include_workspace_header(endpoint):
+        headers.setdefault(WORKSPACE_HEADER_NAME, workspace)
+    if traffic_id := _MLFLOW_DATABRICKS_TRAFFIC_ID.get():
+        headers["x-databricks-traffic-id"] = traffic_id
+    if host_creds.workspace_id:
+        headers["x-databricks-org-id"] = host_creds.workspace_id
+
+    if host_creds.use_databricks_sdk:
+        # The SDK handles authentication itself.
+        return headers, None
+    is_kubernetes_auth = host_creds.auth in {"kubernetes", "kubernetes-namespaced"}
+    if host_creds.username and host_creds.password and not is_kubernetes_auth:
+        basic_auth_str = f"{host_creds.username}:{host_creds.password}".encode()
+        headers["Authorization"] = "Basic " + base64.standard_b64encode(basic_auth_str).decode(
+            "utf-8"
+        )
+    elif host_creds.token:
+        headers["Authorization"] = f"Bearer {host_creds.token}"
+    elif host_creds.client_secret:
+        message = (
+            "OAuth authentication using DATABRICKS_CLIENT_ID and DATABRICKS_CLIENT_SECRET "
+            "requires the Databricks SDK to be enabled and successfully initialized. "
+            f"{MLFLOW_ENABLE_DB_SDK.name} is currently set to "
+            f"'{MLFLOW_ENABLE_DB_SDK.get()}'."
+        )
+        if MLFLOW_ENABLE_DB_SDK.get():
+            message += (
+                " The SDK is enabled but failed to initialize. See the preceding "
+                "'Failed to create databricks SDK workspace client' warning for the "
+                "underlying error."
+            )
+        else:
+            message += f" Set '{MLFLOW_ENABLE_DB_SDK.name}' to true."
+        raise MlflowException(message, error_code=CUSTOMER_UNAUTHORIZED)
+
+    if host_creds.aws_sigv4:
+        # will overwrite the Authorization header
+        from requests_auth_aws_sigv4 import AWSSigV4
+
+        return headers, AWSSigV4("execute-api")
+    elif host_creds.auth:
+        from mlflow.tracking.request_auth.registry import fetch_auth
+
+        return headers, fetch_auth(host_creds.auth)
+    return headers, None
 
 
 @lru_cache(maxsize=5)
@@ -446,8 +451,10 @@ def verify_rest_response(
     response,
     endpoint,
     expected_status: int = 200,
+    *,
+    fallback_message: str | None = None,
 ):
-    """Verify the return code and format, raise exception if the request was not successful."""
+    """Verify the status and format. For non-JSON errors, fallback_message replaces the raw body."""
     # Handle Armeria-specific response case where response text is "200 OK"
     # v1/traces endpoint might return empty response
     if response.status_code == 200 and response.text.strip() in (_ARMERIA_OK, ""):
@@ -459,15 +466,15 @@ def verify_rest_response(
         if _can_parse_as_json_object(response.text):
             raise RestException(json.loads(response.text))
         else:
-            base_msg = (
-                f"API request to endpoint {endpoint} "
-                f"failed with error code {response.status_code} "
-                f"!= {expected_status}"
-            )
+            if fallback_message is None:
+                fallback_message = (
+                    f"API request to endpoint {endpoint} failed with error code "
+                    f"{response.status_code} != {expected_status}. Response body: '{response.text}'"
+                )
             error_code = get_error_code(response.status_code)
             error_code_name = ErrorCode.Name(error_code)
             raise MlflowException(
-                f"{base_msg}. Response body: '{response.text}'",
+                fallback_message,
                 error_code=error_code,
                 sqlstate=SqlState.from_cp_error_code(error_code_name),
                 error_class=ErrorClass.from_cp_error_code(error_code_name),
