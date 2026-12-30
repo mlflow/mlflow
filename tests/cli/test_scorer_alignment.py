@@ -648,17 +648,19 @@ def test_mcp_numeric_options_with_real_scorer(experiment, model_calls, monkeypat
         max_traces=2,
         test_fraction=0.5,
         seed=_seed_splitting(trace_ids, test_fraction=0.5),
+        output="json",
     )
-    assert "was kept" in result
+    assert json.loads(result)["status"] == "aligned"
     evaluate_command = commands.commands["evaluate"]
     evaluate_schema = get_input_schema(evaluate_command.params)["properties"]
     assert evaluate_schema["repeats"]["type"] == "integer"
     assert evaluate_schema["max_traces"]["type"] == "integer"
     result = fn_wrapper(evaluate_command)(
-        experiment_id=experiment, scorer_name="quality", repeats=2, max_traces=1
+        experiment_id=experiment, scorer_name="quality", repeats=2, max_traces=1, output="json"
     )
-    assert "n labeled" in result
-    assert "n errored" in result
+    summary = json.loads(result)
+    assert summary["n_labeled"] == 1
+    assert summary["n_errored"] == 0
 
 
 @pytest.mark.parametrize(
