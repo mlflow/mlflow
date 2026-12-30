@@ -1,5 +1,6 @@
 import importlib.metadata
 import inspect
+import json
 import sys
 from unittest import mock
 
@@ -473,6 +474,70 @@ def test_optimize_prompts_job_marks_run_failed_on_dataset_errors(to_df_result, m
     mock_dataset.to_df.assert_called_once_with()
     mock_optimize_prompts.assert_not_called()
     assert MlflowClient().get_run(run_id).info.status == "FAILED"
+
+
+@pytest.mark.parametrize(
+    "failing_step",
+    ["get_dataset", "_build_predict_fn", "_create_optimizer", "_load_scorers", "load_prompt"],
+)
+def test_optimize_prompts_job_marks_run_failed_on_setup_errors(failing_step):
+    run_id = MlflowClient().create_run(experiment_id="0").info.run_id
+
+    with (
+        mock.patch.multiple(
+            "mlflow.genai.optimize.job",
+            get_dataset=mock.DEFAULT,
+            _build_predict_fn=mock.DEFAULT,
+            _create_optimizer=mock.DEFAULT,
+            _load_scorers=mock.DEFAULT,
+            load_prompt=mock.DEFAULT,
+        ) as mock_steps,
+        mock.patch("mlflow.genai.optimize.job.optimize_prompts") as mock_optimize_prompts,
+    ):
+        mock_steps[failing_step].side_effect = MlflowException(f"{failing_step} failed")
+        with pytest.raises(MlflowException, match=f"^{failing_step} failed$"):
+            optimize_prompts_job(
+                run_id=run_id,
+                experiment_id="0",
+                prompt_uri="prompts:/test/1",
+                dataset_id="dataset-123",
+                optimizer_type="gepa",
+                optimizer_config=None,
+                scorer_names=["Correctness"],
+            )
+
+    mock_steps[failing_step].assert_called_once()
+    mock_optimize_prompts.assert_not_called()
+    run = MlflowClient().get_run(run_id)
+    assert run.info.status == "FAILED"
+    assert run.info.end_time is not None
+
+
+def test_optimize_prompts_job_marks_run_finished_on_success():
+    prompt = mlflow.genai.register_prompt(
+        name="test", template="{{q}}", model_config={"provider": "openai", "model_name": "gpt-4o"}
+    )
+    run_id = MlflowClient().create_run(experiment_id="0").info.run_id
+
+    with (
+        mock.patch.dict(sys.modules, {"litellm": mock.MagicMock()}),
+        mock.patch("mlflow.genai.optimize.job.optimize_prompts") as mock_optimize_prompts,
+    ):
+        optimize_prompts_job(
+            run_id=run_id,
+            experiment_id="0",
+            prompt_uri=prompt.uri,
+            dataset_id="",
+            optimizer_type="gepa",
+            optimizer_config={"reflection_model": "openai:/gpt-4o"},
+            scorer_names=["Correctness"],
+        )
+
+    mock_optimize_prompts.assert_called_once()
+    run = MlflowClient().get_run(run_id)
+    assert run.info.status == "FINISHED"
+    assert run.info.end_time is not None
+    assert json.loads(run.data.tags["mlflow.linkedPrompts"]) == [{"name": "test", "version": "1"}]
 
 
 def test_build_predict_fn_missing_model_config():

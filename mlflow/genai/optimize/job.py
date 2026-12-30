@@ -356,17 +356,17 @@ def optimize_prompts_job(
     """
     set_experiment(experiment_id=experiment_id)
 
-    dataset = get_dataset(dataset_id=dataset_id) if dataset_id else None
-    predict_fn = _build_predict_fn(prompt_uri)
-    optimizer = _create_optimizer(optimizer_type, optimizer_config)
-    loaded_scorers = _load_scorers(scorer_names, experiment_id)
-    source_prompt = load_prompt(prompt_uri)
-
-    # Resume the given run ID. Params have already been logged by the handler
+    # Resume the given run ID. Params have already been logged by the handler. The setup steps
+    # run inside the run so that it is marked as failed if any of them raises.
     with start_run(run_id=run_id):
+        dataset = get_dataset(dataset_id=dataset_id) if dataset_id else None
+        predict_fn = _build_predict_fn(prompt_uri)
+        optimizer = _create_optimizer(optimizer_type, optimizer_config)
+        loaded_scorers = _load_scorers(scorer_names, experiment_id)
+        source_prompt = load_prompt(prompt_uri)
+
         # Convert once and pass the DataFrame as training data; `to_df()` loads and hashes
-        # every record for MLflow-backed datasets. Doing it inside the run marks the run as
-        # failed if loading or validation raises.
+        # every record for MLflow-backed datasets.
         train_data = dataset.to_df() if dataset is not None else None
         if train_data is not None:
             _validate_dataset_inputs(train_data)
