@@ -63,8 +63,8 @@ export interface LabelSchemaFormData {
 export const PASS_FAIL_POSITIVE_DEFAULT = 'Pass';
 export const PASS_FAIL_NEGATIVE_DEFAULT = 'Fail';
 
-/** Maximum number of categorical options a schema may define. */
-export const MAX_CATEGORICAL_OPTIONS = 10;
+/** Maximum number of categorical options a schema may define. Matches CATEGORICAL_OPTIONS_MAX_COUNT in mlflow/genai/label_schemas/validation.py. */
+export const MAX_CATEGORICAL_OPTIONS = 60;
 
 export const DEFAULT_FORM_VALUES: LabelSchemaFormData = {
   name: '',

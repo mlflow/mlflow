@@ -9,6 +9,12 @@ from sqlalchemy.orm import Session
 from mlflow.exceptions import MlflowException
 from mlflow.genai.label_schemas.label_schemas import InputPassFail
 from mlflow.genai.review_queues import ReviewItemType, ReviewQueueType, ReviewStatus
+from mlflow.genai.review_queues.validation import (
+    MAX_ASSIGNED_USERS,
+    MAX_CUSTOM_QUEUES_PER_EXPERIMENT,
+    MAX_ITEM_IDS_PER_ADD_REQUEST,
+    MAX_ITEMS_PER_QUEUE,
+)
 from mlflow.protos.databricks_pb2 import (
     INVALID_PARAMETER_VALUE,
     PERMISSION_DENIED,
@@ -34,6 +40,26 @@ def _pass_fail(store, experiment_id, name):
 
 def _assert_error_code(exc_info, error_code):
     assert exc_info.value.error_code == ErrorCode.Name(error_code)
+
+
+def _fill_queue(store, queue_id, count):
+    with store.ManagedSessionMaker(read_only=False) as session:
+        session.add_all(
+            SqlReviewQueueItem(
+                queue_id=queue_id,
+                item_type=str(ReviewItemType.TRACE),
+                item_id=f"tr-fill-{i}",
+                status=str(ReviewStatus.PENDING),
+                creation_time_ms=0,
+                last_update_time_ms=0,
+            )
+            for i in range(count)
+        )
+
+
+def _count_items(store, queue_id):
+    with store.ManagedSessionMaker() as session:
+        return session.query(SqlReviewQueueItem).filter_by(queue_id=queue_id).count()
 
 
 # --------------------------------------------------------------------------
@@ -237,27 +263,30 @@ def test_same_name_different_experiments_coexist(store):
 
 def test_create_custom_queue_accepts_users_at_cap(store):
     exp_id = _create_experiments(store, "cap_at_limit")
-    at_cap = [f"u{i}" for i in range(10)]
+    at_cap = [f"u{i:02d}" for i in range(MAX_ASSIGNED_USERS)]
     queue = store.create_review_queue(exp_id, name="full", queue_type="custom", users=at_cap)
     assert queue.users == at_cap
 
 
 def test_create_custom_queue_rejects_users_over_cap(store):
     exp_id = _create_experiments(store, "cap_over")
-    with pytest.raises(MlflowException, match="at most 10 assigned users") as exc:
+    with pytest.raises(MlflowException, match="at most 16 assigned users") as exc:
         store.create_review_queue(
-            exp_id, name="too_many", queue_type="custom", users=[f"u{i}" for i in range(11)]
+            exp_id,
+            name="too_many",
+            queue_type="custom",
+            users=[f"u{i:02d}" for i in range(MAX_ASSIGNED_USERS + 1)],
         )
     _assert_error_code(exc, INVALID_PARAMETER_VALUE)
 
 
 def test_create_custom_queue_caps_after_dedup(store):
     exp_id = _create_experiments(store, "cap_dedup")
-    # 11 raw users that de-duplicate to 10 are accepted: the cap is checked on the
+    # 17 raw users that de-duplicate to 16 are accepted: the cap is checked on the
     # de-duplicated set, not the raw input.
-    deduped = [f"u{i}" for i in range(10)]
+    deduped = [f"u{i:02d}" for i in range(MAX_ASSIGNED_USERS)]
     queue = store.create_review_queue(
-        exp_id, name="dupes", queue_type="custom", users=[*deduped, "u0"]
+        exp_id, name="dupes", queue_type="custom", users=[*deduped, "u00"]
     )
     assert queue.users == deduped
 
@@ -265,9 +294,33 @@ def test_create_custom_queue_caps_after_dedup(store):
 def test_update_custom_queue_rejects_users_over_cap(store):
     exp_id = _create_experiments(store, "cap_update")
     queue = store.create_review_queue(exp_id, name="growing", queue_type="custom", users=["a"])
-    with pytest.raises(MlflowException, match="at most 10 assigned users") as exc:
-        store.update_review_queue(queue.queue_id, users=[f"u{i}" for i in range(11)])
+    with pytest.raises(MlflowException, match="at most 16 assigned users") as exc:
+        store.update_review_queue(
+            queue.queue_id, users=[f"u{i:02d}" for i in range(MAX_ASSIGNED_USERS + 1)]
+        )
     _assert_error_code(exc, INVALID_PARAMETER_VALUE)
+
+
+def test_create_custom_queue_rejects_queue_over_experiment_cap(store):
+    exp_id = _create_experiments(store, "queue_cap")
+    for i in range(MAX_CUSTOM_QUEUES_PER_EXPERIMENT):
+        store.create_review_queue(exp_id, name=f"q{i}", queue_type="custom")
+
+    with pytest.raises(MlflowException, match="maximum of 25 custom review queues") as exc:
+        store.create_review_queue(exp_id, name="one_too_many", queue_type="custom")
+    _assert_error_code(exc, INVALID_PARAMETER_VALUE)
+    names = {q.name for q in store.list_review_queues(exp_id)}
+    assert len(names) == MAX_CUSTOM_QUEUES_PER_EXPERIMENT
+    assert "one_too_many" not in names
+
+
+def test_user_queue_is_not_counted_toward_queue_cap(store):
+    exp_id = _create_experiments(store, "queue_cap_user")
+    for i in range(MAX_CUSTOM_QUEUES_PER_EXPERIMENT):
+        store.create_review_queue(exp_id, name=f"q{i}", queue_type="custom")
+
+    queue = store.get_or_create_user_queue(exp_id, user="alice")
+    assert queue.queue_type == ReviewQueueType.USER
 
 
 # --------------------------------------------------------------------------
@@ -905,6 +958,38 @@ def test_add_traces_rejects_empty_list(store):
     with pytest.raises(MlflowException, match="non-empty list") as exc:
         store.add_items_to_review_queue(queue.queue_id, item_ids=[])
     _assert_error_code(exc, INVALID_PARAMETER_VALUE)
+
+
+def test_add_traces_rejects_whole_batch_over_queue_item_cap(store):
+    exp_id = _create_experiments(store, "item_cap")
+    queue = store.create_review_queue(exp_id, name="q", queue_type="custom")
+    _fill_queue(store, queue.queue_id, MAX_ITEMS_PER_QUEUE - 1)
+
+    with pytest.raises(MlflowException, match="999 of at most 1000 items") as exc:
+        store.add_items_to_review_queue(queue.queue_id, item_ids=["tr-a", "tr-b"])
+    _assert_error_code(exc, INVALID_PARAMETER_VALUE)
+    assert _count_items(store, queue.queue_id) == MAX_ITEMS_PER_QUEUE - 1
+
+    # The last free slot still fits, and re-adding items already in a full queue is a no-op.
+    store.add_items_to_review_queue(queue.queue_id, item_ids=["tr-a"])
+    store.add_items_to_review_queue(queue.queue_id, item_ids=["tr-a", "tr-fill-0"])
+    assert _count_items(store, queue.queue_id) == MAX_ITEMS_PER_QUEUE
+
+
+def test_add_traces_rejects_request_over_item_id_cap(store):
+    exp_id = _create_experiments(store, "item_id_cap")
+    queue = store.create_review_queue(exp_id, name="q", queue_type="custom")
+    item_ids = [f"tr-{i}" for i in range(MAX_ITEM_IDS_PER_ADD_REQUEST + 1)]
+
+    with pytest.raises(MlflowException, match="at most 100 items") as exc:
+        store.add_items_to_review_queue(queue.queue_id, item_ids=item_ids)
+    _assert_error_code(exc, INVALID_PARAMETER_VALUE)
+    assert _count_items(store, queue.queue_id) == 0
+
+    store.add_items_to_review_queue(
+        queue.queue_id, item_ids=item_ids[:MAX_ITEM_IDS_PER_ADD_REQUEST]
+    )
+    assert _count_items(store, queue.queue_id) == MAX_ITEM_IDS_PER_ADD_REQUEST
 
 
 def test_remove_traces(store):

@@ -34,7 +34,7 @@ import { getReviewQueuePageRoute } from './hooks/useReviewQueueSearchParams';
 import { useListReviewQueuesQuery } from './hooks/useListReviewQueuesQuery';
 import { useRemoveItemsFromReviewQueueMutation } from './hooks/useRemoveItemsFromReviewQueueMutation';
 import { DEFAULT_REVIEWER, useIsReviewerResolved, useReviewer } from './hooks/useReviewer';
-import type { ReviewQueue } from './types';
+import type { ReviewQueue, ReviewQueueItem } from './types';
 import type { TracesV4NotifyApi } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4Notifications';
 import Utils from '@mlflow/mlflow/src/common/utils/Utils';
 
@@ -48,6 +48,9 @@ const MAX_USER_MATCHES = 20;
 const DROPDOWN_WIDTH = 320;
 const LIST_MAX_HEIGHT = 280;
 const MAX_ASSIGNMENT_ITEMS = 100;
+// The server rejects an `items/add` request with more ids than this; keep in
+// sync with `MAX_ITEM_IDS_PER_ADD_REQUEST` in `mlflow/genai/review_queues/validation.py`.
+const MAX_ITEM_IDS_PER_ADD_REQUEST = 100;
 
 /**
  * Dropdown picker for routing one or more traces into review queues.
@@ -350,6 +353,18 @@ export const AddToReviewQueueDropdown = ({
       return next;
     });
 
+  // Sends the selection in sequential batches the server accepts and returns
+  // every attached item. If a later batch fails, earlier batches stay attached.
+  const addItemsInBatches = async (queueId: string) => {
+    const items: ReviewQueueItem[] = [];
+    for (let start = 0; start < itemIds.length; start += MAX_ITEM_IDS_PER_ADD_REQUEST) {
+      const batch = itemIds.slice(start, start + MAX_ITEM_IDS_PER_ADD_REQUEST);
+      const response = await addItemsToReviewQueueAsync({ queue_id: queueId, item_ids: batch });
+      items.push(...(response?.items ?? []));
+    }
+    return items;
+  };
+
   const toggleCustomQueue = async (queueId: string) => {
     if (busyIds.has(queueId) || !reviewerResolved || itemIds.length === 0) return;
     markBusy(queueId);
@@ -363,8 +378,8 @@ export const AddToReviewQueueDropdown = ({
           return next;
         });
       } else {
-        const attached = await addItemsToReviewQueueAsync({ queue_id: queueId, item_ids: itemIds });
-        const attachedIds = (attached?.items ?? []).map((item) => item.item_id);
+        const attached = await addItemsInBatches(queueId);
+        const attachedIds = attached.map((item) => item.item_id);
         if (attachedIds.length > 0) {
           setAttachments((previous) => ({ ...previous, [queueId]: { selection, itemIds: attachedIds } }));
         }
@@ -401,7 +416,7 @@ export const AddToReviewQueueDropdown = ({
           return next;
         });
       } else {
-        await addItemsToReviewQueueAsync({ queue_id: review_queue.queue_id, item_ids: itemIds });
+        await addItemsInBatches(review_queue.queue_id);
         setAddedUsers((prev) => new Set(prev).add(key));
         showSuccessToast(review_queue.queue_id);
       }

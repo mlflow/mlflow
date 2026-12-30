@@ -24,6 +24,7 @@ from mlflow.genai.judges import make_judge, optimizers
 from mlflow.genai.scorers import Safety, get_scorer, make_scorer_ensemble
 from mlflow.mcp.server import fn_wrapper, get_input_schema
 from mlflow.tracking._tracking_service.utils import _use_tracking_uri
+from mlflow.utils import get_results_from_paginated_fn
 
 
 @pytest.fixture
@@ -254,6 +255,21 @@ def test_integer_literal_review_input(experiment, monkeypatch):
         evaluate_scorer(experiment_id=experiment, scorer_name="quality", repeats=1)["agreement"]
         == 1
     )
+
+
+def test_align_queues_more_traces_than_one_add_request(experiment):
+    _register_scorer(experiment)
+    trace_ids = {_trace(index) for index in range(130)}
+    result = align_scorer(experiment_id=experiment, scorer_name="quality", max_traces=130)
+    assert result["status"] == "awaiting_labels"
+    queue = review_queues.get_review_queue(name="align-quality", experiment_id=experiment)
+    items = get_results_from_paginated_fn(
+        lambda limit, token: review_queues.list_review_queue_items(
+            queue.queue_id, max_results=limit, page_token=token
+        ),
+        100,
+    )
+    assert {item.item_id for item in items} == trace_ids
 
 
 def test_evaluate_caps_human_traces_and_counts_errors(experiment, model_calls):
