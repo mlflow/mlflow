@@ -146,7 +146,8 @@ def _labeled_traces(
             return client.search_traces(
                 locations=[experiment_id],
                 filter_string=f,
-                include_spans=True,
+                # The fallback search also matches unlabeled traces, so it skips their spans.
+                include_spans=len(filters) == 2,
                 max_results=SEARCH_TRACES_DEFAULT_MAX_RESULTS,
                 page_token=token,
             )
@@ -160,8 +161,10 @@ def _labeled_traces(
                 raise
             filters.pop(0)
             result = search(filters[0])
-        labeled = [t for t in result if _label(t, scorer_name) is not None]
-        return PagedList(labeled[:size], result.token)
+        labeled = [t for t in result if _label(t, scorer_name) is not None][:size]
+        if len(filters) == 1:
+            labeled = [client.get_trace(t.info.trace_id, display=False) for t in labeled]
+        return PagedList(labeled, result.token)
 
     return get_results_from_paginated_fn(page, SEARCH_TRACES_DEFAULT_MAX_RESULTS, max_traces)
 

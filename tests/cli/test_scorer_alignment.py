@@ -188,7 +188,7 @@ def test_labeled_traces_fall_back_when_server_rejects_feedback_filter(experiment
     filters = []
 
     def reject_feedback_filter(self, *args, **kwargs):
-        filters.append(kwargs["filter_string"])
+        filters.append((kwargs["filter_string"], kwargs["include_spans"]))
         if "feedback." in kwargs["filter_string"]:
             raise MlflowException("Invalid table name feedback", INVALID_PARAMETER_VALUE)
         return search(self, *args, **kwargs)
@@ -198,9 +198,10 @@ def test_labeled_traces_fall_back_when_server_rejects_feedback_filter(experiment
         experiment_id=experiment, scorer_name="quality", filter_string="tag.group = 'keep'"
     )
     assert {t.info.trace_id for t in traces} == labeled
+    assert all(t.data.spans for t in traces)
     assert filters == [
-        "feedback.`quality` IS NOT NULL AND tag.group = 'keep'",
-        "tag.group = 'keep'",
+        ("feedback.`quality` IS NOT NULL AND tag.group = 'keep'", True),
+        ("tag.group = 'keep'", False),
     ]
 
 
