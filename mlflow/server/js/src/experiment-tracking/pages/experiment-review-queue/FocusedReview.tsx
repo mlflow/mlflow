@@ -11,6 +11,7 @@ import {
   DesignSystemEventProviderComponentTypes,
   Drawer,
   Empty,
+  FormUI,
   Input,
   TableSkeleton,
   Tooltip,
@@ -26,12 +27,20 @@ import {
 import { GenAIMarkdownRenderer } from '../../../shared/web-shared/genai-markdown-renderer';
 import { FormattedMessage, useIntl } from 'react-intl';
 
+import { shouldEnableReviewQueueManagedParity } from '../../../common/utils/FeatureUtils';
 import Utils from '../../../common/utils/Utils';
 import { LabelSchemaInputRenderer } from '../../components/label-schemas';
 import type { LabelSchema, LabelSchemaValue } from '../../components/label-schemas';
 import { useCreateReviewAssessmentMutation } from './hooks/useCreateReviewAssessmentMutation';
 import { useTraceAssessmentsQuery } from './hooks/useTraceAssessmentsQuery';
-import { buildPrefilledAnswers, buildPrefilledRationales, buildPriorAssessmentIds, isAnswered } from './reviewAnswers';
+import {
+  buildPrefilledAnswers,
+  buildPrefilledRationales,
+  buildPriorAssessmentIds,
+  isAnswered,
+  validateAnswer,
+  type AnswerViolation,
+} from './reviewAnswers';
 import { StatusTag } from './ReviewQueueList';
 import { SegmentedProgressBar } from './SegmentedProgressBar';
 import type { ReviewQueueItem, ReviewStatus } from './types';
@@ -262,6 +271,51 @@ export const FocusedReview = ({
     name in editedRationales ? editedRationales[name] : (prefilledRationales[name] ?? '');
   const setRationale = (name: string, value: string) => setEditedRationales((prev) => ({ ...prev, [name]: value }));
 
+  const isManagedParityEnabled = shouldEnableReviewQueueManagedParity();
+  const violationFor = (schema: LabelSchema, value: LabelSchemaValue) =>
+    isManagedParityEnabled ? validateAnswer(schema.input, value) : undefined;
+  // Submit stays disabled while any answer breaks its question's constraints.
+  const hasViolation = schemas.some((s) => violationFor(s, valueFor(s.name)) !== undefined);
+  const violationMessage = (violation: AnswerViolation) => {
+    if (violation.kind === 'min') {
+      return intl.formatMessage(
+        {
+          defaultMessage: 'Must be at least {min}.',
+          description: 'Review focused view: a numeric answer is below the question minimum',
+        },
+        { min: violation.min },
+      );
+    }
+    if (violation.kind === 'max') {
+      return intl.formatMessage(
+        {
+          defaultMessage: 'Must be at most {max}.',
+          description: 'Review focused view: a numeric answer is above the question maximum',
+        },
+        { max: violation.max },
+      );
+    }
+    if (violation.kind === 'maxLength') {
+      return intl.formatMessage(
+        {
+          defaultMessage: 'Must be at most {maxLength} characters.',
+          description: 'Review focused view: a text answer is longer than the question allows',
+        },
+        { maxLength: violation.maxLength },
+      );
+    }
+    if (violation.kind === 'invalidType') {
+      return intl.formatMessage({
+        defaultMessage: 'Enter a valid answer.',
+        description: 'Review focused view: an answer does not match the question type',
+      });
+    }
+    return intl.formatMessage({
+      defaultMessage: 'Select a valid option.',
+      description: 'Review focused view: a categorical answer is not one of the question options',
+    });
+  };
+
   // A completed trace stays editable: the reviewer can revise their answers and
   // re-save without the trace leaving the "done" bucket (mirrors the review app,
   // where there is no reopen — you just edit a completed item). A declined trace
@@ -376,6 +430,10 @@ export const FocusedReview = ({
     // (answered) value, so this guard never fires on a question the button
     // considered answered.
     if (schemas.some((s) => isAnswered(prefilled[s.name]) && !isAnswered(effectiveValue(s.name)))) {
+      return;
+    }
+    // Defense in depth, like the guard above: never write an answer that breaks its question's constraints.
+    if (schemas.some((s) => violationFor(s, effectiveValue(s.name)) !== undefined)) {
       return;
     }
     // Every answered question is (re)written here; an unchanged answer
@@ -529,24 +587,33 @@ export const FocusedReview = ({
                 description="Review focused view: jump to the next pending trace"
               />
             </Button>
-            <Tooltip
-              componentId={`${CID}.exit-tooltip`}
-              content={intl.formatMessage({
-                defaultMessage: 'Exit review',
-                description: 'Review focused view: exit review button',
-              })}
-            >
-              <Button
-                componentId={`${CID}.back`}
-                type="tertiary"
-                icon={<CloseSmallIcon />}
-                aria-label={intl.formatMessage({
+            {isManagedParityEnabled ? (
+              <Button componentId={`${CID}.close`} onClick={() => navigateFromReview()}>
+                <FormattedMessage
+                  defaultMessage="Close review"
+                  description="Review focused view: close the review and return to the queue list"
+                />
+              </Button>
+            ) : (
+              <Tooltip
+                componentId={`${CID}.exit-tooltip`}
+                content={intl.formatMessage({
                   defaultMessage: 'Exit review',
                   description: 'Review focused view: exit review button',
                 })}
-                onClick={() => navigateFromReview()}
-              />
-            </Tooltip>
+              >
+                <Button
+                  componentId={`${CID}.back`}
+                  type="tertiary"
+                  icon={<CloseSmallIcon />}
+                  aria-label={intl.formatMessage({
+                    defaultMessage: 'Exit review',
+                    description: 'Review focused view: exit review button',
+                  })}
+                  onClick={() => navigateFromReview()}
+                />
+              </Tooltip>
+            )}
           </div>
         </div>
       </div>
@@ -690,6 +757,7 @@ export const FocusedReview = ({
               schemas.map((schema) => {
                 const v = valueFor(schema.name);
                 const answered = isAnswered(v);
+                const violation = violationFor(schema, v);
                 const unansweredColor = priorAnswersFetching ? 'var(--db-border-base)' : 'var(--db-caution-text)';
                 return (
                   <div key={schema.schema_id} css={{ display: 'flex', gap: 'var(--db-space-2)' }}>
@@ -731,7 +799,14 @@ export const FocusedReview = ({
                       <LabelSchemaInputRenderer
                         input={schema.input}
                         value={valueFor(schema.name)}
-                        onChange={(value) => {
+                        onChange={(changed) => {
+                          // The multi-select widget keeps selections it has no option for, so a
+                          // prior answer with a removed option could never be deselected.
+                          const categorical = schema.input.categorical;
+                          const value =
+                            isManagedParityEnabled && categorical?.multi_select && Array.isArray(changed)
+                              ? changed.filter((option) => categorical.options.includes(option))
+                              : changed;
                           setAnswer(schema.name, value);
                           if (
                             canReview &&
@@ -747,6 +822,9 @@ export const FocusedReview = ({
                         label={schema.name}
                         instruction={schema.instruction}
                       />
+                      {violation && !isDeclined && canReview && (
+                        <FormUI.Message type="error" message={violationMessage(violation)} />
+                      )}
                       {schema.enable_comment && (
                         <Input.TextArea
                           componentId={`${CID}.rationale`}
@@ -851,6 +929,7 @@ export const FocusedReview = ({
                     answeredCount === 0 ||
                     priorAnswersFetching ||
                     hasClearedPriorAnswer ||
+                    hasViolation ||
                     (isComplete && !hasEdits)
                   }
                   loading={isSubmitting || isSettingStatus}

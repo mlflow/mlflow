@@ -317,6 +317,22 @@ describe('AddToReviewQueueDropdown', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Select up to 100 traces to edit assignees.');
   });
 
+  it.each([
+    ['Relevance', 'rq-custom'],
+    ['Default queue', 'rq-default'],
+  ])('adds more than 100 selected traces to %s in batches of 100', async (name, queueId) => {
+    const traceIds = Array.from({ length: 130 }, (_, index) => `tr-${index}`);
+    renderDropdown({ open: true, traceIds });
+
+    fireEvent.click(screen.getByRole('checkbox', { name }));
+
+    await waitFor(() => expect(Utils.displayGlobalInfoNotification).toHaveBeenCalledTimes(1));
+    expect(mockAddItems.mock.calls).toEqual([
+      [{ queue_id: queueId, item_ids: traceIds.slice(0, 100) }],
+      [{ queue_id: queueId, item_ids: traceIds.slice(100) }],
+    ]);
+  });
+
   it('un-checking a queue removes the traces from it', async () => {
     renderDropdown({ open: true });
 

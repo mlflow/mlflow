@@ -17,7 +17,7 @@ import { normalizeUser } from './queuePermissions';
 // in mlflow/genai/review_queues/validation.py — the server rejects more, so the
 // picker gates selection at the limit the caller passes (the create modal reserves
 // one slot for the creator).
-export const MAX_ASSIGNED_USERS = 10;
+export const MAX_ASSIGNED_USERS = 16;
 
 // Unselected reviewers seeded into the list as defaults before the user searches;
 // the rest of the roster is reachable by name through the search box.

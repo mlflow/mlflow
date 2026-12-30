@@ -447,6 +447,10 @@
     "defaultMessage": "Cancel",
     "description": "Cancel-button text for the V4 traces bulk-delete modal"
   },
+  "/N7AwD": {
+    "defaultMessage": "Must be at least {min}.",
+    "description": "Review focused view: a numeric answer is below the question minimum"
+  },
   "/NF6sl": {
     "defaultMessage": "Use existing API key",
     "description": "Option to use existing API key"
@@ -9623,6 +9627,10 @@
     "defaultMessage": "Total",
     "description": "Label for total token usage"
   },
+  "QKj6ph": {
+    "defaultMessage": "Close review",
+    "description": "Review focused view: close the review and return to the queue list"
+  },
   "QL5BPA": {
     "defaultMessage": "{action} tool {name}",
     "description": "Aria label for expanding/collapsing a tool row"
@@ -11094,6 +11102,10 @@
   "UqGOOx": {
     "defaultMessage": "No API keys created",
     "description": "Empty state title for API keys list"
+  },
+  "UqRgaQ": {
+    "defaultMessage": "Must be at most {maxLength} characters.",
+    "description": "Review focused view: a text answer is longer than the question allows"
   },
   "Uqhamv": {
     "defaultMessage": "Ground truth values annotated to the trace",
@@ -12582,6 +12594,10 @@
   "Yy18iD": {
     "defaultMessage": "Add a custom expectation to this session.",
     "description": "Hint message prompting user to add a new expectation to a session"
+  },
+  "YzZ/N3": {
+    "defaultMessage": "Enter a valid answer.",
+    "description": "Review focused view: an answer does not match the question type"
   },
   "YzemxC": {
     "defaultMessage": "Create",
@@ -17967,6 +17983,10 @@
     "defaultMessage": "Value",
     "description": "Column title for value column in editable tags table view in MLflow"
   },
+  "oD/5HS": {
+    "defaultMessage": "Must be at most {max}.",
+    "description": "Review focused view: a numeric answer is above the question maximum"
+  },
   "oDwj2g": {
     "defaultMessage": "The relevance_to_query LLM judge determines whether the response is relevant to the input request.",
     "description": "Evaluation results > known type of evaluation result assessment > description of relevance judge."
@@ -18338,6 +18358,10 @@
   "pKpwfT": {
     "defaultMessage": "Delete",
     "description": "Confirm button for deleting a skill"
+  },
+  "pM4yiu": {
+    "defaultMessage": "Select a valid option.",
+    "description": "Review focused view: a categorical answer is not one of the question options"
   },
   "pMb1cg": {
     "defaultMessage": "Download {contentType} ({size})",

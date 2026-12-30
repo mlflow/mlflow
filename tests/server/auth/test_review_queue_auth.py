@@ -40,8 +40,8 @@ def _setup(
     )
     schema = SimpleNamespace(experiment_id="123")
     store = SimpleNamespace(
-        get_review_queue=lambda _qid: queue,
-        get_review_queue_by_name=lambda _exp, name: queue,
+        get_review_queue=lambda _qid, with_item_counts=True: queue,
+        get_review_queue_by_name=lambda _exp, name, with_item_counts=True: queue,
         get_label_schema=lambda _sid: schema,
     )
     monkeypatch.setattr(auth, "authenticate_request", lambda: SimpleNamespace(username=username))

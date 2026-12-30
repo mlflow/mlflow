@@ -17,6 +17,7 @@ from mlflow.genai.evaluation import evaluate
 from mlflow.genai.evaluation.comparison.paired_comparison import _compare_paired_values
 from mlflow.genai.evaluation.comparison.significance_tests import _bootstrap_mean_ci
 from mlflow.genai.judges.base import Judge
+from mlflow.genai.review_queues.validation import MAX_ITEM_IDS_PER_ADD_REQUEST
 from mlflow.genai.scorers.registry import get_scorer
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, RESOURCE_DOES_NOT_EXIST, ErrorCode
 from mlflow.store.entities import PagedList
@@ -103,7 +104,10 @@ def _queue_traces_for_review(
             schema_ids=[schema.schema_id],
             experiment_id=experiment_id,
         )
-    review_queues.add_items_to_review_queue(queue.queue_id, item_ids=trace_ids)
+    for start in range(0, len(trace_ids), MAX_ITEM_IDS_PER_ADD_REQUEST):
+        review_queues.add_items_to_review_queue(
+            queue.queue_id, item_ids=trace_ids[start : start + MAX_ITEM_IDS_PER_ADD_REQUEST]
+        )
     return (
         f"review queue {queue_name!r} ({queue.queue_id}); "
         f"open the Review tab of experiment {experiment_id}"

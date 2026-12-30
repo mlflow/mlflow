@@ -6237,7 +6237,10 @@ class SqlAlchemyStore(
         enable_comment=False,
     ):
         from mlflow.genai.label_schemas.label_schemas import LabelSchema, LabelSchemaType
-        from mlflow.genai.label_schemas.validation import validate_schema_for_create
+        from mlflow.genai.label_schemas.validation import (
+            MAX_LABEL_SCHEMAS_PER_EXPERIMENT,
+            validate_schema_for_create,
+        )
 
         validate_schema_for_create(
             name=name,
@@ -6264,6 +6267,21 @@ class SqlAlchemyStore(
                     f"Label schema with name '{name}' already exists for experiment "
                     f"'{experiment_id}'.",
                     error_code=RESOURCE_ALREADY_EXISTS,
+                )
+            schema_count = (
+                self
+                ._label_schema_query(session)
+                .filter(
+                    SqlLabelSchema.experiment_id == int(experiment_id),
+                    SqlLabelSchema.is_default == sqlalchemy.false(),
+                )
+                .count()
+            )
+            if schema_count >= MAX_LABEL_SCHEMAS_PER_EXPERIMENT:
+                raise MlflowException(
+                    f"An experiment can have at most {MAX_LABEL_SCHEMAS_PER_EXPERIMENT} "
+                    "label schemas besides the default question. Delete one to add another.",
+                    error_code=INVALID_PARAMETER_VALUE,
                 )
 
             schema_id = f"{SqlLabelSchema.LABEL_SCHEMA_ID_PREFIX}{uuid.uuid4().hex}"
@@ -6594,18 +6612,47 @@ class SqlAlchemyStore(
             schemas_by_queue[row.queue_id].append(row.schema_id)
         return schemas_by_queue
 
-    def _hydrate_review_queues(self, session, sql_queues):
+    def _load_item_counts_by_queue(self, session, queue_ids):
+        """Map queue_id -> (total, pending) item counts with one grouped COUNT."""
+        from mlflow.genai.review_queues import ReviewStatus
+
+        counts_by_queue = dict.fromkeys(queue_ids, (0, 0))
+        if not queue_ids:
+            return counts_by_queue
+        is_pending = SqlReviewQueueItem.status == str(ReviewStatus.PENDING)
+        rows = (
+            session
+            .query(
+                SqlReviewQueueItem.queue_id,
+                func.count(),
+                func.sum(case((is_pending, 1), else_=0)),
+            )
+            .filter(SqlReviewQueueItem.queue_id.in_(queue_ids))
+            .group_by(SqlReviewQueueItem.queue_id)
+            .all()
+        )
+        for queue_id, total, pending in rows:
+            # int(): some dialects (e.g. MySQL) return SUM as Decimal.
+            counts_by_queue[queue_id] = (int(total), int(pending))
+        return counts_by_queue
+
+    def _hydrate_review_queues(self, session, sql_queues, *, with_item_counts=False):
         """Convert queue rows to entities, batch-loading their association sets."""
         queue_ids = [q.queue_id for q in sql_queues]
         users_by_queue = self._load_users_by_queue(session, queue_ids)
         schemas_by_queue = self._load_schema_ids_by_queue(session, queue_ids)
-        return [
+        queues = [
             q.to_mlflow_entity(
                 users=users_by_queue[q.queue_id],
                 schema_ids=schemas_by_queue[q.queue_id],
             )
             for q in sql_queues
         ]
+        if with_item_counts:
+            counts_by_queue = self._load_item_counts_by_queue(session, queue_ids)
+            for queue in queues:
+                queue.total_item_count, queue.pending_item_count = counts_by_queue[queue.queue_id]
+        return queues
 
     def _validate_schema_ids_exist(self, session, experiment_id, schema_ids):
         """Raise INVALID_PARAMETER_VALUE if any schema id isn't in the experiment.
@@ -6644,7 +6691,11 @@ class SqlAlchemyStore(
         users=None,
         schema_ids=None,
     ):
-        from mlflow.genai.review_queues.validation import validate_queue_for_create
+        from mlflow.genai.review_queues import ReviewQueueType
+        from mlflow.genai.review_queues.validation import (
+            MAX_CUSTOM_QUEUES_PER_EXPERIMENT,
+            validate_queue_for_create,
+        )
 
         validated = validate_queue_for_create(
             name=name,
@@ -6689,6 +6740,23 @@ class SqlAlchemyStore(
                     "(names are case-insensitive).",
                     error_code=RESOURCE_ALREADY_EXISTS,
                 )
+            if validated.queue_type == ReviewQueueType.CUSTOM:
+                custom_queue_count = (
+                    self
+                    ._review_queue_query(session)
+                    .filter(
+                        SqlReviewQueue.experiment_id == int(experiment_id),
+                        SqlReviewQueue.queue_type == ReviewQueueType.CUSTOM.value,
+                    )
+                    .count()
+                )
+                if custom_queue_count >= MAX_CUSTOM_QUEUES_PER_EXPERIMENT:
+                    raise MlflowException(
+                        f"Experiment '{experiment_id}' has reached the maximum of "
+                        f"{MAX_CUSTOM_QUEUES_PER_EXPERIMENT} custom review queues. "
+                        "Delete a queue to create another.",
+                        error_code=INVALID_PARAMETER_VALUE,
+                    )
             try:
                 # SAVEPOINT around the add+flush so an IntegrityError rolls back
                 # just this insert (not the whole transaction) and leaves the
@@ -6769,7 +6837,10 @@ class SqlAlchemyStore(
                 raise
             # Lost the create race (or the queue already existed): return the
             # single existing user queue, keeping the call idempotent.
-            existing = self.get_review_queue_by_name(experiment_id, name=name)
+            # Like create's response, leave the item counts unset.
+            existing = self.get_review_queue_by_name(
+                experiment_id, name=name, with_item_counts=False
+            )
             if ReviewQueueType(existing.queue_type) != ReviewQueueType.USER:
                 # A custom queue squatting on this user's name — don't hand it
                 # back as if it were the user's personal queue.
@@ -6780,12 +6851,14 @@ class SqlAlchemyStore(
                 ) from e
             return existing
 
-    def get_review_queue(self, queue_id):
+    def get_review_queue(self, queue_id, *, with_item_counts=True):
         with self.ManagedSessionMaker() as session:
             sql_queue = self._get_sql_review_queue(session, queue_id)
-            return self._hydrate_review_queues(session, [sql_queue])[0]
+            return self._hydrate_review_queues(
+                session, [sql_queue], with_item_counts=with_item_counts
+            )[0]
 
-    def get_review_queue_by_name(self, experiment_id, *, name):
+    def get_review_queue_by_name(self, experiment_id, *, name, with_item_counts=True):
         with self.ManagedSessionMaker() as session:
             self._validate_experiment_exists(session, experiment_id)
             sql_queue = (
@@ -6803,7 +6876,9 @@ class SqlAlchemyStore(
                     f"Review queue with name '{name}' not found for experiment '{experiment_id}'.",
                     error_code=RESOURCE_DOES_NOT_EXIST,
                 )
-            return self._hydrate_review_queues(session, [sql_queue])[0]
+            return self._hydrate_review_queues(
+                session, [sql_queue], with_item_counts=with_item_counts
+            )[0]
 
     def list_review_queues(
         self, experiment_id, *, user=None, item_id=None, max_results=None, page_token=None
@@ -6852,7 +6927,9 @@ class SqlAlchemyStore(
             if len(results) > max_results:
                 results = results[:max_results]
                 next_token = SearchUtils.create_page_token(offset + max_results)
-            return PagedList(self._hydrate_review_queues(session, results), next_token)
+            return PagedList(
+                self._hydrate_review_queues(session, results, with_item_counts=True), next_token
+            )
 
     def update_review_queue(
         self, queue_id, *, users=None, schema_ids=None, name=None, new_owner=None
@@ -6983,12 +7060,20 @@ class SqlAlchemyStore(
     def add_items_to_review_queue(self, queue_id, *, item_ids, item_type="trace"):
         from mlflow.genai.review_queues import ReviewStatus
         from mlflow.genai.review_queues.validation import (
+            MAX_ITEM_IDS_PER_ADD_REQUEST,
+            MAX_ITEMS_PER_QUEUE,
             coerce_item_type,
             validate_item_ids_for_attach,
         )
 
         coerced_item_type = coerce_item_type(item_type)
         normalized_item_ids = validate_item_ids_for_attach(item_ids)
+        if len(normalized_item_ids) > MAX_ITEM_IDS_PER_ADD_REQUEST:
+            raise MlflowException(
+                f"A request can add at most {MAX_ITEM_IDS_PER_ADD_REQUEST} items to a review "
+                f"queue; got {len(normalized_item_ids)}. Send fewer items per request.",
+                error_code=INVALID_PARAMETER_VALUE,
+            )
 
         with self.ManagedSessionMaker(read_only=False) as session:
             sql_queue = self._get_sql_review_queue(session, queue_id, for_update=True)
@@ -7003,6 +7088,20 @@ class SqlAlchemyStore(
                 )
                 .all()
             }
+            # Re-adding items already in the queue is idempotent, so only new ids count.
+            if new_count := len(normalized_item_ids) - len(existing_item_ids):
+                current_count = (
+                    session
+                    .query(func.count(SqlReviewQueueItem.item_id))
+                    .filter(SqlReviewQueueItem.queue_id == sql_queue.queue_id)
+                    .scalar()
+                )
+                if current_count + new_count > MAX_ITEMS_PER_QUEUE:
+                    raise MlflowException(
+                        f"Review queue '{sql_queue.queue_id}' has {current_count} of at most "
+                        f"{MAX_ITEMS_PER_QUEUE} items; cannot add {new_count} more.",
+                        error_code=INVALID_PARAMETER_VALUE,
+                    )
 
             now_ms = get_current_time_millis()
             for item_id in normalized_item_ids:
