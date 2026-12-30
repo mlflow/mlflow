@@ -849,7 +849,12 @@ def test_uc_trace_inlines_explicit_attachment():
     assert span.outputs["image"] == PNG_DATA_URI
     assert len(span._attachments) == 0
     mock_warning.assert_called_once()
-    assert "Unity Catalog" in mock_warning.call_args[0][0]
+    message = mock_warning.call_args[0][0]
+    assert "Unity Catalog" in message
+    assert (
+        "call `mlflow.tracing.enable_attachments()`. This fails if trace attachments aren't "
+        "available in your workspace yet."
+    ) in message
 
 
 def test_uc_trace_explicit_attachment_over_size_limit_is_discarded(monkeypatch):

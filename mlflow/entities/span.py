@@ -1247,7 +1247,8 @@ class LiveSpan(Span):
                 "This Unity Catalog trace's experiment has no attachment volume to store media "
                 "in, so the "
                 f"{attachment.content_type} attachment {outcome}. To store media in a volume, "
-                "call `mlflow.tracing.enable_attachments()`."
+                "call `mlflow.tracing.enable_attachments()`. This fails if trace attachments "
+                "aren't available in your workspace yet."
             )
             encoded = _encode_bytes_to_base64(attachment.content_bytes)
             return f"data:{attachment.content_type};base64,{encoded}"
