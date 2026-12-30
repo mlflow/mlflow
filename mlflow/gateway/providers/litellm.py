@@ -17,6 +17,9 @@ from mlflow.utils.validation import GATEWAY_DESTINATION_KEYS, GATEWAY_REGION_KEY
 # the server's filesystem. They belong to endpoint configuration, never inference payloads.
 # The ``oauth_*`` keys switch on litellm's client-credentials flow, which posts to a token
 # endpoint before the model call and replaces the configured API key with the token it returns.
+# The ``anthropic_*`` and ``openai_*`` workload identity federation keys switch on litellm's
+# token exchange, which reads the assertion or client secret from the server's environment or
+# filesystem and mints the token that replaces the configured key.
 _LITELLM_CREDENTIAL_KEYS = frozenset({
     "aws_access_key_id",
     "aws_secret_access_key",
@@ -33,6 +36,26 @@ _LITELLM_CREDENTIAL_KEYS = frozenset({
     "oauth_client_id",
     "oauth_client_secret",
     "oauth_scope",
+    "anthropic_disable_workload_identity_federation",
+    "anthropic_federation_rule_id",
+    "anthropic_federation_workspace_id",
+    "anthropic_organization_id",
+    "anthropic_service_account_id",
+    "anthropic_identity_source",
+    "anthropic_identity_token",
+    "anthropic_identity_token_file",
+    "anthropic_issuer_url",
+    "anthropic_issuer_subject",
+    "anthropic_issuer_audience",
+    "anthropic_issuer_ttl_seconds",
+    "anthropic_issuer_signing_key_ref",
+    "anthropic_keycloak_client_id",
+    "anthropic_keycloak_auth_method",
+    "anthropic_keycloak_client_secret_ref",
+    "anthropic_keycloak_scope",
+    "openai_identity_provider_id",
+    "openai_identity_token_file",
+    "openai_service_account_id",
 })
 
 
