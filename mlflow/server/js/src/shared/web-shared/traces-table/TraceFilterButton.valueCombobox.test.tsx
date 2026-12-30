@@ -11,7 +11,7 @@ const FIELDS: FilterFieldDef[] = [
   {
     id: 'session',
     label: 'Session',
-    operators: [FilterOp.EQUALS, FilterOp.NOT_EQUALS],
+    operators: [FilterOp.EQUALS, FilterOp.NOT_EQUALS, FilterOp.IN],
     valueInput: 'combobox',
     options: [
       { value: 'session-1', label: 'session-1' },
@@ -99,5 +99,25 @@ describe('TraceFilterButton combobox value input', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Apply filters' }));
 
     expect(onChange).toHaveBeenCalledWith([{ field: 'tag', operator: FilterOp.EQUALS, value: 'prod', key: 'env' }]);
+  });
+
+  test('IN picks several values, including a typed one, and applies them as a list', async () => {
+    const onChange = jest.fn();
+    renderButton(onChange);
+    await userEvent.click(screen.getByRole('button', { name: /Filters/ }));
+
+    await userEvent.click(await screen.findByRole('combobox', { name: /Filter operator/ }));
+    await userEvent.click(await screen.findByRole('option', { name: 'IN' }));
+    await userEvent.click(await screen.findByRole('combobox', { name: 'Values (match case)' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'session-1' }));
+    await userEvent.click(screen.getByRole('option', { name: 'session-2' }));
+    await userEvent.click(screen.getByRole('option', { name: 'session-1' }));
+    await slowlyTypeEachKey(screen.getByRole('searchbox'), 'session-9');
+    await userEvent.click(await screen.findByRole('option', { name: 'Use "session-9"' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Apply filters' }));
+
+    expect(onChange).toHaveBeenCalledWith([
+      { field: 'session', operator: FilterOp.IN, value: '', values: ['session-2', 'session-9'] },
+    ]);
   });
 });

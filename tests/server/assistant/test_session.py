@@ -76,10 +76,12 @@ def test_session_serialization():
     session.set_pending_message("user", "Pending")
     session.update_context({"trace_id": "tr-123"})
     session.provider_session_id = "provider-session-456"
+    session.workspace = "team-a"
 
     data = session.to_dict()
     restored = Session.from_dict(data)
 
+    assert restored.workspace == "team-a"
     assert len(restored.messages) == 2
     assert restored.messages[0].content == "Hello"
     assert restored.messages[1].content == "Hi"
@@ -96,6 +98,7 @@ def test_session_serialization_with_no_pending_message():
     restored = Session.from_dict(data)
 
     assert restored.pending_message is None
+    assert restored.workspace is None
     assert len(restored.messages) == 1
 
 
@@ -424,3 +427,162 @@ def test_reaping_a_sandbox_home_does_not_extend_its_session(monkeypatch, tmp_pat
     assert session_module.reap_stale_sandbox_homes() == 1
     assert SessionManager.load(_VALID_SID).provider_session_id is None
     assert session_file.stat().st_mtime == before
+
+
+@_POSIX_ONLY
+def test_save_creates_a_private_session_dir(monkeypatch, tmp_path):
+    import mlflow.server.assistant.session as session_module
+
+    session_dir = tmp_path / "sessions"
+    monkeypatch.setattr(session_module, "SESSION_DIR", session_dir)
+    SessionManager.save(_VALID_SID, SessionManager.create())
+    assert session_dir.stat().st_mode & 0o777 == 0o700
+
+
+@_POSIX_ONLY
+def test_save_tightens_a_preexisting_session_dir(monkeypatch, tmp_path):
+    import mlflow.server.assistant.session as session_module
+
+    session_dir = tmp_path / "sessions"
+    session_dir.mkdir()
+    session_dir.chmod(0o755)
+    monkeypatch.setattr(session_module, "SESSION_DIR", session_dir)
+    SessionManager.save(_VALID_SID, SessionManager.create())
+    assert session_dir.stat().st_mode & 0o777 == 0o700
+
+
+@_POSIX_ONLY
+@pytest.mark.parametrize("mode", [0o777, 0o770, 0o702])
+def test_session_dir_writable_by_others_is_refused(monkeypatch, tmp_path, mode):
+    import mlflow.server.assistant.session as session_module
+
+    session_dir = tmp_path / "sessions"
+    session_dir.mkdir()
+    planted = tmp_path / "planted.json"
+    planted.write_text('{"owner": "alice"}')
+    (session_dir / f"{_VALID_SID}.json").symlink_to(planted)
+    victim = tmp_path / "victim"
+    victim.write_text("original")
+    (session_dir / f"{_VALID_SID}.process.json").symlink_to(victim)
+    session_dir.chmod(mode)
+    monkeypatch.setattr(session_module, "SESSION_DIR", session_dir)
+
+    with pytest.raises(PermissionError, match="writable by other users"):
+        SessionManager.load(_VALID_SID)
+    with pytest.raises(PermissionError, match="writable by other users"):
+        SessionManager.save(_VALID_SID, SessionManager.create())
+    with pytest.raises(PermissionError, match="writable by other users"):
+        session_module.save_process_pid(_VALID_SID, 123)
+    assert session_module.reap_stale_sessions() == 0
+    assert session_module.reap_stale_sandbox_homes() == 0
+    assert victim.read_text() == "original"
+    assert session_dir.stat().st_mode & 0o777 == mode
+
+
+@_POSIX_ONLY
+def test_reapers_skip_an_inaccessible_session_dir_owned_by_another_user(monkeypatch, tmp_path):
+    import mlflow.server.assistant.session as session_module
+
+    session_dir = tmp_path / "sessions"
+    (session_dir / "sandbox-home").mkdir(parents=True)
+    monkeypatch.setattr(session_module, "SESSION_DIR", session_dir)
+    monkeypatch.setattr(os, "geteuid", lambda: session_dir.stat().st_uid + 1)
+    session_dir.chmod(0o000)
+    try:
+        assert session_module.reap_stale_sandbox_homes() == 0
+        assert session_module.reap_stale_sessions() == 0
+    finally:
+        session_dir.chmod(0o700)
+
+
+@_POSIX_ONLY
+def test_session_dir_owned_by_another_user_is_refused(monkeypatch, tmp_path):
+    import mlflow.server.assistant.session as session_module
+
+    session_dir = tmp_path / "sessions"
+    session_dir.mkdir()
+    (session_dir / f"{_VALID_SID}.json").write_text('{"owner": "alice"}')
+    monkeypatch.setattr(session_module, "SESSION_DIR", session_dir)
+    monkeypatch.setattr(os, "geteuid", lambda: session_dir.stat().st_uid + 1)
+
+    with pytest.raises(PermissionError, match="not a directory owned by the current user"):
+        SessionManager.load(_VALID_SID)
+    with pytest.raises(PermissionError, match="not a directory owned by the current user"):
+        SessionManager.save(_VALID_SID, SessionManager.create())
+    with pytest.raises(PermissionError, match="not a directory owned by the current user"):
+        session_module.save_process_pid(_VALID_SID, 123)
+    with pytest.raises(PermissionError, match="not a directory owned by the current user"):
+        session_module.get_session_sandbox_home(_VALID_SID)
+    assert session_module.reap_stale_sessions() == 0
+
+
+@_POSIX_ONLY
+def test_session_dir_symlink_is_refused(monkeypatch, tmp_path):
+    import mlflow.server.assistant.session as session_module
+
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    session_dir = tmp_path / "sessions"
+    session_dir.symlink_to(target)
+    monkeypatch.setattr(session_module, "SESSION_DIR", session_dir)
+
+    with pytest.raises(PermissionError, match="not a directory owned by the current user"):
+        SessionManager.save(_VALID_SID, SessionManager.create())
+    assert list(target.iterdir()) == []
+
+
+@_POSIX_ONLY
+def test_sandbox_home_base_writable_by_others_is_refused(monkeypatch, tmp_path):
+    import mlflow.server.assistant.session as session_module
+
+    session_dir = tmp_path / "sessions"
+    base = session_dir / "sandbox-home"
+    base.mkdir(parents=True)
+    session_dir.chmod(0o755)
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    victim.chmod(0o755)
+    (base / _VALID_SID).symlink_to(victim)
+    old_time = time.time() - 48 * 60 * 60
+    os.utime(base / _VALID_SID, (old_time, old_time), follow_symlinks=False)
+    base.chmod(0o775)
+    monkeypatch.setattr(session_module, "SESSION_DIR", session_dir)
+
+    with pytest.raises(PermissionError, match="writable by other users"):
+        session_module.get_session_sandbox_home(_VALID_SID)
+    assert session_module.reap_stale_sandbox_homes() == 0
+    assert victim.stat().st_mode & 0o777 == 0o755
+    assert base.stat().st_mode & 0o777 == 0o775
+
+
+@_POSIX_ONLY
+def test_sandbox_home_symlink_is_refused(monkeypatch, tmp_path):
+    import mlflow.server.assistant.session as session_module
+
+    session_dir = tmp_path / "sessions"
+    base = session_dir / "sandbox-home"
+    base.mkdir(parents=True)
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    victim.chmod(0o755)
+    (base / _VALID_SID).symlink_to(victim)
+    monkeypatch.setattr(session_module, "SESSION_DIR", session_dir)
+
+    with pytest.raises(PermissionError, match="not a directory owned by the current user"):
+        session_module.get_session_sandbox_home(_VALID_SID)
+    assert victim.stat().st_mode & 0o777 == 0o755
+
+
+@_POSIX_ONLY
+def test_sandbox_home_base_is_tightened(monkeypatch, tmp_path):
+    import mlflow.server.assistant.session as session_module
+
+    session_dir = tmp_path / "sessions"
+    base = session_dir / "sandbox-home"
+    base.mkdir(parents=True)
+    base.chmod(0o755)
+    monkeypatch.setattr(session_module, "SESSION_DIR", session_dir)
+
+    session_module.get_session_sandbox_home(_VALID_SID)
+
+    assert base.stat().st_mode & 0o777 == 0o700

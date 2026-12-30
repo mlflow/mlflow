@@ -1,13 +1,27 @@
 import json
+import os
+import sqlite3
 import time
+import uuid
 from unittest import mock
 
 import pytest
+import sqlalchemy
+from opentelemetry.proto.trace.v1.trace_pb2 import Span as OTelProtoSpan
+from sqlalchemy.dialects import mssql, sqlite
 
 from mlflow.entities.dataset_record import DatasetRecord
+from mlflow.entities.span import Span
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, ErrorCode
-from mlflow.store.tracking.dbmodels.models import SqlEvaluationDatasetRecord
+from mlflow.store.db.db_types import SQLITE
+from mlflow.store.tracking.dbmodels.models import SqlEntityAssociation, SqlEvaluationDatasetRecord
+from mlflow.store.tracking.sqlalchemy_store import (
+    _MAX_BOUND_EXPERIMENT_IDS,
+    _dataset_link_experiment_predicate,
+    _sqlite_packed_id_select,
+)
+from mlflow.tracing.utils.otlp import _set_otel_proto_anyvalue
 from mlflow.utils import mlflow_tags
 
 from tests.store.tracking.sqlalchemy_store.conftest import (
@@ -290,6 +304,38 @@ def test_dataset_search_name_in(store, filter_string, expected_names):
     assert [dataset.name for dataset in results] == expected_names
 
 
+@pytest.mark.parametrize(
+    ("filter_string", "expected_names"),
+    [
+        ("name in ('dataset-a', 'dataset-c')", ["dataset-a", "dataset-c"]),
+        ("name like 'dataset-%'", ["dataset-a", "dataset-b", "dataset-c"]),
+        ("name ilike 'DATASET-A%'", ["dataset-a"]),
+        ("tags.stage like 'valid%'", ["dataset-a", "dataset-b"]),
+        ("tags.stage ilike 'TRAIN%'", ["dataset-c"]),
+    ],
+)
+def test_dataset_search_lowercase_comparators(store, filter_string, expected_names):
+    for name, stage in [
+        ("dataset-a", "validation"),
+        ("dataset-b", "validation"),
+        ("dataset-c", "training"),
+    ]:
+        store.create_dataset(name=name, tags={"stage": stage})
+
+    results = store.search_datasets(filter_string=filter_string, order_by=["name ASC"])
+    assert [dataset.name for dataset in results] == expected_names
+
+
+@pytest.mark.parametrize("key", ["env", "mlflow.team", "space key", "dash-key"])
+def test_dataset_search_backticked_tag_key(store, key):
+    store.create_dataset(name="dataset-a", tags={key: "a"})
+    store.create_dataset(name="dataset-b", tags={key: "b"})
+
+    results = store.search_datasets(filter_string=f"tags.`{key}` = 'a'")
+
+    assert [dataset.name for dataset in results] == ["dataset-a"]
+
+
 @pytest.mark.parametrize("comparator", ["=", "!=", "LIKE", "ILIKE"])
 @pytest.mark.parametrize("names", ["('dataset-a')", "('dataset-a', 'dataset-b')"])
 def test_dataset_search_name_list_requires_in(store, comparator, names):
@@ -325,6 +371,202 @@ def test_dataset_search_name_in_with_experiment_filter_and_pagination(store):
     page2 = store.search_datasets(**search_args, page_token=page1.token)
     assert [dataset.name for dataset in page2] == ["dataset-d"]
     assert page2.token is None
+
+
+def test_dataset_search_allowed_experiment_ids_apply_before_pagination(store):
+    exp_a, exp_b, exp_c = _create_experiments(store, ["exp-a", "exp-b", "exp-c"])
+    for name, experiment_ids in [
+        ("dataset-a", [exp_a, exp_b]),
+        ("dataset-b", [exp_a]),
+        ("dataset-c", [exp_a, exp_b]),
+        ("dataset-d", [exp_a, exp_c]),
+        ("dataset-e", [exp_a, exp_b]),
+    ]:
+        store.create_dataset(name=name, experiment_ids=experiment_ids)
+
+    search_args = {
+        "experiment_ids": [exp_a],
+        "max_results": 1,
+        "order_by": ["name ASC"],
+        "allowed_experiment_ids": [exp_a, exp_c],
+    }
+    page1 = store.search_datasets(**search_args)
+    assert [dataset.name for dataset in page1] == ["dataset-b"]
+    assert page1.token is not None
+
+    # dataset-e matches and sorts after dataset-d, but it is linked to an experiment that is
+    # not allowed, so no page follows.
+    page2 = store.search_datasets(**search_args, page_token=page1.token)
+    assert [dataset.name for dataset in page2] == ["dataset-d"]
+    assert page2.token is None
+
+
+@pytest.mark.parametrize(
+    ("allowed", "expected_names"),
+    [
+        (None, ["dataset-a", "dataset-b", "dataset-c"]),
+        (["a", "b", "c"], ["dataset-a", "dataset-b", "dataset-c"]),
+        (["a", "b"], ["dataset-a", "dataset-b"]),
+        (["a"], ["dataset-a"]),
+        # Every dataset in the search scope is linked to an experiment outside the list.
+        (["b", "c"], []),
+        ([], []),
+    ],
+)
+def test_dataset_search_allowed_experiment_ids(store, allowed, expected_names):
+    experiments = dict(zip("abc", _create_experiments(store, ["exp-a", "exp-b", "exp-c"])))
+    for name, keys in [
+        ("dataset-a", "a"),
+        ("dataset-b", "ab"),
+        ("dataset-c", "abc"),
+        ("dataset-other", "b"),
+    ]:
+        store.create_dataset(name=name, experiment_ids=[experiments[key] for key in keys])
+
+    results = store.search_datasets(
+        experiment_ids=[experiments["a"]],
+        order_by=["name ASC"],
+        allowed_experiment_ids=(None if allowed is None else [experiments[key] for key in allowed]),
+    )
+    assert [dataset.name for dataset in results] == expected_names
+
+
+def test_dataset_search_with_more_allowed_experiment_ids_than_sql_server_parameters(store):
+    exp_a, exp_b = _create_experiments(store, ["exp-a", "exp-b"])
+    store.create_dataset(name="dataset-a", experiment_ids=[exp_a])
+    store.create_dataset(name="dataset-b", experiment_ids=[exp_a, exp_b])
+    # SQL Server rejects a statement with more than 2,100 parameters.
+    other_ids = [str(10**9 + index) for index in range(2200)]
+
+    results = store.search_datasets(
+        experiment_ids=[exp_a],
+        max_results=1,
+        order_by=["name ASC"],
+        allowed_experiment_ids=[exp_a, *other_ids],
+    )
+    assert [dataset.name for dataset in results] == ["dataset-a"]
+    assert results.token is None
+
+    results = store.search_datasets(
+        experiment_ids=[exp_a],
+        order_by=["name ASC"],
+        allowed_experiment_ids=[*other_ids, exp_b, exp_a],
+    )
+    assert [dataset.name for dataset in results] == ["dataset-a", "dataset-b"]
+
+
+def _restrict_like_old_sqlite(dbapi_connection, connection_record):
+    # SQLite before 3.32 allows 999 variables per statement, and its JSON functions are
+    # optional before 3.38. MLflow supports SQLite 3.31.
+    def deny_json(action, arg1, arg2, database, source):
+        if any(isinstance(arg, str) and arg.lower().startswith("json") for arg in (arg1, arg2)):
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    dbapi_connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)
+    dbapi_connection.set_authorizer(deny_json)
+
+
+def test_dataset_search_allowed_experiment_ids_work_on_old_sqlite(store):
+    if store.db_type != SQLITE:
+        pytest.skip("The variable limit and optional JSON functions are specific to SQLite")
+
+    exp_a, exp_b = _create_experiments(store, ["exp-a", "exp-b"])
+    store.create_dataset(name="dataset-a", experiment_ids=[exp_a])
+    store.create_dataset(name="dataset-b", experiment_ids=[exp_a, exp_b])
+    other_ids = [str(10**9 + index) for index in range(999)]
+
+    sqlalchemy.event.listen(store.engine, "connect", _restrict_like_old_sqlite)
+    # Drop pooled connections so the searches run on restricted ones.
+    store.engine.dispose()
+    try:
+        without_exp_b = store.search_datasets(
+            experiment_ids=[exp_a],
+            max_results=1,
+            order_by=["name ASC"],
+            allowed_experiment_ids=[exp_a, *other_ids],
+        )
+        with_exp_b = store.search_datasets(
+            experiment_ids=[exp_a],
+            order_by=["name ASC"],
+            allowed_experiment_ids=[*other_ids, exp_b, exp_a],
+        )
+    finally:
+        sqlalchemy.event.remove(store.engine, "connect", _restrict_like_old_sqlite)
+        store.engine.dispose()
+
+    assert [dataset.name for dataset in without_exp_b] == ["dataset-a"]
+    assert without_exp_b.token is None
+    assert [dataset.name for dataset in with_exp_b] == ["dataset-a", "dataset-b"]
+
+
+@pytest.mark.parametrize("size", [0, 1, 99, 100, 101, 2500])
+def test_sqlite_packed_id_select_returns_the_ids(size):
+    ids = ["", "1,2", "a'b", " padded ", "0004abcd", "%_", "日本語", "x" * 36]
+    ids += [str(index) for index in range(size)]
+    engine = sqlalchemy.create_engine("sqlite://")
+    sqlalchemy.event.listen(engine, "connect", _restrict_like_old_sqlite)
+    with engine.connect() as connection:
+        rows = connection.execute(_sqlite_packed_id_select(ids)).all()
+    engine.dispose()
+
+    assert sorted(row[0] for row in rows) == sorted(ids)
+
+
+@pytest.mark.parametrize(
+    ("dialect", "marker"),
+    [(mssql.dialect(), "OPENJSON"), (sqlite.dialect(), "RECURSIVE")],
+)
+@pytest.mark.parametrize("size", [_MAX_BOUND_EXPERIMENT_IDS, _MAX_BOUND_EXPERIMENT_IDS + 1, 2500])
+def test_allowed_experiment_ids_use_bounded_parameters(dialect, marker, size):
+    experiment_ids = [str(index) for index in range(size)]
+    query = sqlalchemy.select(SqlEntityAssociation.source_id).where(
+        ~_dataset_link_experiment_predicate(experiment_ids, dialect.name)
+    )
+    compiled = query.compile(dialect=dialect, compile_kwargs={"render_postcompile": True})
+
+    assert (marker in str(compiled)) is (size > _MAX_BOUND_EXPERIMENT_IDS)
+    assert len(compiled.params) <= _MAX_BOUND_EXPERIMENT_IDS
+
+
+def test_search_dataset_experiment_ids(store):
+    exp_a, exp_b, exp_c, exp_d = _create_experiments(store, ["exp-a", "exp-b", "exp-c", "exp-d"])
+    for name, experiment_ids in [
+        ("dataset-a", [exp_a]),
+        ("dataset-b", [exp_a, exp_b]),
+        ("other-c", [exp_a, exp_c]),
+        ("dataset-d", [exp_d]),
+    ]:
+        store.create_dataset(
+            name=name,
+            tags={"tagged": str(name == "other-c")},
+            experiment_ids=experiment_ids,
+        )
+
+    assert set(store.search_dataset_experiment_ids(experiment_ids=[exp_a])) == {
+        exp_a,
+        exp_b,
+        exp_c,
+    }
+    # Only the experiments of the datasets that the filter matches.
+    assert set(
+        store.search_dataset_experiment_ids(
+            experiment_ids=[exp_a], filter_string="name LIKE 'dataset-%'"
+        )
+    ) == {exp_a, exp_b}
+    assert set(
+        store.search_dataset_experiment_ids(
+            experiment_ids=[exp_a], filter_string="tags.tagged = 'True'"
+        )
+    ) == {exp_a, exp_c}
+    assert set(store.search_dataset_experiment_ids(experiment_ids=[exp_b])) == {exp_a, exp_b}
+    assert (
+        store.search_dataset_experiment_ids(
+            experiment_ids=[exp_a], filter_string="name = 'missing'"
+        )
+        == []
+    )
+    assert set(store.search_dataset_experiment_ids()) == {exp_a, exp_b, exp_c, exp_d}
 
 
 def test_dataset_search_rejects_non_integer_time_filter(store):
@@ -458,6 +700,109 @@ def test_dataset_schema_and_profile_incremental_updates(store):
     assert schema2["expectations"]["relevance"] == "float"
 
     assert profile2["num_records"] == 2
+
+
+@pytest.mark.parametrize(
+    ("scalar_output", "scalar_type"),
+    [
+        ("answer", "string"),
+        ("", "string"),
+        (0, "integer"),
+        (False, "boolean"),
+        (0.0, "float"),
+        ([], "array"),
+    ],
+)
+@pytest.mark.parametrize("upsert_mode", ["batch", "insert", "update"])
+def test_dataset_schema_scalar_to_structured_outputs(
+    store, scalar_output, scalar_type, upsert_mode
+):
+    dataset = store.create_dataset(name="scalar_to_structured")
+    initial_record = {"inputs": {"id": 1}, "outputs": scalar_output}
+    structured_output = {"answer": "structured", "string": True, "integer": 2, "array": []}
+    structured_record = {
+        "inputs": {"id": 1 if upsert_mode == "update" else 2},
+        "outputs": structured_output,
+    }
+
+    if upsert_mode == "batch":
+        result = store.upsert_dataset_records(
+            dataset.dataset_id, [initial_record, structured_record]
+        )
+        assert result == {"inserted": 2, "updated": 0}
+    else:
+        store.upsert_dataset_records(dataset.dataset_id, [initial_record])
+        assert json.loads(store.get_dataset(dataset.dataset_id).schema)["outputs"] == scalar_type
+        result = store.upsert_dataset_records(dataset.dataset_id, [structured_record])
+        expected_result = (
+            {"inserted": 0, "updated": 1}
+            if upsert_mode == "update"
+            else {"inserted": 1, "updated": 0}
+        )
+        assert result == expected_result
+
+    updated_dataset = store.get_dataset(dataset.dataset_id)
+    assert json.loads(updated_dataset.schema)["outputs"] == {
+        "answer": "string",
+        "string": "boolean",
+        "integer": "integer",
+        "array": "array",
+    }
+    records, _ = store._load_dataset_records(dataset.dataset_id)
+    outputs_by_id = {record.inputs["id"]: record.outputs for record in records}
+    expected_outputs = {structured_record["inputs"]["id"]: structured_output}
+    if upsert_mode != "update":
+        expected_outputs[1] = scalar_output
+    assert outputs_by_id == expected_outputs
+    assert json.loads(updated_dataset.profile) == {"num_records": len(expected_outputs)}
+
+
+@pytest.mark.parametrize(
+    ("outputs", "expected_schema"),
+    [
+        (["answer", {"string": True}], {"string": "boolean"}),
+        (["answer", {}], {}),
+        ([{"answer": "first"}, "scalar", {"score": 1}], {"answer": "string", "score": "integer"}),
+        ([{"answer": "first"}, {"answer": 1}], {"answer": "string"}),
+        (["answer", None], "string"),
+    ],
+)
+def test_dataset_output_schema_merging(store, outputs, expected_schema):
+    dataset = store.create_dataset(name="output_schema_merging")
+    store.upsert_dataset_records(
+        dataset.dataset_id,
+        [{"inputs": {"id": index}, "outputs": output} for index, output in enumerate(outputs)],
+    )
+    assert json.loads(store.get_dataset(dataset.dataset_id).schema)["outputs"] == expected_schema
+
+
+@pytest.mark.parametrize(
+    ("record_patch", "expected_output", "expected_schema"),
+    [
+        ({"outputs": {}}, {}, {}),
+        ({"outputs": None}, None, "string"),
+        ({}, "original", "string"),
+    ],
+)
+def test_dataset_scalar_output_update_semantics(
+    store, record_patch, expected_output, expected_schema
+):
+    dataset = store.create_dataset(name="scalar_output_update")
+    store.upsert_dataset_records(dataset.dataset_id, [{"inputs": {"id": 1}, "outputs": "original"}])
+    original_records, _ = store._load_dataset_records(dataset.dataset_id)
+
+    result = store.upsert_dataset_records(
+        dataset.dataset_id, [{"inputs": {"id": 1}, **record_patch}]
+    )
+
+    assert result == {"inserted": 0, "updated": 1}
+    records, _ = store._load_dataset_records(dataset.dataset_id)
+    assert len(records) == 1
+    assert records[0].dataset_record_id == original_records[0].dataset_record_id
+    assert records[0].outputs == expected_output
+    updated_dataset = store.get_dataset(dataset.dataset_id)
+    assert json.loads(updated_dataset.schema)["outputs"] == expected_schema
+    assert json.loads(updated_dataset.profile) == {"num_records": 1}
 
 
 def test_dataset_user_detection(store):
@@ -920,7 +1265,8 @@ def test_dataset_update_tags(store):
     update_tags = {
         "environment": "production",
         "team": "ml-ops",
-        "deprecated": None,  # This will be ignored, not delete the tag
+        "deprecated": None,  # Removes the tag
+        "nonexistent": None,  # No-op
     }
     store.set_dataset_tags(created.dataset_id, update_tags)
 
@@ -928,7 +1274,6 @@ def test_dataset_update_tags(store):
     expected_tags = {
         "environment": "production",  # Updated
         "version": "1.0",  # Preserved
-        "deprecated": "true",  # Preserved (None didn't delete it)
         "team": "ml-ops",  # Added
     }
     assert updated.tags == expected_tags
@@ -1181,3 +1526,129 @@ def test_sql_dataset_record_wrapping_unwrapping():
 
     sql_record7.merge({"outputs": {"new": "dict"}})
     assert sql_record7.outputs == {DATASET_RECORD_WRAPPED_OUTPUT_KEY: {"new": "dict"}}
+
+
+@pytest.mark.parametrize("bad_inputs", [[1, 2, 3], "just a string", None])
+def test_upsert_dataset_records_rejects_non_dict_inputs(store, bad_inputs):
+    test_prefix = "test_upsert_rejects_non_dict_inputs_"
+    exp_ids = _create_experiments(store, [f"{test_prefix}exp"])
+    dataset = store.create_dataset(name=f"{test_prefix}dataset", experiment_ids=exp_ids)
+
+    with pytest.raises(
+        MlflowException,
+        match=r"Invalid 'inputs' type for record at index 0: expected a dict",
+        check=lambda e: e.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE),
+    ):
+        store.upsert_dataset_records(dataset.dataset_id, [{"inputs": bad_inputs}])
+
+
+def test_upsert_dataset_records_error_does_not_echo_inputs(store):
+    test_prefix = "test_upsert_error_no_echo_"
+    exp_ids = _create_experiments(store, [f"{test_prefix}exp"])
+    dataset = store.create_dataset(name=f"{test_prefix}dataset", experiment_ids=exp_ids)
+
+    with pytest.raises(MlflowException, match="expected a dict") as exc_info:
+        store.upsert_dataset_records(dataset.dataset_id, [{"inputs": ["top-secret-value"]}])
+
+    assert "top-secret-value" not in exc_info.value.message
+
+
+SEMCONV_MESSAGES = [{"role": "user", "parts": [{"type": "text", "content": "hi"}]}]
+
+
+def _log_otlp_root_span(store, experiment_id, attributes, events=None):
+    proto_span = OTelProtoSpan()
+    proto_span.trace_id = uuid.uuid4().bytes
+    proto_span.span_id = os.urandom(8)
+    proto_span.name = "root"
+    proto_span.start_time_unix_nano = 1_000_000_000
+    proto_span.end_time_unix_nano = 2_000_000_000
+    for key, value in attributes.items():
+        attribute = proto_span.attributes.add()
+        attribute.key = key
+        _set_otel_proto_anyvalue(attribute.value, value)
+    for name, event_attributes in (events or {}).items():
+        event = proto_span.events.add()
+        event.name = name
+        event.time_unix_nano = 1_500_000_000
+        for key, value in event_attributes.items():
+            attribute = event.attributes.add()
+            attribute.key = key
+            _set_otel_proto_anyvalue(attribute.value, value)
+    # Mirrors the server's OTLP ingestion in mlflow/server/otel_api.py
+    span = Span.from_otel_proto(proto_span, keep_json_string_attributes=True)
+    store.log_spans(experiment_id, [span])
+    return store.get_trace(span.trace_id)
+
+
+@pytest.mark.parametrize("messages_attribute", [json.dumps(SEMCONV_MESSAGES), SEMCONV_MESSAGES])
+def test_merge_otlp_genai_input_messages_trace_into_dataset(store, messages_attribute):
+    test_prefix = "test_merge_otlp_genai_messages_"
+    exp_ids = _create_experiments(store, [f"{test_prefix}exp"])
+    dataset = store.create_dataset(name=f"{test_prefix}dataset", experiment_ids=exp_ids)
+    trace = _log_otlp_root_span(store, exp_ids[0], {"gen_ai.input.messages": messages_attribute})
+
+    with mock.patch("mlflow.tracking._tracking_service.utils._get_store", return_value=store):
+        store.get_dataset(dataset.dataset_id).merge_records([trace])
+
+    records, _ = store._load_dataset_records(dataset.dataset_id)
+    assert [r.inputs for r in records] == [{"messages": SEMCONV_MESSAGES}]
+
+
+def test_merge_otlp_trace_with_deprecated_genai_message_events_is_rejected(store):
+    test_prefix = "test_merge_otlp_genai_events_"
+    exp_ids = _create_experiments(store, [f"{test_prefix}exp"])
+    dataset = store.create_dataset(name=f"{test_prefix}dataset", experiment_ids=exp_ids)
+    trace = _log_otlp_root_span(
+        store,
+        exp_ids[0],
+        {},
+        events={"gen_ai.user.message": {"content": json.dumps("hi")}},
+    )
+    assert trace.data._get_root_span().inputs == [{"role": "user", "content": "hi"}]
+
+    with mock.patch("mlflow.tracking._tracking_service.utils._get_store", return_value=store):
+        with pytest.raises(
+            MlflowException,
+            match="expected a dict, but got list",
+            check=lambda e: e.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE),
+        ):
+            store.get_dataset(dataset.dataset_id).merge_records([trace])
+
+    records, _ = store._load_dataset_records(dataset.dataset_id)
+    assert records == []
+
+
+def test_merge_otlp_trace_with_openinference_input_value_is_rejected(store):
+    test_prefix = "test_merge_otlp_openinference_"
+    exp_ids = _create_experiments(store, [f"{test_prefix}exp"])
+    dataset = store.create_dataset(name=f"{test_prefix}dataset", experiment_ids=exp_ids)
+    openai_messages = [{"role": "user", "content": "hi"}]
+    trace = _log_otlp_root_span(
+        store,
+        exp_ids[0],
+        {
+            "gen_ai.input.messages": json.dumps(SEMCONV_MESSAGES),
+            "input.value": json.dumps(openai_messages),
+        },
+    )
+    root_span = trace.data._get_root_span()
+    assert root_span.inputs == openai_messages
+
+    with mock.patch("mlflow.tracking._tracking_service.utils._get_store", return_value=store):
+        with pytest.raises(
+            MlflowException,
+            match="expected a dict, but got list",
+            check=lambda e: e.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE),
+        ):
+            store.get_dataset(dataset.dataset_id).merge_records([trace])
+
+    with pytest.raises(
+        MlflowException,
+        match="expected a dict, but got list",
+        check=lambda e: e.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE),
+    ):
+        store.upsert_dataset_records(dataset.dataset_id, [{"inputs": root_span.inputs}])
+
+    records, _ = store._load_dataset_records(dataset.dataset_id)
+    assert records == []

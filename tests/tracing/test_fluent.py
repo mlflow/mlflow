@@ -55,6 +55,7 @@ from mlflow.tracing.provider import (
 )
 from mlflow.tracing.trace_manager import InMemoryTraceManager
 from mlflow.tracking.fluent import _get_experiment_id
+from mlflow.utils.mlflow_tags import MLFLOW_ARTIFACT_LOCATION
 from mlflow.version import IS_TRACING_SDK_ONLY
 
 from tests.tracing.helper import (
@@ -97,7 +98,7 @@ class DefaultAsyncTestModel:
 
     async def square(self, t):
         res = t**2
-        time.sleep(0.1)
+        await asyncio.sleep(0.1)
         return res
 
 
@@ -2352,6 +2353,41 @@ def test_add_trace_merge_tags():
         # Tag value from the parent trace should prevail
         "food": "sushi",
     }
+
+
+def test_add_trace_does_not_propagate_mlflow_system_tags():
+    remote_trace = Trace.from_dict(_SAMPLE_REMOTE_TRACE)
+    remote_trace.info.tags.update({
+        MLFLOW_ARTIFACT_LOCATION: "/child/experiment/traces/tr-child/artifacts",
+        TraceTagKey.SPANS_LOCATION: "child-spans-location",
+        TraceTagKey.EVAL_REQUEST_ID: "child-eval-request-id",
+    })
+
+    with mlflow.start_span(name="parent") as span:
+        mlflow.add_trace(remote_trace)
+        with InMemoryTraceManager.get_instance().get_trace(span.trace_id) as parent_trace:
+            parent_tags = parent_trace.info.tags
+
+    assert parent_tags["fruit"] == "apple"
+    assert (
+        parent_tags.get(MLFLOW_ARTIFACT_LOCATION)
+        != remote_trace.info.tags[MLFLOW_ARTIFACT_LOCATION]
+    )
+    assert parent_tags.get(TraceTagKey.SPANS_LOCATION) != "child-spans-location"
+    assert TraceTagKey.EVAL_REQUEST_ID not in parent_tags
+
+
+def test_add_trace_propagates_linked_prompts_tag():
+    remote_trace = Trace.from_dict(_SAMPLE_REMOTE_TRACE)
+    linked_prompts = json.dumps([{"name": "p1", "version": "1"}])
+    remote_trace.info.tags[TraceTagKey.LINKED_PROMPTS] = linked_prompts
+
+    with mlflow.start_span(name="parent") as span:
+        mlflow.add_trace(remote_trace)
+        with InMemoryTraceManager.get_instance().get_trace(span.trace_id) as parent_trace:
+            parent_tags = parent_trace.info.tags
+
+    assert parent_tags[TraceTagKey.LINKED_PROMPTS] == linked_prompts
 
 
 def test_add_trace_raise_for_invalid_trace():

@@ -40,6 +40,7 @@ from mlflow.genai.scorers.ragas.models import (
 from mlflow.genai.scorers.ragas.registry import (
     get_metric_class,
     is_agentic_or_multiturn_metric,
+    is_lower_better,
     requires_args_from_placeholders,
     requires_embeddings,
     requires_llm_at_score_time,
@@ -73,6 +74,7 @@ class RagasScorer(Scorer):
     _llm: BaseRagasLLM | None = PrivateAttr(default=None)
     _metric_kwargs: dict[str, Any] = PrivateAttr(default_factory=dict)
     _metric_name: str = PrivateAttr(default="")
+    _threshold: float | None = PrivateAttr(default=None)
 
     def __init__(
         self,
@@ -87,6 +89,7 @@ class RagasScorer(Scorer):
         super().__init__(name=metric_name)
         self._metric_name = metric_name
         self._metric_kwargs = dict(metric_kwargs)
+        self._threshold = metric_kwargs.get("threshold")
         accepts_model = requires_llm_in_constructor(metric_name) or requires_llm_at_score_time(
             metric_name
         )
@@ -172,14 +175,21 @@ class RagasScorer(Scorer):
             except (TypeError, ValueError):
                 score = None
 
-            # RAGAS metrics may have thresholds to map to binary feedback
-            threshold = getattr(self._metric, "threshold", None)
+            # Only binarize on a user-provided threshold. Some RAGAS metrics define their own
+            # `threshold` attribute with a different meaning (e.g. NonLLMContextRecall uses it as
+            # a per-context string similarity cutoff), so it must not be read from the metric.
             metadata = {FRAMEWORK_METADATA_KEY: "ragas"}
 
-            if score is not None and threshold is not None:
-                metadata["threshold"] = threshold
+            if score is not None and self._threshold is not None:
+                metadata["threshold"] = self._threshold
                 metadata["score"] = score
-                value = CategoricalRating.YES if score >= threshold else CategoricalRating.NO
+                # `self.name` can be changed on registration, so look up by the RAGAS metric name.
+                passed = (
+                    score <= self._threshold
+                    if is_lower_better(self._metric_name)
+                    else score >= self._threshold
+                )
+                value = CategoricalRating.YES if passed else CategoricalRating.NO
             else:
                 value = score if score is not None else raw_value
 
@@ -191,8 +201,9 @@ class RagasScorer(Scorer):
                 trace_id=None,
                 metadata=metadata,
             )
-        except (KeyError, IndexError, ValueError) as e:
-            # RAGAS raises KeyError/IndexError/ValueError when required parameters are missing
+        except (KeyError, IndexError, ValueError, AssertionError) as e:
+            # RAGAS raises KeyError/IndexError/ValueError/AssertionError when required parameters
+            # are missing (e.g. NonLLMContextRecall asserts that reference_contexts is not None)
             error_msg = str(e).strip("'\"")
             mlflow_error_message = create_mlflow_error_message_from_ragas_param(
                 error_msg, self.name

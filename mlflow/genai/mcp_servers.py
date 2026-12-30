@@ -170,6 +170,10 @@ def register_mcp_server(
     parse_semver(version, param_name="server_json.version")
     _validate_icon_payloads(server_json.get("icons"), "server_json.icons")
 
+    validated_remotes: list[tuple[str, MCPRemoteTransportType]] = []
+    if create_access_endpoints_from_remotes:
+        validated_remotes = _validate_endpoint_remotes(server_json)
+
     # When omit->discover would scrape, reject an existing live version first so
     # retries do not hit the remote before create. Store create remains
     # authoritative for deleted rows and races.
@@ -193,10 +197,6 @@ def register_mcp_server(
         tools=tools,
         headers=mcp_server_access_headers,
     )
-
-    validated_remotes: list[tuple[str, MCPRemoteTransportType]] = []
-    if create_access_endpoints_from_remotes:
-        validated_remotes = _validate_endpoint_remotes(server_json)
 
     version = client.create_mcp_server_version(
         server_json=server_json,

@@ -6277,6 +6277,7 @@ class GatewayEndpoint(_message.Message):
     FALLBACK_CONFIG_FIELD_NUMBER: _builtins.int
     EXPERIMENT_ID_FIELD_NUMBER: _builtins.int
     USAGE_TRACKING_FIELD_NUMBER: _builtins.int
+    EXCLUDE_CONTENT_FIELD_NUMBER: _builtins.int
     endpoint_id: _builtins.str
     """Unique identifier for the endpoint"""
     name: _builtins.str
@@ -6297,6 +6298,13 @@ class GatewayEndpoint(_message.Message):
     """Whether usage tracking is enabled for this endpoint.
     When true, an experiment will be auto-created if not provided,
     and traces will be logged for endpoint invocations.
+    """
+    exclude_content: _builtins.bool
+    """Whether to exclude request/response content from traces.
+    When true, prompts, messages, and model responses are redacted from
+    traces while usage metadata (token counts, latency, status) is kept.
+    Calls that guardrails make to other gateway endpoints (gateway:/ judge models,
+    sanitization action endpoints) are traced under those endpoints' own settings.
     """
     @_builtins.property
     def model_mappings(self) -> _containers.RepeatedCompositeFieldContainer[Global___GatewayEndpointModelMapping]:
@@ -6325,10 +6333,11 @@ class GatewayEndpoint(_message.Message):
         fallback_config: Global___FallbackConfig | None = ...,
         experiment_id: _builtins.str | None = ...,
         usage_tracking: _builtins.bool | None = ...,
+        exclude_content: _builtins.bool | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _typing.Literal["created_at", b"created_at", "created_by", b"created_by", "endpoint_id", b"endpoint_id", "experiment_id", b"experiment_id", "fallback_config", b"fallback_config", "last_updated_at", b"last_updated_at", "last_updated_by", b"last_updated_by", "name", b"name", "routing_strategy", b"routing_strategy", "usage_tracking", b"usage_tracking"]  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["created_at", b"created_at", "created_by", b"created_by", "endpoint_id", b"endpoint_id", "exclude_content", b"exclude_content", "experiment_id", b"experiment_id", "fallback_config", b"fallback_config", "last_updated_at", b"last_updated_at", "last_updated_by", b"last_updated_by", "name", b"name", "routing_strategy", b"routing_strategy", "usage_tracking", b"usage_tracking"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["created_at", b"created_at", "created_by", b"created_by", "endpoint_id", b"endpoint_id", "experiment_id", b"experiment_id", "fallback_config", b"fallback_config", "last_updated_at", b"last_updated_at", "last_updated_by", b"last_updated_by", "model_mappings", b"model_mappings", "name", b"name", "routing_strategy", b"routing_strategy", "tags", b"tags", "usage_tracking", b"usage_tracking"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["created_at", b"created_at", "created_by", b"created_by", "endpoint_id", b"endpoint_id", "exclude_content", b"exclude_content", "experiment_id", b"experiment_id", "fallback_config", b"fallback_config", "last_updated_at", b"last_updated_at", "last_updated_by", b"last_updated_by", "model_mappings", b"model_mappings", "name", b"name", "routing_strategy", b"routing_strategy", "tags", b"tags", "usage_tracking", b"usage_tracking"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
@@ -7090,6 +7099,7 @@ class CreateGatewayEndpoint(_message.Message):
     FALLBACK_CONFIG_FIELD_NUMBER: _builtins.int
     EXPERIMENT_ID_FIELD_NUMBER: _builtins.int
     USAGE_TRACKING_FIELD_NUMBER: _builtins.int
+    EXCLUDE_CONTENT_FIELD_NUMBER: _builtins.int
     name: _builtins.str
     """Optional user-friendly name for the endpoint"""
     created_by: _builtins.str
@@ -7103,6 +7113,12 @@ class CreateGatewayEndpoint(_message.Message):
     usage_tracking: _builtins.bool
     """Whether to enable usage tracking for this endpoint. Defaults to false.
     When true, traces will be logged for endpoint invocations.
+    """
+    exclude_content: _builtins.bool
+    """Whether to exclude request/response content from traces. Defaults to false.
+    When true, prompts, messages, and model responses are redacted from
+    traces while usage metadata (token counts, latency, status) is kept.
+    Can only be true when usage_tracking is true.
     """
     @_builtins.property
     def model_configs(self) -> _containers.RepeatedCompositeFieldContainer[Global___GatewayEndpointModelConfig]:
@@ -7122,10 +7138,11 @@ class CreateGatewayEndpoint(_message.Message):
         fallback_config: Global___FallbackConfig | None = ...,
         experiment_id: _builtins.str | None = ...,
         usage_tracking: _builtins.bool | None = ...,
+        exclude_content: _builtins.bool | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _typing.Literal["created_by", b"created_by", "experiment_id", b"experiment_id", "fallback_config", b"fallback_config", "name", b"name", "routing_strategy", b"routing_strategy", "usage_tracking", b"usage_tracking"]  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["created_by", b"created_by", "exclude_content", b"exclude_content", "experiment_id", b"experiment_id", "fallback_config", b"fallback_config", "name", b"name", "routing_strategy", b"routing_strategy", "usage_tracking", b"usage_tracking"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["created_by", b"created_by", "experiment_id", b"experiment_id", "fallback_config", b"fallback_config", "model_configs", b"model_configs", "name", b"name", "routing_strategy", b"routing_strategy", "usage_tracking", b"usage_tracking"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["created_by", b"created_by", "exclude_content", b"exclude_content", "experiment_id", b"experiment_id", "fallback_config", b"fallback_config", "model_configs", b"model_configs", "name", b"name", "routing_strategy", b"routing_strategy", "usage_tracking", b"usage_tracking"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
@@ -7206,6 +7223,7 @@ class UpdateGatewayEndpoint(_message.Message):
     FALLBACK_CONFIG_FIELD_NUMBER: _builtins.int
     EXPERIMENT_ID_FIELD_NUMBER: _builtins.int
     USAGE_TRACKING_FIELD_NUMBER: _builtins.int
+    EXCLUDE_CONTENT_FIELD_NUMBER: _builtins.int
     endpoint_id: _builtins.str
     """ID of the endpoint to update"""
     name: _builtins.str
@@ -7220,6 +7238,12 @@ class UpdateGatewayEndpoint(_message.Message):
     """Whether to enable usage tracking for this endpoint.
     When set to true, traces will be logged for endpoint invocations.
     When set to false, usage tracking is disabled and experiment_id is cleared.
+    """
+    exclude_content: _builtins.bool
+    """Whether to exclude request/response content from traces.
+    When set to true, prompts, messages, and model responses are redacted from
+    traces while usage metadata (token counts, latency, status) is kept.
+    Can only be true when usage tracking is enabled; disabling usage tracking clears it.
     """
     @_builtins.property
     def model_configs(self) -> _containers.RepeatedCompositeFieldContainer[Global___GatewayEndpointModelConfig]:
@@ -7240,10 +7264,11 @@ class UpdateGatewayEndpoint(_message.Message):
         fallback_config: Global___FallbackConfig | None = ...,
         experiment_id: _builtins.str | None = ...,
         usage_tracking: _builtins.bool | None = ...,
+        exclude_content: _builtins.bool | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _typing.Literal["endpoint_id", b"endpoint_id", "experiment_id", b"experiment_id", "fallback_config", b"fallback_config", "name", b"name", "routing_strategy", b"routing_strategy", "updated_by", b"updated_by", "usage_tracking", b"usage_tracking"]  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["endpoint_id", b"endpoint_id", "exclude_content", b"exclude_content", "experiment_id", b"experiment_id", "fallback_config", b"fallback_config", "name", b"name", "routing_strategy", b"routing_strategy", "updated_by", b"updated_by", "usage_tracking", b"usage_tracking"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["endpoint_id", b"endpoint_id", "experiment_id", b"experiment_id", "fallback_config", b"fallback_config", "model_configs", b"model_configs", "name", b"name", "routing_strategy", b"routing_strategy", "updated_by", b"updated_by", "usage_tracking", b"usage_tracking"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["endpoint_id", b"endpoint_id", "exclude_content", b"exclude_content", "experiment_id", b"experiment_id", "fallback_config", b"fallback_config", "model_configs", b"model_configs", "name", b"name", "routing_strategy", b"routing_strategy", "updated_by", b"updated_by", "usage_tracking", b"usage_tracking"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 

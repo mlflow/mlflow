@@ -1,4 +1,4 @@
-import type { ReviewQueue } from './types';
+import type { ReviewQueue, ReviewQueueItem } from './types';
 
 /**
  * Canonical form of a user identifier. Mirrors the server's `normalize_user`
@@ -9,6 +9,10 @@ export const normalizeUser = (user: string | undefined): string => (user ?? '').
 
 /** Case-insensitive identity compare (created_by may be normalized server-side). */
 export const sameUser = (a: string | undefined, b: string): boolean => normalizeUser(a) === normalizeUser(b);
+
+/** Whether the item assignment allows this reviewer to work on the item. */
+export const isReviewItemAvailable = (item: ReviewQueueItem, reviewer: string, authAvailable: boolean): boolean =>
+  !authAvailable || !item.assignees?.length || item.assignees.some((user) => sameUser(user, reviewer));
 
 /** Whether the reviewer owns the queue (its server-stamped `created_by`). */
 export const isQueueOwner = (queue: ReviewQueue, reviewer: string): boolean => sameUser(queue.created_by, reviewer);

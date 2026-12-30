@@ -18,6 +18,7 @@ import {
   SESSION_ID_METADATA_KEY,
 } from '../../model-trace-explorer/constants';
 import { isFeedbackAssessment } from '../../model-trace-explorer/assessments-pane/utils';
+import { SessionCostCell } from '../../traces-table/TraceCell';
 
 import { NullCell } from './NullCell';
 import { SessionIdLinkWrapper } from './SessionIdLinkWrapper';
@@ -29,6 +30,7 @@ import { RunColorCircle } from '../components/RunColorCircle';
 import { formatResponseTitle } from '../GenAiTracesTableBody.utils';
 import { ExecutionDurationTag } from './ExecutionDurationTag';
 import {
+  COST_COLUMN_ID,
   EXECUTION_DURATION_COLUMN_ID,
   INPUTS_COLUMN_ID,
   ISSUES_COLUMN_ID,
@@ -551,6 +553,15 @@ export const SessionHeaderCell: React.FC<SessionHeaderCellProps> = ({
         <NullCell />
       );
     }
+  } else if (column.id === COST_COLUMN_ID) {
+    cellContent = (
+      <StackedComponents
+        first={traces.length ? <SessionCostCell traces={traces} /> : <NullCell isComparing={isComparing} />}
+        second={
+          isComparing && (otherTraces?.length ? <SessionCostCell traces={otherTraces} /> : <NullCell isComparing />)
+        }
+      />
+    );
   } else if (column.id === EXECUTION_DURATION_COLUMN_ID) {
     // Duration - sum all execution durations
     const duration = traces.length > 0 ? normalizeDurationString(calculateSessionDuration(traces) ?? undefined) : null;
@@ -639,6 +650,7 @@ export const SessionHeaderCell: React.FC<SessionHeaderCellProps> = ({
             assessmentInfo={assessmentInfo}
             type="value"
             count={uniqueValueCount.count}
+            errorMessages={uniqueValueCount.errorMessages}
           />
         ))}
       </div>

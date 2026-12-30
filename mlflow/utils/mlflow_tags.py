@@ -5,9 +5,30 @@ See the System Tags section in the MLflow Tracking documentation for information
 meaning of these tags.
 """
 
+from enum import StrEnum
+
 MLFLOW_EXPERIMENT_SOURCE_ID = "mlflow.experiment.sourceId"
 MLFLOW_EXPERIMENT_SOURCE_TYPE = "mlflow.experiment.sourceType"
 MLFLOW_EXPERIMENT_IS_GATEWAY = "mlflow.experiment.isGateway"
+MLFLOW_EXPERIMENT_KIND = "mlflow.experimentKind"
+
+
+# Values of the `MLFLOW_EXPERIMENT_KIND` tag. Mirrors `ExperimentKind` in
+# mlflow/server/js/src/experiment-tracking/constants.ts.
+class ExperimentKind(StrEnum):
+    GENAI_DEVELOPMENT = "genai_development"
+    CUSTOM_MODEL_DEVELOPMENT = "custom_model_development"
+    GENAI_DEVELOPMENT_INFERRED = "genai_development_inferred"
+    CUSTOM_MODEL_DEVELOPMENT_INFERRED = "custom_model_development_inferred"
+    NO_INFERRED_TYPE = "no_inferred_type"
+    FINETUNING = "finetuning"
+    FORECASTING = "forecasting"
+    CLASSIFICATION = "classification"
+    REGRESSION = "regression"
+    AUTOML = "automl"
+    EMPTY = ""
+
+
 MLFLOW_RUN_NAME = "mlflow.runName"
 MLFLOW_RUN_NOTE = "mlflow.note.content"
 MLFLOW_PARENT_RUN_ID = "mlflow.parentRunId"
@@ -54,8 +75,13 @@ MLFLOW_ISSUE_DETECTION_SCHEDULE = "mlflow.issueDetection.schedule"
 MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER = "mlflow.issueDetection.scheduleTraceFilter"
 
 # What the server has dispatched for a schedule so far. Written only by the server, so an owner
-# editing the schedule and the server stamping an occurrence never overwrite each other.
+# editing the schedule and the server stamping an occurrence never overwrite each other. A server
+# with authentication refuses it from a client, since it decides when the next run fires.
 MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE = "mlflow.issueDetection.scheduleState"
+
+# The user a schedule's runs call its AI Gateway endpoint as. Written only by an auth-enabled
+# server, when the schedule is saved, and refused when a client tries to write it.
+MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER = "mlflow.issueDetection.scheduleOwner"
 
 # Watermark of the traces scheduled issue detection has covered. Manual runs never touch it.
 MLFLOW_ISSUE_DETECTION_CHECKPOINT = "mlflow.issueDetection.checkpoint"

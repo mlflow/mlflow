@@ -69,6 +69,55 @@ def test_map_scorer_inputs_to_ragas_sample_with_trace(sample_trace):
     assert "Document 2" in str(sample.retrieved_contexts)
 
 
+def test_map_scorer_inputs_retrieved_contexts_are_document_text_only():
+    with mlflow.start_span(name="retrieve", span_type=SpanType.RETRIEVER) as r:
+        r.set_outputs([
+            Document(page_content="Paris is in France.", metadata={"doc_uri": "doc://paris"}),
+        ])
+    trace = mlflow.get_trace(r.trace_id)
+
+    sample = map_scorer_inputs_to_ragas_sample(trace=trace)
+
+    assert sample.retrieved_contexts == ["Paris is in France."]
+
+
+def test_map_scorer_inputs_reference_contexts_come_from_expectations(sample_trace):
+    expectations = {
+        "expected_retrieved_context": [
+            {"content": "Expected 1", "doc_uri": "doc://1"},
+            "Expected 2",
+        ],
+        "expected_output": "An answer",
+    }
+
+    sample = map_scorer_inputs_to_ragas_sample(
+        outputs="Response", expectations=expectations, trace=sample_trace
+    )
+
+    assert sample.reference_contexts == ["Expected 1", "Expected 2"]
+    assert sample.retrieved_contexts == ["Document 1", "Document 2"]
+    # The expected contexts must not leak into the free-text reference
+    assert sample.reference == "An answer"
+
+
+@pytest.mark.parametrize("expected_contexts", ["Expected", {"content": "Expected"}, ["Expected"]])
+def test_map_scorer_inputs_reference_contexts_accepts_single_document(expected_contexts):
+    sample = map_scorer_inputs_to_ragas_sample(
+        expectations={"expected_retrieved_context": expected_contexts}
+    )
+
+    assert sample.reference_contexts == ["Expected"]
+
+
+def test_map_scorer_inputs_reference_contexts_not_reused_from_trace(sample_trace):
+    sample = map_scorer_inputs_to_ragas_sample(
+        outputs="Response", expectations={"expected_output": "An answer"}, trace=sample_trace
+    )
+
+    assert sample.retrieved_contexts == ["Document 1", "Document 2"]
+    assert sample.reference_contexts is None
+
+
 def test_map_scorer_inputs_with_rubrics():
     rubrics_dict = {
         "0": "Poor response",
@@ -119,7 +168,16 @@ def test_map_scorer_inputs_with_only_rubrics():
             "expectations={'expected_output':",
         ),
         ("retrieved_contexts", "trace with retrieval spans", "retrieval spans"),
-        ("reference_contexts", "trace with retrieval spans", "retrieval spans"),
+        (
+            "reference_contexts",
+            "expectations['expected_retrieved_context']",
+            "expectations={'expected_retrieved_context':",
+        ),
+        (
+            "reference_contexts",
+            "expectations['expected_retrieved_context']",
+            "entries with only a 'doc_uri' are ignored",
+        ),
         ("rubrics", "expectations['rubrics']", "expectations={'rubrics':"),
         (
             "reference_tool_calls",
@@ -216,7 +274,11 @@ def test_map_scorer_inputs_agentic_with_expectations(expectations, assertion_fn)
             ],
         ),
         ({"expected_tool_calls": [{"arguments": {"x": 1}}]}, []),
-        ({"expected_tool_calls": [{"name": "tool1"}]}, []),
+        ({"expected_tool_calls": [{"name": "tool1"}]}, [ToolCall(name="tool1", args={})]),
+        (
+            {"expected_tool_calls": [{"name": "tool1", "arguments": {}}]},
+            [ToolCall(name="tool1", args={})],
+        ),
     ],
 )
 def test_extract_reference_tool_calls_from_expectations(expectations, expected_result):
@@ -236,6 +298,30 @@ def test_map_trace_to_ragas_messages_with_tool_call(sample_trace):
     assert isinstance(messages[1], AIMessage)
     assert len(messages[1].tool_calls) == 1
     assert messages[1].tool_calls[0].name == "tool"
+
+
+@pytest.mark.parametrize(
+    ("span_name", "attributes", "inputs"),
+    [
+        pytest.param("get_time", {}, {}, id="plain"),
+        pytest.param("get_time", {}, {"tool_name": "get_time", "tool_args": {}}, id="crewai"),
+        pytest.param("FunctionTool.acall", {"name": "get_time"}, {"kwargs": {}}, id="llama_index"),
+    ],
+)
+def test_map_trace_to_ragas_messages_keeps_tool_call_without_arguments(
+    span_name, attributes, inputs
+):
+    with mlflow.start_span(name="root") as root:
+        root.set_inputs("What time is it?")
+        with mlflow.start_span(
+            name=span_name, span_type=SpanType.TOOL, attributes=attributes
+        ) as tool:
+            tool.set_inputs(inputs)
+        root.set_outputs("Noon")
+
+    messages = map_trace_to_ragas_messages(mlflow.get_trace(root.trace_id))
+
+    assert messages[-1].tool_calls == [ToolCall(name="get_time", args={})]
 
 
 def test_map_session_to_ragas_messages_multi_turn(sample_trace):

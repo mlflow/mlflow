@@ -51,7 +51,7 @@ export const ModelConfigForm = () => {
     <div
       css={{
         border: `1px solid ${theme.colors.border}`,
-        borderRadius: theme.general.borderRadiusBase,
+        borderRadius: theme.borders.borderRadiusMd,
         padding: theme.spacing.md,
       }}
     >

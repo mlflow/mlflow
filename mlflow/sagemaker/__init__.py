@@ -2743,7 +2743,8 @@ class SageMakerDeploymentClient(BaseDeploymentClient):
         sage_client = boto3.client(
             "sagemaker", region_name=self.region_name, **assume_role_credentials
         )
-        return sage_client.list_endpoints()["Endpoints"]
+        pages = sage_client.get_paginator("list_endpoints").paginate(MaxResults=100)
+        return [endpoint for page in pages for endpoint in page["Endpoints"]]
 
     def get_deployment(self, name, endpoint=None):
         """

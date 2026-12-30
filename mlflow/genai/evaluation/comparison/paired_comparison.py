@@ -7,6 +7,7 @@ from mlflow.genai.evaluation.comparison.entities import ScorerComparison
 from mlflow.genai.evaluation.comparison.significance_tests import (
     _bootstrap_mean_ci,
     _mcnemar,
+    _paired_deltas,
     _wilcoxon,
 )
 
@@ -56,7 +57,7 @@ def _compare_paired_values(
     # ``1.0``/``0.0`` scorer is pass/fail in substance, whereas a boolean scorer whose
     # per-trace averages are fractional is not.
     binary = bool(np.isin(np.concatenate([baseline, candidate]), (0.0, 1.0)).all())
-    deltas = candidate - baseline
+    deltas = _paired_deltas(baseline, candidate)
     diff = float(deltas.mean())
     # Differences that are equal up to floating point noise have no variance to test against.
     constant = np.allclose(deltas, deltas[0], rtol=1e-9, atol=1e-12)
@@ -74,7 +75,8 @@ def _compare_paired_values(
             # zero, which is no evidence of a change.
             t_test_p_value = float("nan") if n_nonzero else 1.0
         else:
-            t_test_p_value = float(stats.ttest_rel(candidate, baseline).pvalue)
+            t_test = stats.ttest_1samp(deltas, popmean=0.0)  # spellchecker: disable-line
+            t_test_p_value = float(t_test.pvalue)
         method, p_value = _wilcoxon(deltas)
 
     return ScorerComparison(

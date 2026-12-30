@@ -13,8 +13,8 @@ import {
   type TracesQueryIdentity,
 } from '@databricks/web-shared/traces-table';
 import { useMonitoringConfig } from '@mlflow/mlflow/src/experiment-tracking/hooks/useMonitoringConfig';
-// Reuse the generic (branding-free) datasets-v2 helpers.
-import { useDebouncedSearchInput } from './useDebouncedSearchInput';
+import { useServerInfo } from '@mlflow/mlflow/src/experiment-tracking/hooks/useServerInfo';
+import { useTracesV4SearchDraft } from './useTracesV4SearchDraft';
 import type { TracesV4CustomColumns } from './useTracesV4CustomColumns';
 import { useTracesV4UrlState } from './useTracesV4UrlState';
 import { useTracesV4TimeRange } from './useTracesV4TimeRange';
@@ -28,7 +28,6 @@ import { buildFilter, buildOrderBy, isExactTraceIdSearch } from '../utils/buildT
 import { compileFilterModel, compileTagFilters } from '../utils/filterModel';
 import { useNumericAssessmentKeys } from './useNumericAssessmentKeys';
 import { assessmentColumnId } from '../utils/assessmentColumns';
-import { SEARCH_DEBOUNCE_MS } from '../utils/constants';
 
 // Grouped mode fetches sessions in one page so a session isn't split across page boundaries.
 // Capped at the OSS `SearchTracesV3` limit (max_results <= 500 in mlflow/server/handlers.py);
@@ -56,7 +55,7 @@ export interface UseTracesV4ControllerResult {
   /** Mixed display order across standard + assessment columns (drag/keyboard reorder + persistence). */
   columnOrder: ReturnType<typeof useTracesV4ColumnOrder>;
   bulk: ReturnType<typeof useBulkTraceSelection>;
-  searchInput: ReturnType<typeof useDebouncedSearchInput>;
+  searchInput: ReturnType<typeof useTracesV4SearchDraft>;
   filterModel: TraceFilterModel;
   setFilterModel: (next: TraceFilterModel) => void;
   activeFilterCount: number;
@@ -99,12 +98,10 @@ export const useTracesV4Controller = ({ experimentId }: UseTracesV4ControllerPar
 
   const [filterModel, setFilterModel] = useState<TraceFilterModel>(EMPTY_FILTER_MODEL);
 
-  const searchInput = useDebouncedSearchInput({
+  const searchInput = useTracesV4SearchDraft({
     committedValue: url.search,
     onCommit: url.setSearch,
-    debounceMs: SEARCH_DEBOUNCE_MS,
-    // The search box commits only on Enter (submit) and on clear, not on every keystroke.
-    commitOnChange: false,
+    scopeKey: experimentId,
   });
 
   // Commit any pending typed search before a page transition, so typing then immediately paginating
@@ -121,6 +118,8 @@ export const useTracesV4Controller = ({ experimentId }: UseTracesV4ControllerPar
   );
 
   const { numericAssessmentKeys, recordTraces } = useNumericAssessmentKeys(experimentId);
+  const { data: serverInfo } = useServerInfo();
+  const sourceRegexSupported = serverInfo?.trace_search_regex_supported ?? false;
   const filter = useMemo(
     () =>
       buildFilter({
@@ -128,9 +127,12 @@ export const useTracesV4Controller = ({ experimentId }: UseTracesV4ControllerPar
         timeRange,
         // Popover clauses and URL-backed tag clauses are ANDed together (tag filters are their own
         // URL-persisted concept, kept out of the in-memory popover model).
-        extraClauses: [...compileFilterModel(filterModel, numericAssessmentKeys), ...compileTagFilters(url.tagFilters)],
+        extraClauses: [
+          ...compileFilterModel(filterModel, numericAssessmentKeys, sourceRegexSupported),
+          ...compileTagFilters(url.tagFilters),
+        ],
       }),
-    [url.search, timeRange, filterModel, url.tagFilters, numericAssessmentKeys],
+    [url.search, timeRange, filterModel, url.tagFilters, numericAssessmentKeys, sourceRegexSupported],
   );
 
   const orderBy = useMemo(() => buildOrderBy(url.sort, url.dir), [url.sort, url.dir]);

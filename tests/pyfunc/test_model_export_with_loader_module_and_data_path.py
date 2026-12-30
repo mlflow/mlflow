@@ -142,6 +142,53 @@ def test_load_model_refused_when_model_code_execution_disallowed(allowed, tmp_pa
         sys.modules.pop(module_name, None)
 
 
+def test_save_model_skips_requirement_inference_when_model_code_execution_disallowed(
+    sklearn_knn_model, tmp_path, model_path, monkeypatch
+):
+    monkeypatch.setenv(MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name, "false")
+    sk_model_path = os.path.join(tmp_path, "knn.pkl")
+    with open(sk_model_path, "wb") as f:
+        pickle.dump(sklearn_knn_model, f)
+
+    with mock.patch("mlflow.utils.requirements_utils._capture_imported_modules") as capture_mock:
+        mlflow.pyfunc.save_model(
+            path=model_path,
+            data_path=sk_model_path,
+            loader_module=__name__,
+        )
+
+    # Inference is skipped, so the model is never loaded in a subprocess, but saving still
+    # succeeds with the fallback (default) requirements instead of the inferred ones.
+    capture_mock.assert_not_called()
+    with open(os.path.join(model_path, "requirements.txt")) as f:
+        packages = [line.split("==")[0] for line in f.read().splitlines() if line]
+    assert "scikit-learn" not in packages
+
+
+def test_save_model_with_explicit_pip_requirements_when_model_code_execution_disallowed(
+    sklearn_knn_model, tmp_path, model_path, monkeypatch
+):
+    monkeypatch.setenv(MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name, "false")
+    sk_model_path = os.path.join(tmp_path, "knn.pkl")
+    with open(sk_model_path, "wb") as f:
+        pickle.dump(sklearn_knn_model, f)
+
+    with mock.patch("mlflow.utils.requirements_utils._capture_imported_modules") as capture_mock:
+        mlflow.pyfunc.save_model(
+            path=model_path,
+            data_path=sk_model_path,
+            loader_module=__name__,
+            pip_requirements=["scikit-learn"],
+        )
+
+    # Explicit requirements make inference unnecessary, so saving a trusted model with
+    # model code execution disallowed behaves as usual.
+    capture_mock.assert_not_called()
+    with open(os.path.join(model_path, "requirements.txt")) as f:
+        packages = [line.split("==")[0] for line in f.read().splitlines() if line]
+    assert "scikit-learn" in packages
+
+
 def test_signature_and_examples_are_saved_correctly(sklearn_knn_model, iris_data):
     data = iris_data
     signature_ = infer_signature(*data)

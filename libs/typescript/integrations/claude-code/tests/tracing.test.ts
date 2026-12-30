@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 
-import type { TranscriptEntry } from '../src/types';
+import type { AttachmentInfo, TranscriptEntry } from '../src/types';
 
 // Keep unit tests offline and deterministic: disable the remote model-catalog
 // lookup so processTranscript prices with the bundled snapshot. Restored in
@@ -708,6 +708,76 @@ describe('processTranscript', () => {
       const steerMessages = inputMessages.filter((m) => m.content === 'also tell me about Java');
       expect(steerMessages).toHaveLength(1);
       expect(steerMessages[0].role).toBe('user');
+    });
+
+    const FIRST_PROMPT = 'Run the tests.';
+
+    async function processTurn(...midTurnEntries: TranscriptEntry[]) {
+      const tmpDir = mkdtempSync(resolve(tmpdir(), 'cc-test-'));
+      const path = resolve(tmpDir, 'mid-turn.jsonl');
+      const entries: TranscriptEntry[] = [
+        queuedCommand({ prompt: 'message from the previous turn' }),
+        {
+          type: 'user',
+          message: { role: 'user', content: FIRST_PROMPT },
+          timestamp: '2025-01-15T10:00:00.000Z',
+        },
+        ...midTurnEntries,
+        {
+          type: 'assistant',
+          message: { role: 'assistant', content: [{ type: 'text', text: 'Done.' }] },
+          timestamp: '2025-01-15T10:00:02.000Z',
+        },
+      ];
+      writeFileSync(path, entries.map((e) => JSON.stringify(e)).join('\n') + '\n');
+      await processTranscript(path, 'mid-turn-session');
+      return getSpansByName('claude_code_conversation')[0].inputs.prompt as string;
+    }
+
+    function queuedCommand(attachment: Partial<AttachmentInfo>): TranscriptEntry {
+      return {
+        type: 'attachment',
+        attachment: { type: 'queued_command', commandMode: 'prompt', ...attachment },
+        timestamp: '2025-01-15T10:00:01.000Z',
+      };
+    }
+
+    it('includes messages delivered mid-turn in the root input and request preview', async () => {
+      const prompt = await processTurn(
+        queuedCommand({ prompt: 'What is the capital of France?' }),
+        queuedCommand({
+          prompt: [{ type: 'text', text: 'And of Japan?' }],
+          origin: { kind: 'human' },
+        }),
+      );
+
+      expect(prompt).toBe(`${FIRST_PROMPT}\n\nWhat is the capital of France?\n\nAnd of Japan?`);
+      expect(mockTraceInfo.requestPreview).toBe(prompt);
+    });
+
+    it.each<[string, TranscriptEntry]>([
+      [
+        'a background-task notification',
+        queuedCommand({
+          prompt: '<task-notification>done</task-notification>',
+          commandMode: 'task-notification',
+          origin: { kind: 'task-notification' },
+        }),
+      ],
+      ['a message from another agent', queuedCommand({ prompt: 'hi', origin: { kind: 'peer' } })],
+      ['a scheduled prompt', queuedCommand({ prompt: 'check CI', isMeta: true })],
+      [
+        'a message still queued when the turn ends',
+        {
+          type: 'queue-operation',
+          operation: 'enqueue',
+          content: 'next turn',
+          timestamp: '2025-01-15T10:00:01.000Z',
+        },
+      ],
+    ])('leaves %s out of the root input and request preview', async (_, entry) => {
+      expect(await processTurn(entry)).toBe(FIRST_PROMPT);
+      expect(mockTraceInfo.requestPreview).toBe(FIRST_PROMPT);
     });
   });
 });

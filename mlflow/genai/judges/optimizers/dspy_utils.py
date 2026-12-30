@@ -1,5 +1,6 @@
 """Utility functions for DSPy-based alignment optimizers."""
 
+import json
 import logging
 import os
 from collections import defaultdict
@@ -599,6 +600,8 @@ def format_demos_as_examples(demos: list[Any], judge: "Judge") -> str:
 
     SIMBA optimization adds successful examples to program.demos. This function
     converts them to a text format suitable for inclusion in the judge prompt.
+    Values containing template syntax are encoded as JSON string literals with
+    Unicode-escaped braces to avoid introducing template variables.
 
     Args:
         demos: List of dspy.Example objects containing successful judge evaluations
@@ -609,6 +612,14 @@ def format_demos_as_examples(demos: list[Any], judge: "Judge") -> str:
     """
     if not demos:
         return ""
+
+    def format_value(value: Any) -> str:
+        text = str(value)
+        if "{{" in text:
+            return (
+                json.dumps(text, ensure_ascii=False).replace("{", r"\u007b").replace("}", r"\u007d")
+            )
+        return text
 
     # Get field names from the judge
     input_fields = [f.name for f in judge.get_input_fields()]
@@ -631,13 +642,13 @@ def format_demos_as_examples(demos: list[Any], judge: "Judge") -> str:
         # Format input fields
         for field in input_fields:
             if field in demo_dict:
-                value = demo_dict[field]
+                value = format_value(demo_dict[field])
                 example_parts.append(f"{field}: {value}")
 
         # Format output fields
         for field in output_fields:
             if field in demo_dict:
-                value = demo_dict[field]
+                value = format_value(demo_dict[field])
                 example_parts.append(f"{field}: {value}")
 
         if example_parts:

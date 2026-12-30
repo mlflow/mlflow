@@ -211,15 +211,15 @@ ${changedPagesSection}
 module.exports = async ({ github, context, env }) => {
   const commitSha = env.COMMIT_SHA;
   const pullNumber = env.PULL_NUMBER;
-  const workflowRunId = env.WORKFLOW_RUN_ID;
+  const workflowRunLink = env.WORKFLOW_RUN_URL;
   const stage = env.STAGE;
   const netlifyUrl = env.NETLIFY_URL;
   const docsWorkflowRunUrl = env.DOCS_WORKFLOW_RUN_URL;
 
   // Validate required parameters
-  if (!commitSha || !pullNumber || !workflowRunId || !stage || !docsWorkflowRunUrl) {
+  if (!commitSha || !pullNumber || !workflowRunLink || !stage || !docsWorkflowRunUrl) {
     throw new Error(
-      "Missing required parameters: commit-sha, pull-number, workflow-run-id, stage, docs-workflow-run-url"
+      "Missing required parameters: commit-sha, pull-number, workflow-run-url, stage, docs-workflow-run-url"
     );
   }
 
@@ -232,7 +232,6 @@ module.exports = async ({ github, context, env }) => {
   }
 
   const { owner, repo } = context.repo;
-  const workflowRunLink = `https://github.com/${owner}/${repo}/actions/runs/${workflowRunId}`;
 
   let mainMessage;
   let changedPages = [];

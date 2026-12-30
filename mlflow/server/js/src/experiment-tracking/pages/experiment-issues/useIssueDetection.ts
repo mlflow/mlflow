@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@databricks/web-shared/query-client';
 import { fetchAPI, getAjaxUrl } from '../../../common/utils/FetchUtils';
+import { shouldEnableIssueDetection } from '../../../common/utils/FeatureUtils';
 import { useActiveWorkspace } from '../../../workspaces/utils/WorkspaceUtils';
 import { searchMlflowTracesQueryFn } from '../../../shared/web-shared/genai-traces-table/hooks/useMlflowTraces';
 import {
@@ -8,6 +9,7 @@ import {
   clearSubmittedIssueDetectionJob,
   ISSUE_DETECTION_JOB_COMPLETED_EVENT,
   ISSUE_DETECTION_JOB_SUBMITTED_EVENT,
+  type IssueDetectionRunReference,
   type SubmittedIssueDetectionJob,
 } from '../../components/experiment-page/components/traces-v3/IssueDetectionJobNotifications';
 import { SEARCH_ISSUES_QUERY_KEY } from '../../components/run-page/hooks/useSearchIssuesQuery';
@@ -18,22 +20,24 @@ import {
   MLFLOW_ISSUE_DETECTION_JOB_ID_TAG,
   MLFLOW_ISSUE_DETECTION_RESULT_ISSUES_TAG,
   MLFLOW_ISSUE_DETECTION_RESULT_TOTAL_TRACES_TAG,
-  MLFLOW_RUN_TYPE_TAG,
-  MLFLOW_RUN_TYPE_VALUE_ISSUE_DETECTION,
 } from '../../constants';
+import { DETECTION_RUN_FILTER, EXTERNAL_RUN_POLL_INTERVAL_MS } from './detectionRunHistory';
+import { useIssueDetectionRunStatus } from './useIssueDetectionRunStatus';
 
 export const LATEST_ISSUE_DETECTION_QUERY_KEY = 'LATEST_ISSUE_DETECTION';
 
 /**
- * How long a RUNNING detection run may carry no job ID before it is treated as never started.
+ * How long a RUNNING detection run may carry no job ID before it stops counting as in flight.
  *
- * The invoke handler creates the run and then tags it with the job ID in the same request, so
- * in practice the gap is milliseconds. A run that is still untagged much later means job
- * submission failed after the run existed -- and because every surface derives "a detection is
- * in flight" from the run alone, that left Detect disabled with nothing to cancel, on the
- * Traces tab, the Issues tab and the GenAI overview alike, until someone edited the database.
+ * The `DetectIssues` handler creates the run, submits its job and then records the job ID on the
+ * run, all in the same request, so in practice the gap is milliseconds. A submission that fails
+ * ends the run as FAILED. So a run that is still RUNNING and untagged much later is one whose job
+ * ID couldn't be recorded, or one left by the former UI-only invoke endpoint, which left the run
+ * RUNNING when its submission failed. Every surface derives "a detection is in flight" from the
+ * run alone, so such a run left Detect disabled with nothing to cancel, on the Traces tab, the
+ * Issues tab and the GenAI overview alike, until someone edited the database.
  *
- * Generous enough that a slow-but-successful submission is never mistaken for a failed one.
+ * Generous enough that a slow-but-successful submission is never mistaken for a stalled one.
  */
 const STALLED_SUBMISSION_MS = 2 * 60 * 1000;
 
@@ -75,7 +79,7 @@ export const useLatestIssueDetection = (experimentId: string) => {
         signal,
         body: {
           experiment_ids: [experimentId],
-          filter: `tags.\`${MLFLOW_RUN_TYPE_TAG}\` = '${MLFLOW_RUN_TYPE_VALUE_ISSUE_DETECTION}'`,
+          filter: DETECTION_RUN_FILTER,
           max_results: 1,
           order_by: ['attributes.start_time DESC'],
         },
@@ -85,7 +89,9 @@ export const useLatestIssueDetection = (experimentId: string) => {
       (submitted && !completedRuns.current.has(submitted.runId)) ||
       (data?.runs?.[0]?.info.status === 'RUNNING' && !completedRuns.current.has(data.runs[0].info.run_id))
         ? 3000
-        : false,
+        : shouldEnableIssueDetection()
+          ? EXTERNAL_RUN_POLL_INTERVAL_MS
+          : false,
   });
   const latestRun = latest.data?.runs?.[0];
   // History can still contain an older terminal run immediately after submission.
@@ -102,7 +108,7 @@ export const useLatestIssueDetection = (experimentId: string) => {
     [submitted, latestRun],
   );
   const jobId = run?.data?.tags?.find((tag) => tag.key === MLFLOW_ISSUE_DETECTION_JOB_ID_TAG)?.value;
-  // A run whose submission failed is reported as no run at all, so every consumer's
+  // A run that stalled with no job ID is reported as no run at all, so every consumer's
   // `Boolean(run) && !isJobComplete(status)` stops claiming a detection is in flight. Done here
   // rather than in each consumer because all three compute that the same way, and two of them
   // would otherwise keep blocking.
@@ -112,7 +118,19 @@ export const useLatestIssueDetection = (experimentId: string) => {
   const runStatus = (
     { FINISHED: JobStatus.SUCCEEDED, FAILED: JobStatus.FAILED, KILLED: JobStatus.CANCELED } as Record<string, JobStatus>
   )[run?.info.status ?? ''];
-  const status = isJobComplete(job.status) ? job.status : (runStatus ?? job.status);
+  // The generic job endpoint is creator-only. Anyone who can read the detection run can read
+  // its status, even when an external caller or a schedule started the job.
+  const recoveryRunId = job.error && !runStatus ? run?.info.run_id : undefined;
+  const runStatusRead = useIssueDetectionRunStatus(recoveryRunId);
+  const recoveredStatus = runStatusRead.data
+    ? {
+        running: JobStatus.RUNNING,
+        succeeded: JobStatus.SUCCEEDED,
+        failed: JobStatus.FAILED,
+        canceled: JobStatus.CANCELED,
+      }[runStatusRead.data.status]
+    : undefined;
+  const status = isJobComplete(job.status) ? job.status : (runStatus ?? recoveredStatus ?? job.status);
   useEffect(() => {
     if (run && isJobComplete(status)) {
       refreshCompletedRun(run.info.run_id);
@@ -122,7 +140,7 @@ export const useLatestIssueDetection = (experimentId: string) => {
   useEffect(() => {
     // Global notifications also observe older concurrent runs, beyond the latest run polled here.
     const onCompleted = (event: Event) => {
-      const completed = (event as CustomEvent<SubmittedIssueDetectionJob>).detail;
+      const completed = (event as CustomEvent<IssueDetectionRunReference>).detail;
       if (completed?.experimentId === experimentId && (completed.workspace ?? null) === workspace) {
         refreshCompletedRun(completed.runId);
       }
@@ -157,7 +175,9 @@ export const useLatestIssueDetection = (experimentId: string) => {
   return {
     run: submissionStalled ? undefined : run,
     jobId,
-    job,
+    job: recoveryRunId
+      ? { ...job, error: runStatusRead.error, isFetching: runStatusRead.isFetching, refetch: runStatusRead.refetch }
+      : job,
     status,
     result,
     // Reported separately from `run` so a surface that wants to say "the last attempt never

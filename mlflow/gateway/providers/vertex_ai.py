@@ -35,6 +35,7 @@ from mlflow.gateway.providers.base import (
 from mlflow.gateway.providers.gemini import GeminiAdapter, GeminiProvider
 from mlflow.gateway.providers.openai_compatible import OpenAICompatibleProvider
 from mlflow.gateway.providers.utils import send_proxy_request, send_request, send_stream_request
+from mlflow.tracing.constant import SpanAttributeKey
 
 _DEFAULT_SCOPES = ["https://www.googleapis.com/auth/cloud-platform"]
 
@@ -274,7 +275,7 @@ class _VertexAIClaudeProvider(AnthropicProvider):
         )
         meta = await gen.__anext__()
         if meta["is_streaming"]:
-            return gen
+            return self._stream_passthrough_with_usage(gen)
         body = await gen.__anext__()
         await gen.aclose()
         return body
@@ -342,7 +343,7 @@ class _VertexAIMaaSProvider(OpenAICompatibleProvider):
         )
         meta = await gen.__anext__()
         if meta["is_streaming"]:
-            return gen
+            return self._stream_passthrough_with_usage(gen)
         body = await gen.__anext__()
         await gen.aclose()
         return body
@@ -361,6 +362,14 @@ class VertexAIProvider(GeminiProvider):
 
     def get_provider_name(self) -> str:
         return "vertex_ai"
+
+    def _get_provider_attributes(self) -> dict[str, str]:
+        attrs = super()._get_provider_attributes()
+        default_location = "us-central1" if self._model_type == "maas" else "global"
+        attrs[SpanAttributeKey.MODEL_REGION] = (
+            self.vertex_config.vertex_location or default_location
+        )
+        return attrs
 
     def _supports_cache_control(self) -> bool:
         # Claude models are sent through the Anthropic adapter, which forwards the markers.

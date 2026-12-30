@@ -2,10 +2,7 @@ import { first, isNil } from 'lodash';
 
 import type { ThemeType } from '@databricks/design-system';
 import type { IntlShape } from '@databricks/i18n';
-import {
-  ASSESSMENT_SESSION_METADATA_KEY,
-  INTERNAL_ASSESSMENT_ISSUE_DISCOVERY_JUDGE,
-} from '../../model-trace-explorer/constants';
+import { ASSESSMENT_SESSION_METADATA_KEY, isInternalAssessmentName } from '../../model-trace-explorer/constants';
 import { NOTES_ASSESSMENT_NAME } from '../../model-trace-explorer/assessments-pane/AssessmentsPaneNotesSection';
 
 import { getAssessmentValueBarBackgroundColor } from './Colors';
@@ -120,7 +117,7 @@ export function getAssessmentInfos(
       ...retrievalAssessmentsByName,
     ]) {
       // Skip internal assessments
-      if (assessmentName === INTERNAL_ASSESSMENT_ISSUE_DISCOVERY_JUDGE || assessmentName === NOTES_ASSESSMENT_NAME) {
+      if (isInternalAssessmentName(assessmentName) || assessmentName === NOTES_ASSESSMENT_NAME) {
         continue;
       }
       assessmentNames.add(assessmentName);
@@ -822,6 +819,7 @@ export function getUniqueValueCountsBySourceId(
   value: AssessmentValueType | undefined;
   count: number;
   latestAssessment: RunEvaluationResultAssessment;
+  errorMessages?: string[];
 }[] {
   const filteredAssessments = assessments.filter((assessment) => assessment.name === assessmentInfo.name);
   // Compute the unique values of assessments.
@@ -850,6 +848,7 @@ export function getUniqueValueCountsBySourceId(
     value: AssessmentValueType | undefined;
     count: number;
     latestAssessment: RunEvaluationResultAssessment;
+    errorMessages?: string[];
   }[] = [];
   for (const value of uniqueValues) {
     const assessmentsWithValue = (excludeErroredValues ? validAssessments : filteredAssessments).filter(
@@ -865,6 +864,9 @@ export function getUniqueValueCountsBySourceId(
       value: ERROR_KEY,
       count: errorAssessments.length,
       latestAssessment: errorAssessments[0],
+      errorMessages: [
+        ...new Set(errorAssessments.flatMap((assessment) => assessment.errorMessage || assessment.errorCode || [])),
+      ],
     });
   }
 

@@ -1,4 +1,4 @@
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect, jest } from '@jest/globals';
 
 import type { LabelSchema, LabelSchemaType } from '../../components/label-schemas';
 import {
@@ -6,8 +6,15 @@ import {
   buildPrefilledRationales,
   buildPriorAssessmentIds,
   extractPriorAnswers,
+  validateAnswer,
   type RawTraceAssessment,
 } from './reviewAnswers';
+import { shouldEnableReviewQueueManagedParity } from '../../../common/utils/FeatureUtils';
+
+jest.mock('../../../common/utils/FeatureUtils', () => ({
+  ...jest.requireActual<typeof import('../../../common/utils/FeatureUtils')>('../../../common/utils/FeatureUtils'),
+  shouldEnableReviewQueueManagedParity: jest.fn(() => false),
+}));
 
 const schema = (name: string, type: LabelSchemaType): LabelSchema => ({
   schema_id: `ls-${name}`,
@@ -40,9 +47,38 @@ describe('extractPriorAnswers', () => {
 
   it('reads a serialized expectation value', () => {
     const raw: RawTraceAssessment[] = [
+      { assessment_name: 'expected', expectation: { serialized_value: { value: '["a", "b"]' } } },
+    ];
+    expect(extractPriorAnswers(raw)).toEqual([
+      { name: 'expected', kind: 'expectation', value: '["a", "b"]', valid: true },
+    ]);
+  });
+
+  it('with the managed-parity flag on, reads a serialized list as a list, so a saved multi-select answer stays valid', () => {
+    jest.mocked(shouldEnableReviewQueueManagedParity).mockReturnValue(true);
+    try {
+      const raw: RawTraceAssessment[] = [
+        { assessment_name: 'tags', expectation: { serialized_value: { value: '["low"]' } } },
+        { assessment_name: 'expected', expectation: { serialized_value: { value: '42' } } },
+      ];
+      const priors = extractPriorAnswers(raw);
+      expect(priors).toEqual([
+        { name: 'tags', kind: 'expectation', value: ['low'], valid: true },
+        { name: 'expected', kind: 'expectation', value: 42, valid: true },
+      ]);
+      expect(
+        validateAnswer({ categorical: { options: ['low', 'high'], multi_select: true } }, priors[0].value),
+      ).toBeUndefined();
+    } finally {
+      jest.mocked(shouldEnableReviewQueueManagedParity).mockReturnValue(false);
+    }
+  });
+
+  it('reads a serialized expectation number as a number, so it can prefill a numeric input', () => {
+    const raw: RawTraceAssessment[] = [
       { assessment_name: 'expected', expectation: { serialized_value: { value: '42' } } },
     ];
-    expect(extractPriorAnswers(raw)).toEqual([{ name: 'expected', kind: 'expectation', value: '42', valid: true }]);
+    expect(extractPriorAnswers(raw)).toEqual([{ name: 'expected', kind: 'expectation', value: 42, valid: true }]);
   });
 
   it('marks valid:false assessments and drops nameless / valueless / non-answer ones', () => {
@@ -353,5 +389,52 @@ describe('most-recent selection by timestamp (not array order)', () => {
       },
     ];
     expect(buildPriorAssessmentIds(extractPriorAnswers(both), schemas)).toEqual({ correctness: 'newer-update' });
+  });
+});
+
+describe('validateAnswer', () => {
+  it('checks a numeric answer against its bounds', () => {
+    const input = { numeric: { min_value: 1, max_value: 5 } };
+    expect(validateAnswer(input, 0)).toEqual({ kind: 'min', min: 1 });
+    expect(validateAnswer(input, 7)).toEqual({ kind: 'max', max: 5 });
+    expect(validateAnswer(input, 1)).toBeUndefined();
+    expect(validateAnswer(input, 5)).toBeUndefined();
+    expect(validateAnswer({ numeric: {} }, 1000)).toBeUndefined();
+  });
+
+  it('checks a text answer against max_length', () => {
+    const input = { text: { max_length: 10 } };
+    expect(validateAnswer(input, 'x'.repeat(11))).toEqual({ kind: 'maxLength', maxLength: 10 });
+    expect(validateAnswer(input, 'x'.repeat(10))).toBeUndefined();
+    expect(validateAnswer({ text: {} }, 'x'.repeat(11))).toBeUndefined();
+  });
+
+  it('requires categorical answers to be listed options of the right shape', () => {
+    const single = { categorical: { options: ['low', 'high'] } };
+    const multi = { categorical: { options: ['low', 'high'], multi_select: true } };
+    expect(validateAnswer(single, 'low')).toBeUndefined();
+    expect(validateAnswer(single, 'medium')).toEqual({ kind: 'invalidOption' });
+    expect(validateAnswer(single, ['low'])).toEqual({ kind: 'invalidOption' });
+    expect(validateAnswer(multi, ['low', 'high'])).toBeUndefined();
+    expect(validateAnswer(multi, ['low', 'medium'])).toEqual({ kind: 'invalidOption' });
+    expect(validateAnswer(multi, 'low')).toEqual({ kind: 'invalidOption' });
+  });
+
+  it('flags an answer whose type does not match the question', () => {
+    expect(validateAnswer({ numeric: { min_value: 1, max_value: 5 } }, 'good')).toEqual({ kind: 'invalidType' });
+    expect(validateAnswer({ text: { max_length: 10 } }, 3)).toEqual({ kind: 'invalidType' });
+    expect(validateAnswer({ pass_fail: { positive_label: 'Yes', negative_label: 'No' } }, 'yes')).toEqual({
+      kind: 'invalidType',
+    });
+    expect(validateAnswer({ pass_fail: { positive_label: 'Yes', negative_label: 'No' } }, true)).toBeUndefined();
+    expect(validateAnswer({ categorical: { options: ['low'] } }, 3)).toEqual({ kind: 'invalidOption' });
+  });
+
+  it('does not flag an unanswered question', () => {
+    const input = { numeric: { min_value: 1 }, categorical: { options: ['a'] } };
+    expect(validateAnswer(input, undefined)).toBeUndefined();
+    expect(validateAnswer(input, null)).toBeUndefined();
+    expect(validateAnswer(input, '')).toBeUndefined();
+    expect(validateAnswer(input, [])).toBeUndefined();
   });
 });

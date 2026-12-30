@@ -40,6 +40,7 @@ export const ModelTraceExplorerHighlightedCodeSnippet = ({
 
   return (
     <pre
+      data-trace-search-skip
       css={{
         whiteSpace: 'pre-wrap',
         backgroundColor: theme.colors.backgroundSecondary,

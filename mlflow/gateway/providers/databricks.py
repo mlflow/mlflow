@@ -1,26 +1,37 @@
+import re
 from collections.abc import AsyncIterable
 from typing import Any
 
 from mlflow.gateway.base_models import ConfigModel
 from mlflow.gateway.config import EndpointConfig, EndpointType
+from mlflow.gateway.exceptions import AIGatewayException
 from mlflow.gateway.providers.base import PassthroughAction
 from mlflow.gateway.providers.openai_compatible import (
     OpenAICompatibleAdapter,
     OpenAICompatibleProvider,
 )
-from mlflow.gateway.providers.utils import send_request, send_stream_request
+from mlflow.gateway.providers.utils import (
+    decode_proxy_path,
+    proxy_root_url,
+    send_proxy_request,
+    send_request,
+    send_stream_request,
+)
 from mlflow.gateway.schemas import chat
 from mlflow.gateway.utils import (
     _DATABRICKS_AI_GATEWAY_PATH,
     _is_unity_catalog_model_name,
     normalize_databricks_base_url,
 )
+from mlflow.tracing.constant import SpanAttributeKey
 
 _SUPPORTED_CONTENT_PART_TYPES = {"text", "image_url", "input_audio"}
 _GEMINI_ACTIONS = {
     PassthroughAction.GEMINI_GENERATE_CONTENT,
     PassthroughAction.GEMINI_STREAM_GENERATE_CONTENT,
 }
+# "<endpoint>/invocations" or "<endpoint>/served-models/<served model>/invocations"
+_INVOCATIONS_PATH_REGEX = re.compile(r"(?:^|/)([^/]+)(?:/+served-models/+[^/]+)?/+invocations/*$")
 
 
 class DatabricksConfig(ConfigModel):
@@ -35,12 +46,15 @@ class DatabricksConfig(ConfigModel):
         token: Databricks Personal Access Token.
         client_id: OAuth M2M client ID (Service Principal).
         client_secret: OAuth M2M client secret (Service Principal).
+        auth_type: Databricks SDK authentication type (e.g., "pat" or "oauth-m2m"). When set,
+            the SDK uses only this method instead of the default credential chain.
     """
 
     host: str | None = None
     token: str | None = None
     client_id: str | None = None
     client_secret: str | None = None
+    auth_type: str | None = None
 
 
 class DatabricksAdapter(OpenAICompatibleAdapter):
@@ -148,6 +162,46 @@ class DatabricksProvider(OpenAICompatibleProvider):
                 f"Supported: {sorted(_ROUTE_SUFFIXES)}"
             )
         return f"{self._api_base}/{_ROUTE_SUFFIXES[route_type]}"
+
+    def _get_proxy_attributes(self, path: str, payload: dict[str, Any]) -> dict[str, str]:
+        attrs = super()._get_proxy_attributes(path, payload)
+        # The invocations route takes the serving endpoint from the URL, not the model in the body.
+        if match := _INVOCATIONS_PATH_REGEX.search(decode_proxy_path(path)):
+            endpoint = match.group(1)
+            model = self.config.model.name
+            attrs[SpanAttributeKey.MODEL] = model if endpoint.lower() == model.lower() else endpoint
+        return attrs
+
+    async def _proxy(
+        self,
+        path: str,
+        payload: dict[str, Any],
+        headers: dict[str, str] | None = None,
+    ) -> dict[str, Any] | AsyncIterable[Any]:
+        if _is_unity_catalog_model_name(self.config.model.name):
+            # "<host>/ai-gateway/mlflow/v1": strip the "/v1" suffix as OpenAI-style clients
+            # put it on the path.
+            root = proxy_root_url(self._api_base)
+        else:
+            # "<host>/serving-endpoints": OpenAICompatibleProvider._proxy would strip
+            # "/serving-endpoints" and leave the workspace root, where the path could reach
+            # any workspace REST API, so keep it as the root. Accept paths that repeat it.
+            root = self._api_base
+            path = path.lstrip("/").removeprefix("serving-endpoints/")
+        # Dot segments are resolved when the URL is built, so they could climb out of the root.
+        segments = re.split(r"[/\\]", decode_proxy_path(path))
+        if any(segment in (".", "..") for segment in segments):
+            raise AIGatewayException(
+                status_code=400,
+                detail=f"The proxy path '{path}' must not contain '.' or '..' segments.",
+            )
+        gen = send_proxy_request(self._get_headers(headers), root, path, payload)
+        meta = await gen.__anext__()
+        if meta["is_streaming"]:
+            return self._stream_passthrough_with_usage(gen)
+        body = await gen.__anext__()
+        await gen.aclose()
+        return body
 
     async def _passthrough(
         self,

@@ -169,6 +169,47 @@ describe('comparison Overview', () => {
     expect(screen.queryByText('other_run_only')).not.toBeInTheDocument();
   });
 
+  test.each(['original', 'overridden', 'overridden twice'])(
+    "leaves another scorer's %s same-name feedback out of the comparison",
+    async (state) => {
+      server.use(
+        rest.post('*/ajax-api/3.0/mlflow/traces/search', async (req, res, ctx) => {
+          const { filter } = await req.json<{ filter: string }>();
+          const runUuid = runUuidOf(filter);
+          const isBaseline = runUuid === 'baseline';
+          const trace = createComparisonTrace(runUuid, { relevance: isBaseline ? 0.6 : 0.5 });
+          const [relevance] = trace.assessments ?? [];
+          const values = [isBaseline ? 0.2 : 0.9, 1, 1].slice(
+            0,
+            ['original', 'overridden', 'overridden twice'].indexOf(state) + 1,
+          );
+          const subscores = values.map((value, index) => ({
+            ...relevance,
+            assessment_id: `subscore-${index}`,
+            feedback: { value },
+            valid: index === values.length - 1,
+            // `mlflow.override_feedback` doesn't copy metadata, so an override of another run's feedback has no
+            // source run and stays on the trace when the original is filtered out.
+            ...(index === 0
+              ? {
+                  metadata: {
+                    'mlflow.assessment.excludedFromMetrics': 'true',
+                    'mlflow.assessment.sourceRunId': state === 'overridden' ? 'unselected' : runUuid,
+                  },
+                }
+              : { overrides: `subscore-${index - 1}` }),
+          }));
+          return res(ctx.json({ traces: [{ ...trace, assessments: [relevance, ...subscores] }] }));
+        }),
+      );
+      renderOverview();
+      const scorers = within(screen.getByRole('region', { name: 'Scorers' }));
+      expect(await scorers.findByText('0.60')).toBeInTheDocument();
+      expect(await scorers.findByText('0.50')).toBeInTheDocument();
+      expect(await screen.findByText(/Compared with baseline/)).toHaveTextContent('relevance -16.67%');
+    },
+  );
+
   test('renders scorers after configuration with one trace search per run', async () => {
     const requests: string[] = [];
     server.use(

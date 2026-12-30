@@ -80,7 +80,7 @@ export const ApiKeyDetailsDrawer = ({ open, secret, onClose, onEditSuccess }: Ap
                 borderRadius: theme.borders.borderRadiusSm,
                 background: theme.colors.actionDefaultBackgroundHover,
                 padding: theme.spacing.xs,
-                color: theme.colors.blue500,
+                color: theme.colors.actionPrimaryBackgroundDefault,
                 height: 'min-content',
                 display: 'flex',
                 alignItems: 'center',

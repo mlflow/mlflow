@@ -101,7 +101,7 @@ class MlflowUtils {
   }
 
   static getExperimentChatSessionPageRoute(experimentId: string, sessionId: string) {
-    return `/experiments/${experimentId}/chat-sessions/${sessionId}`;
+    return `/experiments/${experimentId}/chat-sessions/${encodeURIComponent(sessionId)}`;
   }
 
   static getRunPageRoute(experimentId: string, runUuid: string) {

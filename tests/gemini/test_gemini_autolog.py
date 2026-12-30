@@ -5,25 +5,21 @@ import asyncio
 import base64
 import copy
 import gc
-import importlib.metadata
 import json
 import re
 from unittest.mock import patch
 
 import pytest
 from google import genai
-from packaging.version import Version
 
 import mlflow
 from mlflow.entities import SpanLogLevel
 from mlflow.entities.span import SpanType
 from mlflow.tracing.constant import SpanAttributeKey, TokenUsageKey
+from mlflow.tracing.utils import calculate_span_cost
 from mlflow.version import IS_TRACING_SDK_ONLY
 
 from tests.tracing.helper import get_traces
-
-google_gemini_version = Version(importlib.metadata.version("google.genai"))
-is_gemini_1_7_or_newer = google_gemini_version >= Version("1.7.0")
 
 _CONTENT = {"parts": [{"text": "test answer"}], "role": "model"}
 
@@ -159,7 +155,7 @@ TOOL_ATTRIBUTE = [
                     "a": {"type": "number", "description": None, "enum": None},
                     "b": {"type": "number", "description": None, "enum": None},
                 },
-                "required": ["a", "b"] if is_gemini_1_7_or_newer else None,
+                "required": ["a", "b"],
             },
         },
     },
@@ -346,14 +342,12 @@ def test_generate_content_image_autolog(mock_litellm_cost):
     assert span.span_type == SpanType.LLM
     assert span.log_level == SpanLogLevel.INFO
     assert span.inputs["model"] == "gemini-1.5-flash"
-    extra = {"display_name": None} if google_gemini_version >= Version("1.15.0") else {}
     inline_data = span.inputs["contents"][0]["inline_data"]
     assert inline_data["mime_type"] == "image/jpeg"
     # Auto-extraction replaces bytes repr with mlflow-attachment:// URI
     assert inline_data["data"].startswith("mlflow-attachment://")
     assert "content_type=image%2Fjpeg" in inline_data["data"]
-    if extra:
-        assert inline_data["display_name"] is None
+    assert inline_data["display_name"] is None
     assert span.inputs["contents"][1] == "Caption this image"
     assert span.outputs == _DUMMY_GENERATE_CONTENT_RESPONSE.model_dump()
     assert span.model_name == "gemini-1.5-flash"
@@ -367,8 +361,7 @@ def test_generate_content_image_autolog(mock_litellm_cost):
     assert inline_data1["mime_type"] == "image/jpeg"
     assert inline_data1["data"].startswith("mlflow-attachment://")
     assert "content_type=image%2Fjpeg" in inline_data1["data"]
-    if extra:
-        assert inline_data1["display_name"] is None
+    assert inline_data1["display_name"] is None
     assert span1.inputs["contents"][1] == "Caption this image"
     assert span1.outputs == _DUMMY_GENERATE_CONTENT_RESPONSE.model_dump()
 
@@ -1412,3 +1405,31 @@ def test_tracing_headers_identify_each_request(is_async, is_stream, api):
         _assert_traceparent_identifies(traceparent, request_spans[traceparent.split("-")[2]])
     # A traceparent written into the caller's config would be resent on its next call
     assert "traceparent" not in _request_headers(config)
+
+
+@pytest.mark.parametrize("location", ["global", "eu", "europe-west4"])
+@pytest.mark.parametrize("use_chat", [False, True])
+@pytest.mark.parametrize("model", ["gemini-3.5-flash", "gemini-flash-latest"])
+def test_vertex_endpoint_region(location, use_chat, model, is_async, monkeypatch):
+    monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
+    mlflow.gemini.autolog()
+    client = genai.Client(vertexai=True, project="test-project", location=location)
+    models = client.aio.models if is_async else client.models
+    with patch.object(type(models), "_generate_content", _dummy_generate_content(is_async)):
+        if use_chat:
+            chats = client.aio.chats if is_async else client.chats
+            chat = chats.create(model=model)
+            result = chat.send_message("test")
+        else:
+            result = models.generate_content(model=model, contents="test")
+        if is_async:
+            asyncio.run(result)
+    traces = get_traces()
+    assert len(traces) == 1
+    for trace in traces:
+        for span in trace.data.spans:
+            assert span.get_attribute(SpanAttributeKey.MODEL_PROVIDER) == "vertex_ai"
+            assert span.get_attribute(SpanAttributeKey.MODEL_REGION) == location
+            # The minimal tracing wheel has no bundled catalog or LiteLLM dependency.
+            if not IS_TRACING_SDK_ONLY:
+                assert calculate_span_cost(span) is not None

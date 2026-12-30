@@ -596,7 +596,7 @@ describe('EvalRunsRecentRunsChart', () => {
     expect(screen.getByRole('menuitemcheckbox', { name: 'third score' })).not.toBeChecked();
 
     await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'third score' }));
-    expect(onSelectedMetricKeysChange).toHaveBeenCalledWith(['first.score', 'second/score', 'third score']);
+    expect(onSelectedMetricKeysChange).toHaveBeenCalledWith({ keys: ['first.score', 'second/score', 'third score'] });
 
     rerender(
       chartTree({
@@ -640,7 +640,7 @@ describe('EvalRunsRecentRunsChart', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'All assessments' }));
     await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'quality' }));
-    expect(props.onSelectedMetricKeysChange).toHaveBeenLastCalledWith(['accuracy', 'relevance']);
+    expect(props.onSelectedMetricKeysChange).toHaveBeenLastCalledWith({ keys: ['accuracy', 'relevance'] });
     rerender(chartTree({ ...props, selectedMetricKeys: ['accuracy', 'relevance'] }));
 
     expect(screen.getByRole('menuitemcheckbox', { name: 'quality' })).not.toBeChecked();
@@ -649,7 +649,7 @@ describe('EvalRunsRecentRunsChart', () => {
     expect(screen.getByTestId('line-relevance')).toHaveAttribute('data-stroke', initialColors[2]);
 
     await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'quality' }));
-    expect(props.onSelectedMetricKeysChange).toHaveBeenLastCalledWith(['accuracy', 'relevance', 'quality']);
+    expect(props.onSelectedMetricKeysChange).toHaveBeenLastCalledWith({ keys: ['accuracy', 'relevance', 'quality'] });
     rerender(
       chartTree({
         ...props,
@@ -718,14 +718,7 @@ describe('EvalRunsRecentRunsChart', () => {
   test('preserves hidden selections when editing visible assessments under a filter', async () => {
     const onChange = jest.fn();
     const props = {
-      runs: [
-        makeRun('a', {
-          metrics: [
-            ['A', 0.8],
-            ['B', 0.7],
-          ],
-        }),
-      ],
+      runs: [makeRun('a', { metrics: [['A', 0.8]] })],
       metricKeys: ['A'],
       selectedMetricKeys: ['A', 'B'],
       onSelectedMetricKeysChange: onChange,
@@ -733,10 +726,11 @@ describe('EvalRunsRecentRunsChart', () => {
     const { rerender } = renderChart(props);
     await userEvent.click(screen.getByRole('button', { name: 'All assessments' }));
     await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'A' }));
-    expect(onChange).toHaveBeenLastCalledWith(['B']);
+    expect(onChange).toHaveBeenLastCalledWith({ keys: ['B'], clearedMetricKeys: ['A'] });
     rerender(
       chartTree({
         ...props,
+        runs: [...props.runs, makeRun('b', { metrics: [['B', 0.7]] })],
         metricKeys: ['A', 'B'],
         selectedMetricKeys: ['B'],
       }),
@@ -744,9 +738,31 @@ describe('EvalRunsRecentRunsChart', () => {
     expect(screen.getByTestId('line-B')).toBeInTheDocument();
     expect(screen.queryByTestId('line-A')).not.toBeInTheDocument();
 
+    rerender(chartTree({ ...props, selectedMetricKeys: ['B'] }));
+    expect(screen.getByTestId('line-A')).toBeInTheDocument();
+
     rerender(chartTree(props));
-    await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'All assessments' }));
-    expect(onChange).toHaveBeenLastCalledWith(['B']);
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Unselect all' }));
+    expect(onChange).toHaveBeenLastCalledWith({ keys: ['B'], clearedMetricKeys: ['A'] });
+
+    const bulkCleared = { ...props, selectedMetricKeys: ['B'], clearedMetricKeys: ['A'] };
+    rerender(chartTree(bulkCleared));
+    expect(screen.getByRole('button', { name: 'No assessments' })).toBeInTheDocument();
+    expect(screen.queryByTestId('line-A')).not.toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Unselect all' })).toHaveAttribute('aria-disabled', 'true');
+
+    rerender(
+      chartTree({
+        ...bulkCleared,
+        runs: [makeRun('c', { metrics: [['C', 0.9]] })],
+        metricKeys: ['C'],
+      }),
+    );
+    expect(screen.getByTestId('line-C')).toBeInTheDocument();
+
+    rerender(chartTree(bulkCleared));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Select all' }));
+    expect(onChange).toHaveBeenLastCalledWith({ keys: ['B', 'A'] });
   });
 
   test('offers assessment-axis bars with table run colors and correct hover values', async () => {
@@ -789,7 +805,7 @@ describe('EvalRunsRecentRunsChart', () => {
     expect(screen.queryByRole('radio', { name: 'Runs' })).not.toBeInTheDocument();
   });
 
-  test('All assessments selects every assessment column', async () => {
+  test('Select all selects every assessment column', async () => {
     const onSelectedMetricKeysChange = jest.fn();
     renderChart({
       metricKeys: ['first', 'second', 'third'],
@@ -798,12 +814,12 @@ describe('EvalRunsRecentRunsChart', () => {
     });
 
     await userEvent.click(screen.getByRole('button', { name: 'first' }));
-    await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'All assessments' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Select all' }));
 
-    expect(onSelectedMetricKeysChange).toHaveBeenCalledWith(['first', 'second', 'third']);
+    expect(onSelectedMetricKeysChange).toHaveBeenCalledWith({ keys: ['first', 'second', 'third'] });
   });
 
-  test('All assessments clears every assessment when all are already selected', async () => {
+  test('Unselect all clears every assessment when all are already selected', async () => {
     const onSelectedMetricKeysChange = jest.fn();
     renderChart({
       metricKeys: ['first', 'second', 'third'],
@@ -812,9 +828,10 @@ describe('EvalRunsRecentRunsChart', () => {
     });
 
     await userEvent.click(screen.getByRole('button', { name: 'All assessments' }));
-    await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'All assessments' }));
+    expect(screen.getByRole('menuitem', { name: 'Select all' })).toHaveAttribute('aria-disabled', 'true');
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Unselect all' }));
 
-    expect(onSelectedMetricKeysChange).toHaveBeenCalledWith([]);
+    expect(onSelectedMetricKeysChange).toHaveBeenCalledWith({ keys: [] });
   });
 
   test('leaves dataset selection to the table toolbar', async () => {

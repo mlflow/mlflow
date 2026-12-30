@@ -15,6 +15,8 @@ import { useLocation } from '../../../common/utils/RoutingUtils';
 import { useActiveWorkspace } from '../../../workspaces/utils/WorkspaceUtils';
 import type { Issue } from '../../components/run-page/hooks/useSearchIssuesQuery';
 import { IssueDetailSectionTitle } from './IssueDetailSectionTitle';
+import { IssuePullRequestLink } from './IssuePullRequestLink';
+import { OpenIssuePullRequestButton } from './OpenIssuePullRequestButton';
 import { buildIssueFixPrompt } from './issueFixPrompt';
 import { useIssueEvidenceTraces } from './useIssueEvidenceTraces';
 
@@ -70,9 +72,9 @@ export const IssueProposedFixSection = ({ experimentId, issue }: IssueProposedFi
     <section
       aria-labelledby={headingId}
       data-testid="experiment-issue-proposed-fix"
-      css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}
+      css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-2)' }}
     >
-      <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}>
+      <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-1)' }}>
         <IssueDetailSectionTitle id={headingId}>
           <FormattedMessage
             defaultMessage="Fix this issue"
@@ -90,12 +92,21 @@ export const IssueProposedFixSection = ({ experimentId, issue }: IssueProposedFi
         css={{
           position: 'relative',
           overflow: 'hidden',
-          border: `1px solid ${theme.colors.border}`,
-          borderRadius: theme.borders.borderRadiusMd,
-          backgroundColor: theme.colors.backgroundSecondary,
+          border: '1px solid var(--db-border-base)',
+          borderRadius: 'var(--db-shape-container-small)',
+          backgroundColor: 'var(--db-surface-subtle)',
         }}
       >
-        <div css={{ position: 'absolute', top: theme.spacing.sm, right: theme.spacing.sm, zIndex: 1 }}>
+        <div
+          css={{
+            position: 'absolute',
+            top: 'var(--db-space-2)',
+            right: 'var(--db-space-2)',
+            zIndex: 1,
+            backgroundColor: theme.colors.backgroundPrimary,
+            borderRadius: theme.borders.borderRadiusSm,
+          }}
+        >
           <Button
             componentId="mlflow.experiment-issues.detail.proposed-fix.copy"
             size="small"
@@ -123,9 +134,9 @@ export const IssueProposedFixSection = ({ experimentId, issue }: IssueProposedFi
             // Room on the right, so the first lines don't run under the Copy button.
             padding: `${theme.spacing.md}px ${theme.spacing.lg * 4}px ${theme.spacing.md}px ${theme.spacing.md}px`,
             fontFamily: 'monospace',
-            fontSize: theme.typography.fontSizeSm,
+            fontSize: 'var(--db-font-size-sm)',
             lineHeight: PROMPT_LINE_HEIGHT,
-            color: theme.colors.textPrimary,
+            color: `var(--db-text-base, ${theme.colors.textPrimary})`,
             whiteSpace: 'pre-wrap',
             overflowWrap: 'anywhere',
             ...(isExpanded
@@ -139,7 +150,7 @@ export const IssueProposedFixSection = ({ experimentId, issue }: IssueProposedFi
         >
           {prompt}
         </pre>
-        <div css={{ display: 'flex', justifyContent: 'center', borderTop: `1px solid ${theme.colors.border}` }}>
+        <div css={{ display: 'flex', justifyContent: 'center', borderTop: '1px solid var(--db-border-base)' }}>
           <Button
             componentId="mlflow.experiment-issues.detail.proposed-fix.toggle"
             type="tertiary"
@@ -162,6 +173,10 @@ export const IssueProposedFixSection = ({ experimentId, issue }: IssueProposedFi
             )}
           </Button>
         </div>
+      </div>
+      <div css={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: theme.spacing.sm }}>
+        <OpenIssuePullRequestButton issueId={issue.issue_id} />
+        <IssuePullRequestLink issue={issue} />
       </div>
     </section>
   );

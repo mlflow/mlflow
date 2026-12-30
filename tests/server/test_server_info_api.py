@@ -59,7 +59,7 @@ def test_server_info_error_body_matches_flask_json(monkeypatch):
     monkeypatch.setenv("MLFLOW_SERVER_DISABLE_SECURITY_MIDDLEWARE", "true")
     exc = MlflowException("server-info failed")
 
-    def _raise():
+    def _raise(*, tracking_mcp_enabled):
         raise exc
 
     monkeypatch.setattr("mlflow.server.server_info_api.build_server_info_payload", _raise)

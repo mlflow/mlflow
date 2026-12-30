@@ -413,7 +413,8 @@ def test_custom_transformer_can_be_saved_and_loaded_with_cloudpickle_format(
     # we expect cloudpickle to successfully locate the transformer definition and serialize the
     # model successfully.
     pickle_format_model_path = os.path.join(tmp_path, "pickle_model")
-    with pytest.raises(AttributeError, match="Can't pickle local object"):
+    # Newer Python releases (e.g. 3.12.13, 3.13) report "Can't get local object" instead.
+    with pytest.raises(AttributeError, match="Can't (pickle|get) local object"):
         mlflow.sklearn.save_model(
             sk_model=custom_transformer_model,
             path=pickle_format_model_path,
@@ -827,6 +828,13 @@ def test_pyfunc_serve_and_score(sklearn_logreg_model):
     np.testing.assert_array_almost_equal(scores, model.predict(inference_dataframe))
 
 
+@pytest.mark.skipif(
+    Version(sklearn.__version__) >= Version("1.10.0"),
+    reason=(
+        "scikit-learn>=1.10.0 requires Python>=3.12, but mlflow==2.4.0 requires pyarrow<13, "
+        "which has no wheels for Python 3.12"
+    ),
+)
 def test_sklearn_compatible_with_mlflow_2_4_0(sklearn_knn_model, tmp_path):
     model, inference_dataframe = sklearn_knn_model
     model_predict = model.predict(inference_dataframe)
@@ -930,9 +938,6 @@ def test_log_model_with_code_paths(sklearn_knn_model):
     "predict_fn", ["predict", "predict_proba", "predict_log_proba", "predict_joint_log_proba"]
 )
 def test_log_model_with_custom_pyfunc_predict_fn(sklearn_gaussian_model, predict_fn):
-    if Version(sklearn.__version__) < Version("1.2.0") and predict_fn == "predict_joint_log_proba":
-        pytest.skip("predict_joint_log_proba is not available in scikit-learn < 1.2.0")
-
     model, inference_dataframe = sklearn_gaussian_model
     expected_scores = getattr(model, predict_fn)(inference_dataframe)
     artifact_path = "model"

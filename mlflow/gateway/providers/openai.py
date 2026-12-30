@@ -1,8 +1,9 @@
 import json
 import os
+import re
 import warnings
 from typing import TYPE_CHECKING, Any, AsyncIterable
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import unquote, urlparse, urlunparse
 
 from mlflow.environment_variables import MLFLOW_ENABLE_UC_FUNCTIONS
 from mlflow.exceptions import MlflowException
@@ -32,6 +33,7 @@ from mlflow.gateway.uc_function_utils import (
     prepend_uc_functions,
 )
 from mlflow.gateway.utils import parse_sse_lines, stream_sse_data
+from mlflow.tracing.constant import SpanAttributeKey
 from mlflow.utils.uri import append_to_uri_path, append_to_uri_query_params
 
 if TYPE_CHECKING:
@@ -556,7 +558,7 @@ class OpenAIProvider(BaseProvider):
         return OpenAIAdapter.model_to_embeddings(resp, self.config)
 
     def _extract_passthrough_token_usage(
-        self, action: PassthroughAction, result: dict[str, Any]
+        self, action: PassthroughAction | None, result: dict[str, Any]
     ) -> dict[str, int] | None:
         """
         Extract token usage from OpenAI passthrough response.
@@ -568,10 +570,12 @@ class OpenAIProvider(BaseProvider):
         if not usage:
             return None
 
+        # The raw proxy has no action, so tell the formats apart by their keys. Some relays send
+        # both key styles and leave the unused one at 0.
         if action in (
             PassthroughAction.OPENAI_RESPONSES,
             PassthroughAction.OPENAI_RESPONSES_COMPACT,
-        ):
+        ) or (action is None and "input_tokens" in usage and not usage.get("prompt_tokens")):
             return self._extract_token_usage_from_dict(
                 usage,
                 "input_tokens",
@@ -628,6 +632,20 @@ class OpenAIProvider(BaseProvider):
                 return token_usage
         return {}
 
+    def _get_proxy_attributes(self, path: str, payload: dict[str, Any]) -> dict[str, str]:
+        attrs = super()._get_proxy_attributes(path, payload)
+        if self.openai_config.openai_api_type in (OpenAIAPIType.AZURE, OpenAIAPIType.AZUREAD):
+            # Azure takes the deployment from the URL, not the model in the body. Normalize the
+            # path like yarl does when sending the request, so that an encoded name still matches.
+            normalized_path = unquote(re.sub(r"[\t\r\n]", "", path))
+            deployment = normalized_path.lstrip("/").split("/", 1)[0]
+            attrs[SpanAttributeKey.MODEL] = (
+                self.config.model.name
+                if deployment.lower() == self.openai_config.openai_deployment_name.lower()
+                else deployment
+            )
+        return attrs
+
     async def _proxy(
         self,
         path: str,
@@ -639,7 +657,7 @@ class OpenAIProvider(BaseProvider):
         )
         meta = await gen.__anext__()
         if meta["is_streaming"]:
-            return gen
+            return self._stream_passthrough_with_usage(gen)
         body = await gen.__anext__()
         await gen.aclose()
         return body
@@ -661,11 +679,8 @@ class OpenAIProvider(BaseProvider):
         supports_streaming = action != PassthroughAction.OPENAI_EMBEDDINGS
 
         if supports_streaming and payload_with_model.get("stream"):
-            if self._enable_tracing and action == PassthroughAction.OPENAI_CHAT:
-                if payload_with_model.get("stream_options") is None:
-                    payload_with_model["stream_options"] = {"include_usage": True}
-                elif "include_usage" not in payload_with_model["stream_options"]:
-                    payload_with_model["stream_options"]["include_usage"] = True
+            if action == PassthroughAction.OPENAI_CHAT:
+                self._set_stream_usage_default(payload_with_model)
 
             stream = send_stream_request(
                 headers=request_headers,

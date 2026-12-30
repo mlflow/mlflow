@@ -419,7 +419,10 @@ class SqlAlchemyStore(AbstractStore):
                 session.flush()
                 return registered_model.to_mlflow_entity()
             except sqlalchemy.exc.IntegrityError:
-                existing_model = self.get_registered_model(name)
+                session.rollback()
+                existing_model = self._get_registered_model(
+                    session, name, eager=True
+                ).to_mlflow_entity()
                 handle_resource_already_exist_error(
                     name, has_prompt_tag(existing_model._tags), has_prompt_tag(tags)
                 )

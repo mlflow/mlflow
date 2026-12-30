@@ -1,3 +1,4 @@
+import json
 import time
 from unittest.mock import MagicMock
 
@@ -31,6 +32,14 @@ def test_checkpoint_json_roundtrip():
 
     assert restored.timestamp_ms == original.timestamp_ms
     assert restored.session_id == original.session_id
+
+
+def test_checkpoint_json_includes_scorer_positions_only_when_a_scorer_is_behind():
+    checkpoint = OnlineSessionScoringCheckpoint(timestamp_ms=5000, session_id="b")
+    assert json.loads(checkpoint.to_json()) == {"timestamp_ms": 5000, "session_id": "b"}
+
+    checkpoint.scorer_positions = {"broad": (4000, "a")}
+    assert OnlineSessionScoringCheckpoint.from_json(checkpoint.to_json()) == checkpoint
 
 
 def test_get_checkpoint_returns_none_when_no_tag(checkpoint_manager, mock_store):

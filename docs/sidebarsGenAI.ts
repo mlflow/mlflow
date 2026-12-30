@@ -975,6 +975,11 @@ const sidebarsGenAI: SidebarsConfig = {
               id: 'assessments/review-queues',
               label: 'Review Queues',
             },
+            {
+              type: 'doc',
+              id: 'assessments/labeling-sessions-to-review-queues',
+              label: 'Moving from Labeling Sessions',
+            },
           ],
         },
         {

@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Empty, SearchIcon, Typography, useDesignSystemTheme } from '@databricks/design-system';
+import { Empty, SearchIcon, Typography } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { CodeSnippet, SnippetCopyAction } from '@databricks/web-shared/snippet';
 import { useMonitoringFilters } from '../../../hooks/useMonitoringFilters';
@@ -47,7 +47,6 @@ interface QualityTabEmptyStateProps {
 }
 
 export const QualityTabEmptyState = ({ hasAssessmentsOutsideTimeRange = false }: QualityTabEmptyStateProps) => {
-  const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const [monitoringFilters] = useMonitoringFilters();
   const namedDateFilters = useMemo(() => getNamedDateFilters(intl), [intl]);
@@ -91,7 +90,7 @@ export const QualityTabEmptyState = ({ hasAssessmentsOutsideTimeRange = false }:
   // No assessments at all - show full guidance
   return (
     <div css={{ flex: 1, flexDirection: 'column', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-      <Typography.Text color="secondary" css={{ marginBottom: theme.spacing.lg }}>
+      <Typography.Text color="secondary" css={{ marginBottom: 'var(--db-space-6)' }}>
         <FormattedMessage
           defaultMessage="No assessments available"
           description="Message shown when there are no assessments to display"
@@ -110,7 +109,7 @@ export const QualityTabEmptyState = ({ hasAssessmentsOutsideTimeRange = false }:
         />
         <Typography.Link
           componentId="mlflow.quality_tab.empty_state.learn_more_link"
-          css={{ marginLeft: theme.spacing.xs }}
+          css={{ marginLeft: 'var(--db-space-1)' }}
           href="https://mlflow.org/docs/latest/genai/eval-monitor/"
           openInNewTab
         >
@@ -123,7 +122,7 @@ export const QualityTabEmptyState = ({ hasAssessmentsOutsideTimeRange = false }:
       <div css={{ position: 'relative' }}>
         <SnippetCopyAction
           componentId="mlflow.overview.quality_tab.empty_state.example_code_copy"
-          css={{ position: 'absolute', top: theme.spacing.xs, right: theme.spacing.xs }}
+          css={{ position: 'absolute', top: 'var(--db-space-1)', right: 'var(--db-space-1)' }}
           copyText={exampleCode}
         />
         <CodeSnippet language="python" showLineNumbers>

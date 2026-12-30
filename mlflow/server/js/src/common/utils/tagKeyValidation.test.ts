@@ -33,9 +33,15 @@ describe('isValidTagKey', () => {
     expect(isValidTagKey('.')).toBe(false);
   });
 
-  it('rejects starting with ..', () => {
+  it('rejects parent paths', () => {
     expect(isValidTagKey('..')).toBe(false);
     expect(isValidTagKey('../key')).toBe(false);
+  });
+
+  it('allows names that merely start with two dots (aligned with backend)', () => {
+    expect(isValidTagKey('..foo')).toBe(true);
+    expect(isValidTagKey('..foo/bar')).toBe(true);
+    expect(isValidTagKey('...')).toBe(true);
   });
 
   it('allows path-like keys (e.g. test/.test); backend validates path rules and returns error if invalid', () => {

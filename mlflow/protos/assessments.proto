@@ -85,6 +85,12 @@ message Feedback {
 
   // An error encountered while generating the feedback. Required if value is set to null.
   optional AssessmentError error = 3;
+
+  // The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
+  // number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
+  // sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
+  // reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+  optional Expectation.SerializedValue serialized_value = 4;
 }
 
 // Reference to an issue associated with this trace

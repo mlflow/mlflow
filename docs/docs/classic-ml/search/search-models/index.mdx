@@ -411,7 +411,12 @@ best_model = mlflow.search_logged_models(
     output_format="list",
 )[0]
 
-accuracy_metric = next((metric for metric in best_model.metrics if metric.key == "accuracy"), None)
+# `metrics` has the full history of each metric, so pick the latest entry
+accuracy_metric = max(
+    (metric for metric in best_model.metrics if metric.key == "accuracy"),
+    key=lambda metric: (metric.step, metric.timestamp),
+    default=None,
+)
 print(f"Model ID: {best_model.model_id}, Accuracy: {accuracy_metric.value}")
 ```
 
@@ -472,14 +477,14 @@ for model_type in model_types:
 
 # Compare results
 for model_type, model in best_by_type.items():
-    # Find accuracy in the metrics list
-    accuracy = None
-    for metric in model.metrics:
-        if metric.key == "accuracy":
-            accuracy = metric.value
-            break
+    # Find the latest accuracy in the metrics list
+    accuracy_metric = max(
+        (metric for metric in model.metrics if metric.key == "accuracy"),
+        key=lambda metric: (metric.step, metric.timestamp),
+        default=None,
+    )
 
-    accuracy_display = f"{accuracy:.4f}" if accuracy is not None else "N/A"
+    accuracy_display = f"{accuracy_metric.value:.4f}" if accuracy_metric else "N/A"
     print(
         f"{model_type}: Model ID = {model.model_id}, Run ID = {model.source_run_id}, Accuracy = {accuracy_display}"
     )

@@ -270,7 +270,7 @@ def test_get_dataset_name_with_quotes(experiments, name):
     assert retrieved.name == name
 
 
-def test_delete_dataset(mock_client):
+def test_delete_dataset_with_mock(mock_client):
     delete_dataset(dataset_id="test_id")
 
     mock_client.delete_dataset.assert_called_once_with("test_id")
@@ -1700,6 +1700,19 @@ def test_evaluation_dataset_tags_crud_workflow(experiments):
         "team": "ml-platform",
         "project": "evaluation",
         "status": "active",
+    })
+    assert dataset.tags == expected_tags
+
+    set_dataset_tags(
+        dataset_id=dataset.dataset_id,
+        tags={"project": None, "status": "archived"},
+    )
+
+    dataset = get_dataset(dataset_id=dataset.dataset_id)
+    expected_tags = initial_tags.copy()
+    expected_tags.update({
+        "team": "ml-platform",
+        "status": "archived",
     })
     assert dataset.tags == expected_tags
 

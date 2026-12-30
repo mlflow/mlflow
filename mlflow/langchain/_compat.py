@@ -195,28 +195,3 @@ def import_async_callback_manager_for_chain_run():
         from langchain_core.callbacks.manager import AsyncCallbackManagerForChainRun
 
         return AsyncCallbackManagerForChainRun
-
-
-def try_import_llm_chain():
-    try:
-        from langchain.chains.llm import LLMChain
-
-        return LLMChain
-    except ImportError:
-        return None
-
-
-def try_import_base_chat_model():
-    try:
-        from langchain.chat_models.base import BaseChatModel
-
-        return BaseChatModel
-    except ImportError:
-        pass
-
-    try:
-        from langchain_core.language_models.chat_models import BaseChatModel
-
-        return BaseChatModel
-    except ImportError:
-        return None

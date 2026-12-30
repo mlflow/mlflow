@@ -27,12 +27,14 @@ from mlflow import pyfunc
 from mlflow.exceptions import MlflowException
 from mlflow.models import Model, ModelSignature
 from mlflow.models.utils import _read_example, load_serving_example
+from mlflow.pytorch import _pickle_globals
 from mlflow.pytorch import pickle_module as mlflow_pytorch_pickle_module
 from mlflow.store.artifact.s3_artifact_repo import S3ArtifactRepository
 from mlflow.tracking.artifact_utils import _download_artifact_from_uri
 from mlflow.types.schema import DataType, Schema, TensorSpec
 from mlflow.utils.environment import _mlflow_conda_env
 from mlflow.utils.file_utils import TempDir
+from mlflow.utils.mlflow_tags import LATEST_CHECKPOINT_ARTIFACT_TAG_KEY
 from mlflow.utils.model_utils import _get_flavor_configuration
 
 from tests.helper_functions import (
@@ -61,12 +63,6 @@ except ImportError:
 EXTRA_PYFUNC_SERVING_TEST_ARGS = (
     [] if _is_available_on_pypi("torch") else ["--env-manager", "local"]
 )
-
-# in pytorch >= 2.6.0, the `weights_only` kwarg default has been changed from
-# `False` to `True`. this can cause pickle deserialization errors when loading
-# models, unless the model classes have been explicitly marked as safe using
-# `torch.serialization.add_safe_globals()`
-ENABLE_LEGACY_DESERIALIZATION = Version(torch.__version__) >= Version("2.6.0")
 
 
 @pytest.fixture(scope="module")
@@ -120,6 +116,10 @@ def get_sequential_model():
 
 @pytest.fixture
 def sequential_model(data, scripted_model):
+    # https://github.com/pytorch/pytorch/pull/203621 removed TorchScript in torch 2.16
+    if scripted_model and Version(torch.__version__) >= Version("2.16"):
+        pytest.skip("TorchScript requires torch<2.16")
+
     model = get_sequential_model()
     if scripted_model:
         model = torch.jit.script(model)
@@ -768,9 +768,7 @@ def test_load_pyfunc_loads_torch_model_using_pickle_module_specified_at_save_tim
         import_mock.side_effect = track_module_imports
         pyfunc.load_model(model_path)
 
-    expected_kwargs = {"pickle_module": custom_pickle_module}
-    if ENABLE_LEGACY_DESERIALIZATION:
-        expected_kwargs["weights_only"] = False
+    expected_kwargs = {"pickle_module": custom_pickle_module, "weights_only": False}
 
     torch_load_mock.assert_called_with(mock.ANY, **expected_kwargs)
     assert custom_pickle_module.__name__ in imported_modules
@@ -809,9 +807,7 @@ def test_load_model_loads_torch_model_using_pickle_module_specified_at_save_time
         import_mock.side_effect = track_module_imports
         pyfunc.load_model(model_uri=model_uri)
 
-    expected_kwargs = {"pickle_module": custom_pickle_module}
-    if ENABLE_LEGACY_DESERIALIZATION:
-        expected_kwargs["weights_only"] = False
+    expected_kwargs = {"pickle_module": custom_pickle_module, "weights_only": False}
 
     torch_load_mock.assert_called_with(mock.ANY, **expected_kwargs)
     assert custom_pickle_module.__name__ in imported_modules
@@ -1174,11 +1170,157 @@ class _FileCreatingPayload:
         return (open, (str(self.marker_path), "w"))
 
 
-def _replace_pt2_sample_inputs_record(pt2_path: Path, payload: object) -> str:
+class _CheckpointLoaderWithWeightsOnly:
+    calls = []
+
+    @classmethod
+    def load_from_checkpoint(cls, checkpoint_path, map_location=None, weights_only=None, **kwargs):
+        cls.calls.append({"weights_only": weights_only, **kwargs})
+        return torch.load(checkpoint_path, map_location=map_location, weights_only=weights_only)
+
+
+class _CheckpointLoaderWithoutWeightsOnly:
+    @classmethod
+    def load_from_checkpoint(cls, checkpoint_path, map_location=None, **kwargs):
+        return torch.load(checkpoint_path, map_location=map_location, weights_only=False)
+
+
+def _log_checkpoint(tmp_path, checkpoint):
+    checkpoint_path = tmp_path / "last.ckpt"
+    torch.save(checkpoint, checkpoint_path)
+    return _log_checkpoint_file(checkpoint_path)
+
+
+def _log_checkpoint_file(checkpoint_path):
+    with mlflow.start_run() as run:
+        mlflow.log_artifact(checkpoint_path, "checkpoints")
+        mlflow.set_tag(LATEST_CHECKPOINT_ARTIFACT_TAG_KEY, "checkpoints/last.ckpt")
+    return run.info.run_id
+
+
+@pytest.mark.skipif(
+    Version(torch.__version__) < Version("2.10"), reason="This test requires torch>=2.10"
+)
+def test_load_checkpoint_passes_weights_only_when_pickle_deserialization_disallowed(
+    tmp_path, monkeypatch
+):
+    run_id = _log_checkpoint(tmp_path, {"state_dict": {"weight": torch.zeros(2)}, "epoch": 0})
+    _CheckpointLoaderWithWeightsOnly.calls = []
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    checkpoint = mlflow.pytorch.load_checkpoint(
+        _CheckpointLoaderWithWeightsOnly, run_id, kwargs={"strict": False}
+    )
+    assert checkpoint["epoch"] == 0
+    assert _CheckpointLoaderWithWeightsOnly.calls == [{"weights_only": True, "strict": False}]
+
+
+@pytest.mark.skipif(
+    Version(torch.__version__) < Version("2.10"), reason="This test requires torch>=2.10"
+)
+def test_load_checkpoint_rejects_pickle_payload_when_pickle_deserialization_disallowed(
+    tmp_path, monkeypatch
+):
+    marker_path = tmp_path / "payload_executed"
+    run_id = _log_checkpoint(tmp_path, {"extra": _FileCreatingPayload(marker_path)})
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    with pytest.raises(pickle.UnpicklingError, match="Weights only load failed"):
+        mlflow.pytorch.load_checkpoint(_CheckpointLoaderWithWeightsOnly, run_id)
+    assert not marker_path.exists()
+
+
+@pytest.mark.skipif(
+    Version(torch.__version__) < Version("2.10"), reason="This test requires torch>=2.10"
+)
+@pytest.mark.parametrize("hide_payload", [False, True])
+def test_load_checkpoint_rejects_user_registered_safe_globals_when_pickle_disallowed(
+    tmp_path, monkeypatch, hide_payload
+):
+    marker_path = tmp_path / "payload_executed"
+    checkpoint_path = tmp_path / "last.ckpt"
+    torch.save({"extra": _SafeListedFunctionPayload(marker_path)}, checkpoint_path)
+    if hide_payload:
+        # torch matches record names case-insensitively and loads `DATA.PKL` from this archive.
+        with zipfile.ZipFile(checkpoint_path) as archive:
+            records = {info.filename: archive.read(info) for info in archive.infolist()}
+        name = next(name for name in records if name.endswith("/data.pkl"))
+        payload = records.pop(name)
+        with zipfile.ZipFile(checkpoint_path, "w") as archive:
+            archive.writestr(name, pickle.dumps({}, protocol=2))
+            archive.writestr(name.replace("data.pkl", "DATA.PKL"), payload)
+            for record_name, content in records.items():
+                archive.writestr(record_name, content)
+    run_id = _log_checkpoint_file(checkpoint_path)
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    with torch.serialization.safe_globals([_create_marker_file]):
+        with pytest.raises(MlflowException, match="_create_marker_file"):
+            mlflow.pytorch.load_checkpoint(_CheckpointLoaderWithWeightsOnly, run_id)
+        assert not marker_path.exists()
+        # The caller's allowlist is left untouched by validation.
+        assert _create_marker_file in torch.serialization.get_safe_globals()
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        (b"c__builtin__\nreduce\n.", "functools.reduce"),
+        (b"ccopy_reg\n_reconstructor\n.", "copyreg._reconstructor"),
+    ],
+)
+def test_pickle_globals_translates_python_2_names(data, expected):
+    assert expected in _pickle_globals(data)
+
+
+@pytest.mark.parametrize(
+    ("model_class", "kwargs", "torch_version", "match"),
+    [
+        (_CheckpointLoaderWithWeightsOnly, {"weights_only": False}, None, "weights_only"),
+        (_CheckpointLoaderWithoutWeightsOnly, {}, "2.10.0", "explicit `weights_only` parameter"),
+        (_CheckpointLoaderWithWeightsOnly, {}, "2.9.1", "`torch` >= 2.10"),
+    ],
+)
+def test_load_checkpoint_refuses_unsafe_load_when_pickle_deserialization_disallowed(
+    tmp_path, monkeypatch, model_class, kwargs, torch_version, match
+):
+    marker_path = tmp_path / "payload_executed"
+    run_id = _log_checkpoint(tmp_path, {"extra": _FileCreatingPayload(marker_path)})
+    if torch_version:
+        monkeypatch.setattr(torch, "__version__", torch_version)
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    with pytest.raises(MlflowException, match=match) as exc_info:
+        mlflow.pytorch.load_checkpoint(model_class, run_id, kwargs=kwargs)
+    assert "MLFLOW_ALLOW_MODEL_CODE_EXECUTION" in str(exc_info.value)
+    assert not marker_path.exists()
+
+
+def test_load_checkpoint_keeps_kwargs_when_pickle_deserialization_allowed(tmp_path):
+    run_id = _log_checkpoint(tmp_path, {"state_dict": {"weight": torch.zeros(2)}})
+    _CheckpointLoaderWithWeightsOnly.calls = []
+
+    mlflow.pytorch.load_checkpoint(_CheckpointLoaderWithWeightsOnly, run_id)
+    mlflow.pytorch.load_checkpoint(_CheckpointLoaderWithoutWeightsOnly, run_id)
+    assert _CheckpointLoaderWithWeightsOnly.calls == [{"weights_only": None}]
+
+
+def _replace_pt2_sample_inputs_record(
+    pt2_path: Path, payload: object, hide_payload: bool = False
+) -> str:
     # `torch.export.load` unpickles the example-inputs record with `weights_only=False`.
     # The record name depends on the torch version (legacy export format vs. PT2 archive).
     buffer = io.BytesIO()
-    torch.save(payload, buffer)
+    if hide_payload:
+        # `torch.load` reads the legacy pickle at the start and ignores the clean zip after it.
+        torch.save(payload, buffer, _use_new_zipfile_serialization=False)
+        clean = io.BytesIO()
+        torch.save({}, clean)
+        with zipfile.ZipFile(clean) as source, zipfile.ZipFile(buffer, "a") as target_archive:
+            for info in source.infolist():
+                target_archive.writestr(info.filename, source.read(info))
+    else:
+        torch.save(payload, buffer)
     with zipfile.ZipFile(pt2_path) as archive:
         records = {info.filename: archive.read(info) for info in archive.infolist()}
     target = next(
@@ -1256,8 +1398,9 @@ class _SafeListedFunctionPayload:
 @pytest.mark.skipif(
     Version(torch.__version__) < Version("2.10"), reason="This test requires torch>=2.10"
 )
+@pytest.mark.parametrize("hide_payload", [False, True])
 def test_load_pt2_model_validation_ignores_ambient_safe_globals(
-    model_path, data, monkeypatch, tmp_path
+    model_path, data, monkeypatch, tmp_path, hide_payload
 ):
     mlflow.pytorch.save_model(
         get_sequential_model(),
@@ -1267,7 +1410,9 @@ def test_load_pt2_model_validation_ignores_ambient_safe_globals(
     )
     marker_path = tmp_path / "payload_executed"
     record = _replace_pt2_sample_inputs_record(
-        Path(model_path) / "data" / "model.pt2", _SafeListedFunctionPayload(marker_path)
+        Path(model_path) / "data" / "model.pt2",
+        _SafeListedFunctionPayload(marker_path),
+        hide_payload=hide_payload,
     )
 
     monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
@@ -1326,9 +1471,6 @@ def test_load_pt2_model_validation_does_not_disturb_concurrent_weights_only_load
     assert errors == []
 
 
-@pytest.mark.skipif(
-    Version(torch.__version__) < Version("2.4"), reason="This test requires torch>=2.4"
-)
 def test_load_pt2_model_rejected_on_unverifiable_torch_when_pickle_deserialization_disallowed(
     model_path, data, monkeypatch
 ):
@@ -1499,9 +1641,7 @@ def test_load_model_to_device(sequential_model):
             model_info = mlflow.pytorch.log_model(
                 sequential_model, name="pytorch", serialization_format="pickle"
             )
-            model_config = {"device": "cuda"}
-            if ENABLE_LEGACY_DESERIALIZATION:
-                model_config["weights_only"] = False
+            model_config = {"device": "cuda", "weights_only": False}
 
             mlflow.pyfunc.load_model(model_uri=model_info.model_uri, model_config=model_config)
 
@@ -1564,9 +1704,6 @@ def test_log_model_with_datetime_input():
         np.testing.assert_array_almost_equal(pyfunc_model.predict(df), expected_result, decimal=4)
 
 
-@pytest.mark.skipif(
-    Version(torch.__version__) < Version("2.4"), reason="This test requires torch>=2.4"
-)
 @pytest.mark.parametrize("scripted_model", [False])
 def test_save_and_load_exported_model(sequential_model, model_path, data, sequential_predicted):
     input_example = data[0].to_numpy(dtype=np.float32)
@@ -1589,9 +1726,6 @@ def test_save_and_load_exported_model(sequential_model, model_path, data, sequen
     )
 
 
-@pytest.mark.skipif(
-    Version(torch.__version__) < Version("2.4"), reason="This test requires torch>=2.4"
-)
 def test_exported_model_infer_dynamic_dim(tmp_path):
     class MyModule(torch.nn.Module):
         def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -1646,9 +1780,6 @@ def test_exported_model_infer_dynamic_dim(tmp_path):
     )
 
 
-@pytest.mark.skipif(
-    Version(torch.__version__) < Version("2.4"), reason="This test requires torch>=2.4"
-)
 @pytest.mark.parametrize("scripted_model", [False])
 def test_load_exported_model_check_device_mismatch(sequential_model, model_path):
     mlflow.pytorch.save_model(
@@ -1668,9 +1799,6 @@ def test_load_exported_model_check_device_mismatch(sequential_model, model_path)
         mlflow.pytorch.load_model(model_path, device="cuda")
 
 
-@pytest.mark.skipif(
-    Version(torch.__version__) < Version("2.4"), reason="This test requires torch>=2.4"
-)
 def test_save_and_load_exported_model_with_multi_inputs(model_path):
 
     class CustomModel(torch.nn.Module):
@@ -1707,9 +1835,6 @@ def test_save_and_load_exported_model_with_multi_inputs(model_path):
     )
 
 
-@pytest.mark.skipif(
-    Version(torch.__version__) < Version("2.4"), reason="This test requires torch>=2.4"
-)
 @pytest.mark.parametrize("batch_size", [1, 2])
 def test_exported_model_with_small_batch_size_input_example(tmp_path, batch_size):
     # Regression test for https://github.com/mlflow/mlflow/pull/24494: a batch-size-1

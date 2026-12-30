@@ -6,9 +6,11 @@ import { QueryClient, QueryClientProvider } from '@databricks/web-shared/query-c
 import { searchMlflowTracesQueryFn } from '@databricks/web-shared/genai-traces-table';
 import type { ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
 import { useGetRunQuery } from '../../components/run-page/hooks/useGetRunQuery';
+import { listArtifactsApi } from '../../actions';
 import { useEvalRunSidebarData } from './useEvalRunSidebarData';
 
 jest.mock('../../components/run-page/hooks/useGetRunQuery', () => ({ useGetRunQuery: jest.fn() }));
+jest.mock('../../actions', () => ({ listArtifactsApi: jest.fn() }));
 jest.mock('@databricks/web-shared/genai-traces-table', () => ({
   ...jest.requireActual<typeof import('@databricks/web-shared/genai-traces-table')>(
     '@databricks/web-shared/genai-traces-table',
@@ -43,6 +45,7 @@ const renderSidebarHook = (
   runTags: { key: string; value: string }[],
   traces: ModelTraceInfoV3[],
   modelInputs: { modelId: string }[] = [],
+  artifacts: { path: string; is_dir: boolean; file_size: number }[] = [],
 ) => {
   jest.mocked(useGetRunQuery).mockReturnValue({
     data: {
@@ -52,6 +55,9 @@ const renderSidebarHook = (
     },
     loading: false,
   } as unknown as ReturnType<typeof useGetRunQuery>);
+  jest
+    .mocked(listArtifactsApi)
+    .mockReturnValue({ payload: Promise.resolve({ files: artifacts }) } as ReturnType<typeof listArtifactsApi>);
   jest.mocked(searchMlflowTracesQueryFn).mockResolvedValue(traces);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const wrapper = ({ children }: { children: ReactNode }) => (
@@ -63,6 +69,15 @@ const renderSidebarHook = (
 };
 
 describe('useEvalRunSidebarData lineage', () => {
+  test('lists the run root artifacts', async () => {
+    const artifacts = [{ path: 'result.json', is_dir: false, file_size: 12 }];
+    const { result } = renderSidebarHook([{ key: 'team', value: 'a' }], [], [], artifacts);
+
+    await waitFor(() => expect(result.current.sidebarProps.artifacts).toEqual(artifacts));
+    expect(result.current.sidebarProps.runUuid).toBe(RUN_UUID);
+    expect(listArtifactsApi).toHaveBeenCalledWith(RUN_UUID);
+  });
+
   test('reads the linked prompt versions from the run tag and keeps mlflow tags out of the tag list', async () => {
     const { result } = renderSidebarHook(
       [

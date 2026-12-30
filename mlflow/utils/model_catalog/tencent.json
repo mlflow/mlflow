@@ -1,6 +1,282 @@
 {
   "schema_version": "1.0",
   "models": {
+    "ap-guangzhou/deepseek-v3.2": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 96000,
+        "max_output": 32000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.28,
+        "output_per_million_tokens": 0.42,
+        "cache_read_per_million_tokens": 0.056,
+        "cache_write_per_million_tokens": 0.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "ap-guangzhou/glm-5.2": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.12,
+        "output_per_million_tokens": 3.92,
+        "cache_read_per_million_tokens": 0.28,
+        "cache_write_per_million_tokens": 0.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "ap-guangzhou/glm-5.3": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.1116,
+        "output_per_million_tokens": 3.8907,
+        "cache_read_per_million_tokens": 0.2779,
+        "cache_write_per_million_tokens": 0.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "ap-guangzhou/glm-5.3-flash": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.11116,
+        "output_per_million_tokens": 0.38907,
+        "cache_read_per_million_tokens": 0.03196,
+        "cache_write_per_million_tokens": 0.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "ap-guangzhou/glm-5.3-flashx": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.28,
+        "output_per_million_tokens": 0.97,
+        "cache_read_per_million_tokens": 0.079,
+        "cache_write_per_million_tokens": 0.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "ap-guangzhou/glm-5.4": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.1116,
+        "output_per_million_tokens": 3.8907,
+        "cache_read_per_million_tokens": 0.2779,
+        "cache_write_per_million_tokens": 0.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "ap-guangzhou/kimi-k2.5": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 224000,
+        "max_output": 16000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.56,
+        "output_per_million_tokens": 2.94,
+        "cache_read_per_million_tokens": 0.098,
+        "cache_write_per_million_tokens": 0.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "ap-guangzhou/kimi-k3": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 1000000
+      },
+      "pricing": {
+        "input_per_million_tokens": 2.731,
+        "output_per_million_tokens": 13.653,
+        "cache_read_per_million_tokens": 0.2731,
+        "cache_write_per_million_tokens": 2.731,
+        "cache_write_1hr_per_million_tokens": 5.461
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "ap-guangzhou/kimi-k3.1-pro": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 1000000
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.775,
+        "output_per_million_tokens": 9.284,
+        "cache_read_per_million_tokens": 0.177,
+        "cache_write_per_million_tokens": 1.775,
+        "cache_write_1hr_per_million_tokens": 3.55
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "ap-guangzhou/kimi-k3.1-pro-highspeed": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 1000000
+      },
+      "pricing": {
+        "input_per_million_tokens": 3.55,
+        "output_per_million_tokens": 18.567,
+        "cache_read_per_million_tokens": 0.177,
+        "cache_write_per_million_tokens": 3.55,
+        "cache_write_1hr_per_million_tokens": 7.099
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "ap-guangzhou/minimax-m3.1-flash": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 512000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.139,
+        "output_per_million_tokens": 0.556,
+        "cache_read_per_million_tokens": 0.014,
+        "cache_write_per_million_tokens": 0.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "ap-guangzhou/minimax-m4": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 256000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.695,
+        "output_per_million_tokens": 2.779,
+        "cache_read_per_million_tokens": 0.042,
+        "cache_write_per_million_tokens": 0.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "deepseek-v3.2": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 96000,
+        "max_output": 32000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.57,
+        "output_per_million_tokens": 1.71,
+        "cache_read_per_million_tokens": 0.114,
+        "cache_write_per_million_tokens": 0.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
     "deepseek-v4-flash": {
       "mode": "chat",
       "context_window": {
@@ -21,6 +297,27 @@
         "response_schema": true
       },
       "last_updated_at": "2026-10-27"
+    },
+    "deepseek-v4-flash-202605": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 384000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.3,
+        "output_per_million_tokens": 1.2,
+        "cache_read_per_million_tokens": 0.006,
+        "cache_write_per_million_tokens": 0.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
     },
     "deepseek-v4-pro": {
       "mode": "chat",
@@ -64,6 +361,27 @@
       },
       "last_updated_at": "2026-10-27"
     },
+    "deepseek-v4-pro-202606": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 384000
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.32,
+        "output_per_million_tokens": 3.96,
+        "cache_read_per_million_tokens": 0.044,
+        "cache_write_per_million_tokens": 0.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
     "deepseek-v4.1-flash": {
       "mode": "chat",
       "context_window": {
@@ -84,6 +402,27 @@
         "response_schema": true
       },
       "last_updated_at": "2026-10-27"
+    },
+    "deepseek-v4.1-flash-1017": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 384000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.3,
+        "output_per_million_tokens": 1.2,
+        "cache_read_per_million_tokens": 0.006,
+        "cache_write_per_million_tokens": 0.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
     },
     "glm-5.2": {
       "mode": "chat",
@@ -169,6 +508,47 @@
       },
       "last_updated_at": "2026-10-27"
     },
+    "glm-5.4": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.4,
+        "output_per_million_tokens": 4.4,
+        "cache_read_per_million_tokens": 0.26,
+        "cache_write_per_million_tokens": 0.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "hy3": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 192000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.132,
+        "output_per_million_tokens": 0.528,
+        "cache_read_per_million_tokens": 0.033
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
     "hy4": {
       "mode": "chat",
       "context_window": {
@@ -189,6 +569,26 @@
       },
       "last_updated_at": "2026-11-12"
     },
+    "hy4-flash": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 960000,
+        "max_output": 64000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.07,
+        "output_per_million_tokens": 0.281,
+        "cache_read_per_million_tokens": 0.003
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
     "hy4-preview": {
       "mode": "chat",
       "context_window": {
@@ -208,6 +608,48 @@
         "response_schema": true
       },
       "last_updated_at": "2026-11-12"
+    },
+    "kimi-k2.5": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 224000,
+        "max_output": 16000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.6,
+        "output_per_million_tokens": 3.0,
+        "cache_read_per_million_tokens": 0.1,
+        "cache_write_per_million_tokens": 0.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "kimi-k2.6": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 256000,
+        "max_output": 256000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.858,
+        "output_per_million_tokens": 3.566,
+        "cache_read_per_million_tokens": 0.145,
+        "cache_write_per_million_tokens": 0.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
     },
     "kimi-k2.7-code": {
       "mode": "chat",
@@ -282,7 +724,8 @@
         "input_per_million_tokens": 3.0,
         "output_per_million_tokens": 15.0,
         "cache_read_per_million_tokens": 0.3,
-        "cache_write_per_million_tokens": 0.0
+        "cache_write_per_million_tokens": 3.0,
+        "cache_write_1hr_per_million_tokens": 6.0
       },
       "capabilities": {
         "function_calling": true,
@@ -291,7 +734,51 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-09"
+    },
+    "kimi-k3.1-pro": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 1000000
+      },
+      "pricing": {
+        "input_per_million_tokens": 2.0,
+        "output_per_million_tokens": 10.0,
+        "cache_read_per_million_tokens": 0.2,
+        "cache_write_per_million_tokens": 2.0,
+        "cache_write_1hr_per_million_tokens": 4.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "kimi-k3.1-pro-highspeed": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 1000000
+      },
+      "pricing": {
+        "input_per_million_tokens": 4.0,
+        "output_per_million_tokens": 20.0,
+        "cache_read_per_million_tokens": 0.2,
+        "cache_write_per_million_tokens": 4.0,
+        "cache_write_1hr_per_million_tokens": 8.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
     },
     "minimax-m3": {
       "mode": "chat",
@@ -302,7 +789,15 @@
         "input_per_million_tokens": 0.3,
         "output_per_million_tokens": 1.2,
         "cache_read_per_million_tokens": 0.06,
-        "cache_write_per_million_tokens": 0.0
+        "cache_write_per_million_tokens": 0.0,
+        "long_context": [
+          {
+            "threshold_tokens": 512000,
+            "cache_read_per_million_tokens": 0.12,
+            "input_per_million_tokens": 0.6,
+            "output_per_million_tokens": 2.4
+          }
+        ]
       },
       "capabilities": {
         "function_calling": true,
@@ -311,7 +806,49 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-08-31"
+      "last_updated_at": "2026-12-09"
+    },
+    "minimax-m3.1-flash": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 512000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.15,
+        "output_per_million_tokens": 0.6,
+        "cache_read_per_million_tokens": 0.015,
+        "cache_write_per_million_tokens": 0.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "minimax-m4": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 256000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.8,
+        "output_per_million_tokens": 3.1,
+        "cache_read_per_million_tokens": 0.05,
+        "cache_write_per_million_tokens": 0.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-09"
     },
     "seedream-image-v5.0-flash": {
       "mode": "image_generation",

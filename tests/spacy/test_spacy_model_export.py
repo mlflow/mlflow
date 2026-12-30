@@ -9,7 +9,8 @@ import pandas as pd
 import pytest
 import spacy
 import yaml
-from packaging.version import Version
+from spacy.pipeline.tok2vec import DEFAULT_TOK2VEC_MODEL
+from spacy.training import Example
 from spacy.util import compounding, minibatch
 
 import mlflow.pyfunc.scoring_server as pyfunc_scoring_server
@@ -29,7 +30,6 @@ from tests.helper_functions import (
     _compare_logged_code_paths,
     _is_available_on_pypi,
     _mlflow_major_version_string,
-    allow_infer_pip_requirements_fallback_if,
     pyfunc_serve_and_score_model,
 )
 
@@ -43,28 +43,17 @@ class ModelWithData(NamedTuple):
     inference_data: Any
 
 
-spacy_version = Version(spacy.__version__)
-IS_SPACY_VERSION_NEWER_THAN_OR_EQUAL_TO_3_0_0 = spacy_version >= Version("3.0.0")
-
-
 @pytest.fixture(scope="module")
 def spacy_model_with_data():
     # Creating blank model and setting up the spaCy pipeline
     nlp = spacy.blank("en")
-    if IS_SPACY_VERSION_NEWER_THAN_OR_EQUAL_TO_3_0_0:
-        from spacy.pipeline.tok2vec import DEFAULT_TOK2VEC_MODEL
 
-        model = {
-            "@architectures": "spacy.TextCatCNN.v1",
-            "exclusive_classes": True,
-            "tok2vec": DEFAULT_TOK2VEC_MODEL,
-        }
-        textcat = nlp.add_pipe("textcat", config={"model": model}, last=True)
-    else:
-        textcat = nlp.create_pipe(
-            "textcat", config={"exclusive_classes": True, "architecture": "simple_cnn"}
-        )
-        nlp.add_pipe(textcat, last=True)
+    model = {
+        "@architectures": "spacy.TextCatCNN.v1",
+        "exclusive_classes": True,
+        "tok2vec": DEFAULT_TOK2VEC_MODEL,
+    }
+    textcat = nlp.add_pipe("textcat", config={"model": model}, last=True)
 
     # Training the model to recognize between computer graphics and baseball in 20newsgroups dataset
     categories = ["comp.graphics", "rec.sport.baseball"]
@@ -73,12 +62,10 @@ def spacy_model_with_data():
 
     # Split train/test and train the model
     train_x, train_y, test_x, _ = _get_train_test_dataset()
-    train_data = list(zip(train_x, [{"cats": cats} for cats in train_y]))
-
-    if IS_SPACY_VERSION_NEWER_THAN_OR_EQUAL_TO_3_0_0:
-        from spacy.training import Example
-
-        train_data = [Example.from_dict(nlp.make_doc(text), cats) for text, cats in train_data]
+    train_data = [
+        Example.from_dict(nlp.make_doc(text), {"cats": cats})
+        for text, cats in zip(train_x, train_y)
+    ]
 
     _train_model(nlp, train_data)
     return ModelWithData(nlp, pd.DataFrame(test_x))
@@ -353,19 +340,12 @@ def test_model_log_with_pyfunc_flavor(spacy_model_with_data):
         assert pyfunc.FLAVOR_NAME in loaded_model.flavors
 
 
-# In this test, `infer_pip_requirements` fails to load a spacy model for spacy < 3.0.0 due to:
-# https://github.com/explosion/spaCy/issues/4658
-@allow_infer_pip_requirements_fallback_if(not IS_SPACY_VERSION_NEWER_THAN_OR_EQUAL_TO_3_0_0)
 def test_model_log_without_pyfunc_flavor():
     artifact_path = "model"
     nlp = spacy.blank("en")
 
     # Add a component not compatible with pyfunc
-    if IS_SPACY_VERSION_NEWER_THAN_OR_EQUAL_TO_3_0_0:
-        nlp.add_pipe("ner", last=True)
-    else:
-        ner = nlp.create_pipe("ner")
-        nlp.add_pipe(ner, last=True)
+    nlp.add_pipe("ner", last=True)
 
     # Ensure the pyfunc flavor is not present after logging and loading the model
     with mlflow.start_run():
@@ -380,16 +360,9 @@ def test_pyfunc_serve_and_score(spacy_model_with_data):
     model, inference_dataframe = spacy_model_with_data
     artifact_path = "model"
     with mlflow.start_run():
-        if spacy_version <= Version("3.0.9"):
-            extra_pip_requirements = ["click<8.1.0", "flask<2.1.0", "werkzeug<3"]
-        elif spacy_version < Version("3.2.4"):
-            extra_pip_requirements = ["click<8.1.0"]
-        else:
-            extra_pip_requirements = None
         model_info = mlflow.spacy.log_model(
             model,
             name=artifact_path,
-            extra_pip_requirements=extra_pip_requirements,
             input_example=inference_dataframe,
         )
 
@@ -426,11 +399,7 @@ def _train_model(nlp, train_data, n_iter=5):
         random.shuffle(train_data)
         batches = minibatch(train_data, size=batch_sizes)
         for batch in batches:
-            if IS_SPACY_VERSION_NEWER_THAN_OR_EQUAL_TO_3_0_0:
-                nlp.update(batch, sgd=optimizer, drop=0.2, losses=losses)
-            else:
-                texts, annotations = zip(*batch)
-                nlp.update(texts, annotations, sgd=optimizer, drop=0.2, losses=losses)
+            nlp.update(batch, sgd=optimizer, drop=0.2, losses=losses)
 
 
 def _get_train_test_dataset():
