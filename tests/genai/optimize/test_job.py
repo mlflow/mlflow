@@ -1,9 +1,11 @@
+import importlib.metadata
 import inspect
 import sys
 from unittest import mock
 
 import pandas as pd
 import pytest
+from packaging.version import Version
 
 import mlflow
 from mlflow.entities.model_registry import PromptVersion
@@ -91,7 +93,10 @@ def test_job_passes_allowed_gepa_kwargs(mock_gepa, gepa_kwargs):
 
 def test_allowed_job_gepa_kwargs_are_gepa_parameters():
     gepa = pytest.importorskip("gepa")
-    assert _ALLOWED_JOB_GEPA_KWARGS <= inspect.signature(gepa.optimize).parameters.keys()
+    expected = _ALLOWED_JOB_GEPA_KWARGS
+    if Version(importlib.metadata.version("gepa")) < Version("0.1.2"):
+        expected -= {"acceptance_criterion", "max_reflection_cost", "reflection_lm_kwargs"}
+    assert expected <= inspect.signature(gepa.optimize).parameters.keys()
     # GepaPromptOptimizer sets these itself.
     assert not _ALLOWED_JOB_GEPA_KWARGS & {
         "seed_candidate",
