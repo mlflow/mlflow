@@ -1,14 +1,18 @@
+import importlib.metadata
+import inspect
 import sys
 from unittest import mock
 
 import pandas as pd
 import pytest
+from packaging.version import Version
 
 import mlflow
 from mlflow.entities.model_registry import PromptVersion
 from mlflow.exceptions import MlflowException
 from mlflow.genai.judges import make_judge
 from mlflow.genai.optimize.job import (
+    _ALLOWED_JOB_GEPA_KWARGS,
     _PROMPT_FORMAT_OPTIONS,
     OptimizerType,
     _build_predict_fn,
@@ -45,6 +49,64 @@ def test_create_gepa_optimizer_missing_reflection_model():
     config = {"max_metric_calls": 50}
     with pytest.raises(MlflowException, match="'reflection_model' must be specified"):
         _create_optimizer("gepa", config)
+
+
+@pytest.fixture
+def mock_gepa():
+    gepa = mock.MagicMock()
+    gepa.optimize.return_value.val_aggregate_scores = [0.5]
+    gepa.optimize.return_value.val_aggregate_subscores = None
+    modules = {"gepa": gepa, "gepa.core": gepa.core, "gepa.core.adapter": gepa.core.adapter}
+    with mock.patch.dict(sys.modules, modules):
+        yield gepa
+
+
+def _optimize_with_gepa_kwargs(gepa_kwargs):
+    config = {"reflection_model": "openai:/gpt-4o", "gepa_kwargs": gepa_kwargs}
+    _create_optimizer("gepa", config).optimize(
+        eval_fn=mock.Mock(), train_data=[{"inputs": {}}], target_prompts={"prompt": "text"}
+    )
+
+
+@pytest.mark.parametrize(
+    ("gepa_kwargs", "unsupported"),
+    [
+        ({"run_dir": "dir"}, "'run_dir'"),
+        ({"tracking_key_prefix": "prefix"}, "'tracking_key_prefix'"),
+        ({"unknown": 1}, "'unknown'"),
+        ({"seed": 1, "use_wandb": True, "run_dir": "dir"}, "'run_dir', 'use_wandb'"),
+    ],
+)
+def test_job_rejects_unsupported_gepa_kwargs(mock_gepa, gepa_kwargs, unsupported):
+    with pytest.raises(MlflowException, match=rf"Unsupported gepa_kwargs: \[{unsupported}\]"):
+        _optimize_with_gepa_kwargs(gepa_kwargs)
+    mock_gepa.optimize.assert_not_called()
+
+
+@pytest.mark.parametrize("gepa_kwargs", [None, {}, dict.fromkeys(_ALLOWED_JOB_GEPA_KWARGS, "x")])
+def test_job_passes_allowed_gepa_kwargs(mock_gepa, gepa_kwargs):
+    _optimize_with_gepa_kwargs(gepa_kwargs)
+    mock_gepa.optimize.assert_called_once()
+    expected = gepa_kwargs or {}
+    assert mock_gepa.optimize.call_args.kwargs.items() >= expected.items()
+
+
+def test_allowed_job_gepa_kwargs_are_gepa_parameters():
+    gepa = pytest.importorskip("gepa")
+    expected = _ALLOWED_JOB_GEPA_KWARGS
+    if Version(importlib.metadata.version("gepa")) < Version("0.1.2"):
+        expected -= {"acceptance_criterion", "max_reflection_cost", "reflection_lm_kwargs"}
+    assert expected <= inspect.signature(gepa.optimize).parameters.keys()
+    # GepaPromptOptimizer sets these itself.
+    assert not _ALLOWED_JOB_GEPA_KWARGS & {
+        "seed_candidate",
+        "trainset",
+        "adapter",
+        "reflection_lm",
+        "max_metric_calls",
+        "display_progress_bar",
+        "use_mlflow",
+    }
 
 
 def test_create_metaprompt_optimizer_success():
