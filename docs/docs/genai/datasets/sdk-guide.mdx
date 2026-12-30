@@ -104,7 +104,7 @@ dataset.merge_records(traces)
 ```
 
 :::note
-If a trace's input is a list of OpenTelemetry GenAI messages, MLflow stores it as `{"messages": [...]}`. Your `predict_fn` should accept a `messages` argument.
+If a trace's input is a message list from the OpenTelemetry `gen_ai.input.messages` attribute, MLflow stores it as `{"messages": [...]}`. Your `predict_fn` should accept a `messages` argument.
 :::
 
     </TabItem>
