@@ -165,3 +165,86 @@ def test_enforcement_only_applies_in_tracking_server_processes(monkeypatch):
     with pytest.raises(MlflowException, match="does not connect to artifact location"):
         enforce_server_artifact_uri_host_policy("ftp://other/x")
     enforce_server_artifact_uri_host_policy("s3://bucket/x")
+
+
+@pytest.fixture
+def windows(monkeypatch):
+    monkeypatch.setattr("mlflow.store.artifact.host_policy.is_windows", lambda: True)
+    monkeypatch.setattr("mlflow.utils.file_utils.is_windows", lambda: True)
+
+
+@pytest.mark.parametrize(
+    ("uri", "expected"),
+    [
+        ("\\\\FileServer\\share\\mlruns", {("unc", "fileserver", None)}),
+        ("//fileserver/share/mlruns", {("unc", "fileserver", None)}),
+        ("\\/fileserver\\share", {("unc", "fileserver", None)}),
+        ("file://fileserver/share/mlruns", {("unc", "fileserver", None)}),
+        ("file:////fileserver/share/mlruns", {("unc", "fileserver", None)}),
+        ("file://localhost.example.com/share", {("unc", "localhost.example.com", None)}),
+        ("\\\\\\share\\mlruns", {("malformed", "", None)}),
+        ("\\\\?\\UNC\\fileserver\\share", {("malformed", "?", None)}),
+        ("\\\\.\\pipe\\name", {("malformed", ".", None)}),
+        ("C:\\mlruns", None),
+        ("C:/mlruns", None),
+        ("file:///C:/mlruns", None),
+        ("\\mlruns", None),
+        ("/mlruns", None),
+        ("mlruns", None),
+    ],
+)
+def test_windows_unc_paths_are_host_addressed(windows, uri, expected):
+    assert host_addressed_uri_targets(uri) == expected
+
+
+@pytest.mark.parametrize(
+    "uri", ["\\\\fileserver\\share\\mlruns", "//fileserver/share/mlruns", "file:////fileserver/x"]
+)
+def test_unc_like_paths_are_local_outside_windows(monkeypatch, uri):
+    monkeypatch.setattr("mlflow.store.artifact.host_policy.is_windows", lambda: False)
+    assert host_addressed_uri_targets(uri) is None
+    assert rejected_host_addressed_scheme(uri) is None
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "\\\\FILESERVER\\share\\mlruns\\1",
+        "//fileserver/share/mlruns/1",
+        "file://fileserver/share/mlruns/1",
+        "\\\\fileserver\\other-share\\x",
+    ],
+)
+def test_unc_paths_on_trusted_host_are_accepted(windows, monkeypatch, uri):
+    monkeypatch.setenv(_SERVER_ARTIFACT_ROOT_ENV_VAR, "\\\\fileserver\\share\\mlruns")
+    assert rejected_host_addressed_scheme(uri) is None
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "\\\\fileserver.example.com\\share\\mlruns",
+        "\\\\example.com\\fileserver\\share",
+        "//example.com/share/mlruns",
+        "file://example.com/share/mlruns",
+        "file:////example.com/share/mlruns",
+        "\\\\?\\UNC\\fileserver\\share\\mlruns",
+    ],
+)
+def test_unc_paths_on_other_hosts_are_rejected(windows, monkeypatch, uri):
+    monkeypatch.setenv(_SERVER_ARTIFACT_ROOT_ENV_VAR, "\\\\fileserver\\share\\mlruns")
+    assert rejected_host_addressed_scheme(uri) == "unc"
+
+
+def test_unc_paths_rejected_with_local_artifact_root(windows, monkeypatch):
+    monkeypatch.setenv(_SERVER_ARTIFACT_ROOT_ENV_VAR, "C:\\mlruns")
+    assert rejected_host_addressed_scheme("C:\\other\\mlruns") is None
+    assert rejected_host_addressed_scheme("\\\\example.com\\share") == "unc"
+    with pytest.raises(MlflowException, match="does not connect to artifact location"):
+        enforce_server_artifact_uri_host_policy("//example.com/share/1/abc/artifacts")
+
+
+def test_unc_paths_allowed_by_env_var(windows, monkeypatch):
+    monkeypatch.setenv(MLFLOW_ALLOWED_HOST_ADDRESSED_ARTIFACT_SCHEMES.name, "UNC")
+    assert rejected_host_addressed_scheme("\\\\example.com\\share") is None
+    assert rejected_host_addressed_scheme("ftp://example.com/x") == "ftp"

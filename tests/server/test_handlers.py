@@ -3265,6 +3265,30 @@ def test_create_experiment_rejects_host_addressed_artifact_location(
 @pytest.mark.parametrize(
     "artifact_location",
     [
+        "\\\\fileserver.example\\share\\mlruns",
+        "//fileserver.example/share/mlruns",
+        "file:////fileserver.example/share/mlruns",
+        "file://localhost.example/share/mlruns",
+    ],
+)
+def test_create_experiment_rejects_unc_artifact_location_on_windows(
+    mock_get_request_message, mock_tracking_store, monkeypatch, artifact_location
+):
+    monkeypatch.setattr("mlflow.store.artifact.host_policy.is_windows", lambda: True)
+    monkeypatch.setattr("mlflow.utils.file_utils.is_windows", lambda: True)
+    mock_get_request_message.return_value = CreateExperiment(
+        name="exp", artifact_location=artifact_location
+    )
+    response = _create_experiment()
+    assert response.status_code == 400
+    message = json.loads(response.get_data())["message"]
+    assert "'artifact_location' cannot use the 'unc' scheme" in message
+    mock_tracking_store.create_experiment.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "artifact_location",
+    [
         "s3://bucket/prefix",
         "mlflow-artifacts:/experiments",
         "file:///tmp/mlruns",
