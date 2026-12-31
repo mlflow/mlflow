@@ -278,7 +278,7 @@ curl -X POST http://localhost:5000/gateway/gemini/v1beta/decisions \
   }'
 ```
 
-The `model` value is the MLflow Gateway endpoint name. The `google-genai` SDK (version 3.2 or later) can also call it with `base_url` set to `http://localhost:5000/gateway/gemini` and `client.decisions.create(model="damage-decider", ...)`.
+The `model` value is the MLflow Gateway endpoint name. The `google-genai` SDK (version 3.2 or later) can also call it with `http_options={"base_url": "http://localhost:5000/gateway/gemini", "api_version": "v1beta"}` and `client.decisions.create(model="damage-decider", ...)`.
 
 ### OpenAI Passthrough
 

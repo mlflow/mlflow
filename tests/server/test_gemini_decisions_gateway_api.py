@@ -203,6 +203,30 @@ def test_route_credentials_usage_cost_tracing_and_budgets(endpoint):
     assert span.outputs == _response()
 
 
+@pytest.mark.parametrize("endpoint", [None], indirect=True)
+def test_default_catalog_prices_cost_and_budget_when_litellm_cannot(endpoint, monkeypatch):
+    monkeypatch.delenv("MLFLOW_MODEL_CATALOG_URI", raising=False)
+    tracker = MagicMock()
+    tracker.record_cost.return_value = []
+    with (
+        patch("mlflow.gateway.providers.gemini.send_request", return_value=_response()),
+        patch("mlflow.server.gateway_api.check_budget_limit"),
+        patch("litellm.cost_per_token", side_effect=Exception("not mapped")) as litellm_cost,
+        patch("mlflow.gateway.budget.get_budget_tracker", return_value=tracker),
+    ):
+        response = _client().post(_ROUTE, json=_request())
+
+    assert response.status_code == 200
+    assert litellm_cost.called
+    trace = TracingClient().search_traces(locations=[endpoint.experiment_id])[0]
+    span = next(span for span in trace.data.spans if "action" in span.attributes)
+    cost = span.attributes[SpanAttributeKey.LLM_COST]
+    assert cost[CostKey.TOTAL_COST] == pytest.approx(endpoint.upstream.input_cost)
+    tracker.record_cost.assert_called_once()
+    assert tracker.record_cost.call_args.args[0] == pytest.approx(endpoint.upstream.input_cost)
+    assert tracker.record_cost.call_args.kwargs["endpoint_id"] == endpoint.endpoint.endpoint_id
+
+
 @pytest.mark.parametrize("endpoint", ["team-a"], indirect=True)
 @pytest.mark.parametrize("provider", ["gemini"], indirect=True)
 def test_cannot_invoke_endpoint_in_another_workspace(endpoint):

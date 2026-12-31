@@ -16,6 +16,7 @@ import sys
 import time
 from collections.abc import AsyncIterable, Callable
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -903,22 +904,30 @@ def _supports_gemini_decisions(provider: str, model_name: str) -> bool:
     )
 
 
+@dataclass(frozen=True)
+class _DecisionRouteRule:
+    supports: Callable[[str, str], bool]
+    not_supported_detail: str
+    mixed_detail: str
+    chat_rejection_detail: str
+
+
 _DECISION_ROUTE_RULES = {
-    PassthroughAction.TYPESAFE_SYSTEM_ONE: (
-        _supports_system_one,
-        "Gateway endpoint does not use a System One model. Use a TypeSafe or "
+    PassthroughAction.TYPESAFE_SYSTEM_ONE: _DecisionRouteRule(
+        supports=_supports_system_one,
+        not_supported_detail="Gateway endpoint does not use a System One model. Use a TypeSafe or "
         "OpenRouter Jev decision model.",
-        "System One endpoints cannot mix System One and chat models. Every "
+        mixed_detail="System One endpoints cannot mix System One and chat models. Every "
         "primary and fallback model must support System One.",
-        SYSTEM_ONE_CHAT_ROUTE_REJECTION_DETAIL,
+        chat_rejection_detail=SYSTEM_ONE_CHAT_ROUTE_REJECTION_DETAIL,
     ),
-    PassthroughAction.GEMINI_DECISIONS: (
-        _supports_gemini_decisions,
-        "Gateway endpoint does not use a Gemini Decision model. Use a Gemini or "
-        "Vertex AI gemini-decision model.",
-        "Gemini Decisions endpoints cannot mix Gemini Decision models with other models. "
-        "Every primary and fallback model must be a Gemini Decision model.",
-        GEMINI_DECISIONS_CHAT_ROUTE_REJECTION_DETAIL,
+    PassthroughAction.GEMINI_DECISIONS: _DecisionRouteRule(
+        supports=_supports_gemini_decisions,
+        not_supported_detail="Gateway endpoint does not use a Gemini Decision model. Use a "
+        "Gemini or Vertex AI gemini-decision model.",
+        mixed_detail="Gemini Decisions endpoints cannot mix Gemini Decision models with other "
+        "models. Every primary and fallback model must be a Gemini Decision model.",
+        chat_rejection_detail=GEMINI_DECISIONS_CHAT_ROUTE_REJECTION_DETAIL,
     ),
 }
 
@@ -931,13 +940,15 @@ def _validate_decision_endpoint(
 ) -> None:
     # Covers every mapping on the endpoint -- primary and fallbacks alike -- so the checks
     # below reason about all of them, not just the primary.
-    for action, (supports, not_supported, mixed, chat_rejection) in _DECISION_ROUTE_RULES.items():
-        supported = [supports(model.provider, model.model_name) for model in endpoint_config.models]
+    for action, rule in _DECISION_ROUTE_RULES.items():
+        supported = [
+            rule.supports(model.provider, model.model_name) for model in endpoint_config.models
+        ]
         if action == decision_route:
             if not any(supported):
-                raise HTTPException(status_code=422, detail=not_supported)
+                raise HTTPException(status_code=422, detail=rule.not_supported_detail)
             if not all(supported):
-                raise HTTPException(status_code=400, detail=mixed)
+                raise HTTPException(status_code=400, detail=rule.mixed_detail)
         # Gemini Decision endpoints stay reachable through the raw proxy, which forwarded
         # them before the typed route existed.
         elif (
@@ -945,7 +956,7 @@ def _validate_decision_endpoint(
             and any(supported)
             and not (raw_proxy and action == PassthroughAction.GEMINI_DECISIONS)
         ):
-            raise HTTPException(status_code=400, detail=chat_rejection)
+            raise HTTPException(status_code=400, detail=rule.chat_rejection_detail)
 
 
 @gateway_router.post("/{endpoint_name}/mlflow/invocations", response_model=None)

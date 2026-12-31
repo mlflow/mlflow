@@ -537,11 +537,18 @@ def calculate_cost_by_model_and_token_usage(
             multiplier = (info or {}).get("regional_endpoint_uplift_multiplier", 1.0)
             result = tuple(cost * multiplier for cost in result)
 
-    # Relabeling Vertex Gemini calls must not lose aliases from Gemini's catalog.
-    # Limit this fallback to Vertex and these two bundled catalogs, never a cross-provider
-    # scan. Use the matched entry's multiplier (if any), without applying it a second time.
-    if litellm is not None and result is None and model_provider == "vertex_ai":
-        for provider in ("vertex_ai", "gemini"):
+    # Relabeling Vertex Gemini calls must not lose aliases from Gemini's catalog, and LiteLLM
+    # may not price Gemini Decision models yet. Limit this fallback to those cases and the
+    # bundled Google catalogs, never a cross-provider scan. Use the matched entry's multiplier
+    # (if any), without applying it a second time.
+    if model_provider == "vertex_ai":
+        bundled_fallback_providers = ("vertex_ai", "gemini")
+    elif model_provider == "gemini" and model_name.startswith("gemini-decision-"):
+        bundled_fallback_providers = ("gemini",)
+    else:
+        bundled_fallback_providers = ()
+    if litellm is not None and result is None:
+        for provider in bundled_fallback_providers:
             if info := _get_catalog_entry(_load_bundled_provider(provider), model_name):
                 with suppress(Exception):
                     result = _cost_from_model_info(
