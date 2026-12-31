@@ -283,7 +283,8 @@ def _evaluate_traces(
         if not allow_unscored:
             raise MlflowException.invalid_parameter_value(
                 f"No successful scorer assessments found: {len(human)} labeled, "
-                f"0 scored, {n_errored} errored."
+                f"0 scored, {n_errored} errored, {len(human) * repeats - n_errored} with no "
+                "result read back."
             )
         return {
             "n_repeats": repeats,

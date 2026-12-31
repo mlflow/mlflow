@@ -4,6 +4,7 @@ from typing import Literal
 from unittest import mock
 from uuid import uuid4
 
+import pandas as pd
 import pytest
 from click.testing import CliRunner
 
@@ -371,6 +372,19 @@ def test_evaluate_reports_all_failed_calls(experiment, model_calls):
     with pytest.raises(MlflowException, match="1 labeled, 0 scored, 2 errored"):
         evaluate_scorer(experiment_id=experiment, scorer_name="quality", repeats=2)
     assert len(model_calls) == 2
+
+
+def test_evaluate_reports_results_that_were_not_read_back(experiment, monkeypatch):
+    _register_scorer(experiment)
+    _trace(1, human="yes")
+    _trace(2, human="yes")
+    empty = pd.DataFrame({"trace_id": ["t"], "assessments": [[]]})
+    monkeypatch.setattr(
+        "mlflow.cli.scorer_alignment.evaluate",
+        lambda **kwargs: mock.Mock(result_df=empty, run_id="run"),
+    )
+    with pytest.raises(MlflowException, match="2 labeled, 0 scored, 0 errored, 4 with no result"):
+        evaluate_scorer(experiment_id=experiment, scorer_name="quality", repeats=2)
 
 
 @pytest.mark.parametrize(
