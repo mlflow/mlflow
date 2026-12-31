@@ -3409,6 +3409,10 @@ def test_log_logged_model_params(mlflow_client: MlflowClient):
     loaded_model = mlflow_client.get_logged_model(model.model_id)
     assert loaded_model.params == {"param": "value"}
 
+    mlflow_client.log_model_params(model.model_id, {"param": "new_value"})
+    loaded_model = mlflow_client.get_logged_model(model.model_id)
+    assert loaded_model.params == {"param": "new_value"}
+
 
 def test_finalize_logged_model(mlflow_client: MlflowClient):
     exp_id = mlflow_client.create_experiment("create_logged_model")

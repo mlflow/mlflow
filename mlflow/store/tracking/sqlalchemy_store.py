@@ -2943,14 +2943,16 @@ class SqlAlchemyStore(
             session.add(logged_model)
 
             if params:
+                # Dedupe by key so a repeated key keeps the last value.
+                deduped_params = {param.key: param.value for param in params}
                 session.add_all(
                     SqlLoggedModelParam(
                         model_id=logged_model.model_id,
                         experiment_id=experiment_id,
-                        param_key=param.key,
-                        param_value=param.value,
+                        param_key=key,
+                        param_value=value,
                     )
-                    for param in params
+                    for key, value in deduped_params.items()
                 )
 
             if tags:
@@ -2970,15 +2972,19 @@ class SqlAlchemyStore(
     def log_logged_model_params(self, model_id: str, params: list[LoggedModelParameter]):
         with self.ManagedSessionMaker(read_only=False) as session:
             logged_model = self._get_logged_model_record(session, model_id)
-            session.add_all(
-                SqlLoggedModelParam(
-                    model_id=model_id,
-                    experiment_id=logged_model.experiment_id,
-                    param_key=param.key,
-                    param_value=param.value,
-                )
-                for param in params
-            )
+            # Dedupe by key so a repeated key in one call keeps the last value; PostgreSQL's
+            # ``ON CONFLICT DO UPDATE`` rejects statements that touch the same row twice.
+            deduped = {param.key: param.value for param in params}
+            rows = [
+                {
+                    "model_id": model_id,
+                    "experiment_id": logged_model.experiment_id,
+                    "param_key": key,
+                    "param_value": value,
+                }
+                for key, value in deduped.items()
+            ]
+            _bulk_upsert(session, SqlLoggedModelParam, rows)
 
     def _get_logged_model_record(self, session, model_id: str) -> SqlLoggedModel:
         logged_model = (
