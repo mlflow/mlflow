@@ -384,6 +384,67 @@ def test_guardrail_judges_calling_each_others_endpoints_stop_at_the_depth_limit(
     assert len(judged) == _MAX_GUARDRAIL_DEPTH
 
 
+@pytest.mark.parametrize("action_endpoints", [["a"], ["a", "b"]], ids=["self", "a-b-cycle"])
+@pytest.mark.asyncio
+async def test_sanitizing_guardrails_that_call_each_others_endpoints_stop_at_the_depth_limit(
+    action_endpoints,
+):
+    # Each sanitization call is served the way the server serves the action endpoint: by
+    # loading that endpoint's guardrails with the headers the call sent and running them.
+    sanitized = []
+    store = mock.MagicMock()
+    store.list_endpoint_guardrail_configs.return_value = [
+        _make_guardrail_config(action="SANITIZATION")
+    ]
+
+    async def serve(endpoint, headers):
+        endpoint_config = mock.MagicMock(endpoint_id=endpoint, endpoint_name=endpoint)
+        request = mock.MagicMock()
+        request.scope = {"server": ("127.0.0.1", 5000)}
+        request.headers = Headers(headers=headers)
+        action_endpoint = action_endpoints[
+            (action_endpoints.index(endpoint) + 1) % len(action_endpoints)
+        ]
+
+        def from_entity(entity, **kwargs):
+            return JudgeGuardrail(
+                _SimpleScorer(passing=False),
+                GuardrailStage.BEFORE,
+                GuardrailAction.SANITIZATION,
+                "cycle",
+                action_llm_url="http://127.0.0.1:5000",
+                action_endpoint_name=action_endpoint,
+                **kwargs,
+            )
+
+        with mock.patch(
+            "mlflow.gateway.guardrails.JudgeGuardrail.from_entity", side_effect=from_entity
+        ):
+            guardrails = load_guardrails(store, endpoint_config, request)
+        payload = _make_request_payload()
+        try:
+            for guardrail in guardrails:
+                payload = await guardrail.process_request(payload)
+        except GuardrailViolation as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        return payload
+
+    async def send_request(headers, base_url, path, payload, **kwargs):
+        endpoint = path.split("/")[1]
+        sanitized.append(endpoint)
+        await serve(endpoint, headers)
+        return {"choices": [{"message": {"content": json.dumps(_make_request_payload())}}]}
+
+    with (
+        mock.patch("mlflow.gateway.guardrails.send_request", side_effect=send_request),
+        pytest.raises(HTTPException, match="nested guardrail judges") as exc,
+    ):
+        await serve(action_endpoints[0], {})
+
+    assert exc.value.status_code == 400
+    assert len(sanitized) == _MAX_GUARDRAIL_DEPTH
+
+
 def test_load_guardrails_gateway_uri_includes_static_prefix(monkeypatch):
     monkeypatch.setenv("_MLFLOW_STATIC_PREFIX", "/myprefix")
     config = _make_guardrail_config(stage="BEFORE", action="VALIDATION")

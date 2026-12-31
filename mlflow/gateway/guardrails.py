@@ -24,6 +24,7 @@ from mlflow.entities.gateway_guardrail import (
     GuardrailStage,
 )
 from mlflow.exceptions import MlflowException
+from mlflow.gateway.constants import MLFLOW_GATEWAY_GUARDRAIL_DEPTH_HEADER
 from mlflow.gateway.providers.utils import run_tracked_call_in_thread, send_request
 from mlflow.genai.judges.utils import CategoricalRating
 from mlflow.genai.utils.gateway_utils import server_gateway_uri
@@ -393,6 +394,7 @@ class JudgeGuardrail(Guardrail):
         )
         # Bypass guardrails on the sanitization call to prevent recursive loops.
         headers[_SANITIZE_BYPASS_HEADER] = "1"
+        headers[MLFLOW_GATEWAY_GUARDRAIL_DEPTH_HEADER] = str(self.depth + 1)
         # Resolve the action endpoint in the guarded request's workspace. Without the header,
         # the server resolves the name in the default workspace.
         if ws := get_request_workspace():
