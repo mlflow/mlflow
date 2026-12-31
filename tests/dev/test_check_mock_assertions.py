@@ -171,3 +171,26 @@ def test_check_uses_git_diff(tmp_path, monkeypatch):
 
     assert [(e.file_path, e.line) for e in errors] == [("tests/sub/test_x.py", 7)]
 
+
+def test_check_includes_renamed_files(tmp_path, monkeypatch):
+    def git(*args):
+        subprocess.check_call(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args])
+
+    monkeypatch.chdir(tmp_path)
+    git("init", "-q")
+    (tmp_path / "tests").mkdir()
+    old = "".join(
+        f'def test_{i}():\n    with mock.patch("a"):\n        run()\n\n' for i in range(5)
+    )
+    (tmp_path / "tests" / "test_old.py").write_text(old)
+    git("add", ".")
+    git("commit", "-qm", "base")
+    git("mv", "tests/test_old.py", "tests/test_new.py")
+    (tmp_path / "tests" / "test_new.py").write_text(
+        old + 'def test_new():\n    with mock.patch("b"):\n        run()\n'
+    )
+    git("commit", "-qam", "head")
+
+    errors = check("HEAD^1", "HEAD")
+
+    assert [(e.file_path, e.line) for e in errors] == [("tests/test_new.py", 22)]

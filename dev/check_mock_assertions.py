@@ -156,7 +156,7 @@ def get_added_lines(base_revision: str, head_revision: str) -> dict[str, set[int
             "git",
             "diff",
             "--unified=0",
-            "--diff-filter=AM",
+            "--diff-filter=AMR",
             "--no-color",
             base_revision,
             head_revision,
