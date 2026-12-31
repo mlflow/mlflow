@@ -1,5 +1,9 @@
+import importlib.util
+import inspect
+import logging
 import os
 import pickle
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -8,6 +12,7 @@ import sklearn.neighbors
 
 import mlflow
 from mlflow.models import Model
+from mlflow.utils.model_utils import _warn_unsaved_python_model_module
 
 
 @pytest.fixture
@@ -147,3 +152,89 @@ def test_transitive_import_capture(tmp_path, monkeypatch):
     loaded_pyfunc_model = mlflow.pyfunc.load_model(model_uri=pyfunc_model_path)
     result = loaded_pyfunc_model.predict([1, 2, 3])
     assert result == ["test", "test", "test"]
+
+
+def test_python_model_local_module_without_code_paths_warns(tmp_path, monkeypatch, caplog):
+    monkeypatch.chdir(os.path.dirname(__file__))
+    monkeypatch.syspath_prepend(".")
+
+    from custom_model.transitive_test.model_with_transitive import (
+        ModelWithTransitiveDependency,
+    )
+
+    module_file = Path(inspect.getfile(ModelWithTransitiveDependency)).resolve()
+
+    with caplog.at_level(logging.WARNING, logger="mlflow.utils.model_utils"):
+        mlflow.pyfunc.save_model(
+            path=tmp_path / "pyfunc_model",
+            python_model=ModelWithTransitiveDependency(),
+        )
+
+    assert any(
+        "infer_code_paths=True" in record.getMessage() and str(module_file) in record.getMessage()
+        for record in caplog.records
+    ), [record.getMessage() for record in caplog.records]
+
+
+def test_python_model_local_module_packaged_with_code_paths_does_not_warn(
+    tmp_path, monkeypatch, caplog
+):
+    monkeypatch.chdir(os.path.dirname(__file__))
+    monkeypatch.syspath_prepend(".")
+
+    from custom_model.transitive_test.model_with_transitive import (
+        ModelWithTransitiveDependency,
+    )
+
+    with caplog.at_level(logging.WARNING, logger="mlflow.utils.model_utils"):
+        mlflow.pyfunc.save_model(
+            path=tmp_path / "pyfunc_model",
+            python_model=ModelWithTransitiveDependency(),
+            code_paths=[str(Path(__file__).parent / "custom_model")],
+        )
+
+    assert [
+        record.getMessage() for record in caplog.records if "code_paths" in record.getMessage()
+    ] == []
+
+
+def test_python_model_main_module_class_does_not_warn(tmp_path, monkeypatch, caplog):
+    monkeypatch.chdir(os.path.dirname(__file__))
+    monkeypatch.syspath_prepend(".")
+
+    model_class = get_model_class()
+    model_class.__module__ = "__main__"
+
+    with caplog.at_level(logging.WARNING, logger="mlflow.utils.model_utils"):
+        mlflow.pyfunc.save_model(
+            path=tmp_path / "pyfunc_model",
+            python_model=model_class(),
+        )
+
+    assert [
+        record.getMessage() for record in caplog.records if "code_paths" in record.getMessage()
+    ] == []
+
+
+def test_warn_unsaved_python_model_module_ignores_installed_packages(tmp_path, caplog):
+    # A class whose source file lives in an installed distribution needs no packaging:
+    # the environment installs it, so saving it without code_paths is correct.
+    site_packages = tmp_path / "site-packages" / "custom_pkg"
+    site_packages.mkdir(parents=True)
+    module_file = site_packages / "installed_model.py"
+    module_file.write_text(
+        "from mlflow.pyfunc import PythonModel\n\n\n"
+        "class InstalledModel(PythonModel):\n"
+        "    def predict(self, context, model_input, params=None):\n"
+        "        return model_input\n"
+    )
+    spec = importlib.util.spec_from_file_location("custom_pkg.installed_model", module_file)
+    installed_model = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(installed_model)
+
+    with caplog.at_level(logging.WARNING, logger="mlflow.utils.model_utils"):
+        _warn_unsaved_python_model_module(
+            installed_model.InstalledModel(), tmp_path / "model", code_paths=None
+        )
+
+    assert [record.getMessage() for record in caplog.records] == []

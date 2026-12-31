@@ -1,4 +1,5 @@
 import contextlib
+import inspect
 import json
 import logging
 import os
@@ -287,6 +288,50 @@ def _validate_infer_and_copy_code_paths(
         return _infer_and_copy_code_paths(flavor, path, default_subpath)
     else:
         return _validate_and_copy_code_paths(code_paths, path, default_subpath)
+
+
+def _warn_unsaved_python_model_module(python_model, path, code_paths):
+    """Warn when a PythonModel class comes from a local module that is not packaged.
+
+    cloudpickle serializes such a class by reference, so the saved model only loads where the
+    module is importable. Without code_paths/infer_code_paths the save succeeds silently while
+    every load in a different environment (e.g. a serving container) fails with
+    ModuleNotFoundError for the module. Installed packages (site-packages) are installed by the
+    environment, and __main__ classes are serialized by value, so neither needs packaging.
+    """
+    module_name = type(python_model).__module__
+    if module_name == "__main__":
+        return
+    try:
+        module_file = Path(inspect.getsourcefile(type(python_model))).resolve()
+    except (TypeError, OSError):
+        # Built-in or dynamically-created types have no source file to package.
+        return
+    if not module_file.is_file() or any(
+        part in module_file.parts for part in ("site-packages", "dist-packages")
+    ):
+        return
+    # The mlflow package itself ships with every load environment; when running from a source
+    # checkout it is not in site-packages, so compare against its actual location instead.
+    if module_file.is_relative_to(Path(__file__).resolve().parents[1]):
+        return
+    save_dir = Path(path).resolve()
+    packaged_by_code_paths = code_paths and any(
+        module_file.is_relative_to(Path(code_path).resolve()) for code_path in code_paths
+    )
+    if module_file.is_relative_to(save_dir) or packaged_by_code_paths:
+        return
+    _logger.warning(
+        "The PythonModel class %s is defined in module '%s' at %s, which is not packaged with "
+        "the model. The model will only load where '%s' is importable; elsewhere (e.g. in a "
+        "serving container) it fails with ModuleNotFoundError. Pass "
+        "code_paths=['%s'] or set infer_code_paths=True to package it.",
+        type(python_model).__name__,
+        module_name,
+        module_file,
+        module_name,
+        module_file,
+    )
 
 
 def _validate_path_exists(path, name):
