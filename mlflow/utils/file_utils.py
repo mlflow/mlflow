@@ -460,6 +460,9 @@ def local_file_uri_to_path(uri):
         # Fix for retaining server name in UNC path.
         if is_windows() and parsed_path.netloc:
             return urllib.request.url2pathname(rf"\\{parsed_path.netloc}{path}")
+    else:
+        # A plain path is not percent-encoded, so keep "%" literal through `url2pathname`.
+        path = path.replace("%", "%25")
     # Since Python 3.14, `url2pathname` discards everything after "?" or "#". Percent-encode
     # them so they stay literal path characters, as on earlier Python versions.
     path = path.replace("?", "%3F").replace("#", "%23")
