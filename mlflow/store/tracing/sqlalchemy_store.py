@@ -2597,19 +2597,20 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
             # On IntegrityError (concurrent start_trace race), roll back and retry so that
             # previously flushed trace_infos (which session.rollback() would undo) are
             # re-created in the next attempt. Loop until all traces are in existing_traces.
+            # A large batch can race with many start_trace() calls, so conflicts that reveal a
+            # newly committed trace are not limited: each one leaves fewer traces to create.
             # Traces created by this call cannot have spans stored by earlier calls, so
             # their batch-local aggregates are authoritative (no recompute needed later).
             created_trace_ids: set[str] = set()
             if any(tid not in existing_traces for tid in all_trace_ids):
                 # Reuse the write session instead of waiting for a second pooled connection.
                 experiment = self._tracking_store._get_experiment(session, location, ViewType.ALL)
-                for _attempt in range(_LOG_SPANS_MAX_TRACE_CREATE_RETRIES):
-                    # Insert in request_id order, matching Phase 1's lock order, so concurrent
-                    # calls creating the same new traces in a different order cannot deadlock.
-                    pending = sorted(tid for tid in all_trace_ids if tid not in existing_traces)
-                    if not pending:
-                        break
+                unresolved_conflicts = 0
+                # Insert in request_id order, matching Phase 1's lock order, so concurrent
+                # calls creating the same new traces in a different order cannot deadlock.
+                while pending := sorted(tid for tid in all_trace_ids if tid not in existing_traces):
                     conflict = None
+                    conflict_error = None
                     for trace_id in pending:
                         agg = trace_aggregates[trace_id]
                         sql_trace_info = SqlTraceInfo(
@@ -2628,13 +2629,14 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                         session.add(sql_trace_info)
                         try:
                             session.flush()
-                        except IntegrityError:
+                        except IntegrityError as e:
                             # A concurrent start_trace() created this trace. Roll back
                             # the entire transaction (undoing any trace_infos we just
                             # flushed) and re-fetch to rebuild existing_traces.
                             session.rollback()
                             enqueue_span_write_rollup_partitions(session)
                             conflict = trace_id
+                            conflict_error = e
                             break
                         existing_traces[trace_id] = sql_trace_info
                         created_trace_ids.add(trace_id)
@@ -2651,22 +2653,18 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                             .order_by(SqlTraceInfo.request_id)
                             .all()
                         }
-
-            # Log a warning for any traces we still couldn't create after retries
-            # (e.g., concurrent start_trace hasn't committed yet). Skip their spans
-            # rather than crashing with KeyError.
-            if missing_trace_ids := {tid for tid in all_trace_ids if tid not in existing_traces}:
-                _logger.warning(
-                    "Could not create trace_info for %d trace(s) after %d retries; "
-                    "spans for these traces will be dropped: %s",
-                    len(missing_trace_ids),
-                    _LOG_SPANS_MAX_TRACE_CREATE_RETRIES,
-                    missing_trace_ids,
-                )
-                all_span_rows = [r for r in all_span_rows if r["trace_id"] not in missing_trace_ids]
-
-            # Keep downstream per-trace updates aligned with the surviving span rows.
-            all_trace_ids = [trace_id for trace_id in all_trace_ids if trace_id in existing_traces]
+                        if conflict in existing_traces:
+                            unresolved_conflicts = 0
+                            continue
+                        # The insert failed but the trace is not visible, e.g. it belongs to
+                        # another workspace. Fail the call rather than dropping its spans.
+                        unresolved_conflicts += 1
+                        if unresolved_conflicts >= _LOG_SPANS_MAX_UNRESOLVED_TRACE_CONFLICTS:
+                            raise MlflowException(
+                                f"Could not create trace with ID '{conflict}' because of a "
+                                "database integrity conflict. No spans in this batch were logged.",
+                                error_code=INVALID_PARAMETER_VALUE,
+                            ) from conflict_error
 
             # Only add spans to traces in the experiment being logged to; never write into a
             # trace stored in another experiment.
@@ -5140,4 +5138,6 @@ class _TraceAggregate:
     cost_nodes: list[SpanAggregationNode] = field(default_factory=list)
 
 
-_LOG_SPANS_MAX_TRACE_CREATE_RETRIES = 10
+# Maximum number of consecutive IntegrityErrors in log_spans() Phase 2 that do not reveal the
+# conflicting trace on re-fetch.
+_LOG_SPANS_MAX_UNRESOLVED_TRACE_CONFLICTS = 10

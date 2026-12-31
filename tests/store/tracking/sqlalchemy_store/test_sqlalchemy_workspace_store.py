@@ -1250,6 +1250,38 @@ def test_log_spans_rejects_experiment_in_another_workspace(workspace_tracking_st
             workspace_tracking_store.get_trace_info(trace_id)
 
 
+def test_log_spans_rejects_batch_with_trace_in_another_workspace(workspace_tracking_store):
+    foreign_trace_id = f"tr-{uuid.uuid4().hex}"
+    new_trace_id = f"tr-{uuid.uuid4().hex}"
+
+    with WorkspaceContext("team-a"):
+        exp_a = workspace_tracking_store.create_experiment("span-owner-a")
+        workspace_tracking_store.log_spans(
+            exp_a, [create_test_span(trace_id=foreign_trace_id, span_id=1)]
+        )
+
+    with WorkspaceContext("team-b"):
+        exp_b = workspace_tracking_store.create_experiment("span-owner-b")
+        with pytest.raises(
+            MlflowException, match=f"Could not create trace with ID '{foreign_trace_id}'"
+        ) as excinfo:
+            workspace_tracking_store.log_spans(
+                exp_b,
+                [
+                    create_test_span(trace_id=new_trace_id, span_id=2, trace_num=2),
+                    create_test_span(trace_id=foreign_trace_id, span_id=3),
+                ],
+            )
+        # The client retries each trace separately on this error code.
+        assert excinfo.value.error_code == "INVALID_PARAMETER_VALUE"
+        with pytest.raises(MlflowException, match=f"Trace with ID '{new_trace_id}' not found"):
+            workspace_tracking_store.get_trace_info(new_trace_id)
+
+    with WorkspaceContext("team-a"):
+        trace = workspace_tracking_store.get_trace(foreign_trace_id)
+        assert len(trace.data.spans) == 1
+
+
 def test_get_trace_is_workspace_scoped(workspace_tracking_store):
     trace_id = f"tr-{uuid.uuid4().hex}"
     span = create_test_span(trace_id=trace_id)
