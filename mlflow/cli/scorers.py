@@ -462,7 +462,9 @@ def evaluate(
     rows = [
         [
             key.replace("_", " "),
-            f"{value:.3f}"
+            "-".join(f"{bound:.3f}" for bound in value)
+            if isinstance(value, tuple)
+            else f"{value:.3f}"
             if isinstance(value, float)
             else str(value if value is not None else "n/a"),
         ]

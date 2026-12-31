@@ -660,6 +660,8 @@ def test_cli_options_use_real_scorer_and_traces(
         assert "n labeled" in result.stdout
         assert "n scored" in result.stdout
         assert "n errored" in result.stdout
+        assert "agreement ci" in result.stdout
+        assert "1.000-1.000" in result.stdout
     _IdentityOptimizer.calls.clear()
     monkeypatch.setattr(optimizers, "MemAlignOptimizer", _IdentityOptimizer)
     seed = _seed_splitting(trace_ids, test_fraction=0.5)
