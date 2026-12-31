@@ -2,10 +2,12 @@ import asyncio
 import json
 import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from unittest import mock
 
 import aiohttp
+import anyio
 import pytest
 import requests
 from packaging.version import Version
@@ -956,6 +958,81 @@ def test_from_entity_does_not_rewrite_non_gateway_model_uri():
         guard = JudgeGuardrail.from_entity(entity, gateway_uri="http://127.0.0.1:5000")
 
     assert guard.scorer is mock_instructions_judge
+
+
+# ---------------------------------------------------------------------------
+# Judges that call back into this server
+# ---------------------------------------------------------------------------
+
+
+def _run_judge(guard, usage_tracking=False):
+    if guard.stage == GuardrailStage.BEFORE:
+        return guard.process_request(_make_request(), usage_tracking=usage_tracking)
+    return guard.process_response(_make_request(), _make_response(), usage_tracking=usage_tracking)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", [GuardrailStage.BEFORE, GuardrailStage.AFTER])
+@pytest.mark.parametrize("usage_tracking", [False, True])
+async def test_judge_leaves_default_thread_pool_to_the_call_it_waits_for(stage, usage_tracking):
+    loop = asyncio.get_running_loop()
+    loop.set_default_executor(ThreadPoolExecutor(max_workers=1, thread_name_prefix="default"))
+
+    def score(**kwargs):
+        # Authentication and DNS for a gateway:/ judge's call run in the default pool.
+        served = asyncio.run_coroutine_threadsafe(asyncio.to_thread(lambda: True), loop)
+        return served.result(timeout=10)
+
+    guard = JudgeGuardrail(score, stage, GuardrailAction.VALIDATION, "safety")
+    await _run_judge(guard, usage_tracking)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("usage_tracking", [False, True])
+async def test_concurrent_nested_judges_do_not_wait_for_each_others_threads(usage_tracking):
+    loop = asyncio.get_running_loop()
+    # More than asyncio's default pool (at most 32 threads) and AnyIO's default limiter (40).
+    num_requests = 50
+    all_outer_judges_running = threading.Barrier(num_requests)
+    inner = JudgeGuardrail(
+        lambda **kwargs: True, GuardrailStage.BEFORE, GuardrailAction.VALIDATION, "inner"
+    )
+
+    def score(**kwargs):
+        all_outer_judges_running.wait(timeout=20)
+        served = asyncio.run_coroutine_threadsafe(_run_judge(inner, usage_tracking), loop)
+        served.result(timeout=20)
+        return True
+
+    outer = JudgeGuardrail(score, GuardrailStage.BEFORE, GuardrailAction.VALIDATION, "outer")
+    await asyncio.gather(*(_run_judge(outer, usage_tracking) for _ in range(num_requests)))
+
+
+@pytest.mark.asyncio
+async def test_cancelled_untraced_judge_returns_without_waiting_for_the_judge():
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    finish = threading.Event()
+
+    def score(**kwargs):
+        loop.call_soon_threadsafe(started.set)
+        assert finish.wait(timeout=10)
+        return True
+
+    guard = JudgeGuardrail(score, GuardrailStage.BEFORE, GuardrailAction.VALIDATION, "safety")
+
+    async def cancel_once_started(scope):
+        await started.wait()
+        scope.cancel()
+
+    try:
+        with anyio.CancelScope() as scope:
+            asyncio.create_task(cancel_once_started(scope))
+            with anyio.fail_after(5):
+                await _run_judge(guard, usage_tracking=False)
+        assert scope.cancelled_caught
+    finally:
+        finish.set()
 
 
 # ---------------------------------------------------------------------------
