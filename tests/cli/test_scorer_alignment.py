@@ -753,7 +753,7 @@ def test_mcp_numeric_options_with_real_scorer(experiment, model_calls, monkeypat
 @pytest.mark.parametrize(
     ("value_type", "input_field", "input_value"),
     [
-        (bool, "pass_fail", {}),
+        (bool, "pass_fail", {"positive_label": "Pass", "negative_label": "Fail"}),
         (Literal[1, 2], "numeric", {"min_value": 1, "max_value": 2}),
     ],
 )

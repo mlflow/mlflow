@@ -51,8 +51,6 @@ def _review_input(value_type: Any, inputs: ModuleType) -> Any:
     if options and all(type(option) in (int, float) for option in options):
         return inputs.InputNumeric(min_value=min(options), max_value=max(options))
     if value_type is bool:
-        if inputs is db_review_queues:
-            return inputs.InputPassFail()
         return inputs.InputPassFail(positive_label="Pass", negative_label="Fail")
     if value_type in (int, float):
         return inputs.InputNumeric()
