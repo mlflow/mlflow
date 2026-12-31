@@ -64,6 +64,18 @@ def _lines(source: str) -> list[int]:
             with mock.patch("a.b"):
                 yield
         """,
+        """
+        def test_a():
+            with mock.patch("a.b") as m:
+                m().x.return_value = 1
+                run()
+        """,
+        """
+        def test_a():
+            with mock.patch("a.b") as m:
+                m.configure_mock(x=1)
+                run()
+        """,
     ],
 )
 def test_flags_unverified_mock(source):
@@ -113,6 +125,37 @@ def test_flags_unverified_mock(source):
             helper().assert_called_once()
         """,
         """
+        @pytest.fixture
+        def client():
+            with mock.patch("a.Client") as mock_cls:
+                yield mock_cls.return_value
+        """,
+        """
+        def test_a():
+            with mock.patch("a.b") as m:
+                assert run() == m.return_value
+        """,
+        """
+        def test_a():
+            with mock.patch("a.b") as m:
+                check_calls(m.return_value)
+        """,
+        """
+        def test_a():
+            with mock.patch("a.b") as m:
+                run()
+            m().x.assert_called_once()
+        """,
+        """
+        def test_a():
+            with mock.patch("a.b") as m:
+                def check():
+                    m.assert_called_once()
+
+                run()
+                check()
+        """,
+        """
         def test_a():
             with mock.patch.dict(os.environ, {"A": "1"}):
                 run()
@@ -136,6 +179,20 @@ def test_a():
             run()
 """
     assert _lines(source) == [4]
+
+
+def test_separates_nested_function_binding_same_name():
+    source = """
+def test_a():
+    with mock.patch("a.b") as m:
+        def helper():
+            with mock.patch("a.c") as m:
+                run()
+
+        helper()
+    m.assert_called_once()
+"""
+    assert _lines(source) == [5]
 
 
 def test_only_checks_added_lines():

@@ -12,6 +12,7 @@ import ast
 import os
 import re
 import subprocess
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 VERIFY_ATTRS = {
@@ -64,12 +65,36 @@ def _pos(node: ast.expr) -> tuple[int, int]:
     return node.lineno, node.col_offset
 
 
+FUNCTION_TYPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+
+
+def _walk_scope(func: ast.AST, name: str | None = None) -> Iterator[ast.AST]:
+    # Skips nested functions that bind `name`, or all nested functions if `name` is None.
+    todo = list(ast.iter_child_nodes(func))
+    while todo:
+        node = todo.pop()
+        if isinstance(node, FUNCTION_TYPES) and (name is None or _binds(node, name)):
+            continue
+        yield node
+        todo.extend(ast.iter_child_nodes(node))
+
+
+def _binds(func: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda, name: str) -> bool:
+    args = func.args
+    params = [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg]
+    return any(p is not None and p.arg == name for p in params) or any(
+        isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, ast.Store)
+        for n in _walk_scope(func)
+    )
+
+
 def _is_verified(name: str, func: ast.AST, start: tuple[int, int]) -> bool:
+    nodes = list(_walk_scope(func, name))
     # Only uses after the binding and before the next rebinding of `name` count.
     end = min(
         (
             _pos(n)
-            for n in ast.walk(func)
+            for n in nodes
             if isinstance(n, ast.Name)
             and n.id == name
             and isinstance(n.ctx, ast.Store)
@@ -78,35 +103,50 @@ def _is_verified(name: str, func: ast.AST, start: tuple[int, int]) -> bool:
         default=None,
     )
 
-    def in_scope(node: ast.expr) -> bool:
-        return start < _pos(node) and (end is None or _pos(node) < end)
+    def is_mock(node: ast.AST) -> bool:
+        return (
+            isinstance(node, ast.Name)
+            and node.id == name
+            and start < _pos(node)
+            and (end is None or _pos(node) < end)
+        )
 
-    for node in ast.walk(func):
+    for node in nodes:
+        if isinstance(node, ast.Attribute):
+            continue
         for child in ast.iter_child_nodes(node):
-            if not (isinstance(child, ast.Name) and child.id == name and in_scope(child)):
+            root = child
+            while isinstance(root, ast.Attribute):
+                root = root.value
+            if not is_mock(root) or not isinstance(child.ctx, ast.Load):
                 continue
-            if not isinstance(child.ctx, ast.Load):
+            if isinstance(node, ast.Call) and child is node.func:
+                # Calling `m()` or `m.x()` is not verification.
                 continue
-            if not isinstance(node, ast.Attribute):
-                # Passed to a function, compared, returned, yielded, etc.
-                return True
-    for node in ast.walk(func):
+            if isinstance(child, ast.Attribute) and isinstance(node, (ast.Assign, ast.Subscript)):
+                # `m.x[0]` is not verification. Aliases such as `c = m.x` are followed below.
+                continue
+            # `m` or `m.return_value` is passed to a function, compared, returned, yielded, etc.
+            return True
+    for node in nodes:
         attrs = []
         root = node
-        while isinstance(root, ast.Attribute):
-            attrs.append(root.attr)
-            root = root.value
-        if isinstance(root, ast.Name) and root.id == name and in_scope(root):
-            if any(a.startswith("assert") or a in VERIFY_ATTRS for a in attrs):
-                return True
+        while isinstance(root, (ast.Attribute, ast.Call)):
+            if isinstance(root, ast.Attribute):
+                attrs.append(root.attr)
+                root = root.value
+            else:
+                root = root.func
+        if is_mock(root) and any(a.startswith("assert") or a in VERIFY_ATTRS for a in attrs):
+            return True
     # Follow aliases such as `client = mock_cls.return_value`.
-    for node in ast.walk(func):
+    for node in nodes:
         if not isinstance(node, ast.Assign):
             continue
         root = node.value
         while isinstance(root, ast.Attribute):
             root = root.value
-        if not (isinstance(root, ast.Name) and root.id == name and in_scope(root)):
+        if not is_mock(root):
             continue
         for target in node.targets:
             if isinstance(target, ast.Name) and target.id != name:
@@ -117,16 +157,14 @@ def _is_verified(name: str, func: ast.AST, start: tuple[int, int]) -> bool:
 
 def check_source(source: str, path: str, added_lines: set[int]) -> list[Error]:
     errors = []
-    seen = set()
     tree = ast.parse(source)
-    # `ast.walk` visits outer functions first, so each `with` is checked in its outermost scope.
     for func in ast.walk(tree):
         if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
-        for node in ast.walk(func):
-            if not isinstance(node, (ast.With, ast.AsyncWith)) or node in seen:
+        # A `with ... as m` binds `m` in its innermost enclosing function.
+        for node in _walk_scope(func):
+            if not isinstance(node, (ast.With, ast.AsyncWith)):
                 continue
-            seen.add(node)
             for item in node.items:
                 expr = item.context_expr
                 if expr.lineno not in added_lines or not _is_mock_patch(expr):
@@ -147,6 +185,7 @@ def check_source(source: str, path: str, added_lines: set[int]) -> list[Error]:
                     case _:
                         continue
                 errors.append(Error(path, expr.lineno, expr.col_offset + 1, message))
+    errors.sort(key=lambda e: (e.line, e.column))
     return errors
 
 
