@@ -203,7 +203,10 @@ def _labeled_traces(
         labeled = [t for t in result if _label(t, scorer_name) is not None][:size]
         if len(filters) == 1:
             # Load the spans in parallel, like `TracingClient.search_traces`; the order is kept.
-            with ThreadPoolExecutor(max_workers=MLFLOW_SEARCH_TRACES_MAX_THREADS.get()) as pool:
+            with ThreadPoolExecutor(
+                max_workers=MLFLOW_SEARCH_TRACES_MAX_THREADS.get(),
+                thread_name_prefix="MlflowScorerAlignmentTraceLoad",
+            ) as pool:
                 labeled = list(
                     map_with_context(
                         pool, lambda t: client.get_trace(t.info.trace_id, display=False), labeled
