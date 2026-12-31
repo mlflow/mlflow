@@ -4270,6 +4270,29 @@ def test_log_outputs(store: SqlAlchemyStore):
     assert run.outputs.model_outputs == [LoggedModelOutput(model.model_id, 1)]
 
 
+def test_log_outputs_keeps_first_output_for_duplicate_models(store: SqlAlchemyStore):
+    exp_id = store.create_experiment(f"exp-{uuid.uuid4()}")
+    run_id = store.create_run(
+        experiment_id=exp_id, user_id="user", start_time=0, run_name="test", tags=[]
+    ).info.run_id
+    model_1 = store.create_logged_model(experiment_id=exp_id)
+    model_2 = store.create_logged_model(experiment_id=exp_id)
+
+    # Duplicates within a single call
+    store.log_outputs(
+        run_id, [LoggedModelOutput(model_1.model_id, 1), LoggedModelOutput(model_1.model_id, 2)]
+    )
+    assert store.get_run(run_id).outputs.model_outputs == [LoggedModelOutput(model_1.model_id, 1)]
+
+    # An already logged model must not prevent new models in the same call from being logged
+    store.log_outputs(
+        run_id, [LoggedModelOutput(model_1.model_id, 3), LoggedModelOutput(model_2.model_id, 3)]
+    )
+    outputs = store.get_run(run_id).outputs.model_outputs
+    assert {o.model_id: o.step for o in outputs} == {model_1.model_id: 1, model_2.model_id: 3}
+    assert len(outputs) == 2
+
+
 def test_search_logged_models_quoted_value_that_looks_like_a_tuple(store: SqlAlchemyStore):
     exp_id = store.create_experiment(f"exp-{uuid.uuid4()}")
     model = store.create_logged_model(

@@ -2797,17 +2797,24 @@ class SqlAlchemyStore(
         with self.ManagedSessionMaker(read_only=False) as session:
             run = self._get_run(run_uuid=run_id, session=session)
             self._check_run_is_active(run)
-            session.add_all(
-                SqlInput(
-                    input_uuid=uuid.uuid4().hex,
-                    source_type="RUN_OUTPUT",
-                    source_id=run_id,
-                    destination_type="MODEL_OUTPUT",
-                    destination_id=model.model_id,
-                    step=model.step,
+            # Keep the first output logged for each model, consistent with `FileStore.log_outputs`
+            seen_model_ids = {
+                output.model_id for output in self._get_model_outputs(run_id, session)
+            }
+            for model in models:
+                if model.model_id in seen_model_ids:
+                    continue
+                seen_model_ids.add(model.model_id)
+                session.add(
+                    SqlInput(
+                        input_uuid=uuid.uuid4().hex,
+                        source_type="RUN_OUTPUT",
+                        source_id=run_id,
+                        destination_type="MODEL_OUTPUT",
+                        destination_id=model.model_id,
+                        step=model.step,
+                    )
                 )
-                for model in models
-            )
 
     def _get_model_inputs(
         self,
