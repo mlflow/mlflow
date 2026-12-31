@@ -1834,13 +1834,14 @@ def test_malformed_provider_metadata_uses_bare_model_pricing(
 def test_vertex_gemini_decision_cost_falls_back_to_bundled_catalog(monkeypatch):
     monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
     expected_input_cost = 128 * 0.1e-6 * 1.1
-    with mock.patch("litellm.cost_per_token", side_effect=Exception("not mapped")):
+    with mock.patch("litellm.cost_per_token", side_effect=Exception("not mapped")) as litellm_cost:
         result = calculate_cost_by_model_and_token_usage(
             "gemini-decision-2",
             {"input_tokens": 128, "output_tokens": 0},
             "vertex_ai",
             model_region="eu",
         )
+    assert litellm_cost.call_count == 2
     assert result == pytest.approx({
         "input_cost": expected_input_cost,
         "output_cost": 0.0,
