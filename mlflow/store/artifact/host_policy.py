@@ -29,7 +29,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
 from mlflow.utils.file_utils import local_file_uri_to_path
 from mlflow.utils.os import is_windows
-from mlflow.utils.uri import get_uri_scheme, resolve_uri_if_local
+from mlflow.utils.uri import get_uri_scheme
 
 # Mirrors `mlflow.server.constants`, which the store layer cannot import because the `mlflow.server`
 # package pulls in Flask. `tests/store/artifact/test_host_policy.py` pins the two to stay equal.
@@ -123,6 +123,9 @@ def _windows_unc_targets(uri: str) -> frozenset[Target] | None:
     if ntpath.normpath(path).startswith("\\??\\"):
         return frozenset({(_MALFORMED, "??", None)})
     if not path.startswith("\\\\"):
+        # Without a drive, a path resolves against the working directory, which can be a UNC path.
+        path = ntpath.join(os.getcwd(), path).replace("/", "\\")
+    if not path.startswith("\\\\"):
         return None
     hostname, *segments = path[2:].lower().split("\\")
     # `..` could climb over the host of an extended-length path, so such a path stays malformed.
@@ -137,12 +140,7 @@ def _trusted_targets() -> set[Target]:
     targets = set()
     for env_var in (_SERVER_ARTIFACT_ROOT_ENV_VAR, _SERVER_ARTIFACTS_DESTINATION_ENV_VAR):
         if uri := os.environ.get(env_var):
-            uri_targets = host_addressed_uri_targets(uri)
-            if uri_targets is None and is_windows():
-                # The tracking store resolves a relative root against the working directory, which
-                # can itself be on a UNC share.
-                uri_targets = host_addressed_uri_targets(resolve_uri_if_local(uri))
-            targets |= uri_targets or set()
+            targets |= host_addressed_uri_targets(uri) or set()
     # A malformed target does not identify a host, so two of them can match while naming different
     # hosts (`\\?\UNC\a\share` and `\\?\UNC\b\share`).
     return {target for target in targets if target[0] != _MALFORMED}
