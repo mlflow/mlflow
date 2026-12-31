@@ -1585,58 +1585,84 @@ def _litellm_validates_response_schemas() -> bool:
     return litellm.enable_json_schema_validation is True
 
 
-def _has_json_schema_reference(schema: Any) -> bool:
-    if isinstance(schema, dict):
-        if any(isinstance(schema.get(k), str) for k in ("$ref", "$dynamicRef", "$recursiveRef")):
-            return True
-        schema = schema.values()
-    elif not isinstance(schema, list):
-        return False
-    return any(_has_json_schema_reference(nested) for nested in schema)
+# The keyword that identifies a schema, by its `$schema`. Drafts 3 and 4 spell `$id` as `id`.
+_JSON_SCHEMA_ID_KEYWORDS = {None: "$id"} | {
+    f"{draft}{suffix}": "id" if draft.endswith(("-03/schema", "-04/schema")) else "$id"
+    for draft in (
+        "http://json-schema.org/draft-03/schema",
+        "http://json-schema.org/draft-04/schema",
+        "http://json-schema.org/draft-06/schema",
+        "http://json-schema.org/draft-07/schema",
+        "https://json-schema.org/draft/2019-09/schema",
+        "https://json-schema.org/draft/2020-12/schema",
+    )
+    for suffix in ("", "#")
+}
+# An absolute URL that every supported jsonschema version uses as written when it resolves a local
+# reference: no fragment, `;` or empty or dot path segment, and no trailing punctuation.
+_PLAIN_JSON_SCHEMA_ID = re.compile(
+    r"(urn:[\w:.-]*|[a-z][a-z0-9+.-]*:///?(?![/.]|.*(//|/\.(?!\w)))[\w.~:/?@%+,=&!-]*)[\w!]#?",
+    re.ASCII,
+)
+
+
+def _iter_dicts(value: Any) -> Iterator[dict[str, Any]]:
+    if isinstance(value, dict):
+        yield value
+        value = value.values()
+    elif not isinstance(value, list):
+        return
+    for nested in value:
+        yield from _iter_dicts(nested)
 
 
 def _validate_local_json_schema(schema: Any, field_name: str) -> None:
-    """Require a JSON schema to be self-contained: local references, resolved against a single
-    schema root.
+    """Require a JSON schema to be self-contained: local references, resolved against the schema
+    itself.
     """
+    schemas = list(_iter_dicts(schema))
+
+    def find(*keywords: str) -> list[tuple[bool, str, str]]:
+        # Only strings are keywords: an object property of the same name maps to a schema.
+        return [
+            (s is schema, keyword, s[keyword])
+            for s in schemas
+            for keyword in keywords
+            if isinstance(s.get(keyword), str)
+        ]
+
+    for _, keyword, ref in find("$ref", "$dynamicRef"):
+        if not ref.startswith("#"):
+            raise MlflowException.invalid_parameter_value(
+                f"Invalid JSON schema in {field_name!r}: when response schema validation "
+                f"is enabled, the {keyword!r} keyword must be a local reference that "
+                "starts with '#', such as '#/$defs/Name'."
+            )
+
+    # Identifiers only change how references are resolved, and only matter if one is a URL.
+    ids = find("$id", "id")
+    if not find("$ref", "$dynamicRef", "$recursiveRef") or not any(":" in i for _, _, i in ids):
+        return
     dialect = schema.get("$schema") if isinstance(schema, dict) else None
-    root_only_keywords = ["$id", "$schema"]
-    if isinstance(dialect, str) and dialect.rstrip("#").endswith((
-        "/draft-03/schema",
-        "/draft-04/schema",
-    )):
-        # These drafts spell `$id` as `id`.
-        root_only_keywords.append("id")
-    # Nested declarations only change how references are resolved.
-    if not _has_json_schema_reference(schema):
-        root_only_keywords = []
-
-    def check(value: Any, is_root: bool) -> None:
-        if isinstance(value, dict):
-            # Only strings are keywords: an object property of the same name maps to a schema.
-            for keyword in ("$ref", "$dynamicRef"):
-                ref = value.get(keyword)
-                if isinstance(ref, str) and not ref.startswith("#"):
-                    raise MlflowException.invalid_parameter_value(
-                        f"Invalid JSON schema in {field_name!r}: when response schema validation "
-                        f"is enabled, the {keyword!r} keyword must be a local reference that "
-                        "starts with '#', such as '#/$defs/Name'."
-                    )
-            if not is_root:
-                for keyword in root_only_keywords:
-                    if isinstance(value.get(keyword), str):
-                        raise MlflowException.invalid_parameter_value(
-                            f"Invalid JSON schema in {field_name!r}: when response schema "
-                            f"validation is enabled, the {keyword!r} keyword is only allowed at "
-                            "the top level of a schema that contains references."
-                        )
-            value = value.values()
-        elif not isinstance(value, list):
-            return
-        for nested in value:
-            check(nested, is_root=False)
-
-    check(schema, is_root=True)
+    if dialect is None or isinstance(dialect, str):
+        root_keyword = _JSON_SCHEMA_ID_KEYWORDS.get(dialect)
+    else:
+        root_keyword = None
+    # With an unknown or nested dialect, either keyword can be an identifier.
+    any_keyword = root_keyword is None or any(not is_root for is_root, _, _ in find("$schema"))
+    for is_root, keyword, value in ids:
+        if is_root and keyword == root_keyword:
+            valid = ":" not in value or _PLAIN_JSON_SCHEMA_ID.fullmatch(value)
+        else:
+            valid = not any_keyword and keyword != root_keyword
+        if not valid:
+            raise MlflowException.invalid_parameter_value(
+                f"Invalid JSON schema in {field_name!r}: when response schema validation is "
+                f"enabled, a schema that contains references can only use the {keyword!r} keyword "
+                "at its top level, with a plain absolute URL that has no fragment or trailing "
+                "slash, such as 'https://example.com/schema.json'. Remove or change the "
+                f"{keyword!r} keyword."
+            )
 
 
 def _validate_response_schemas(options: dict[str, Any] | None) -> None:

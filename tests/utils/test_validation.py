@@ -1849,12 +1849,31 @@ _EXTERNAL_REF_SCHEMA = {
 }
 
 
-_NESTED_DECLARATION_SCHEMAS = [
-    ({"$defs": {"Name": {"$id": "name.json", "type": "string"}}}, "$id"),
-    ({"$defs": {"Name": {"$schema": _DRAFT_7, "type": "string"}}}, "$schema"),
-    ({"$schema": _DRAFT_4, "definitions": {"Name": {"id": "name.json"}}}, "id"),
-    ({"$schema": f"{_DRAFT_4}#", "definitions": {"Name": {"id": "name.json"}}}, "id"),
-    ({"properties": {"schema": {"$id": "name.json"}}}, "$id"),
+_URL_ID = "https://example.com/name.json"
+
+# Each needs a reference to be rejected.
+_UNSUPPORTED_ID_SCHEMAS = [
+    ({"$defs": {"Name": {"$id": _URL_ID, "type": "string"}}}, "$id"),
+    ({"$id": "https://example.com/root.json", "$defs": {"Name": {"$id": "name.json"}}}, "$id"),
+    ({"properties": {"schema": {"$id": _URL_ID}}}, "$id"),
+    # Drafts 3 and 4 spell `$id` as `id`, and both count unless `$schema` is a known draft.
+    *(
+        ({"$schema": dialect, "definitions": {"Name": {"id": _URL_ID}}}, "id")
+        for dialect in (
+            _DRAFT_4,
+            f"{_DRAFT_4}#",
+            f"{_DRAFT_4}?#",
+            f"{_DRAFT_4}\t",
+            _DRAFT_4.replace("schema", "sche\nma"),
+            "https://example.com/dialect",
+        )
+    ),
+    ({"$defs": {"Name": {"$schema": _DRAFT_4, "id": _URL_ID}}}, "id"),
+    ({"id": _URL_ID, "$defs": {"Name": {"$schema": _DRAFT_4}}}, "id"),
+    # A top-level URL has to be a plain one.
+    ({"$id": f"{_URL_ID}#name"}, "$id"),
+    ({"$id": f"{_URL_ID}##"}, "$id"),
+    ({"$schema": _DRAFT_4, "id": "https://example.com/schemas/"}, "id"),
 ]
 
 
@@ -1885,10 +1904,10 @@ def litellm_schema_validation(monkeypatch):
         ({"anyOf": [{"type": "null"}, {"$ref": "definitions.json"}]}, "$ref"),
         # A local reference can point at any value in the document.
         ({"$ref": "#/const", "const": {"$ref": "definitions.json"}}, "$ref"),
-        # Declarations below the top level change how a reference anywhere in the schema resolves.
+        # An identifier changes how a reference anywhere in the schema resolves.
         *(
             (schema | reference, keyword)
-            for schema, keyword in _NESTED_DECLARATION_SCHEMAS
+            for schema, keyword in _UNSUPPORTED_ID_SCHEMAS
             for reference in (
                 {"$ref": "#"},
                 {"items": {"$dynamicRef": "#node"}},
@@ -1897,7 +1916,7 @@ def litellm_schema_validation(monkeypatch):
                 {"examples": [{"$ref": "#"}]},
             )
         ),
-        ({"$defs": {"Name": {"$id": "name.json", "items": {"$ref": "#"}}}}, "$id"),
+        ({"$defs": {"Name": {"$id": _URL_ID, "items": {"$ref": "#"}}}}, "$id"),
     ],
 )
 def test_validate_response_schemas_rejects_schemas_that_are_not_self_contained(
@@ -1908,7 +1927,8 @@ def test_validate_response_schemas_rejects_schemas_that_are_not_self_contained(
         _validate_response_schemas(options)
     assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
     assert f"the '{keyword}' keyword" in exc.value.message
-    assert ".json" not in exc.value.message
+    assert "name.json" not in exc.value.message
+    assert "definitions.json" not in exc.value.message
 
     _validate_response_schemas(_json_schema_options(schema))
     _validate_response_schemas(_json_schema_options(schema, enable_json_schema_validation=False))
@@ -1921,8 +1941,6 @@ def test_validate_response_schemas_rejects_schemas_that_are_not_self_contained(
         {"$ref": "#"},
         {"$id": "root.json", "$schema": _DRAFT_7, "type": "object"},
         {"$schema": f"{_DRAFT_4}#", "id": "root.json", "type": "object"},
-        # `id` is an ordinary value after draft 4.
-        {"$schema": _DRAFT_7, "examples": [{"id": "a"}]},
         # Object properties can share a keyword's name.
         {
             "$schema": _DRAFT_4,
@@ -1933,7 +1951,17 @@ def test_validate_response_schemas_rejects_schemas_that_are_not_self_contained(
                 "$schema": {"type": "string"},
             },
         },
-        *(schema for schema, _ in _NESTED_DECLARATION_SCHEMAS),
+        *(schema for schema, _ in _UNSUPPORTED_ID_SCHEMAS),
+        {"$id": _URL_ID, "$ref": "#"},
+        {"$id": f"{_URL_ID}#", "$schema": _DRAFT_7, "$ref": "#"},
+        {"$schema": f"{_DRAFT_4}#", "id": _URL_ID, "$ref": "#"},
+        {"$defs": {"Name": {"$schema": _DRAFT_7}}, "$ref": "#/$defs/Name"},
+        {"$id": _URL_ID, "$defs": {"Name": {"$schema": _DRAFT_7}}, "$ref": "#/$defs/Name"},
+        # Relative identifiers can't form a URL on their own.
+        {"$id": "root.json", "$defs": {"Name": {"$id": "name.json"}}, "$ref": "#/$defs/Name"},
+        # `$id` is an ordinary value in draft 4, and `id` is after it.
+        {"$schema": _DRAFT_4, "definitions": {"Name": {"$id": _URL_ID}}, "$ref": "#"},
+        {"$schema": _DRAFT_7, "definitions": {"Name": {"id": _URL_ID}}, "$ref": "#"},
         # A property named like a reference keyword is not a reference.
         {"properties": {"$ref": {"type": "string"}, "name": {"$id": "name.json"}}},
         True,
