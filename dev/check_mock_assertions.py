@@ -118,7 +118,11 @@ def _is_verified(name: str, func: ast.AST, start: tuple[int, int]) -> bool:
             root = child
             while isinstance(root, ast.Attribute):
                 root = root.value
-            if not is_mock(root) or not isinstance(child.ctx, ast.Load):
+            if (
+                not isinstance(child, (ast.Name, ast.Attribute))
+                or not is_mock(root)
+                or not isinstance(child.ctx, ast.Load)
+            ):
                 continue
             if isinstance(node, ast.Call) and child is node.func:
                 # Calling `m()` or `m.x()` is not verification.
