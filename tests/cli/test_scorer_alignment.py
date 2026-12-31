@@ -307,10 +307,7 @@ def test_integer_literal_review_input(experiment, monkeypatch):
     _register_scorer(experiment, Literal[1, 2])
     _trace(3, human=1)
     result = align_scorer(experiment_id=experiment, scorer_name="quality")
-    assert (
-        "No unlabeled traces among the newest 50; raise --max-traces to look further back."
-        in result["message"]
-    )
+    assert "All matching traces are labeled" in result["message"]
     assert not review_queues.list_review_queues(experiment_id=experiment)
     trace_ids = {_trace(4), _trace(5)}
     assert (
