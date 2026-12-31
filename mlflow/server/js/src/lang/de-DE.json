@@ -1043,7 +1043,7 @@
     "defaultMessage" : "(leer)",
     "description" : "Models table > tags column > no value"
   },
-  "2JfWh3" : {
+  "dDlPVA" : {
     "defaultMessage" : "Geben Sie hier den Inhalt der Eingabeaufforderung ein. Umschließen Sie Variablen mit einer doppelten geschweiften Klammer, z.B. '{{' name '}}'.",
     "description" : "A placeholder for the prompt content in the prompt creation modal"
   },

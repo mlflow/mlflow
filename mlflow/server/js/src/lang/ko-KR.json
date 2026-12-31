@@ -1043,7 +1043,7 @@
     "defaultMessage" : "(비어 있음)",
     "description" : "Models table > tags column > no value"
   },
-  "2JfWh3" : {
+  "dDlPVA" : {
     "defaultMessage" : "여기에 프롬프트 내용을 입력하세요. 변수를 이중 중괄호로 묶습니다(예: '{{' name '}}').",
     "description" : "A placeholder for the prompt content in the prompt creation modal"
   },

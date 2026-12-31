@@ -1043,7 +1043,7 @@
     "defaultMessage" : "（空）",
     "description" : "Models table > tags column > no value"
   },
-  "2JfWh3" : {
+  "dDlPVA" : {
     "defaultMessage" : "在此处输入提示内容。用双花括号括住变量，例如 '{{' name '}}'。",
     "description" : "A placeholder for the prompt content in the prompt creation modal"
   },

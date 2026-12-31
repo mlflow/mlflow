@@ -1043,7 +1043,7 @@
     "defaultMessage" : "(vide)",
     "description" : "Models table > tags column > no value"
   },
-  "2JfWh3" : {
+  "dDlPVA" : {
     "defaultMessage" : "Saisissez ici le contenu de l’invite. Entourez les variables d’une double accolade, par exemple '{{' name '}}'.",
     "description" : "A placeholder for the prompt content in the prompt creation modal"
   },

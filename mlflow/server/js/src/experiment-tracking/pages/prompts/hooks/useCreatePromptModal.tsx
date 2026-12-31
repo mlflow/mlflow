@@ -295,7 +295,7 @@ export const useCreatePromptModal = ({
               },
             }}
             placeholder={intl.formatMessage({
-              defaultMessage: "Type prompt content here. Wrap variables with double curly brace e.g. '{{' name '}}'.",
+              defaultMessage: "Type prompt content here. Wrap variables with double curly braces, e.g. '{{' name '}}'.",
               description: 'A placeholder for the prompt content in the prompt creation modal',
             })}
             validationState={form.formState.errors.draftValue ? 'error' : undefined}
