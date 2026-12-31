@@ -21,7 +21,12 @@ from mlflow.genai.evaluation.comparison.significance_tests import _bootstrap_mea
 from mlflow.genai.judges.base import Judge
 from mlflow.genai.review_queues.validation import MAX_ITEM_IDS_PER_ADD_REQUEST
 from mlflow.genai.scorers.registry import get_scorer
-from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, RESOURCE_DOES_NOT_EXIST, ErrorCode
+from mlflow.protos.databricks_pb2 import (
+    ALREADY_EXISTS,
+    INVALID_PARAMETER_VALUE,
+    RESOURCE_DOES_NOT_EXIST,
+    ErrorCode,
+)
 from mlflow.store.entities import PagedList
 from mlflow.store.tracking import SEARCH_TRACES_DEFAULT_MAX_RESULTS
 from mlflow.tracing.fluent import search_traces
@@ -65,25 +70,51 @@ def _queue_traces_for_review(
 
     if is_databricks_uri(get_tracking_uri()):
         input_type = _review_input(value_type, db_review_queues)
-        try:
-            question = db_review_queues.get_review_question(experiment_id, title=scorer_name)
-        except MlflowException as e:
-            if e.error_code != missing:
-                raise
-            question = db_review_queues.create_review_question(
+
+        def titled_questions() -> list[db_review_queues.ReviewQuestion]:
+            questions = get_results_from_paginated_fn(
+                lambda limit, token: db_review_queues.list_review_questions(
+                    experiment_id, max_results=limit, page_token=token
+                ),
+                100,
+            )
+            # Titles aren't unique, so parallel runs can each create one. Every run keeps the
+            # oldest, which is the same question for all of them.
+            return sorted(
+                (q for q in questions if q.title == scorer_name),
+                key=lambda q: (q.create_time_ms or 0, q.question_id),
+            )
+
+        def find_queue() -> db_review_queues.ReviewQueue | None:
+            queues = get_results_from_paginated_fn(
+                lambda limit, token: db_review_queues.list_review_queues(
+                    experiment_id, max_results=limit, page_token=token
+                ),
+                100,
+            )
+            return next((q for q in queues if q.display_name == queue_name), None)
+
+        if not (questions := titled_questions()):
+            created = db_review_queues.create_review_question(
                 experiment_id, title=scorer_name, type="FEEDBACK", input=input_type
             )
-        queues = get_results_from_paginated_fn(
-            lambda limit, token: db_review_queues.list_review_queues(
-                experiment_id, max_results=limit, page_token=token
-            ),
-            100,
-        )
-        queue = next((q for q in queues if q.display_name == queue_name), None)
-        if queue is None:
-            queue = db_review_queues.create_review_queue(
-                experiment_id, queue_name, question_ids=[question.question_id]
-            )
+            # A parallel run may have created one too; drop ours if it isn't the oldest.
+            questions = titled_questions() or [created]
+            if questions[0].question_id != created.question_id:
+                db_review_queues.delete_review_question(experiment_id, created.question_id)
+        question = questions[0]
+        if (queue := find_queue()) is None:
+            try:
+                queue = db_review_queues.create_review_queue(
+                    experiment_id, queue_name, question_ids=[question.question_id]
+                )
+            except MlflowException as e:
+                # A parallel run created the queue after the search above.
+                if (
+                    e.error_code != ErrorCode.Name(ALREADY_EXISTS)
+                    or (queue := find_queue()) is None
+                ):
+                    raise
         db_review_queues.add_review_queue_items(experiment_id, queue.queue_id, trace_ids=trace_ids)
         return queue.url
 
