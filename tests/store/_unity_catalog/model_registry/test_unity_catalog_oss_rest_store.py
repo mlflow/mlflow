@@ -360,11 +360,12 @@ def test_create_model_version_fails_when_logged_model_has_no_artifacts(tmp_path,
         mock.patch(
             "mlflow.store._unity_catalog.registry.uc_oss_rest_store.create_tmp_dir",
             return_value=str(copy_dir),
-        ),
+        ) as mock_create_tmp_dir,
         mock.patch.object(store, "_call_endpoint") as mock_call_endpoint,
         pytest.raises(MlflowException, match="No artifacts found"),
     ):
         store.create_model_version(name="catalog_1.schema_1.model_1", source=model.model_uri)
+    mock_create_tmp_dir.assert_called_once_with()
     mock_call_endpoint.assert_not_called()
     assert not copy_dir.exists()
 
