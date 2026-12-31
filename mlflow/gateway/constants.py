@@ -51,6 +51,10 @@ SYSTEM_ONE_CHAT_ROUTE_REJECTION_DETAIL = (
     "System One models only support structured evaluation through "
     "/gateway/typesafe/v1/systemone. Use a chat model for chat completions."
 )
+GEMINI_DECISIONS_CHAT_ROUTE_REJECTION_DETAIL = (
+    "Gemini Decision models only support structured evaluation through "
+    "/gateway/gemini/v1beta/decisions. Use a chat model for chat completions."
+)
 
 MLFLOW_AI_GATEWAY_ANTHROPIC_MAXIMUM_MAX_TOKENS = 1_000_000
 # Max for Claude 3.5 Sonnet. Newer models have higher limits.

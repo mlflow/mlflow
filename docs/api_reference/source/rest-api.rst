@@ -5756,6 +5756,25 @@ field selects an MLflow gateway endpoint, whose configured model is sent to Type
 
 
 
+.. _fastapiPOSTgatewaygeminiv1betadecisions:
+
+Gemini Passthrough Decisions
+----------------------------
+
++--------------------------------------+-------------+
+|               Endpoint               | HTTP Method |
++======================================+=============+
+| ``/gateway/gemini/v1beta/decisions`` | ``POST``    |
++--------------------------------------+-------------+
+
+Evaluate Gemini Decisions questions using the credentials and model of a gateway endpoint.
+
+The request uses the Gemini Decisions API's native ``input`` and ``questions`` fields, for
+both Gemini API and Vertex AI endpoints. The ``model`` field selects an MLflow gateway
+endpoint, whose configured ``gemini-decision-*`` model is sent upstream.
+
+
+
 .. _fastapiPOSTgatewayopenaiv1responses:
 
 OpenAI Passthrough Responses

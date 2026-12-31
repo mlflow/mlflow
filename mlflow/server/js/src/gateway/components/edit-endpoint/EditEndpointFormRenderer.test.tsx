@@ -7,12 +7,13 @@ import { renderWithDesignSystem, screen } from '../../../common/utils/TestUtils.
 import { setActiveWorkspace } from '../../../workspaces/utils/WorkspaceUtils';
 import type { TracesTableColumn } from '@databricks/web-shared/genai-traces-table';
 import { EditEndpointFormRenderer } from './EditEndpointFormRenderer';
+import { StarterCodeCard } from './StarterCodeCard';
 import type { EditEndpointFormData } from '../../hooks/useEditEndpointForm';
 import type { Endpoint } from '../../types';
 
 jest.mock('./TrafficSplitConfigurator', () => ({ TrafficSplitConfigurator: () => null }));
 jest.mock('./FallbackModelsConfigurator', () => ({ FallbackModelsConfigurator: () => null }));
-jest.mock('./StarterCodeCard', () => ({ StarterCodeCard: () => null }));
+jest.mock('./StarterCodeCard', () => ({ StarterCodeCard: jest.fn(() => null) }));
 jest.mock('./EditableEndpointName', () => ({ EditableEndpointName: () => null }));
 jest.mock('./GatewayUsageSection', () => ({ GatewayUsageSection: () => null }));
 jest.mock('../guardrails/GuardrailsTabContent', () => ({ GuardrailsTabContent: () => null }));
@@ -57,6 +58,7 @@ const TestHarness = ({
   fallbackModels = [],
   hasChanges = false,
   isSubmitting = false,
+  endpointOverride = endpoint,
 }: {
   experimentId: string;
   initialEntry: string;
@@ -64,6 +66,7 @@ const TestHarness = ({
   fallbackModels?: EditEndpointFormData['fallbackModels'];
   hasChanges?: boolean;
   isSubmitting?: boolean;
+  endpointOverride?: Endpoint;
 }) => {
   const form = useForm<EditEndpointFormData>({
     defaultValues: {
@@ -85,8 +88,8 @@ const TestHarness = ({
         loadError={null}
         mutationError={null}
         errorMessage={null}
-        endpoint={endpoint}
-        existingEndpoints={[endpoint]}
+        endpoint={endpointOverride}
+        existingEndpoints={[endpointOverride]}
         isFormComplete
         hasChanges={hasChanges}
         onSubmit={jest.fn(async () => {})}
@@ -136,6 +139,33 @@ describe('EditEndpointFormRenderer', () => {
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
   });
 
+  test('prevents saving a Gemini Decision endpoint with a chat model fallback', () => {
+    const model = {
+      modelDefinitionName: 'decider',
+      provider: 'vertex_ai',
+      modelName: 'gemini-decision-2',
+      secretMode: 'existing' as const,
+      existingSecretId: 'secret-1',
+      newSecret: { name: '', authMode: '', secretFields: {}, configFields: {} },
+    };
+    renderWithDesignSystem(
+      <TestHarness
+        experimentId=""
+        initialEntry="/?tab=overview"
+        trafficSplitModels={[{ ...model, clientId: 'primary-model', weight: 100 }]}
+        fallbackModels={[{ ...model, provider: 'gemini', modelName: 'gemini-2.5-flash', fallbackOrder: 1 }]}
+        hasChanges
+      />,
+    );
+
+    expect(
+      screen.getByText(
+        'Gemini Decision endpoints require all primary and fallback models to be Gemini Decision models.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+  });
+
   test('opens the Traces tab from an existing chart deep link', () => {
     const url = '/gateway/endpoints/ep-1?tab=traces&startTimeLabel=CUSTOM&filter=state::EQUALS::OK';
     renderWithDesignSystem(<TestHarness experimentId="1" initialEntry={url} />);
@@ -179,6 +209,48 @@ describe('EditEndpointFormRenderer', () => {
 
     expect(screen.getByTestId('current-location')).toHaveTextContent(
       '/experiments/exp-1/playground?endpoint=test-endpoint',
+    );
+  });
+
+  test.each([
+    ['gemini-decision-2', true],
+    ['gemini-2.5-flash', false],
+  ])('sets decision starter code and Playground visibility for Vertex AI model %s', (modelName, geminiDecisions) => {
+    jest.mocked(StarterCodeCard).mockClear();
+    const vertexEndpoint: Endpoint = {
+      ...endpoint,
+      model_mappings: [
+        {
+          mapping_id: 'mapping-1',
+          endpoint_id: endpoint.endpoint_id,
+          model_definition_id: 'model-1',
+          weight: 1,
+          created_at: 0,
+          model_definition: {
+            model_definition_id: 'model-1',
+            name: 'vertex-model',
+            secret_id: 'secret-1',
+            secret_name: 'vertex-secret',
+            provider: 'vertex_ai',
+            model_name: modelName,
+            created_at: 0,
+            last_updated_at: 0,
+            endpoint_count: 1,
+          },
+        },
+      ],
+    };
+    renderWithDesignSystem(
+      <TestHarness experimentId="exp-1" initialEntry="/?tab=overview" endpointOverride={vertexEndpoint} />,
+    );
+
+    if (geminiDecisions) {
+      expect(screen.queryByRole('button', { name: 'Try in Playground' })).not.toBeInTheDocument();
+    } else {
+      expect(screen.getByRole('button', { name: 'Try in Playground' })).toBeEnabled();
+    }
+    expect(jest.mocked(StarterCodeCard).mock.calls[0]?.[0]).toEqual(
+      expect.objectContaining({ endpointName: endpoint.name, provider: 'vertex_ai', geminiDecisions }),
     );
   });
 

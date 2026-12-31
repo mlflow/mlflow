@@ -30,6 +30,7 @@ type ApiVariant =
   | 'openai-responses'
   | 'anthropic-messages'
   | 'gemini-generate'
+  | 'gemini-decisions'
   | 'typesafe-systemone';
 
 const getTypeSafeRequest = (endpointName: string) => ({
@@ -44,6 +45,14 @@ const getTypeSafeRequest = (endpointName: string) => ({
       instructions: 'Does the answer correctly address the question?',
       criteria: { true: 'The answer is correct and relevant.', false: 'The answer is incorrect or irrelevant.' },
     },
+  },
+});
+
+const getGeminiDecisionsRequest = (endpointName: string) => ({
+  model: endpointName,
+  input: 'The blue mug I ordered on Monday arrived cracked on Wednesday.',
+  questions: {
+    is_damaged: { type: 'noul', instructions: 'Did the item arrive damaged?' },
   },
 });
 
@@ -67,6 +76,30 @@ response = requests.post(
 )
 response.raise_for_status()
 print(response.json()["answers"]["evaluation"])`,
+      };
+    case 'gemini-decisions':
+      return {
+        curl: `# Evaluate an input with a Gemini Decision model. Credentials are configured on the endpoint.
+
+curl -X POST ${base}/gateway/gemini/v1beta/decisions \\
+  -H "Content-Type: application/json" \\
+  -d '${getDefaultBody(endpointName, variant)}'`,
+        python: `# Evaluate an input with a Gemini Decision model. Credentials are configured on the endpoint.
+# Requires google-genai>=3.2.
+
+from google import genai
+
+client = genai.Client(
+    api_key="dummy",  # API key not needed, configured server-side
+    http_options={"base_url": "${base}/gateway/gemini", "api_version": "v1beta"},
+)
+response = client.decisions.create(
+    model="${endpointName}",
+    input="The blue mug I ordered on Monday arrived cracked on Wednesday.",
+    questions={"is_damaged": {"type": "noul", "instructions": "Did the item arrive damaged?"}},
+)
+client.close()
+print(response.answers["is_damaged"])`,
       };
     case 'chat-completions':
       return {
@@ -221,6 +254,8 @@ const getRequestUrl = (base: string, endpointName: string, variant: ApiVariant):
       return `${base}/gateway/anthropic/v1/messages`;
     case 'gemini-generate':
       return `${base}/gateway/gemini/v1beta/models/${endpointName}:generateContent`;
+    case 'gemini-decisions':
+      return `${base}/gateway/gemini/v1beta/decisions`;
     case 'typesafe-systemone':
       return `${base}/gateway/typesafe/v1/systemone`;
   }
@@ -240,6 +275,8 @@ const getDefaultBody = (endpointName: string, variant: ApiVariant): string => {
       );
     case 'gemini-generate':
       return JSON.stringify({ contents: [{ parts: [{ text: 'How are you?' }] }] }, null, 2);
+    case 'gemini-decisions':
+      return JSON.stringify(getGeminiDecisionsRequest(endpointName), null, 2);
     case 'typesafe-systemone':
       return JSON.stringify(getTypeSafeRequest(endpointName), null, 2);
   }
@@ -350,9 +387,10 @@ export const CodingAgentStarterCard = ({ endpointName, codingAgent }: CodingAgen
 interface StarterCodeCardProps {
   endpointName: string;
   provider?: string;
+  geminiDecisions?: boolean;
 }
 
-export const StarterCodeCard = ({ endpointName, provider }: StarterCodeCardProps) => {
+export const StarterCodeCard = ({ endpointName, provider, geminiDecisions = false }: StarterCodeCardProps) => {
   const { theme } = useDesignSystemTheme();
   const [selectedApi, setSelectedApi] = useState<ApiVariant>('chat-completions');
   const [language, setLanguage] = useState<'curl' | 'python'>('curl');
@@ -367,13 +405,16 @@ export const StarterCodeCard = ({ endpointName, provider }: StarterCodeCardProps
   const passthrough = useMemo(() => getPassthroughForProvider(provider), [provider]);
 
   const apiOptions = useMemo(() => {
+    if (geminiDecisions) {
+      return [{ value: 'gemini-decisions' as const, label: 'Gemini Decisions' }];
+    }
     const options: { value: ApiVariant; label: string }[] =
       provider === 'typesafe' ? [] : [{ value: 'chat-completions', label: 'MLflow Chat Completions' }];
     if (passthrough) {
       options.push({ value: passthrough.variant, label: passthrough.label });
     }
     return options;
-  }, [passthrough, provider]);
+  }, [geminiDecisions, passthrough, provider]);
 
   const activeApi = apiOptions.some((option) => option.value === selectedApi) ? selectedApi : apiOptions[0].value;
 

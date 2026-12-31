@@ -37,6 +37,7 @@ class PassthroughAction(str, Enum):
     GEMINI_GENERATE_CONTENT = "gemini_generate_content"
     GEMINI_STREAM_GENERATE_CONTENT = "gemini_stream_generate_content"
     TYPESAFE_SYSTEM_ONE = "typesafe_system_one"
+    GEMINI_DECISIONS = "gemini_decisions"
 
 
 # Mapping of passthrough actions to their gateway API routes
@@ -49,6 +50,7 @@ PASSTHROUGH_ROUTES = {
     PassthroughAction.TYPESAFE_SYSTEM_ONE: "/typesafe/v1/systemone",
     PassthroughAction.GEMINI_GENERATE_CONTENT: "/gemini/v1beta/models/{endpoint_name}:generateContent",  # noqa: E501
     PassthroughAction.GEMINI_STREAM_GENERATE_CONTENT: "/gemini/v1beta/models/{endpoint_name}:streamGenerateContent",  # noqa: E501
+    PassthroughAction.GEMINI_DECISIONS: "/gemini/v1beta/decisions",
 }
 
 # User-agent prefixes for subscription-based CLI tools that carry their own credentials.

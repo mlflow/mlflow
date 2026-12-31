@@ -7,6 +7,13 @@ export const hasMixedTypeSafeProviders = (models: { provider: string }[]): boole
   models.some((model) => model.provider === 'typesafe') &&
   models.some((model) => model.provider && model.provider !== 'typesafe');
 
+export const isGeminiDecisionModel = (provider?: string, modelName = '') =>
+  (provider === 'gemini' || provider === 'vertex_ai') && modelName.startsWith('gemini-decision-');
+
+export const hasMixedGeminiDecisionModels = (models: { provider: string; modelName: string }[]): boolean =>
+  models.some((model) => isGeminiDecisionModel(model.provider, model.modelName)) &&
+  models.some((model) => model.provider && model.modelName && !isGeminiDecisionModel(model.provider, model.modelName));
+
 export enum ModelProvider {
   GATEWAY = 'gateway',
   DATABRICKS = 'databricks',

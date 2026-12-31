@@ -2919,3 +2919,63 @@ def test_chat_to_model_without_reasoning_effort_omits_thinking_config():
     result = GeminiAdapter.chat_to_model(payload, EndpointConfig(**chat_config()))
 
     assert "generationConfig" not in result
+
+
+@pytest.mark.asyncio
+async def test_passthrough_gemini_decisions(api_base):
+    resp = {
+        "answers": {"q": {"type": "noul", "noul": 0.9, "confidence": 0.9}},
+        "usage": {"total_input_tokens": 100, "total_output_tokens": 0, "total_tokens": 100},
+    }
+    config = chat_config()
+    config["model"]["name"] = "gemini-decision-2"
+    if api_base is not None:
+        config["model"]["config"]["gemini_api_base"] = api_base
+
+    captured_session_headers = {}
+    mock_session_client = mock_http_client(MockAsyncResponse(resp))
+
+    def mock_client_session(headers=None, **kwargs):
+        captured_session_headers.update(headers or {})
+        return mock_session_client
+
+    with mock.patch("aiohttp.ClientSession", mock_client_session):
+        provider = GeminiProvider(EndpointConfig(**config))
+        payload = {"input": "x", "questions": {"q": {"type": "noul", "instructions": "?"}}}
+        response = await provider.passthrough(
+            PassthroughAction.GEMINI_DECISIONS,
+            payload,
+            headers={"x-goog-api-key": "caller-key", "X-Custom-Header": "caller"},
+        )
+
+    assert response == resp
+    call_args = mock_session_client.post.call_args
+    expected_root = (api_base or "https://generativelanguage.googleapis.com/v1beta/models").rsplit(
+        "/models", 1
+    )[0]
+    assert call_args[0][0] == f"{expected_root}/decisions"
+    assert call_args[1]["json"] == {**payload, "model": "gemini-decision-2"}
+    assert captured_session_headers["x-goog-api-key"] == "key"
+    assert "X-Custom-Header" not in captured_session_headers
+    assert provider._extract_passthrough_token_usage(PassthroughAction.GEMINI_DECISIONS, resp) == {
+        "input_tokens": 100,
+        "output_tokens": 0,
+        "total_tokens": 100,
+    }
+
+
+@pytest.mark.parametrize(
+    ("api_base", "expected"),
+    [
+        (None, "https://generativelanguage.googleapis.com/v1beta"),
+        ("https://example.com/prefix/v1/models", "https://example.com/prefix/v1beta"),
+        ("https://example.com/prefix/v1alpha", "https://example.com/prefix/v1beta"),
+        ("https://example.com/prefix", "https://example.com/prefix/v1beta"),
+        ("https://example.com/p/v1beta/models?key=x", "https://example.com/p/v1beta?key=x"),
+    ],
+)
+def test_decisions_base_url_always_uses_v1beta(api_base, expected):
+    config = chat_config()
+    if api_base is not None:
+        config["model"]["config"]["gemini_api_base"] = api_base
+    assert GeminiProvider(EndpointConfig(**config))._decisions_base_url == expected

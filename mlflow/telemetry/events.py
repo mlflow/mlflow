@@ -879,6 +879,7 @@ class GatewayInvocationType(str, Enum):
     GEMINI_PASSTHROUGH_GENERATE_CONTENT = "gemini_passthrough_generate_content"
     GEMINI_PASSTHROUGH_STREAM_GENERATE_CONTENT = "gemini_passthrough_stream_generate_content"
     TYPESAFE_PASSTHROUGH_SYSTEM_ONE = "typesafe_passthrough_system_one"
+    GEMINI_PASSTHROUGH_DECISIONS = "gemini_passthrough_decisions"
     RAW_PROXY = "raw_proxy"
 
 

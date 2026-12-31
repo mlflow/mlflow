@@ -31,7 +31,11 @@ import { EditableEndpointName } from './EditableEndpointName';
 import { GatewayUsageSection } from './GatewayUsageSection';
 import { TryInPlaygroundButton } from './TryInPlaygroundButton';
 import type { Endpoint, EndpointModelMapping } from '../../types';
-import { hasMixedTypeSafeProviders } from '../../utils/gatewayUtils';
+import {
+  hasMixedGeminiDecisionModels,
+  hasMixedTypeSafeProviders,
+  isGeminiDecisionModel,
+} from '../../utils/gatewayUtils';
 import { getGatewayFeatureFilterOption } from '../../utils/gatewayFeatures';
 import { GuardrailsTabContent } from '../guardrails/GuardrailsTabContent';
 import { TracesV3Logs } from '../../../experiment-tracking/components/experiment-page/components/traces-v3/TracesV3Logs';
@@ -74,6 +78,10 @@ export const getStarterCodeProvider = (modelMappings: EndpointModelMapping[]): s
   );
   return normalized.size <= 1 ? modelMappings[0]?.model_definition?.provider : undefined;
 };
+
+const isSystemOneModel = (provider?: string, modelName = '') =>
+  provider === 'typesafe' ||
+  (provider === 'openrouter' && /^~?typesafe\/jev-(?:latest|\d+(?:\.\d+)*)$/.test(modelName));
 
 const LogsTabContent = ({ experimentId }: { experimentId: string }) => {
   const { theme } = useDesignSystemTheme();
@@ -252,7 +260,13 @@ export const EditEndpointFormRenderer = ({
         defaultMessage: 'TypeSafe endpoints require all primary and fallback models to use TypeSafe.',
         description: 'Validation error for mixing TypeSafe evaluation models with other providers',
       })
-    : undefined;
+    : hasMixedGeminiDecisionModels([...trafficSplitModels, ...fallbackModels])
+      ? intl.formatMessage({
+          defaultMessage:
+            'Gemini Decision endpoints require all primary and fallback models to be Gemini Decision models.',
+          description: 'Validation error for mixing Gemini Decision models with other models',
+        })
+      : undefined;
 
   const uniqueSecretNames = useMemo(
     () => [
@@ -325,9 +339,8 @@ export const EditEndpointFormRenderer = ({
           {endpoint &&
             !endpoint.model_mappings.some(
               ({ model_definition }) =>
-                model_definition?.provider === 'typesafe' ||
-                (model_definition?.provider === 'openrouter' &&
-                  /^~?typesafe\/jev-(?:latest|\d+(?:\.\d+)*)$/.test(model_definition.model_name)),
+                isSystemOneModel(model_definition?.provider, model_definition?.model_name) ||
+                isGeminiDecisionModel(model_definition?.provider, model_definition?.model_name),
             ) && <TryInPlaygroundButton endpointName={endpoint.name} experimentId={experimentId} />}
         </div>
       </div>
@@ -520,6 +533,12 @@ export const EditEndpointFormRenderer = ({
                           <StarterCodeCard
                             endpointName={endpoint.name}
                             provider={getStarterCodeProvider(endpoint.model_mappings)}
+                            geminiDecisions={
+                              endpoint.model_mappings.length > 0 &&
+                              endpoint.model_mappings.every(({ model_definition }) =>
+                                isGeminiDecisionModel(model_definition?.provider, model_definition?.model_name),
+                              )
+                            }
                           />
                         ))}
                     </>

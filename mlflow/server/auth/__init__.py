@@ -9827,6 +9827,7 @@ _ROUTES_NEEDING_BODY = frozenset((
     "/gateway/openai/v1/responses",
     "/gateway/anthropic/v1/messages",
     "/gateway/typesafe/v1/systemone",
+    "/gateway/gemini/v1beta/decisions",
 ))
 
 
