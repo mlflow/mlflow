@@ -2,6 +2,7 @@
 
 import hashlib
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from types import ModuleType, UnionType
 from typing import Any, Literal, Union, get_args, get_origin
 
@@ -10,6 +11,7 @@ import numpy as np
 from mlflow.cli.genai_eval_utils import extract_assessments_from_results
 from mlflow.entities import Trace
 from mlflow.entities.assessment_source import AssessmentSourceType
+from mlflow.environment_variables import MLFLOW_SEARCH_TRACES_MAX_THREADS
 from mlflow.exceptions import MlflowException
 from mlflow.genai import label_schemas, review_queues
 from mlflow.genai.databricks import review_queues as db_review_queues
@@ -27,6 +29,7 @@ from mlflow.tracking import MlflowClient, get_tracking_uri
 from mlflow.tracking.fluent import set_experiment
 from mlflow.utils import get_results_from_paginated_fn
 from mlflow.utils.annotations import experimental
+from mlflow.utils.thread_utils import map_with_context
 from mlflow.utils.uri import is_databricks_uri
 
 # Fewer test traces make the baseline-vs-aligned comparison too noisy to register on.
@@ -168,7 +171,13 @@ def _labeled_traces(
             result = search(filters[0])
         labeled = [t for t in result if _label(t, scorer_name) is not None][:size]
         if len(filters) == 1:
-            labeled = [client.get_trace(t.info.trace_id, display=False) for t in labeled]
+            # Load the spans in parallel, like `TracingClient.search_traces`; the order is kept.
+            with ThreadPoolExecutor(max_workers=MLFLOW_SEARCH_TRACES_MAX_THREADS.get()) as pool:
+                labeled = list(
+                    map_with_context(
+                        pool, lambda t: client.get_trace(t.info.trace_id, display=False), labeled
+                    )
+                )
         return PagedList(labeled, result.token)
 
     return get_results_from_paginated_fn(page, SEARCH_TRACES_DEFAULT_MAX_RESULTS, max_traces)

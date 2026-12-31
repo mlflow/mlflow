@@ -1,5 +1,6 @@
 import itertools
 import json
+import threading
 from typing import Literal
 from unittest import mock
 from uuid import uuid4
@@ -19,6 +20,7 @@ from mlflow.cli.scorer_alignment import (
 )
 from mlflow.cli.scorers import commands
 from mlflow.entities import AssessmentSource, Feedback
+from mlflow.environment_variables import MLFLOW_SEARCH_TRACES_MAX_THREADS
 from mlflow.exceptions import MlflowException
 from mlflow.genai import label_schemas, review_queues
 from mlflow.genai.databricks.review_queues import _client as review_client
@@ -205,6 +207,36 @@ def test_labeled_traces_fall_back_when_server_rejects_feedback_filter(experiment
         ("feedback.`quality` IS NOT NULL AND tag.group = 'keep'", True),
         ("tag.group = 'keep'", False),
     ]
+
+
+def test_labeled_traces_fallback_loads_spans_in_parallel(experiment, monkeypatch):
+    _register_scorer(experiment)
+    expected = [_trace(i, human="YES") for i in range(3, 9)]
+    search = MlflowClient.search_traces
+    get_trace = MlflowClient.get_trace
+    workers = 3
+    barrier = threading.Barrier(workers, timeout=10)
+    lock = threading.Lock()
+    running = []
+
+    def reject_feedback_filter(self, *args, **kwargs):
+        if "feedback." in (kwargs["filter_string"] or ""):
+            raise MlflowException("Invalid table name feedback", INVALID_PARAMETER_VALUE)
+        return search(self, *args, **kwargs)
+
+    def get_trace_concurrently(self, *args, **kwargs):
+        with lock:
+            running.append(threading.get_ident())
+        barrier.wait()  # a sequential loop never gets enough callers and times out
+        return get_trace(self, *args, **kwargs)
+
+    monkeypatch.setenv(MLFLOW_SEARCH_TRACES_MAX_THREADS.name, str(workers))
+    monkeypatch.setattr(MlflowClient, "search_traces", reject_feedback_filter)
+    monkeypatch.setattr(MlflowClient, "get_trace", get_trace_concurrently)
+    traces = _labeled_traces(experiment_id=experiment, scorer_name="quality")
+    assert [t.info.trace_id for t in traces] == expected[::-1]
+    assert all(t.data.spans for t in traces)
+    assert len(set(running)) == workers
 
 
 def test_labeled_traces_request_only_the_page_size_from_the_server_filter(experiment, monkeypatch):
