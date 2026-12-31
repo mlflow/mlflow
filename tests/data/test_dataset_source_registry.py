@@ -176,3 +176,14 @@ def test_dataset_sources_are_importable_from_sources_module(tmp_path):
     src = DeltaDatasetSource(path=tmp_path)
     assert src._get_source_type() == "delta_table"
     assert src.path == tmp_path
+
+
+def test_register_same_dataset_source_twice_does_not_warn(tmp_path):
+    registry = DatasetSourceRegistry()
+    registry.register(SampleDatasetSource)
+    registry.register(SampleDatasetSource)
+
+    with mock.patch("mlflow.data.dataset_source_registry.warnings.warn") as mock_warn:
+        resolved_source = registry.resolve("test:" + str(tmp_path))
+        mock_warn.assert_not_called()
+    assert isinstance(resolved_source, SampleDatasetSource)
