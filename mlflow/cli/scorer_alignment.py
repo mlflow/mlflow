@@ -96,10 +96,9 @@ def _queue_traces_for_review(
             created = db_review_queues.create_review_question(
                 experiment_id, title=scorer_name, type="FEEDBACK", input=input_type
             )
-            # A parallel run may have created one too; drop ours if it isn't the oldest.
+            # A parallel run may have created one too. Every run uses the oldest, and a spare
+            # duplicate is left in place: deleting it could race with a run that already uses it.
             questions = titled_questions() or [created]
-            if questions[0].question_id != created.question_id:
-                db_review_queues.delete_review_question(experiment_id, created.question_id)
         question = questions[0]
         if (queue := find_queue()) is None:
             try:

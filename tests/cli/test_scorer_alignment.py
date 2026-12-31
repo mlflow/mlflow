@@ -858,7 +858,7 @@ def test_databricks_queue_keeps_the_oldest_question_when_runs_race(databricks_re
     api.list_review_queues.return_value = PagedList([], None)
     api.create_review_queue.return_value = _db_queue()
     _queue_traces_for_review("1", "quality", [], str)
-    api.delete_review_question.assert_called_once_with("1", "q2")
+    api.delete_review_question.assert_not_called()
     assert api.create_review_queue.call_args.kwargs["question_ids"] == ["q1"]
 
 
