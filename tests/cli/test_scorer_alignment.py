@@ -243,6 +243,8 @@ def test_align_requires_ten_test_traces(experiment, model_calls, monkeypatch):
     result = align_scorer(experiment_id=experiment, scorer_name="quality", seed=nine_test)
     assert result["status"] == "awaiting_labels"
     assert "30 labeled traces found; need 1 train and 10 test traces" in result["message"]
+    assert "All matching traces are labeled" in result["message"]
+    assert "--max-traces" not in result["message"]
     assert not _IdentityOptimizer.calls
     ten_test = next(
         seed

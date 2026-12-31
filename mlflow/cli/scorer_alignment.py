@@ -392,6 +392,11 @@ def align_scorer(
                 experiment_id, scorer_name, pending, scorer.feedback_value_type
             )
             message = f"Review: {queue}; then rerun."
+        elif len(traces) < max_traces:
+            # Every trace in the experiment is labeled, so raising --max-traces cannot help.
+            message = (
+                "All matching traces are labeled; label more traces or adjust --test-fraction."
+            )
         else:
             message = (
                 f"No unlabeled traces among the newest {max_traces}; "
