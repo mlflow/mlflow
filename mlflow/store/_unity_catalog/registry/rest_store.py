@@ -179,7 +179,7 @@ from mlflow.utils.rest_utils import (
     http_request,
     verify_rest_response,
 )
-from mlflow.utils.uri import is_fuse_or_uc_volumes_uri, is_models_uri
+from mlflow.utils.uri import is_file_uri, is_fuse_or_uc_volumes_uri, is_models_uri
 
 _TRACKING_METHOD_TO_INFO = extract_api_info_for_service(MlflowService, _REST_API_PATH_PREFIX)
 _METHOD_TO_INFO = {
@@ -913,6 +913,8 @@ class UcModelRegistryStore(BaseRestStore):
                     artifact_uri=source, dst_path=dst_path, tracking_uri=self.tracking_uri
                 )
             except Exception as e:
+                if dst_path is not None:
+                    shutil.rmtree(dst_path, ignore_errors=True)
                 raise MlflowException(
                     f"Unable to download model artifacts from source artifact location "
                     f"'{source}' in order to upload them to Unity Catalog. Please ensure "
@@ -929,8 +931,8 @@ class UcModelRegistryStore(BaseRestStore):
                 # paths is important as mlflow.artifacts.download_artifacts() can return
                 # a FUSE mounted path equivalent to the (remote) source path in some cases,
                 # e.g. return /dbfs/some/path for source dbfs:/some/path.
-                is_local_source = os.path.exists(source) or os.path.exists(
-                    local_file_uri_to_path(source)
+                is_local_source = os.path.exists(source) or (
+                    is_file_uri(source) and os.path.exists(local_file_uri_to_path(source))
                 )
                 if not is_local_source and not is_fuse_or_uc_volumes_uri(local_model_dir):
                     shutil.rmtree(local_model_dir)

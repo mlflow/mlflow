@@ -6,6 +6,7 @@ from unittest import mock
 import pytest
 
 from mlflow import MlflowClient
+from mlflow.exceptions import MlflowException
 from mlflow.protos.unity_catalog_messages_pb2 import (
     AwsCredentials,
     CreateRegisteredModel,
@@ -310,3 +311,32 @@ def test_local_model_dir_preserves_logged_model_artifacts(tmp_path, store):
         assert not os.path.samefile(local_dir, artifact_dir)
     assert not os.path.exists(local_dir)
     assert artifact_dir.joinpath("MLmodel").exists()
+
+
+def test_local_model_dir_removes_partial_copy_when_download_fails(store):
+    dst_paths = []
+
+    def fail_partway(artifact_uri, dst_path, tracking_uri):
+        dst_paths.append(Path(dst_path))
+        Path(dst_path, "MLmodel").touch()
+        raise OSError("disk error")
+
+    with mock.patch("mlflow.artifacts.download_artifacts", side_effect=fail_partway):
+        with pytest.raises(MlflowException, match="disk error"):
+            with store._local_model_dir(source="models:/m-123", local_model_path=None):
+                pass
+    assert len(dst_paths) == 1
+    assert not dst_paths[0].exists()
+
+
+def test_local_model_dir_removes_remote_download_without_decoding_source(tmp_path, store):
+    download_dir = tmp_path / "download"
+    download_dir.mkdir()
+    with (
+        mock.patch("mlflow.artifacts.download_artifacts", return_value=str(download_dir)),
+        # On Windows, `url2pathname` raises for URIs such as `s3://...`
+        mock.patch("urllib.request.url2pathname", side_effect=OSError("Bad URL")),
+    ):
+        with store._local_model_dir(source="s3://bucket/model", local_model_path=None):
+            assert download_dir.exists()
+    assert not download_dir.exists()
