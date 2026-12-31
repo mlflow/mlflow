@@ -98,6 +98,24 @@ class TruLensAgentScorer(Scorer):
         except MlflowException:
             raise
         except Exception as e:
+            # TruLens is optional, so this import stays inside the handler.
+            try:
+                from trulens.feedback.generated import ParseError
+            except ImportError:
+                ParseError = None
+            if ParseError is not None and isinstance(e, ParseError):
+                from mlflow.genai.scorers.trulens import (
+                    _UNPARSABLE_JUDGE_SCORE,
+                    _unparsable_judge_feedback,
+                )
+
+                text = getattr(e, "text", None)
+                return _unparsable_judge_feedback(
+                    name=self.name,
+                    score=_UNPARSABLE_JUDGE_SCORE,
+                    rationale=text if isinstance(text, str) and text else None,
+                    source=assessment_source,
+                )
             _logger.error(f"Error evaluating TruLens agent trace metric {self.name}: {e}")
             return Feedback(
                 name=self.name,
