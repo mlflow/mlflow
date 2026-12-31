@@ -3,6 +3,7 @@ from functools import partial
 import requests
 
 from mlflow.genai.mcp_tool_discovery import discover_mcp_tools
+from mlflow.utils import get_installed_version
 from mlflow.utils.credentials import get_default_host_creds
 from mlflow.utils.rest_utils import _resolve_http_request_headers_and_auth
 
@@ -19,7 +20,12 @@ def list_tracking_tools(uri: str):
 
 
 def _tracking_http_client(creds, signer, **kwargs):
-    import httpx  # Optional MCP dependency.
+    # FastMCP 4 passes an httpx2 timeout. A plain httpx client rejects that object.
+    mcp_version = get_installed_version("mcp")
+    if mcp_version is not None and mcp_version.major >= 2:
+        from httpx2 import AsyncClient
+    else:
+        from httpx import AsyncClient
 
     async def sign(request):
         # Tracking plugins sign Requests objects, while the MCP SDK uses HTTPX.
@@ -36,7 +42,7 @@ def _tracking_http_client(creds, signer, **kwargs):
     kwargs["follow_redirects"] = False
     if (verify := creds.verify) is not None:
         kwargs["verify"] = verify
-    return httpx.AsyncClient(
+    return AsyncClient(
         **kwargs,
         cert=creds.client_cert_path,
         event_hooks={"request": [sign]} if signer else None,

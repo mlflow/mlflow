@@ -1,10 +1,12 @@
 import sys
+from types import ModuleType
 from unittest.mock import Mock, patch
 
 import pytest
 from click.testing import CliRunner
 from fastmcp import Client
 from fastmcp.client.transports import StdioTransport
+from packaging.version import Version
 
 import mlflow
 from mlflow.environment_variables import _MLFLOW_DATABRICKS_TRAFFIC_ID
@@ -68,10 +70,28 @@ def test_list_tools_sends_same_tracking_headers_as_rest(monkeypatch):
 )
 def test_tracking_http_client_tls_verification(creds_options, verify_kwargs):
     creds = MlflowHostCreds("https://mlflow.example.org", **creds_options)
-    with patch("httpx.AsyncClient") as client:
+    with (
+        patch("mlflow.mcp.client.get_installed_version", return_value=Version("1.24.0")),
+        patch("httpx.AsyncClient") as client,
+    ):
         _tracking_http_client(creds, signer=None)
     client.assert_called_once_with(
         follow_redirects=False, cert=None, event_hooks=None, **verify_kwargs
+    )
+
+
+def test_tracking_http_client_uses_httpx2_on_mcp_2(monkeypatch):
+    httpx2 = ModuleType("httpx2")
+    httpx2.AsyncClient = Mock()
+    monkeypatch.setitem(sys.modules, "httpx2", httpx2)
+    monkeypatch.setattr("mlflow.mcp.client.get_installed_version", lambda name: Version("2.3.0"))
+    creds = MlflowHostCreds("https://mlflow.example.org")
+    timeout = object()
+
+    _tracking_http_client(creds, signer=None, timeout=timeout)
+
+    httpx2.AsyncClient.assert_called_once_with(
+        timeout=timeout, follow_redirects=False, verify=True, cert=None, event_hooks=None
     )
 
 

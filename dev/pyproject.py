@@ -382,7 +382,9 @@ def build(package_type: PackageType) -> None:
                 "gateway": gateways_requirements,
                 "genai": genai_requirements,
                 # click 8.3.0 causes MLflow MCP server to fail: https://github.com/mlflow/mlflow/issues/18747
-                "mcp": ["fastmcp<4,>=2.11.3", "click!=8.3.0"],
+                # FastMCP 4 depends on httpx2, which does not provide `import httpx`.
+                # The tracking MCP server and client import httpx directly.
+                "mcp": ["fastmcp<5,>=2.11.3", "click!=8.3.0", "httpx>=0.28.1,<1"],
                 "azure": [
                     # Required to log artifacts and models to Azure Blob Storage
                     "azure-storage-blob>=12",

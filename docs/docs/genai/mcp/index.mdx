@@ -51,6 +51,14 @@ To run the MLflow MCP server locally over stdio, install MLflow with the `mcp` e
 pip install 'mlflow[mcp]>=3.5.1'
 ```
 
+`mlflow[mcp]` allows FastMCP 2.11.3 through 4.x. FastMCP 4 uses the `mcp` 2.x package. To stay on FastMCP 3 and the `mcp` 1.x package, pin FastMCP:
+
+```bash
+pip install 'mlflow[mcp]>=3.5.1' 'fastmcp>=2.11.3,<4'
+```
+
+If you use PydanticAI before 2.0, use the same FastMCP pin; those releases expect the `mcp` 1.x package that FastMCP 3 installs.
+
 ## Set up
 
 To use stdio, configure your MCP client to launch `mlflow mcp run` as shown below. The tracking server it connects to does not need to expose `/mcp`.
