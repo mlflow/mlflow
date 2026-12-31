@@ -1,6 +1,7 @@
 import itertools
 import json
 import threading
+from types import SimpleNamespace
 from typing import Literal
 from unittest import mock
 from uuid import uuid4
@@ -28,7 +29,12 @@ from mlflow.genai.databricks.review_queues import _client as review_client
 from mlflow.genai.judges import make_judge, optimizers
 from mlflow.genai.scorers import Safety, get_scorer, make_scorer_ensemble
 from mlflow.mcp.server import fn_wrapper, get_input_schema
-from mlflow.protos.databricks_pb2 import ALREADY_EXISTS, INVALID_PARAMETER_VALUE
+from mlflow.protos.databricks_pb2 import (
+    ALREADY_EXISTS,
+    INVALID_PARAMETER_VALUE,
+    RESOURCE_ALREADY_EXISTS,
+    RESOURCE_DOES_NOT_EXIST,
+)
 from mlflow.store.entities import PagedList
 from mlflow.tracking import MlflowClient
 from mlflow.tracking._tracking_service.utils import _use_tracking_uri
@@ -891,5 +897,58 @@ def test_databricks_queue_reraises_other_queue_errors(databricks_review_api):
     api.list_review_questions.return_value = PagedList([_db_question("q1", create_time_ms=1)], None)
     api.list_review_queues.return_value = PagedList([], None)
     api.create_review_queue.side_effect = MlflowException("boom")
+    with pytest.raises(MlflowException, match="boom"):
+        _queue_traces_for_review("1", "quality", [], str)
+
+
+def _missing():
+    return MlflowException("missing", error_code=RESOURCE_DOES_NOT_EXIST)
+
+
+def test_oss_queue_reuses_the_queue_a_parallel_run_created(monkeypatch):
+    queue = SimpleNamespace(queue_id="rq1")
+    monkeypatch.setattr(
+        label_schemas, "get_label_schema", mock.Mock(return_value=SimpleNamespace(schema_id="s1"))
+    )
+    monkeypatch.setattr(
+        review_queues, "get_review_queue", mock.Mock(side_effect=[_missing(), queue])
+    )
+    create_queue = mock.Mock(
+        side_effect=MlflowException("exists", error_code=RESOURCE_ALREADY_EXISTS)
+    )
+    monkeypatch.setattr(review_queues, "create_review_queue", create_queue)
+    assert "(rq1)" in _queue_traces_for_review("1", "quality", [], str)
+    create_queue.assert_called_once()
+
+
+def test_oss_queue_reuses_the_label_schema_a_parallel_run_created(monkeypatch):
+    queue = SimpleNamespace(queue_id="rq1")
+    monkeypatch.setattr(
+        label_schemas,
+        "get_label_schema",
+        mock.Mock(side_effect=[_missing(), SimpleNamespace(schema_id="s1")]),
+    )
+    monkeypatch.setattr(
+        label_schemas,
+        "create_label_schema",
+        mock.Mock(side_effect=MlflowException("exists", error_code=RESOURCE_ALREADY_EXISTS)),
+    )
+    monkeypatch.setattr(
+        review_queues, "get_review_queue", mock.Mock(side_effect=[_missing(), queue])
+    )
+    create_queue = mock.Mock(return_value=queue)
+    monkeypatch.setattr(review_queues, "create_review_queue", create_queue)
+    _queue_traces_for_review("1", "quality", [], str)
+    assert create_queue.call_args.kwargs["schema_ids"] == ["s1"]
+
+
+def test_oss_queue_reraises_other_queue_errors(monkeypatch):
+    monkeypatch.setattr(
+        label_schemas, "get_label_schema", mock.Mock(return_value=SimpleNamespace(schema_id="s1"))
+    )
+    monkeypatch.setattr(review_queues, "get_review_queue", mock.Mock(side_effect=_missing()))
+    monkeypatch.setattr(
+        review_queues, "create_review_queue", mock.Mock(side_effect=MlflowException("boom"))
+    )
     with pytest.raises(MlflowException, match="boom"):
         _queue_traces_for_review("1", "quality", [], str)

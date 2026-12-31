@@ -24,6 +24,7 @@ from mlflow.genai.scorers.registry import get_scorer
 from mlflow.protos.databricks_pb2 import (
     ALREADY_EXISTS,
     INVALID_PARAMETER_VALUE,
+    RESOURCE_ALREADY_EXISTS,
     RESOURCE_DOES_NOT_EXIST,
     ErrorCode,
 )
@@ -116,25 +117,38 @@ def _queue_traces_for_review(
         return queue.url
 
     input_type = _review_input(value_type, label_schemas)
+    exists = ErrorCode.Name(RESOURCE_ALREADY_EXISTS)
     try:
         schema = label_schemas.get_label_schema(name=scorer_name, experiment_id=experiment_id)
     except MlflowException as e:
         if e.error_code != missing:
             raise
-        schema = label_schemas.create_label_schema(
-            name=scorer_name, type="feedback", input=input_type, experiment_id=experiment_id
-        )
+        try:
+            schema = label_schemas.create_label_schema(
+                name=scorer_name, type="feedback", input=input_type, experiment_id=experiment_id
+            )
+        except MlflowException as create_error:
+            # A parallel run created the schema after the lookup above; reuse it.
+            if create_error.error_code != exists:
+                raise
+            schema = label_schemas.get_label_schema(name=scorer_name, experiment_id=experiment_id)
     try:
         queue = review_queues.get_review_queue(name=queue_name, experiment_id=experiment_id)
     except MlflowException as e:
         if e.error_code != missing:
             raise
-        queue = review_queues.create_review_queue(
-            queue_name,
-            queue_type="custom",
-            schema_ids=[schema.schema_id],
-            experiment_id=experiment_id,
-        )
+        try:
+            queue = review_queues.create_review_queue(
+                queue_name,
+                queue_type="custom",
+                schema_ids=[schema.schema_id],
+                experiment_id=experiment_id,
+            )
+        except MlflowException as create_error:
+            # A parallel run created the queue after the lookup above; reuse it.
+            if create_error.error_code != exists:
+                raise
+            queue = review_queues.get_review_queue(name=queue_name, experiment_id=experiment_id)
     for start in range(0, len(trace_ids), MAX_ITEM_IDS_PER_ADD_REQUEST):
         review_queues.add_items_to_review_queue(
             queue.queue_id, item_ids=trace_ids[start : start + MAX_ITEM_IDS_PER_ADD_REQUEST]
