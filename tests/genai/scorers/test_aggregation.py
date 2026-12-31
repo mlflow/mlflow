@@ -388,6 +388,22 @@ def test_compute_aggregated_metrics_custom_unevaluable_count_aggregation_wins():
     assert result == {"scorer/unevaluable_count": 42.0}
 
 
+def test_compute_aggregated_metrics_custom_unevaluable_count_owns_key_when_nothing_judged():
+    # With no values the custom aggregation does not run; the built-in count must not take its key.
+    def unevaluable_count(x: list[float]) -> float:
+        return 42.0
+
+    scorer = Scorer(name="scorer", aggregations=[unevaluable_count])
+    eval_results = [
+        EvalResult(eval_item=_EVAL_ITEM, assessments=[Feedback(name="scorer", value=None)])
+        for _ in range(2)
+    ]
+
+    result = compute_aggregated_metrics(eval_results, [scorer])
+
+    assert result == {}
+
+
 @pytest.mark.parametrize("value", ["pass", ["good"], {"rating": "good"}, ""])
 def test_compute_aggregated_metrics_does_not_count_other_non_numeric_values(value):
     scorer = Scorer(name="scorer")

@@ -69,6 +69,9 @@ def compute_aggregated_metrics(
     of the aggregations and counted as ``<name>/unevaluable_count``, so a run where a scorer judged
     fewer items does not look the same as one where it judged them all. Like the aggregations, the
     count is per feedback: a scorer that returns one feedback per retrieved chunk counts chunks.
+    ``unknown`` is matched for any scorer, so a custom scorer that returns ``unknown`` as a real
+    label (for example a language detector) has those rows counted too; they were never part of
+    the aggregations either.
 
     Returns:
         Dictionary of aggregated metrics (metric name -> aggregated value)
@@ -119,12 +122,8 @@ def compute_aggregated_metrics(
         if not values:
             continue
 
-        # Match the scorer by its exact name first, since scorer names may contain "/";
-        # otherwise strip the namespace prefix from the returned assessment name.
-        scorer_name = name if name in scorer_aggregations else name.split("/", 1)[-1]
-
         # Compute aggregations for the scorer, defaulting to just ["mean"]
-        aggregations_to_compute = scorer_aggregations.get(scorer_name, ["mean"])
+        aggregations_to_compute = _aggregations_for(name, scorer_aggregations)
         aggregation_results = _compute_aggregations(values, aggregations_to_compute)
 
         # Each aggregation should be logged as a separate metric
@@ -142,9 +141,15 @@ def compute_aggregated_metrics(
             continue
         result.setdefault(key, stat.failure_count)
 
-    # Count feedback each scorer declined to judge. A custom aggregation named "unevaluable_count"
-    # takes precedence.
+    # Count feedback each scorer declined to judge. A scorer with a custom aggregation named
+    # "unevaluable_count" owns the key, so the built-in count is never logged under it, even on a
+    # run where no feedback had a value and the custom aggregation did not run.
     for name, count in unevaluable_counts.items():
+        if any(
+            not isinstance(agg, str) and agg.__name__ == "unevaluable_count"
+            for agg in _aggregations_for(name, scorer_aggregations)
+        ):
+            continue
         key = f"{name}/unevaluable_count"
         if not _is_valid_metric_key(key):
             _logger.warning("Skipping scorer unevaluable count with invalid metric key %r.", key)
@@ -152,6 +157,16 @@ def compute_aggregated_metrics(
         result.setdefault(key, count)
 
     return result
+
+
+def _aggregations_for(
+    name: str, scorer_aggregations: dict[str, list[str | AggregationFunc]]
+) -> list[str | AggregationFunc]:
+    """The aggregations of the scorer that returned feedback ``name``, defaulting to the mean."""
+    # Match the scorer by its exact name first, since scorer names may contain "/";
+    # otherwise strip the namespace prefix from the returned assessment name.
+    scorer_name = name if name in scorer_aggregations else name.split("/", 1)[-1]
+    return scorer_aggregations.get(scorer_name, ["mean"])
 
 
 def _is_unevaluable(assessment: Feedback) -> bool:
