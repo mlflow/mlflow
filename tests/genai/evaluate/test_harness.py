@@ -356,3 +356,38 @@ def test_evaluate_result_df_reads_logged_assessments_when_backend_reads_lag(monk
     assert result.result_df is not None
     assert sorted(result.result_df["quality/value"].tolist()) == [False, True]
     assert set(result.result_df["quality/rationale"]) == {"because"}
+
+
+def test_evaluate_result_df_keeps_logged_order_when_backend_returns_some_assessments(monkeypatch):
+    @mlflow.trace
+    def model(question):
+        return question
+
+    model("a")
+    trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
+
+    @scorer
+    def quality(outputs):
+        return [Feedback(name="quality", value=0.2), Feedback(name="quality", value=0.8)]
+
+    # Only the second of the two same-name feedbacks is visible when the results are read back.
+    search_traces = mlflow.search_traces
+    get_trace = mlflow.get_trace
+
+    def drop_first_feedback(found):
+        for t in found:
+            t.info.assessments = [
+                a for a in t.info.assessments if a.feedback is None or a.feedback.value != 0.2
+            ]
+        return found
+
+    monkeypatch.setattr(
+        mlflow, "search_traces", lambda *a, **kw: drop_first_feedback(search_traces(*a, **kw))
+    )
+    monkeypatch.setattr(
+        mlflow, "get_trace", lambda *a, **kw: drop_first_feedback([get_trace(*a, **kw)])[0]
+    )
+
+    result = mlflow.genai.evaluate(data=pd.DataFrame({"trace": [trace]}), scorers=[quality])
+
+    assert result.result_df["quality/value"].tolist() == [0.8]

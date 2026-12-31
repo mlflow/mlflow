@@ -1201,15 +1201,17 @@ def construct_eval_result_df(
             # miss traces, or return them before the assessments logged just now are readable.
             # Fall back to the trace the harness holds, and add the assessments it logged.
             info = trace_id_to_info.get(eval_trace.info.trace_id, eval_trace.info)
-            seen = {a.assessment_id for a in info.assessments}
+            searched = {a.assessment_id: a for a in info.assessments}
+            logged_ids = {a.assessment_id for a in eval_result.assessments if a.assessment_id}
+            # Keep the harness's order for what it logged, so the last same-name feedback wins,
+            # but prefer the searched copy of each assessment when the search returned it.
             logged = [
-                a
-                for a in eval_result.assessments
-                if a.assessment_id is not None and a.assessment_id not in seen
+                searched.get(a.assessment_id, a) for a in eval_result.assessments if a.assessment_id
             ]
+            assessments = [a for a in info.assessments if a.assessment_id not in logged_ids]
             traces.append(
                 Trace(
-                    info=replace(info, assessments=[*info.assessments, *logged]),
+                    info=replace(info, assessments=[*assessments, *logged]),
                     data=eval_trace.data,
                 )
             )
