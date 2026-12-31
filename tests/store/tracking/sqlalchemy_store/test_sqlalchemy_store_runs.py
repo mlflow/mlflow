@@ -5526,3 +5526,34 @@ def test_set_logged_model_tags_bulk_upsert(store: SqlAlchemyStore):
         ],
     )
     assert store.get_logged_model(model.model_id).tags["dup"] == "third"
+
+
+def test_log_logged_model_params_upserts_existing_keys(store: SqlAlchemyStore):
+    exp_id = store.create_experiment("exp")
+    model = store.create_logged_model(
+        exp_id, params=[LoggedModelParameter("lr", "0.01"), LoggedModelParameter("epochs", "5")]
+    )
+
+    store.log_logged_model_params(
+        model.model_id,
+        [LoggedModelParameter("lr", "0.02"), LoggedModelParameter("batch_size", "32")],
+    )
+
+    assert store.get_logged_model(model.model_id).params == {
+        "lr": "0.02",
+        "epochs": "5",
+        "batch_size": "32",
+    }
+
+
+def test_logged_model_params_duplicate_keys_keep_last_value(store: SqlAlchemyStore):
+    exp_id = store.create_experiment("exp")
+    params = [LoggedModelParameter("lr", "0.01"), LoggedModelParameter("lr", "0.02")]
+
+    model = store.create_logged_model(exp_id, params=params)
+    assert model.params == {"lr": "0.02"}
+    assert store.get_logged_model(model.model_id).params == {"lr": "0.02"}
+
+    model = store.create_logged_model(exp_id)
+    store.log_logged_model_params(model.model_id, params)
+    assert store.get_logged_model(model.model_id).params == {"lr": "0.02"}
