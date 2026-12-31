@@ -2003,3 +2003,37 @@ def test_create_and_finalize_model_version_uploads_through_the_shared_hook(store
         local_model_dir=tmp_path,
         source=str(tmp_path),
     )
+
+
+def test_create_and_finalize_model_version_deletes_version_when_upload_fails(store, tmp_path):
+    steps = []
+
+    def edit_endpoint_and_call(*, proto_name, **kwargs):
+        steps.append((proto_name.__name__, kwargs.get("version")))
+        return mock.MagicMock(version="7", storage_location="s3://blah")
+
+    with (
+        mock.patch.object(store, "_edit_endpoint_and_call", side_effect=edit_endpoint_and_call),
+        mock.patch.object(store, "_get_artifact_repo"),
+        mock.patch.object(
+            store,
+            "_upload_model_version_files",
+            side_effect=MlflowException("upload failed"),
+        ),
+        pytest.raises(MlflowException, match="upload failed"),
+    ):
+        store._create_and_finalize_model_version(
+            full_name="catalog.schema.model",
+            source=str(tmp_path),
+            description=None,
+            run_id=None,
+            tags=None,
+            feature_deps="",
+            other_model_deps=[],
+            model_id=None,
+            source_workspace_id=None,
+            extra_headers=None,
+            local_model_dir=tmp_path,
+        )
+
+    assert steps == [("CreateModelVersion", None), ("DeleteModelVersion", 7)]
