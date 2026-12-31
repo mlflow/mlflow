@@ -9,6 +9,8 @@ from contextlib import contextmanager, nullcontext
 from functools import cached_property
 from typing import TYPE_CHECKING, Literal, Sequence
 
+import requests
+
 import mlflow
 
 if TYPE_CHECKING:
@@ -59,6 +61,7 @@ from mlflow.protos.databricks_pb2 import (
     RESOURCE_DOES_NOT_EXIST,
     ErrorCode,
 )
+from mlflow.store.artifact.artifact_repo import ArtifactRepository
 from mlflow.store.artifact.artifact_repository_registry import get_artifact_repository
 from mlflow.store.artifact.host_policy import _SERVER_SERVE_ARTIFACTS_ENV_VAR
 from mlflow.store.entities.paged_list import PagedList
@@ -120,6 +123,18 @@ def _volume_file_errors(volume_path: str):
         raise MlflowException(
             f"Can't read {volume_path} from the Unity Catalog Volume {volume}: {e}"
         ) from e
+
+
+def _short_error_reason(e: Exception) -> str:
+    """
+    Describe a failed read without the exception's full text, which can hold a signed storage URL
+    and the storage service's response.
+    """
+    if isinstance(e, MlflowException):
+        return e.message
+    if isinstance(e, requests.HTTPError) and e.response is not None:
+        return f"{e.response.status_code} {e.response.reason or ''}".rstrip()
+    return type(e).__name__
 
 
 class TracingClient:
@@ -891,6 +906,30 @@ class TracingClient:
             trace_info = self.get_trace_info(ref_trace_id)
         return self._get_artifact_repo_for_trace(trace_info)
 
+    def _download_stored_attachment(
+        self,
+        trace_info: TraceInfo,
+        ref_trace_id: str,
+        attachment_id: str,
+        repos: dict[str, ArtifactRepository] | None = None,
+    ) -> bytes:
+        """
+        Download an attachment that MLflow stored with a trace. Pass the same `repos` to look up
+        each trace's artifact repository once.
+        """
+        repos = {} if repos is None else repos
+        try:
+            if ref_trace_id not in repos:
+                repos[ref_trace_id] = self._get_artifact_repo_for_attachment(
+                    trace_info, ref_trace_id
+                )
+            return repos[ref_trace_id].download_trace_attachment(attachment_id)
+        except Exception as e:
+            raise MlflowException(
+                f"Can't read attachment {attachment_id} from the artifact location of trace "
+                f"'{ref_trace_id}': {_short_error_reason(e)}"
+            ) from None
+
     @cached_property
     def _volume_files(self):
         """The Databricks Files API, authenticated as the identity reading the trace."""
@@ -947,25 +986,15 @@ class TracingClient:
                         if volume_path is not None:
                             downloads[key] = self._download_volume_file(volume_path)
                         else:
-                            if ref_trace_id not in artifact_repos:
-                                artifact_repos[ref_trace_id] = (
-                                    self._get_artifact_repo_for_attachment(trace.info, ref_trace_id)
-                                )
-                            downloads[key] = artifact_repos[ref_trace_id].download_trace_attachment(
-                                attachment_id
+                            downloads[key] = self._download_stored_attachment(
+                                trace.info, ref_trace_id, attachment_id, artifact_repos
                             )
-                    except Exception as e:
+                    except MlflowException as e:
                         downloads[key] = e
                 outcome = downloads[key]
                 if isinstance(outcome, Exception):
                     content = None
-                    # Volume read errors already name the file, the Volume and any missing grant.
-                    error = (
-                        outcome.message
-                        if volume_path is not None
-                        else f"Can't read attachment {attachment_id} from the artifact location "
-                        f"of trace '{ref_trace_id}': {outcome}"
-                    )
+                    error = outcome.message
                 else:
                     content = outcome
                     error = None

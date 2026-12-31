@@ -1,12 +1,16 @@
+import contextlib
 import io
 import threading
 from unittest import mock
 
 import pytest
+import requests
 from databricks.sdk.errors import PermissionDenied
 
 import mlflow
+from mlflow.entities.trace_state import TraceState
 from mlflow.exceptions import MlflowException
+from mlflow.protos.databricks_pb2 import PERMISSION_DENIED
 from mlflow.tracing.attachments import Attachment
 from mlflow.tracing.client import TracingClient
 from mlflow.tracing.constant import TraceMetadataKey
@@ -260,22 +264,83 @@ def test_get_trace_attachments_rejects_unknown_trace_and_span():
 
     with pytest.raises(MlflowException, match="Span 'missing' not found in trace"):
         mlflow.get_trace_attachments(root.trace_id, span_id="missing")
-    with pytest.raises(MlflowException, match="Trace 'tr-0000' not found or couldn't be loaded"):
+    with pytest.raises(MlflowException, match="tr-0000"):
         mlflow.get_trace_attachments("tr-0000")
 
 
-def test_get_trace_attachments_logs_why_the_trace_could_not_be_loaded():
+def test_get_trace_attachments_raises_the_error_that_stopped_the_trace_from_loading():
+    error = MlflowException("no SELECT on the spans table", error_code=PERMISSION_DENIED)
     with (
-        mock.patch.object(
-            TracingClient, "get_trace", side_effect=MlflowException("connection refused")
-        ),
-        mock.patch("mlflow.tracing.fluent._logger.warning") as mock_warning,
-        pytest.raises(MlflowException, match="See the logged warning for the cause"),
+        mock.patch.object(TracingClient, "get_trace", side_effect=error),
+        pytest.raises(MlflowException, match="no SELECT on the spans table") as exc_info,
     ):
         mlflow.get_trace_attachments("tr-0000")
 
-    mock_warning.assert_called_once()
-    assert "connection refused" in mock_warning.call_args[0][0]
+    assert exc_info.value is error
+
+
+_SIGNED_URL = "https://bucket.s3.amazonaws.com/file?X-Amz-Signature=abc123"
+
+
+def _storage_error(status_code):
+    response = requests.Response()
+    response.status_code = status_code
+    response.reason = "Forbidden"
+    return requests.HTTPError(
+        f"{status_code} Client Error: Forbidden for url: {_SIGNED_URL}. Response text: <Error/>",
+        response=response,
+    )
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (_storage_error(403), "403 Forbidden"),
+        (requests.ConnectionError(f"Max retries exceeded with url: {_SIGNED_URL}"), "Connection"),
+    ],
+    ids=["http-error", "connection-error"],
+)
+def test_get_trace_attachments_errors_leave_out_the_signed_url(error, reason):
+    root, _, _ = _log_trace_with_attachments()
+    trace = mlflow.get_trace(root.trace_id)
+
+    repo = mock.MagicMock()
+    repo.download_trace_attachment.side_effect = error
+    with mock.patch.object(TracingClient, "_get_artifact_repo_for_trace", return_value=repo):
+        attachments = mlflow.get_trace_attachments(trace)
+    # The trace's own data is downloaded with a signed URL too.
+    with (
+        mock.patch.object(TracingClient, "get_trace", side_effect=error),
+        pytest.raises(MlflowException, match=f"Can't load trace 'tr-0000': {reason}") as exc_info,
+    ):
+        mlflow.get_trace_attachments("tr-0000")
+
+    assert len(attachments) == 3
+    for message in [exc_info.value.message, *(a.error for a in attachments)]:
+        assert reason in message
+        assert "X-Amz-Signature" not in message
+        assert "<Error/>" not in message
+
+
+@pytest.mark.parametrize("app_catches_it", [True, False])
+def test_trace_is_saved_when_get_trace_attachments_raises_inside_it(app_catches_it):
+    with (
+        pytest.raises(MlflowException, match="tr-0000")
+        if not app_catches_it
+        else contextlib.nullcontext()
+    ):
+        with mlflow.start_span(name="app") as span:
+            span.set_inputs({"question": "hi"})
+            try:
+                mlflow.get_trace_attachments("tr-0000")
+            except MlflowException:
+                if not app_catches_it:
+                    raise
+    mlflow.flush_trace_async_logging()
+
+    trace = mlflow.get_trace(span.trace_id)
+    assert trace.data.spans[0].inputs == {"question": "hi"}
+    assert trace.info.state == (TraceState.OK if app_catches_it else TraceState.ERROR)
 
 
 def test_get_trace_attachments_waits_for_pending_trace_writes(monkeypatch):
