@@ -473,6 +473,9 @@ class UnityCatalogOssStore(BaseRestStore):
                 local_model_dir = mlflow.artifacts.download_artifacts(
                     artifact_uri=source, dst_path=dst_path, tracking_uri=self.tracking_uri
                 )
+                # Copying a missing local directory succeeds and leaves `dst_path` empty
+                if dst_path is not None and not os.listdir(dst_path):
+                    raise MlflowException(f"No artifacts found at '{source}'")
             except Exception as e:
                 if dst_path is not None:
                     shutil.rmtree(dst_path, ignore_errors=True)
