@@ -1639,23 +1639,25 @@ def _validate_local_json_schema(schema: Any, field_name: str) -> None:
                 "starts with '#', such as '#/$defs/Name'."
             )
 
-    # Identifiers only change how references are resolved, and only matter if one is a URL.
-    ids = find("$id", "id")
-    if not find("$ref", "$dynamicRef", "$recursiveRef") or not any(":" in i for _, _, i in ids):
-        return
     dialect = schema.get("$schema") if isinstance(schema, dict) else None
     if dialect is None or isinstance(dialect, str):
         root_keyword = _JSON_SCHEMA_ID_KEYWORDS.get(dialect)
     else:
         root_keyword = None
     # With an unknown or nested dialect, either keyword can be an identifier.
-    any_keyword = root_keyword is None or any(not is_root for is_root, _, _ in find("$schema"))
+    if root_keyword is None or any(not is_root for is_root, _, _ in find("$schema")):
+        ids = find("$id", "id")
+    else:
+        ids = find(root_keyword)
+    # Identifiers only change how references are resolved, and only matter if one is a URL.
+    if not find("$ref", "$dynamicRef", "$recursiveRef") or not any(":" in i for _, _, i in ids):
+        return
     for is_root, keyword, value in ids:
-        if is_root and keyword == root_keyword:
-            valid = ":" not in value or _PLAIN_JSON_SCHEMA_ID.fullmatch(value)
-        else:
-            valid = not any_keyword and keyword != root_keyword
-        if not valid:
+        if (
+            not is_root
+            or keyword != root_keyword
+            or (":" in value and not _PLAIN_JSON_SCHEMA_ID.fullmatch(value))
+        ):
             raise MlflowException.invalid_parameter_value(
                 f"Invalid JSON schema in {field_name!r}: when response schema validation is "
                 f"enabled, a schema that contains references can only use the {keyword!r} keyword "

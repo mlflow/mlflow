@@ -1962,6 +1962,18 @@ def test_validate_response_schemas_rejects_schemas_that_are_not_self_contained(
         # `$id` is an ordinary value in draft 4, and `id` is after it.
         {"$schema": _DRAFT_4, "definitions": {"Name": {"$id": _URL_ID}}, "$ref": "#"},
         {"$schema": _DRAFT_7, "definitions": {"Name": {"id": _URL_ID}}, "$ref": "#"},
+        {
+            "$schema": _DRAFT_7,
+            "id": "catalog:label",
+            "definitions": {"Name": {"$id": "name.json"}},
+            "$ref": "#/definitions/Name",
+        },
+        {
+            "$schema": _DRAFT_4,
+            "$id": _URL_ID,
+            "definitions": {"Name": {"id": "name.json"}},
+            "$ref": "#/definitions/Name",
+        },
         # A property named like a reference keyword is not a reference.
         {"properties": {"$ref": {"type": "string"}, "name": {"$id": "name.json"}}},
         True,
