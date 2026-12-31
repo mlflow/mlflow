@@ -60,10 +60,30 @@ def _is_mock_patch(node: ast.expr) -> bool:
     return len(node.args) <= max_args and not any(k.arg == "new" for k in node.keywords)
 
 
-def _is_verified(name: str, func: ast.AST) -> bool:
+def _pos(node: ast.expr) -> tuple[int, int]:
+    return node.lineno, node.col_offset
+
+
+def _is_verified(name: str, func: ast.AST, start: tuple[int, int]) -> bool:
+    # Only uses after the binding and before the next rebinding of `name` count.
+    end = min(
+        (
+            _pos(n)
+            for n in ast.walk(func)
+            if isinstance(n, ast.Name)
+            and n.id == name
+            and isinstance(n.ctx, ast.Store)
+            and _pos(n) > start
+        ),
+        default=None,
+    )
+
+    def in_scope(node: ast.expr) -> bool:
+        return start < _pos(node) and (end is None or _pos(node) < end)
+
     for node in ast.walk(func):
         for child in ast.iter_child_nodes(node):
-            if not (isinstance(child, ast.Name) and child.id == name):
+            if not (isinstance(child, ast.Name) and child.id == name and in_scope(child)):
                 continue
             if not isinstance(child.ctx, ast.Load):
                 continue
@@ -76,9 +96,22 @@ def _is_verified(name: str, func: ast.AST) -> bool:
         while isinstance(root, ast.Attribute):
             attrs.append(root.attr)
             root = root.value
-        if isinstance(root, ast.Name) and root.id == name:
+        if isinstance(root, ast.Name) and root.id == name and in_scope(root):
             if any(a.startswith("assert") or a in VERIFY_ATTRS for a in attrs):
                 return True
+    # Follow aliases such as `client = mock_cls.return_value`.
+    for node in ast.walk(func):
+        if not isinstance(node, ast.Assign):
+            continue
+        root = node.value
+        while isinstance(root, ast.Attribute):
+            root = root.value
+        if not (isinstance(root, ast.Name) and root.id == name and in_scope(root)):
+            continue
+        for target in node.targets:
+            if isinstance(target, ast.Name) and target.id != name:
+                if _is_verified(target.id, func, _pos(target)):
+                    return True
     return False
 
 
@@ -104,7 +137,9 @@ def check_source(source: str, path: str, added_lines: set[int]) -> list[Error]:
                             "This mock is not bound, so the test cannot verify it was called. "
                             "Bind it with `as mock_x` and assert its calls."
                         )
-                    case ast.Name(id=name) if not _is_verified(name, func):
+                    case ast.Name(id=name) if not _is_verified(
+                        name, func, _pos(item.optional_vars)
+                    ):
                         message = (
                             f"`{name}` is never asserted. Verify its calls "
                             "(e.g. `assert_called_once_with`)."

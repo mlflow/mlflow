@@ -51,6 +51,14 @@ def _lines(source: str) -> list[int]:
             store.upsert.assert_called_once()
         """,
         """
+        def test_a():
+            with mock.patch("a.b") as m:
+                run()
+            m.assert_called_once()
+            with mock.patch("a.c") as m:
+                run()
+        """,
+        """
         @pytest.fixture
         def stub():
             with mock.patch("a.b"):
@@ -82,6 +90,13 @@ def test_flags_unverified_mock(source):
             with mock.patch("a.b") as m:
                 run()
             m.return_value.close.assert_called_once()
+        """,
+        """
+        def test_a():
+            with mock.patch("a.Client") as mock_cls:
+                client = mock_cls.return_value
+                run()
+            client.close.assert_called_once()
         """,
         """
         def test_a():
@@ -155,3 +170,4 @@ def test_check_uses_git_diff(tmp_path, monkeypatch):
     errors = check("HEAD^1", "HEAD")
 
     assert [(e.file_path, e.line) for e in errors] == [("tests/sub/test_x.py", 7)]
+
