@@ -8173,9 +8173,3 @@ def _get_search_datasets_order_by_clauses(order_by):
         order_by_clauses.append((SqlEvaluationDataset.dataset_id, False))
 
     return [col.asc() if ascending else col.desc() for col, ascending in order_by_clauses]
-
-
-# Maximum number of attempts to create trace_info rows in log_spans() Phase 2.
-# Each IntegrityError means start_trace() raced ahead of us; we roll back and
-# re-fetch before retrying. 10 attempts reduces span drops in high-concurrency
-# scenarios without significant backend load increase (log_spans runs async).

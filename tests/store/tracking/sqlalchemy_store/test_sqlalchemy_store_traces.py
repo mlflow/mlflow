@@ -6437,6 +6437,47 @@ def test_log_spans_creates_new_traces_in_request_id_order(store: SqlAlchemyStore
     assert inserted == sorted(trace_ids)
 
 
+def test_log_spans_keeps_spans_when_many_traces_race_with_start_trace(
+    store: SqlAlchemyStore,
+) -> None:
+    # Each start_trace() that wins the race rolls back the whole batch. The number of such
+    # conflicts grows with the batch size and must not cause spans to be dropped.
+    experiment_id = store.create_experiment("test_log_spans_many_trace_conflicts")
+    trace_ids = sorted(f"tr-{uuid.uuid4().hex}" for _ in range(15))
+    spans = [
+        create_test_span(trace_id, span_id=i, trace_num=i)
+        for i, trace_id in enumerate(trace_ids, start=1)
+    ]
+    racing_trace_ids = trace_ids[:-1]
+    started = []
+    conflicts = []
+
+    def raise_conflict(mapper, connection, target):
+        if target.request_id in racing_trace_ids and target.request_id not in started:
+            started.append(target.request_id)
+            conflicts.append(target.request_id)
+            raise IntegrityError("INSERT INTO trace_info", None, Exception("duplicate key"))
+
+    def commit_racing_trace(session):
+        # Commit the winning start_trace() only once log_spans() has released its locks. On MySQL,
+        # its locking read of the missing rows would otherwise block this insert.
+        if conflicts:
+            _create_trace(store, conflicts.pop(), experiment_id)
+
+    sqlalchemy.event.listen(SqlTraceInfo, "before_insert", raise_conflict)
+    sqlalchemy.event.listen(sqlalchemy.orm.Session, "after_rollback", commit_racing_trace)
+    try:
+        store.log_spans(experiment_id, spans)
+    finally:
+        sqlalchemy.event.remove(SqlTraceInfo, "before_insert", raise_conflict)
+        sqlalchemy.event.remove(sqlalchemy.orm.Session, "after_rollback", commit_racing_trace)
+
+    assert started == racing_trace_ids
+    with store.ManagedSessionMaker() as session:
+        stored = session.query(SqlSpan.trace_id).filter(SqlSpan.trace_id.in_(trace_ids)).all()
+    assert sorted(trace_id for (trace_id,) in stored) == trace_ids
+
+
 def test_log_spans_recompute_reads_only_locked_traces(store: SqlAlchemyStore) -> None:
     # The usage recompute must only read spans for traces whose row this call locked, otherwise
     # it can observe a concurrent log_spans() call's uncommitted spans. Guards the derivation of
