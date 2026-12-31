@@ -49,8 +49,9 @@ import subprocess
 import sys
 import time
 import traceback
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import mlflow
 from mlflow.entities import AssessmentSource, AssessmentSourceType
@@ -61,7 +62,6 @@ from mlflow.genai.databricks import review_queues as db_queues
 from mlflow.genai.judges import make_judge
 from mlflow.genai.scorers import get_scorer
 from mlflow.tracking import get_tracking_uri
-from mlflow.utils.uri import is_databricks_uri
 
 PASS_FAIL = "pass_fail"
 QUALITY_CAT = "quality_cat"
@@ -224,10 +224,17 @@ class Exp:
 CREATED: list[Exp] = []
 
 
+def _on_databricks() -> bool:
+    # The same test as mlflow.utils.uri.is_databricks_uri, which is untyped.
+    uri = get_tracking_uri()
+    return uri == "databricks" or uri.startswith("databricks://")
+
+
 def create_experiment(prefix: str, trace_location: UnityCatalog | None = None) -> Exp:
     name = f"{prefix}-{time.strftime('%Y%m%d-%H%M%S')}"
-    if is_databricks_uri(get_tracking_uri()):
-        from databricks.sdk import WorkspaceClient
+    if _on_databricks():
+        # databricks-sdk is not in the lint group that type-checks dev/, so it is unresolved there.
+        from databricks.sdk import WorkspaceClient  # type: ignore[import-not-found]
 
         name = f"/Users/{WorkspaceClient().current_user.me().user_name}/{name}"
     experiment = mlflow.set_experiment(name, trace_location=trace_location)
@@ -299,7 +306,7 @@ def align(opts: argparse.Namespace, exp: Exp, scorer: str, *extra: str) -> dict[
     expect(
         proc.returncode == 0, f"align {scorer} exited {proc.returncode}: {last_line(proc.stderr)}"
     )
-    return json.loads(proc.stdout)
+    return cast(dict[str, Any], json.loads(proc.stdout))
 
 
 def evaluate(exp: Exp, scorer: str, *extra: str) -> dict[str, Any]:
@@ -308,10 +315,10 @@ def evaluate(exp: Exp, scorer: str, *extra: str) -> dict[str, Any]:
         proc.returncode == 0,
         f"evaluate {scorer} exited {proc.returncode}: {last_line(proc.stderr)}",
     )
-    return json.loads(proc.stdout)
+    return cast(dict[str, Any], json.loads(proc.stdout))
 
 
-def _all_pages(fetch) -> list[Any]:
+def _all_pages(fetch: Callable[[str | None], Any]) -> list[Any]:
     """Collect every page of a paginated call. `fetch` takes a page token."""
     results = []
     token = None
@@ -325,7 +332,7 @@ def _all_pages(fetch) -> list[Any]:
 
 def _queues(exp: Exp, scorer: str) -> list[Any]:
     queue_name = f"align-{scorer}"
-    if is_databricks_uri(get_tracking_uri()):
+    if _on_databricks():
         queues = _all_pages(
             lambda t: db_queues.list_review_queues(exp.id, max_results=100, page_token=t)
         )
@@ -337,7 +344,7 @@ def _queues(exp: Exp, scorer: str) -> list[Any]:
 
 
 def _queue_items(exp: Exp, queue_id: str) -> list[Any]:
-    if is_databricks_uri(get_tracking_uri()):
+    if _on_databricks():
         return _all_pages(
             lambda t: db_queues.list_review_queue_items(
                 exp.id, queue_id, max_results=100, page_token=t
@@ -349,7 +356,7 @@ def _queue_items(exp: Exp, queue_id: str) -> list[Any]:
 
 
 def _questions(exp: Exp, scorer: str) -> list[Any]:
-    if is_databricks_uri(get_tracking_uri()):
+    if _on_databricks():
         questions = _all_pages(
             lambda t: db_queues.list_review_questions(exp.id, max_results=100, page_token=t)
         )
@@ -380,7 +387,7 @@ def label_via_review_queue(opts: argparse.Namespace, exp: Exp, scorer: str) -> N
     if not _queues(exp, scorer):
         align(opts, exp, scorer)
     (queue,) = _queues(exp, scorer)
-    databricks = is_databricks_uri(get_tracking_uri())
+    databricks = _on_databricks()
     # Databricks queue items carry the bare trace ID (the UC location is not included), so map
     # it back to the full ID of the trace this script created. OSS items already carry it.
     full_ids = {trace_id.rsplit("/", 1)[-1]: trace_id for trace_id in exp.correct}
@@ -435,7 +442,7 @@ def first_run(opts: argparse.Namespace, exp: Exp) -> str:
 
 
 def label_round_trip(opts: argparse.Namespace, exp: Exp) -> str:
-    checks = {
+    checks: dict[str, tuple[Callable[[Any], bool], str]] = {
         PASS_FAIL: (
             lambda v: isinstance(v, bool),
             "bool",
@@ -462,7 +469,7 @@ def label_round_trip(opts: argparse.Namespace, exp: Exp) -> str:
             all(is_expected_type(v) for v in values),
             f"{scorer}: read back types {types}, expected {expected}",
         )
-    if is_databricks_uri(get_tracking_uri()):
+    if _on_databricks():
         (question,) = _questions(exp, PASS_FAIL)
         labels = (
             getattr(question.input, "positive_label", None),
@@ -580,6 +587,31 @@ def error_ux(opts: argparse.Namespace, exp: Exp) -> str:
     return f"align and evaluate exit 1 with one line and no traceback: {reason}"
 
 
+def queue_all_traces(
+    opts: argparse.Namespace, exp: Exp, scorer: str, timeout_seconds: int = 600
+) -> None:
+    """Queue every trace on UC, where traces can become searchable after a delay.
+
+    Waits until search sees all of them, then runs `align` to queue them. If the queue still
+    doesn't hold them all, it runs `align` again, since items added later join the same queue.
+    """
+    deadline = time.time() + timeout_seconds
+    visible = queued = 0
+    while True:
+        visible = len(mlflow.search_traces(locations=[exp.id], max_results=100, return_type="list"))
+        if visible == N_TRACES:
+            align(opts, exp, scorer, "--max-traces", str(N_TRACES))
+            queued = sum(len(_queue_items(exp, q.queue_id)) for q in _queues(exp, scorer))
+            if queued == N_TRACES:
+                return
+        expect(
+            time.time() < deadline,
+            f"review queue holds {queued} of {N_TRACES} traces ({visible} visible) "
+            f"after {timeout_seconds}s",
+        )
+        time.sleep(15)
+
+
 def uc_evaluate(opts: argparse.Namespace, _exp: Exp) -> str:
     catalog, _, schema = opts.uc_schema.partition(".")
     uc = create_experiment(
@@ -588,6 +620,7 @@ def uc_evaluate(opts: argparse.Namespace, _exp: Exp) -> str:
     )
     create_traces(uc)
     register_scorer(uc, UC_SCORER, opts.model)
+    queue_all_traces(opts, uc, UC_SCORER)
     label_via_review_queue(opts, uc, UC_SCORER)
     wait_for_labels(uc, UC_SCORER)
     for run in range(1, 4):
