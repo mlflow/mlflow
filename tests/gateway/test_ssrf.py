@@ -1,6 +1,8 @@
 import socket
 from unittest import mock
 
+import aiohttp
+import httpx
 import pytest
 import pytest_asyncio
 from aiohttp import web
@@ -11,9 +13,11 @@ from mlflow.gateway.providers.utils import _aiohttp_post, send_request
 from mlflow.gateway.ssrf import (
     GatewaySSRFProtectionError,
     SSRFGuardedResolver,
+    _redirect_guarded_upstreams,
     assert_public_upstream_host,
     assert_public_upstream_url,
     build_ssrf_guarded_connector,
+    refuse_upstream_redirects,
     upstream_ssrf_protection,
 )
 
@@ -297,3 +301,148 @@ async def test_assert_public_upstream_host_skipped_when_private_ips_allowed(monk
     with mock.patch("mlflow.gateway.ssrf._getaddrinfo") as getaddrinfo:
         await assert_public_upstream_host("http://localhost:11434/v1")
     getaddrinfo.assert_not_called()
+
+
+# -- Redirects in the HTTP clients LiteLLM uses --
+
+
+@pytest.fixture(autouse=True)
+def reset_redirect_guarded_upstreams():
+    token = _redirect_guarded_upstreams.set(())
+    try:
+        yield
+    finally:
+        _redirect_guarded_upstreams.reset(token)
+
+
+def _redirecting_transport(hits):
+    # upstream.example redirects to internal.example, which records what reached it.
+    def handler(request):
+        hits.append(f"{request.url.host}{request.url.path}")
+        if request.url.host == "upstream.example":
+            return httpx.Response(307, headers={"Location": "http://internal.example/secret"})
+        return httpx.Response(200, json={"ok": True})
+
+    return httpx.MockTransport(handler)
+
+
+@pytest.mark.parametrize(
+    "api_base",
+    [
+        "https://upstream.example/v1",
+        "https://UPSTREAM.example/v1",
+        "http://upstream.example:8443",
+    ],
+)
+@pytest.mark.asyncio
+async def test_httpx_async_client_refuses_redirect_from_upstream(api_base):
+    refuse_upstream_redirects(api_base)
+    hits = []
+    async with httpx.AsyncClient(
+        transport=_redirecting_transport(hits), follow_redirects=True
+    ) as client:
+        with pytest.raises(GatewaySSRFProtectionError, match="HTTP 307 redirect"):
+            await client.post("http://upstream.example/v1/chat/completions", json={})
+    assert hits == ["upstream.example/v1/chat/completions"]
+
+
+def test_httpx_client_refuses_redirect_from_upstream():
+    refuse_upstream_redirects("https://upstream.example/v1")
+    hits = []
+    with httpx.Client(transport=_redirecting_transport(hits), follow_redirects=True) as client:
+        with pytest.raises(GatewaySSRFProtectionError, match="HTTP 307 redirect"):
+            client.post("http://upstream.example/v1/chat/completions", json={})
+    assert hits == ["upstream.example/v1/chat/completions"]
+
+
+@pytest.mark.asyncio
+async def test_httpx_redirect_from_upstream_is_refused_when_caller_follows_it_manually():
+    refuse_upstream_redirects("https://upstream.example/v1")
+    hits = []
+    async with httpx.AsyncClient(transport=_redirecting_transport(hits)) as client:
+        request = client.build_request("POST", "http://upstream.example/v1/chat", json={})
+        with pytest.raises(GatewaySSRFProtectionError, match="HTTP 307 redirect"):
+            await client.send(request, follow_redirects=False)
+    assert hits == ["upstream.example/v1/chat"]
+
+
+@pytest.mark.parametrize(
+    "api_base",
+    [
+        "https://upstream.example.com/v1",
+        "https://other.example/v1",
+    ],
+)
+@pytest.mark.asyncio
+async def test_httpx_follows_redirects_from_other_hosts(api_base):
+    # Only the checked upstream's redirects are refused, so a URL LiteLLM fetches for the
+    # request, which it validates hop by hop, still follows its redirects.
+    refuse_upstream_redirects(api_base)
+    hits = []
+    async with httpx.AsyncClient(
+        transport=_redirecting_transport(hits), follow_redirects=True
+    ) as client:
+        response = await client.get("http://upstream.example/image.png")
+    assert response.json() == {"ok": True}
+    assert hits == ["upstream.example/image.png", "internal.example/secret"]
+
+
+@pytest.mark.asyncio
+async def test_httpx_follows_redirects_outside_a_guarded_request():
+    hits = []
+    async with httpx.AsyncClient(
+        transport=_redirecting_transport(hits), follow_redirects=True
+    ) as client:
+        response = await client.post("http://upstream.example/v1/chat", json={})
+    assert response.json() == {"ok": True}
+    assert hits == ["upstream.example/v1/chat", "internal.example/secret"]
+
+
+@pytest.mark.asyncio
+async def test_httpx_returns_upstream_responses_that_are_not_redirects():
+    refuse_upstream_redirects("https://internal.example/v1")
+    async with httpx.AsyncClient(transport=_redirecting_transport([])) as client:
+        response = await client.post("http://internal.example/v1/chat", json={})
+    assert response.json() == {"ok": True}
+
+
+@pytest_asyncio.fixture
+async def redirecting_upstream():
+    hits = []
+
+    async def handler(request):
+        hits.append(request.path)
+        if request.path.startswith("/v1"):
+            raise web.HTTPTemporaryRedirect("/internal/secret")
+        return web.json_response({"ok": True})
+
+    app = web.Application()
+    app.router.add_route("*", "/{tail:.*}", handler)
+    server = TestServer(app, host="127.0.0.1")
+    await server.start_server()
+    server.hits = hits
+    try:
+        yield server
+    finally:
+        await server.close()
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "127.0.0.1."])
+@pytest.mark.asyncio
+async def test_aiohttp_session_refuses_redirect_from_upstream(redirecting_upstream, host):
+    refuse_upstream_redirects(f"http://{host}:{redirecting_upstream.port}")
+    async with aiohttp.ClientSession() as session:
+        with pytest.raises(GatewaySSRFProtectionError, match="HTTP 307 redirect"):
+            await session.post(f"http://127.0.0.1:{redirecting_upstream.port}/v1/chat", json={})
+    assert redirecting_upstream.hits == ["/v1/chat"]
+
+
+@pytest.mark.asyncio
+async def test_aiohttp_session_follows_redirects_from_other_hosts(redirecting_upstream):
+    refuse_upstream_redirects("https://upstream.example/v1")
+    async with aiohttp.ClientSession() as session:
+        async with session.post(
+            f"http://127.0.0.1:{redirecting_upstream.port}/v1/chat", json={}
+        ) as response:
+            assert await response.json() == {"ok": True}
+    assert redirecting_upstream.hits == ["/v1/chat", "/internal/secret"]
