@@ -263,7 +263,7 @@ export const EditEndpointFormRenderer = ({
     : hasMixedGeminiDecisionModels([...trafficSplitModels, ...fallbackModels])
       ? intl.formatMessage({
           defaultMessage:
-            'Gemini Decision endpoints require all primary and fallback models to be Gemini Decision models.',
+            'Gemini Decision endpoints can only use Gemini Decision models. Remove the other primary and fallback models, or add them to a separate endpoint.',
           description: 'Validation error for mixing Gemini Decision models with other models',
         })
       : undefined;

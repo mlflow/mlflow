@@ -160,7 +160,7 @@ describe('EditEndpointFormRenderer', () => {
 
     expect(
       screen.getByText(
-        'Gemini Decision endpoints require all primary and fallback models to be Gemini Decision models.',
+        'Gemini Decision endpoints can only use Gemini Decision models. Remove the other primary and fallback models, or add them to a separate endpoint.',
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
