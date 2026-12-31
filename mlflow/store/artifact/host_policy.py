@@ -138,7 +138,9 @@ def _trusted_targets() -> set[Target]:
                 # can itself be on a UNC share.
                 uri_targets = host_addressed_uri_targets(resolve_uri_if_local(uri))
             targets |= uri_targets or set()
-    return targets
+    # A malformed target does not identify a host, so two of them can match while naming different
+    # hosts (`\\?\UNC\a\share` and `\\?\UNC\b\share`).
+    return {target for target in targets if target[0] != _MALFORMED}
 
 
 def _is_under_escaped_unc_root(uri: str) -> bool:

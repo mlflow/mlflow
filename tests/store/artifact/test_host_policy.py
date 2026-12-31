@@ -244,6 +244,23 @@ def test_unc_paths_on_other_hosts_are_rejected(windows, monkeypatch, uri):
 
 
 @pytest.mark.parametrize(
+    "env_var", [_SERVER_ARTIFACT_ROOT_ENV_VAR, _SERVER_ARTIFACTS_DESTINATION_ENV_VAR]
+)
+@pytest.mark.parametrize(
+    ("root", "uri"),
+    [
+        (r"\\?\UNC\fileserver\share", r"\\?\UNC\example.com\share"),
+        (r"\\.\UNC\fileserver\share", r"\\.\UNC\example.com\share"),
+        (r"\??\UNC\fileserver\share", r"\??\UNC\example.com\share"),
+        (r"\\?\C:\mlruns", r"\\?\UNC\example.com\share"),
+    ],
+)
+def test_device_path_root_does_not_trust_other_hosts(windows, monkeypatch, env_var, root, uri):
+    monkeypatch.setenv(env_var, root)
+    assert rejected_host_addressed_scheme(uri) == "unc"
+
+
+@pytest.mark.parametrize(
     "root", ["\\\\fileserver\\share\\mlruns", "\\\\fileserver\\share\\mlruns/"]
 )
 def test_escaped_unc_root_is_accepted(windows, monkeypatch, root):
