@@ -18,7 +18,8 @@ class DatasetSourceRegistry:
         Args:
             source: The DatasetSource to register.
         """
-        self.sources.append(source)
+        if source not in self.sources:
+            self.sources.append(source)
 
     def register_entrypoints(self):
         """
