@@ -8,6 +8,7 @@ import threading
 from collections import OrderedDict
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Callable
 
 from cachetools.func import cached
@@ -1187,22 +1188,34 @@ def construct_eval_result_df(
     """
     import pandas as pd
 
-    if not traces:
-        return None
-
     try:
         trace_id_to_info = {t.info.trace_id: t.info for t in traces}
         # Skip results whose trace could not be materialized (e.g. a clone read-back miss
         # nulled eval_item.trace); otherwise a single missing trace would collapse the entire
         # result DataFrame to None via the except below.
-        traces = [
-            Trace(
-                info=trace_id_to_info[eval_result.eval_item.trace.info.trace_id],
-                data=eval_result.eval_item.trace.data,
-            )
-            for eval_result in eval_results
-            if eval_result.eval_item.trace is not None
-        ]
+        traces = []
+        for eval_result in eval_results:
+            if (eval_trace := eval_result.eval_item.trace) is None:
+                continue
+            # On eventually consistent trace storage (e.g. UC tables) the run-scoped search can
+            # miss traces, or return them before the assessments logged just now are readable.
+            # Fall back to the trace the harness holds, and add the assessments it logged.
+            info = trace_id_to_info.get(eval_trace.info.trace_id, eval_trace.info)
+            searched = {a.assessment_id: a for a in info.assessments}
+            logged_ids = {a.assessment_id for a in eval_result.assessments if a.assessment_id}
+            if not logged_ids <= searched.keys():
+                # Keep the harness's order for what it logged, so the last same-name feedback
+                # wins, but prefer the searched copy of each assessment the search returned.
+                logged = [
+                    searched.get(a.assessment_id, a)
+                    for a in eval_result.assessments
+                    if a.assessment_id
+                ]
+                others = [a for a in info.assessments if a.assessment_id not in logged_ids]
+                info = replace(info, assessments=[*others, *logged])
+            traces.append(Trace(info=info, data=eval_trace.data))
+        if not traces:
+            return None
         df = traces_to_df(traces)
         # Add unpacked assessment columns. The result df should look like:
         # [trace_id, score_1/value, score_2/value, trace, state, ...]

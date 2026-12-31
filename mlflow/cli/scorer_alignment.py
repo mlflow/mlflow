@@ -2,6 +2,7 @@
 
 import hashlib
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from types import ModuleType, UnionType
 from typing import Any, Literal, Union, get_args, get_origin
 
@@ -10,6 +11,7 @@ import numpy as np
 from mlflow.cli.genai_eval_utils import extract_assessments_from_results
 from mlflow.entities import Trace
 from mlflow.entities.assessment_source import AssessmentSourceType
+from mlflow.environment_variables import MLFLOW_SEARCH_TRACES_MAX_THREADS
 from mlflow.exceptions import MlflowException
 from mlflow.genai import label_schemas, review_queues
 from mlflow.genai.databricks import review_queues as db_review_queues
@@ -19,7 +21,12 @@ from mlflow.genai.evaluation.comparison.significance_tests import _bootstrap_mea
 from mlflow.genai.judges.base import Judge
 from mlflow.genai.review_queues.validation import MAX_ITEM_IDS_PER_ADD_REQUEST
 from mlflow.genai.scorers.registry import get_scorer
-from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, RESOURCE_DOES_NOT_EXIST, ErrorCode
+from mlflow.protos.databricks_pb2 import (
+    ALREADY_EXISTS,
+    INVALID_PARAMETER_VALUE,
+    RESOURCE_DOES_NOT_EXIST,
+    ErrorCode,
+)
 from mlflow.store.entities import PagedList
 from mlflow.store.tracking import SEARCH_TRACES_DEFAULT_MAX_RESULTS
 from mlflow.tracing.fluent import search_traces
@@ -27,6 +34,7 @@ from mlflow.tracking import MlflowClient, get_tracking_uri
 from mlflow.tracking.fluent import set_experiment
 from mlflow.utils import get_results_from_paginated_fn
 from mlflow.utils.annotations import experimental
+from mlflow.utils.thread_utils import map_with_context
 from mlflow.utils.uri import is_databricks_uri
 
 # Fewer test traces make the baseline-vs-aligned comparison too noisy to register on.
@@ -43,8 +51,6 @@ def _review_input(value_type: Any, inputs: ModuleType) -> Any:
     if options and all(type(option) in (int, float) for option in options):
         return inputs.InputNumeric(min_value=min(options), max_value=max(options))
     if value_type is bool:
-        if inputs is db_review_queues:
-            return inputs.InputPassFail()
         return inputs.InputPassFail(positive_label="Pass", negative_label="Fail")
     if value_type in (int, float):
         return inputs.InputNumeric()
@@ -62,25 +68,50 @@ def _queue_traces_for_review(
 
     if is_databricks_uri(get_tracking_uri()):
         input_type = _review_input(value_type, db_review_queues)
-        try:
-            question = db_review_queues.get_review_question(experiment_id, title=scorer_name)
-        except MlflowException as e:
-            if e.error_code != missing:
-                raise
-            question = db_review_queues.create_review_question(
+
+        def titled_questions() -> list[db_review_queues.ReviewQuestion]:
+            questions = get_results_from_paginated_fn(
+                lambda limit, token: db_review_queues.list_review_questions(
+                    experiment_id, max_results=limit, page_token=token
+                ),
+                100,
+            )
+            # Titles aren't unique, so parallel runs can each create one. Every run keeps the
+            # oldest, which is the same question for all of them.
+            return sorted(
+                (q for q in questions if q.title == scorer_name),
+                key=lambda q: (q.create_time_ms or 0, q.question_id),
+            )
+
+        def find_queue() -> db_review_queues.ReviewQueue | None:
+            queues = get_results_from_paginated_fn(
+                lambda limit, token: db_review_queues.list_review_queues(
+                    experiment_id, max_results=limit, page_token=token
+                ),
+                100,
+            )
+            return next((q for q in queues if q.display_name == queue_name), None)
+
+        if not (questions := titled_questions()):
+            created = db_review_queues.create_review_question(
                 experiment_id, title=scorer_name, type="FEEDBACK", input=input_type
             )
-        queues = get_results_from_paginated_fn(
-            lambda limit, token: db_review_queues.list_review_queues(
-                experiment_id, max_results=limit, page_token=token
-            ),
-            100,
-        )
-        queue = next((q for q in queues if q.display_name == queue_name), None)
-        if queue is None:
-            queue = db_review_queues.create_review_queue(
-                experiment_id, queue_name, question_ids=[question.question_id]
-            )
+            # A parallel run may have created one too. Every run uses the oldest, and a spare
+            # duplicate is left in place: deleting it could race with a run that already uses it.
+            questions = titled_questions() or [created]
+        question = questions[0]
+        if (queue := find_queue()) is None:
+            try:
+                queue = db_review_queues.create_review_queue(
+                    experiment_id, queue_name, question_ids=[question.question_id]
+                )
+            except MlflowException as e:
+                # A parallel run created the queue after the search above.
+                if (
+                    e.error_code != ErrorCode.Name(ALREADY_EXISTS)
+                    or (queue := find_queue()) is None
+                ):
+                    raise
         db_review_queues.add_review_queue_items(experiment_id, queue.queue_id, trace_ids=trace_ids)
         return queue.url
 
@@ -168,7 +199,16 @@ def _labeled_traces(
             result = search(filters[0])
         labeled = [t for t in result if _label(t, scorer_name) is not None][:size]
         if len(filters) == 1:
-            labeled = [client.get_trace(t.info.trace_id, display=False) for t in labeled]
+            # Load the spans in parallel, like `TracingClient.search_traces`; the order is kept.
+            with ThreadPoolExecutor(
+                max_workers=MLFLOW_SEARCH_TRACES_MAX_THREADS.get(),
+                thread_name_prefix="MlflowScorerAlignmentTraceLoad",
+            ) as pool:
+                labeled = list(
+                    map_with_context(
+                        pool, lambda t: client.get_trace(t.info.trace_id, display=False), labeled
+                    )
+                )
         return PagedList(labeled, result.token)
 
     return get_results_from_paginated_fn(page, SEARCH_TRACES_DEFAULT_MAX_RESULTS, max_traces)
@@ -283,7 +323,8 @@ def _evaluate_traces(
         if not allow_unscored:
             raise MlflowException.invalid_parameter_value(
                 f"No successful scorer assessments found: {len(human)} labeled, "
-                f"0 scored, {n_errored} errored."
+                f"0 scored, {n_errored} errored, {len(human) * repeats - n_errored} with no "
+                "result read back."
             )
         return {
             "n_repeats": repeats,

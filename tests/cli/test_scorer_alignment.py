@@ -1,9 +1,11 @@
 import itertools
 import json
+import threading
 from typing import Literal
 from unittest import mock
 from uuid import uuid4
 
+import pandas as pd
 import pytest
 from click.testing import CliRunner
 
@@ -18,13 +20,16 @@ from mlflow.cli.scorer_alignment import (
 )
 from mlflow.cli.scorers import commands
 from mlflow.entities import AssessmentSource, Feedback
+from mlflow.environment_variables import MLFLOW_SEARCH_TRACES_MAX_THREADS
 from mlflow.exceptions import MlflowException
 from mlflow.genai import label_schemas, review_queues
+from mlflow.genai.databricks import review_queues as db_review_queues
 from mlflow.genai.databricks.review_queues import _client as review_client
 from mlflow.genai.judges import make_judge, optimizers
 from mlflow.genai.scorers import Safety, get_scorer, make_scorer_ensemble
 from mlflow.mcp.server import fn_wrapper, get_input_schema
-from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
+from mlflow.protos.databricks_pb2 import ALREADY_EXISTS, INVALID_PARAMETER_VALUE
+from mlflow.store.entities import PagedList
 from mlflow.tracking import MlflowClient
 from mlflow.tracking._tracking_service.utils import _use_tracking_uri
 from mlflow.utils import get_results_from_paginated_fn
@@ -206,6 +211,36 @@ def test_labeled_traces_fall_back_when_server_rejects_feedback_filter(experiment
     ]
 
 
+def test_labeled_traces_fallback_loads_spans_in_parallel(experiment, monkeypatch):
+    _register_scorer(experiment)
+    expected = [_trace(i, human="YES") for i in range(3, 9)]
+    search = MlflowClient.search_traces
+    get_trace = MlflowClient.get_trace
+    workers = 3
+    barrier = threading.Barrier(workers, timeout=10)
+    lock = threading.Lock()
+    running = []
+
+    def reject_feedback_filter(self, *args, **kwargs):
+        if "feedback." in (kwargs["filter_string"] or ""):
+            raise MlflowException("Invalid table name feedback", INVALID_PARAMETER_VALUE)
+        return search(self, *args, **kwargs)
+
+    def get_trace_concurrently(self, *args, **kwargs):
+        with lock:
+            running.append(threading.get_ident())
+        barrier.wait()  # a sequential loop never gets enough callers and times out
+        return get_trace(self, *args, **kwargs)
+
+    monkeypatch.setenv(MLFLOW_SEARCH_TRACES_MAX_THREADS.name, str(workers))
+    monkeypatch.setattr(MlflowClient, "search_traces", reject_feedback_filter)
+    monkeypatch.setattr(MlflowClient, "get_trace", get_trace_concurrently)
+    traces = _labeled_traces(experiment_id=experiment, scorer_name="quality")
+    assert [t.info.trace_id for t in traces] == expected[::-1]
+    assert all(t.data.spans for t in traces)
+    assert len(set(running)) == workers
+
+
 def test_labeled_traces_request_only_the_page_size_from_the_server_filter(experiment, monkeypatch):
     _register_scorer(experiment)
     for index in range(3, 13):
@@ -371,6 +406,19 @@ def test_evaluate_reports_all_failed_calls(experiment, model_calls):
     with pytest.raises(MlflowException, match="1 labeled, 0 scored, 2 errored"):
         evaluate_scorer(experiment_id=experiment, scorer_name="quality", repeats=2)
     assert len(model_calls) == 2
+
+
+def test_evaluate_reports_results_that_were_not_read_back(experiment, monkeypatch):
+    _register_scorer(experiment)
+    _trace(1, human="yes")
+    _trace(2, human="yes")
+    empty = pd.DataFrame({"trace_id": ["t"], "assessments": [[]]})
+    monkeypatch.setattr(
+        "mlflow.cli.scorer_alignment.evaluate",
+        lambda **kwargs: mock.Mock(result_df=empty, run_id="run"),
+    )
+    with pytest.raises(MlflowException, match="2 labeled, 0 scored, 0 errored, 4 with no result"):
+        evaluate_scorer(experiment_id=experiment, scorer_name="quality", repeats=2)
 
 
 @pytest.mark.parametrize(
@@ -646,6 +694,8 @@ def test_cli_options_use_real_scorer_and_traces(
         assert "n labeled" in result.stdout
         assert "n scored" in result.stdout
         assert "n errored" in result.stdout
+        assert "agreement ci" in result.stdout
+        assert "1.000-1.000" in result.stdout
     _IdentityOptimizer.calls.clear()
     monkeypatch.setattr(optimizers, "MemAlignOptimizer", _IdentityOptimizer)
     seed = _seed_splitting(trace_ids, test_fraction=0.5)
@@ -703,7 +753,7 @@ def test_mcp_numeric_options_with_real_scorer(experiment, model_calls, monkeypat
 @pytest.mark.parametrize(
     ("value_type", "input_field", "input_value"),
     [
-        (bool, "pass_fail", {}),
+        (bool, "pass_fail", {"positive_label": "Pass", "negative_label": "Fail"}),
         (Literal[1, 2], "numeric", {"min_value": 1, "max_value": 2}),
     ],
 )
@@ -724,7 +774,15 @@ def test_databricks_queue_at_http_boundary(
         "display_name": "align-quality",
         "queue_type": "CUSTOM",
     }
-    responses = [{"review_questions": []}, question, {"review_queues": []}, queue, {}, queue]
+    responses = [
+        {"review_questions": []},
+        question,
+        {"review_questions": [question]},
+        {"review_queues": []},
+        queue,
+        {},
+        queue,
+    ]
     monkeypatch.setenv("DATABRICKS_HOST", "https://example.com")
     monkeypatch.setenv("DATABRICKS_TOKEN", "dummy")
     with (
@@ -737,5 +795,101 @@ def test_databricks_queue_at_http_boundary(
         url = _queue_traces_for_review(experiment, "quality", [trace], value_type)
     assert "rq1" in url
     assert call.call_args_list[1].kwargs["json"][input_field] == input_value
-    items = call.call_args_list[4].kwargs["json"]["requests"]
+    items = call.call_args_list[5].kwargs["json"]["requests"]
     assert [item["review_queue_item"]["v4_trace"]["trace_id"] for item in items] == [trace_id]
+
+
+def _db_question(question_id, *, create_time_ms):
+    return db_review_queues.ReviewQuestion(
+        question_id=question_id,
+        experiment_id="1",
+        title="quality",
+        type=db_review_queues.QuestionType.FEEDBACK,
+        input=db_review_queues.InputText(),
+        create_time_ms=create_time_ms,
+    )
+
+
+def _db_queue():
+    return db_review_queues.ReviewQueue(
+        queue_id="rq1",
+        experiment_id="1",
+        display_name="align-quality",
+        queue_type=db_review_queues.ReviewQueueType.CUSTOM,
+    )
+
+
+@pytest.fixture
+def databricks_review_api(monkeypatch):
+    api = mock.Mock()
+    for name in [
+        "list_review_questions",
+        "create_review_question",
+        "delete_review_question",
+        "list_review_queues",
+        "create_review_queue",
+        "add_review_queue_items",
+    ]:
+        monkeypatch.setattr(db_review_queues, name, getattr(api, name))
+    monkeypatch.setattr(db_review_queues.ReviewQueue, "url", "https://queue")
+    with _use_tracking_uri("databricks"):
+        yield api
+
+
+def test_databricks_queue_reuses_the_oldest_of_duplicate_questions(databricks_review_api):
+    api = databricks_review_api
+    api.list_review_questions.return_value = PagedList(
+        [_db_question("q2", create_time_ms=2), _db_question("q1", create_time_ms=1)], None
+    )
+    api.list_review_queues.return_value = PagedList([], None)
+    api.create_review_queue.return_value = _db_queue()
+    _queue_traces_for_review("1", "quality", [], str)
+    api.create_review_question.assert_not_called()
+    api.delete_review_question.assert_not_called()
+    assert api.create_review_queue.call_args.kwargs["question_ids"] == ["q1"]
+
+
+def test_databricks_queue_keeps_the_oldest_question_when_runs_race(databricks_review_api):
+    api = databricks_review_api
+    ours = _db_question("q2", create_time_ms=2)
+    other = _db_question("q1", create_time_ms=1)
+    api.list_review_questions.side_effect = [PagedList([], None), PagedList([ours, other], None)]
+    api.create_review_question.return_value = ours
+    api.list_review_queues.return_value = PagedList([], None)
+    api.create_review_queue.return_value = _db_queue()
+    _queue_traces_for_review("1", "quality", [], str)
+    api.delete_review_question.assert_not_called()
+    assert api.create_review_queue.call_args.kwargs["question_ids"] == ["q1"]
+
+
+def test_databricks_queue_keeps_our_question_when_it_is_the_oldest(databricks_review_api):
+    api = databricks_review_api
+    ours = _db_question("q1", create_time_ms=1)
+    api.list_review_questions.side_effect = [
+        PagedList([], None),
+        PagedList([_db_question("q2", create_time_ms=2), ours], None),
+    ]
+    api.create_review_question.return_value = ours
+    api.list_review_queues.return_value = PagedList([], None)
+    api.create_review_queue.return_value = _db_queue()
+    _queue_traces_for_review("1", "quality", [], str)
+    api.delete_review_question.assert_not_called()
+    assert api.create_review_queue.call_args.kwargs["question_ids"] == ["q1"]
+
+
+def test_databricks_queue_reuses_the_queue_a_parallel_run_created(databricks_review_api):
+    api = databricks_review_api
+    api.list_review_questions.return_value = PagedList([_db_question("q1", create_time_ms=1)], None)
+    api.list_review_queues.side_effect = [PagedList([], None), PagedList([_db_queue()], None)]
+    api.create_review_queue.side_effect = MlflowException("queue exists", error_code=ALREADY_EXISTS)
+    assert _queue_traces_for_review("1", "quality", [], str) == "https://queue"
+    assert api.add_review_queue_items.call_args.args == ("1", "rq1")
+
+
+def test_databricks_queue_reraises_other_queue_errors(databricks_review_api):
+    api = databricks_review_api
+    api.list_review_questions.return_value = PagedList([_db_question("q1", create_time_ms=1)], None)
+    api.list_review_queues.return_value = PagedList([], None)
+    api.create_review_queue.side_effect = MlflowException("boom")
+    with pytest.raises(MlflowException, match="boom"):
+        _queue_traces_for_review("1", "quality", [], str)
