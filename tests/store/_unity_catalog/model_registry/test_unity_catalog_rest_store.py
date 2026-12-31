@@ -2296,6 +2296,29 @@ def test_local_model_dir_preserves_logged_model_artifacts(tmp_path, store):
     assert artifact_dir.joinpath("MLmodel").exists()
 
 
+def test_local_model_dir_removes_entire_copy_of_nested_source(tmp_path, store):
+    model_dir = tmp_path / "source" / "inner" / "model"
+    model_dir.mkdir(parents=True)
+    model_dir.joinpath("MLmodel").touch()
+    copy_dir = tmp_path / "copy"
+    copy_dir.mkdir()
+    client = MlflowClient()
+    client.create_registered_model("m")
+    client.create_model_version("m", source=str(tmp_path / "source"))
+    with mock.patch(
+        "mlflow.store._unity_catalog.registry.rest_store.create_tmp_dir",
+        return_value=str(copy_dir),
+    ) as mock_create_tmp_dir:
+        with store._local_model_dir(
+            source="models:/m/1/inner/model", local_model_path=None
+        ) as local_dir:
+            assert Path(local_dir) == copy_dir / "inner" / "model"
+            assert Path(local_dir, "MLmodel").exists()
+    mock_create_tmp_dir.assert_called_once_with()
+    assert not copy_dir.exists()
+    assert model_dir.joinpath("MLmodel").exists()
+
+
 def test_local_model_dir_removes_partial_copy_when_download_fails(store):
     dst_paths = []
 
@@ -2316,12 +2339,20 @@ def test_local_model_dir_removes_remote_download_without_decoding_source(tmp_pat
     download_dir = tmp_path / "download"
     download_dir.mkdir()
     with (
-        mock.patch("mlflow.artifacts.download_artifacts", return_value=str(download_dir)),
+        mock.patch(
+            "mlflow.artifacts.download_artifacts", return_value=str(download_dir)
+        ) as mock_download_artifacts,
         # On Windows, `url2pathname` raises for URIs such as `s3://...`
-        mock.patch("urllib.request.url2pathname", side_effect=OSError("Bad URL")),
+        mock.patch(
+            "urllib.request.url2pathname", side_effect=OSError("Bad URL")
+        ) as mock_url2pathname,
     ):
         with store._local_model_dir(source="s3://bucket/model", local_model_path=None):
             assert download_dir.exists()
+    mock_download_artifacts.assert_called_once_with(
+        artifact_uri="s3://bucket/model", dst_path=None, tracking_uri=store.tracking_uri
+    )
+    mock_url2pathname.assert_not_called()
     assert not download_dir.exists()
 
 

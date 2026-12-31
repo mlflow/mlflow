@@ -934,7 +934,10 @@ class UcModelRegistryStore(BaseRestStore):
                 is_local_source = os.path.exists(source) or (
                     is_file_uri(source) and os.path.exists(local_file_uri_to_path(source))
                 )
-                if not is_local_source and not is_fuse_or_uc_volumes_uri(local_model_dir):
+                if dst_path is not None:
+                    # `local_model_dir` can be a subdirectory of `dst_path`
+                    shutil.rmtree(dst_path)
+                elif not is_local_source and not is_fuse_or_uc_volumes_uri(local_model_dir):
                     shutil.rmtree(local_model_dir)
 
     def _get_logged_model_from_model_id(self, model_id) -> LoggedModel | None:
