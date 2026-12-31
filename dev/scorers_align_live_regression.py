@@ -28,7 +28,7 @@ Databricks example (add `--uc-schema` to also run the UC trace storage check):
   DATABRICKS_CONFIG_PROFILE=e2-dogfood \\
   DATABRICKS_HOST=https://e2-dogfood.staging.cloud.databricks.com \\
   MLFLOW_TRACKING_URI=databricks://e2-dogfood \\
-  python dev/scorers_align_live_test.py --uc-schema <catalog>.<schema>
+  python dev/scorers_align_live_regression.py --uc-schema <catalog>.<schema>
 
 Local server example:
 
@@ -36,7 +36,7 @@ Local server example:
   MLFLOW_TRACKING_URI=http://127.0.0.1:5000 \\
   DATABRICKS_CONFIG_PROFILE=e2-dogfood \\
   DATABRICKS_HOST=https://e2-dogfood.staging.cloud.databricks.com \\
-  python dev/scorers_align_live_test.py
+  python dev/scorers_align_live_regression.py
 
 Each run creates its own experiment, named with a timestamp, and never touches other experiments.
 The experiment IDs are printed at the end. Each scenario prints PASS or FAIL with a one-line
