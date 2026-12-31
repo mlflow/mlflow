@@ -20,6 +20,7 @@ policy treats it as host-addressed too, under the name ``unc``.
 """
 
 import os
+import re
 import urllib.parse
 
 from mlflow.environment_variables import MLFLOW_ALLOWED_HOST_ADDRESSED_ARTIFACT_SCHEMES
@@ -27,7 +28,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
 from mlflow.utils.file_utils import local_file_uri_to_path
 from mlflow.utils.os import is_windows
-from mlflow.utils.uri import get_uri_scheme
+from mlflow.utils.uri import get_uri_scheme, resolve_uri_if_local
 
 # Mirrors `mlflow.server.constants`, which the store layer cannot import because the `mlflow.server`
 # package pulls in Flask. `tests/store/artifact/test_host_policy.py` pins the two to stay equal.
@@ -116,6 +117,9 @@ def _windows_unc_targets(uri: str) -> frozenset[Target] | None:
     # converts to a UNC path (`//host/share`, `file://host/share`, `file:////host/share`, ...)
     # is covered. Windows accepts either separator.
     path = local_file_uri_to_path(uri).replace("/", "\\")
+    # `\??\` is equivalent to the `\\?\` device prefix, so it can also wrap a UNC path.
+    if path.startswith("\\??\\"):
+        return frozenset({(_MALFORMED, "??", None)})
     if not path.startswith("\\\\"):
         return None
     hostname = path[2:].split("\\", 1)[0].lower()
@@ -128,8 +132,27 @@ def _trusted_targets() -> set[Target]:
     targets = set()
     for env_var in (_SERVER_ARTIFACT_ROOT_ENV_VAR, _SERVER_ARTIFACTS_DESTINATION_ENV_VAR):
         if uri := os.environ.get(env_var):
-            targets |= host_addressed_uri_targets(uri) or set()
+            uri_targets = host_addressed_uri_targets(uri)
+            if uri_targets is None and is_windows():
+                # The tracking store resolves a relative root against the working directory, which
+                # can itself be on a UNC share.
+                uri_targets = host_addressed_uri_targets(resolve_uri_if_local(uri))
+            targets |= uri_targets or set()
     return targets
+
+
+def _is_under_escaped_unc_root(uri: str) -> bool:
+    """
+    Whether ``uri`` is under the server's UNC artifact root with every backslash doubled. The
+    tracking store used to write the default experiment's location that way, so existing databases
+    still hold it, and its host parses as empty.
+    """
+    root = os.environ.get(_SERVER_ARTIFACT_ROOT_ENV_VAR, "")
+    if not root.startswith("\\\\"):
+        return False
+    escaped_root = root.rstrip("/").replace("\\", "\\\\")
+    # The extra separators make it unclear where `..` stops on Windows, so it is never accepted.
+    return uri.startswith(f"{escaped_root}/") and ".." not in re.split(r"[\\/]", uri)
 
 
 def rejected_host_addressed_scheme(uri: str) -> str | None:
@@ -147,7 +170,7 @@ def rejected_host_addressed_scheme(uri: str) -> str | None:
         scheme = _UNC_SCHEME
     if scheme in {s.lower() for s in MLFLOW_ALLOWED_HOST_ADDRESSED_ARTIFACT_SCHEMES.get()}:
         return None
-    if targets & _trusted_targets():
+    if targets & _trusted_targets() or _is_under_escaped_unc_root(uri):
         return None
     return scheme
 

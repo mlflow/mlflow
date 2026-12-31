@@ -1,3 +1,5 @@
+import pathlib
+
 import pytest
 
 from mlflow.environment_variables import MLFLOW_ALLOWED_HOST_ADDRESSED_ARTIFACT_SCHEMES
@@ -185,6 +187,9 @@ def windows(monkeypatch):
         ("\\\\\\share\\mlruns", {("malformed", "", None)}),
         ("\\\\?\\UNC\\fileserver\\share", {("malformed", "?", None)}),
         ("\\\\.\\pipe\\name", {("malformed", ".", None)}),
+        ("\\??\\UNC\\fileserver\\share", {("malformed", "??", None)}),
+        ("/??/UNC/fileserver/share", {("malformed", "??", None)}),
+        ("file:///%3F%3F/UNC/fileserver/share", {("malformed", "??", None)}),
         ("C:\\mlruns", None),
         ("C:/mlruns", None),
         ("file:///C:/mlruns", None),
@@ -229,11 +234,41 @@ def test_unc_paths_on_trusted_host_are_accepted(windows, monkeypatch, uri):
         "file://example.com/share/mlruns",
         "file:////example.com/share/mlruns",
         "\\\\?\\UNC\\fileserver\\share\\mlruns",
+        "\\??\\UNC\\fileserver\\share\\mlruns",
+        "file:///%3F%3F/UNC/example.com/share",
     ],
 )
 def test_unc_paths_on_other_hosts_are_rejected(windows, monkeypatch, uri):
     monkeypatch.setenv(_SERVER_ARTIFACT_ROOT_ENV_VAR, "\\\\fileserver\\share\\mlruns")
     assert rejected_host_addressed_scheme(uri) == "unc"
+
+
+@pytest.mark.parametrize(
+    "root", ["\\\\fileserver\\share\\mlruns", "\\\\fileserver\\share\\mlruns/"]
+)
+def test_escaped_unc_root_is_accepted(windows, monkeypatch, root):
+    # Databases created before the default experiment's location was bound as a parameter store it
+    # with every backslash doubled.
+    monkeypatch.setenv(_SERVER_ARTIFACT_ROOT_ENV_VAR, root)
+    escaped = r"\\\\fileserver\\share\\mlruns"
+    assert rejected_host_addressed_scheme(f"{escaped}/0") is None
+    assert rejected_host_addressed_scheme(f"{escaped}/0/abc/artifacts") is None
+    assert rejected_host_addressed_scheme(f"{escaped}-other/0") == "unc"
+    assert rejected_host_addressed_scheme(f"{escaped}/../../../example.com/share") == "unc"
+    assert rejected_host_addressed_scheme(rf"{escaped}/0\..\..\example.com") == "unc"
+    assert rejected_host_addressed_scheme(r"\\\\example.com\\share\\mlruns/0") == "unc"
+
+
+@pytest.mark.parametrize("root", ["./mlruns", "mlruns", "file:mlruns"])
+def test_relative_root_trusts_unc_working_directory(windows, monkeypatch, root):
+    monkeypatch.setattr("mlflow.utils.uri.is_windows", lambda: True)
+    cwd = pathlib.PureWindowsPath("//fileserver/share/work")
+    monkeypatch.setenv(_SERVER_ARTIFACT_ROOT_ENV_VAR, root)
+    # Restore `Path.cwd` before a failure propagates, because pytest calls it to report one.
+    with monkeypatch.context() as m:
+        m.setattr("mlflow.utils.uri.pathlib.Path.cwd", lambda: cwd)
+        assert rejected_host_addressed_scheme("file:////fileserver/share/work/mlruns/0") is None
+        assert rejected_host_addressed_scheme("file:////example.com/share/work/mlruns/0") == "unc"
 
 
 def test_unc_paths_rejected_with_local_artifact_root(windows, monkeypatch):

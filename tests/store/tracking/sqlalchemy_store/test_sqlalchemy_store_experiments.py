@@ -133,6 +133,21 @@ def test_create_default_experiment_is_idempotent(store: SqlAlchemyStore):
     assert default_experiment.name == "renamed-default"
 
 
+def test_create_default_experiment_preserves_backslashes(store: SqlAlchemyStore, monkeypatch):
+    monkeypatch.setattr(store, "artifact_root_uri", r"\\fileserver\share\mlruns")
+    with store.ManagedSessionMaker(read_only=False) as session:
+        session.query(SqlExperiment).filter(
+            SqlExperiment.experiment_id == int(store.DEFAULT_EXPERIMENT_ID)
+        ).delete()
+
+    with store.ManagedSessionMaker(read_only=False) as session:
+        store._create_default_experiment(session)
+
+    default_experiment = store.get_experiment(store.DEFAULT_EXPERIMENT_ID)
+    assert default_experiment.artifact_location == store._get_artifact_location(0)
+    assert default_experiment.artifact_location.startswith("\\\\fileserver\\share\\mlruns/")
+
+
 def test_create_default_experiment_reraises_when_name_slot_taken_and_id_zero_missing(
     store: SqlAlchemyStore,
 ):
