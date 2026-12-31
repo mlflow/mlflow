@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import subprocess
@@ -52,6 +53,7 @@ from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.store.tracking.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
 from mlflow.store.workspace.sqlalchemy_store import SqlAlchemyStore as WorkspaceSqlAlchemyStore
 from mlflow.utils.file_utils import local_file_uri_to_path
+from mlflow.utils.mlflow_tags import MLFLOW_EXPERIMENT_DATABRICKS_TRACE_DESTINATION_PATH
 from mlflow.utils.os import is_windows
 from mlflow.utils.process import ShellCommandException
 from mlflow.utils.rest_utils import augmented_raise_for_status
@@ -1865,6 +1867,88 @@ def test_experiments_search_max_results_negative():
     )
     assert result.exit_code != 0
     assert "max-results must be a non-negative integer" in result.output
+
+
+def test_experiments_search_filter_string_and_order_by():
+    exp_a = mlflow.create_experiment("prod-a", tags={"team": "nlp"})
+    exp_b = mlflow.create_experiment("prod-b", tags={"team": "nlp"})
+    mlflow.create_experiment("prod-c", tags={"team": "cv"})
+    mlflow.create_experiment("dev-a", tags={"team": "nlp"})
+
+    args = [
+        "experiments",
+        "search",
+        "--filter-string",
+        "name LIKE 'prod-%' AND tags.team = 'nlp'",
+        "--order-by",
+        "name DESC, experiment_id ASC",
+    ]
+    with mock.patch(
+        "mlflow.search_experiments", side_effect=mlflow.search_experiments
+    ) as mock_search:
+        result = CliRunner().invoke(cli, args, catch_exceptions=False)
+
+    assert result.exit_code == 0
+    mock_search.assert_called_once_with(
+        view_type=ViewType.ACTIVE_ONLY,
+        max_results=None,
+        filter_string="name LIKE 'prod-%' AND tags.team = 'nlp'",
+        order_by=["name DESC", "experiment_id ASC"],
+    )
+    rows = [line.split()[:2] for line in result.stdout.splitlines()[2:]]
+    assert rows == [[exp_b, "prod-b"], [exp_a, "prod-a"]]
+
+
+def test_experiments_search_table_sorted_by_id_without_order_by():
+    exp_a = mlflow.create_experiment("a")
+    exp_b = mlflow.create_experiment("b")
+    # Updating "a" puts it first in the default server order
+    mlflow.MlflowClient().set_experiment_tag(exp_a, "key", "value")
+
+    result = CliRunner().invoke(cli, ["experiments", "search"], catch_exceptions=False)
+    assert result.exit_code == 0
+    ids = [line.split()[0] for line in result.stdout.splitlines()[2:]]
+    assert ids == ["0", exp_a, exp_b]
+
+
+def test_experiments_search_json_matches_get():
+    exp_id = mlflow.create_experiment("plain", tags={"team": "nlp"})
+    uc_exp_id = mlflow.create_experiment(
+        "uc", tags={MLFLOW_EXPERIMENT_DATABRICKS_TRACE_DESTINATION_PATH: "catalog.schema.prefix"}
+    )
+
+    args = ["experiments", "search", "--filter-string", "name != 'Default'"]
+    result = CliRunner().invoke(
+        cli, [*args, "--order-by", "name", "--output", "json"], catch_exceptions=False
+    )
+    assert result.exit_code == 0
+    search_output = json.loads(result.stdout)
+
+    get_outputs = []
+    for experiment_id in (exp_id, uc_exp_id):
+        result = CliRunner().invoke(
+            cli,
+            ["experiments", "get", "--experiment-id", experiment_id, "--output", "json"],
+            catch_exceptions=False,
+        )
+        assert result.exit_code == 0
+        get_outputs.append(json.loads(result.stdout))
+
+    assert search_output == {"experiments": get_outputs}
+    assert [exp["trace_location"] for exp in get_outputs] == [
+        None,
+        {"catalog_name": "catalog", "schema_name": "schema", "table_prefix": "prefix"},
+    ]
+
+
+def test_experiments_search_json_empty():
+    result = CliRunner().invoke(
+        cli,
+        ["experiments", "search", "--filter-string", "name = 'missing'", "--output", "json"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    assert json.loads(result.stdout) == {"experiments": []}
 
 
 def test_server_with_env_file(tmp_path):

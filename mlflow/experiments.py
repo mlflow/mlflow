@@ -1,11 +1,12 @@
 import json
 import os
 import re
+from typing import Any, Literal
 
 import click
 
 import mlflow
-from mlflow.entities import ExperimentTag, ViewType
+from mlflow.entities import Experiment, ExperimentTag, ViewType
 from mlflow.exceptions import MlflowException
 from mlflow.mcp.decorator import mlflow_mcp
 from mlflow.protos import databricks_pb2
@@ -26,6 +27,13 @@ _CSV_FORMULA_PREFIXES = ("=", "+", "-", "@")
 _CSV_FORMULA_CONTROL_PREFIXES = ("\t", "\r")
 # A plain number such as "-0.01" is read as a number rather than a formula, so leave it unchanged.
 _CSV_NUMERIC_PATTERN = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+
+
+def _experiment_to_dict(experiment: Experiment) -> dict[str, Any]:
+    result = dict(experiment)
+    if experiment.trace_location is not None:
+        result["trace_location"] = experiment.trace_location.to_dict()
+    return result
 
 
 def _validate_max_results(ctx, param, value):
@@ -244,12 +252,63 @@ def update_experiment(
     callback=_validate_max_results,
     help="Maximum number of experiments to return. If not provided, returns all experiments.",
 )
-def search_experiments(view, max_results):
+@click.option(
+    "--filter-string",
+    type=click.STRING,
+    help="Filter string (e.g., \"name LIKE 'prod-%' AND tags.team = 'nlp'\").",
+)
+@click.option(
+    "--order-by",
+    type=click.STRING,
+    help="Comma-separated list of columns to order by (e.g., 'creation_time DESC, name ASC'). "
+    "If not provided, the table is sorted by experiment ID and JSON output lists the most "
+    "recently updated experiments first.",
+)
+@click.option(
+    "--output",
+    type=click.Choice(["table", "json"]),
+    default="table",
+    help="Output format: 'table' (default) or 'json'.",
+)
+def search_experiments(
+    view: str,
+    max_results: int | None,
+    filter_string: str | None,
+    order_by: str | None,
+    output: Literal["table", "json"],
+) -> None:
     """
     Search for experiments in the configured tracking server.
+
+    \b
+    Examples:
+    # List all active experiments
+    mlflow experiments search
+
+    \b
+    # Filter by name and tag, most recently updated first
+    mlflow experiments search \\
+        --filter-string "name LIKE 'prod-%' AND tags.team = 'nlp'" \\
+        --order-by "last_update_time DESC"
+
+    \b
+    # Output as JSON
+    mlflow experiments search --output json
     """
     view_type = ViewType.from_string(view) if view else ViewType.ACTIVE_ONLY
-    experiments = mlflow.search_experiments(view_type=view_type, max_results=max_results)
+    order_by_list = [o.strip() for o in order_by.split(",")] if order_by else None
+    experiments = mlflow.search_experiments(
+        view_type=view_type,
+        max_results=max_results,
+        filter_string=filter_string,
+        order_by=order_by_list,
+    )
+
+    if output == "json":
+        result = {"experiments": [_experiment_to_dict(exp) for exp in experiments]}
+        click.echo(json.dumps(result, indent=2))
+        return
+
     table = [
         [
             exp.experiment_id,
@@ -260,7 +319,9 @@ def search_experiments(view, max_results):
         ]
         for exp in experiments
     ]
-    click.echo(_create_table(sorted(table), headers=["Experiment Id", "Name", "Artifact Location"]))
+    if not order_by_list:
+        table.sort()
+    click.echo(_create_table(table, headers=["Experiment Id", "Name", "Artifact Location"]))
 
 
 @commands.command("get")
@@ -328,8 +389,7 @@ def get_experiment(experiment_id, experiment_name, output):
             )
 
     if output == "json":
-        experiment_dict = dict(experiment)
-        click.echo(json.dumps(experiment_dict, indent=2))
+        click.echo(json.dumps(_experiment_to_dict(experiment), indent=2))
     elif output == "table":
         table_data = [
             ["Experiment ID", experiment.experiment_id],
