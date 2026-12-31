@@ -152,7 +152,8 @@ def _labeled_traces(
                 filter_string=f,
                 # The fallback search also matches unlabeled traces, so it skips their spans.
                 include_spans=len(filters) == 2,
-                max_results=SEARCH_TRACES_DEFAULT_MAX_RESULTS,
+                # The server filter returns only labeled traces, so fetch just the requested size.
+                max_results=size if len(filters) == 2 else SEARCH_TRACES_DEFAULT_MAX_RESULTS,
                 page_token=token,
             )
 

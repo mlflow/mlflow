@@ -206,6 +206,24 @@ def test_labeled_traces_fall_back_when_server_rejects_feedback_filter(experiment
     ]
 
 
+def test_labeled_traces_request_only_the_page_size_from_the_server_filter(experiment, monkeypatch):
+    _register_scorer(experiment)
+    for index in range(3, 13):
+        _trace(index, human="YES", tag="keep")
+    search = MlflowClient.search_traces
+    page_sizes = []
+
+    def record_page_size(self, *args, **kwargs):
+        page_sizes.append(kwargs["max_results"])
+        return search(self, *args, **kwargs)
+
+    monkeypatch.setattr(MlflowClient, "search_traces", record_page_size)
+    traces = _labeled_traces(experiment_id=experiment, scorer_name="quality", max_traces=4)
+    assert len(traces) == 4
+    assert all(t.data.spans for t in traces)
+    assert page_sizes == [4]
+
+
 def test_labeled_traces_reraise_other_search_errors(experiment, monkeypatch):
     monkeypatch.setattr(
         MlflowClient, "search_traces", mock.Mock(side_effect=MlflowException("boom"))
