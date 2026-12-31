@@ -5,6 +5,7 @@ Reference: https://opentelemetry.io/docs/specs/semconv/registry/attributes/gen-a
 """
 
 import json
+from collections.abc import Mapping
 from typing import Any
 
 from mlflow.entities.span import SpanType
@@ -49,8 +50,15 @@ class GenAiTranslator(OtelSchemaTranslator):
 
     # Input/Output attribute keys from OTEL GenAI semantic conventions
     # Reference: https://opentelemetry.io/docs/specs/semconv/registry/attributes/gen-ai/#gen-ai-input-messages
-    INPUT_VALUE_KEYS = ["gen_ai.input.messages", "gen_ai.tool.call.arguments"]
+    INPUT_MESSAGES_KEY = "gen_ai.input.messages"
+    INPUT_VALUE_KEYS = [INPUT_MESSAGES_KEY, "gen_ai.tool.call.arguments"]
     OUTPUT_VALUE_KEYS = ["gen_ai.output.messages", "gen_ai.tool.call.result"]
+    # Pre-1.28 keys, still sent by older OpenLLMetry and Datadog senders. The caller reads them
+    # only after every other translator and event source, so they never hide richer inputs.
+    LEGACY_INPUT_VALUE_KEYS = ["gen_ai.prompt"]
+    LEGACY_OUTPUT_VALUE_KEYS = ["gen_ai.completion"]
+    # Reference: https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/registry/attributes/gen-ai.md#gen-ai-system-instructions
+    SYSTEM_INSTRUCTIONS_KEY = "gen_ai.system_instructions"
 
     # Model name attribute keys from OTEL GenAI semantic conventions
     # Reference: https://opentelemetry.io/docs/specs/semconv/gen-ai/gen-ai-spans/
@@ -58,10 +66,86 @@ class GenAiTranslator(OtelSchemaTranslator):
     LLM_PROVIDER_KEY = "gen_ai.provider.name"
     TOOL_DEFINITION_KEYS = ["gen_ai.tool.definitions"]
 
+    # Breakdowns of the input/output token totals. They are stored in the usage dict under the
+    # attribute name without the `gen_ai.usage.` prefix, e.g. `reasoning_output_tokens`.
+    USAGE_DETAIL_KEYS = [
+        "gen_ai.usage.reasoning.output_tokens",
+        *(
+            f"gen_ai.usage.{modality}.{kind}"
+            for modality in ("text", "image", "audio")
+            for kind in ("input_tokens", "output_tokens", "cache_read.input_tokens")
+        ),
+    ]
+    # Not in the spec, but sent by instrumentations that price the call themselves (USD).
+    COST_KEY = "gen_ai.usage.cost"
+
     def get_cache_creation_input_tokens(self, attributes: dict[str, Any]) -> int | None:
         if (value := super().get_cache_creation_input_tokens(attributes)) is not None:
             return value
         return attributes.get(self._LEGACY_CACHE_CREATION_INPUT_TOKEN_KEY)
+
+    def get_input_value(self, attributes: dict[str, Any]) -> Any:
+        """
+        Get input messages, with `gen_ai.system_instructions` prepended as a system message.
+
+        The spec records system instructions separately from `gen_ai.input.messages`, so
+        without merging them the system prompt would be missing from the span inputs. They are
+        merged only into a non-empty message list; otherwise other input sources are tried, and
+        `get_system_instructions_input` is the caller's last resort.
+        """
+        messages = self._decode_json_value(attributes.get(self.INPUT_MESSAGES_KEY))
+        system = self._get_system_instructions(attributes)
+        if not (system and isinstance(messages, list) and messages):
+            return super().get_input_value(attributes)
+        first = messages[0]
+        if not (isinstance(first, dict) and first.get("role") == "system"):
+            messages = [{"role": "system", "parts": system}, *messages]
+        return json.dumps(messages)
+
+    def get_system_instructions_input(self, attributes: Mapping[str, Any]) -> str | None:
+        """Get `gen_ai.system_instructions` alone as a single system message."""
+        if system := self._get_system_instructions(attributes):
+            return json.dumps([{"role": "system", "parts": system}])
+        return None
+
+    def _get_system_instructions(self, attributes: Mapping[str, Any]) -> list[Any] | None:
+        system = self._decode_json_value(attributes.get(self.SYSTEM_INSTRUCTIONS_KEY))
+        if isinstance(system, str) and system:
+            return [{"type": "text", "content": system}]
+        if isinstance(system, list) and system:
+            return system
+        return None
+
+    def get_tool_definitions(self, attributes: Mapping[str, Any]) -> Any:
+        """
+        Get tool definitions in the nested OpenAI shape that `mlflow.chat.tools` uses.
+
+        The spec records flat definitions (`{"type": "function", "name": ...}`), which are
+        nested under `function`; definitions already in the nested shape pass through.
+        """
+        tools = super().get_tool_definitions(attributes)
+        decoded = self._decode_json_value(tools)
+        if not isinstance(decoded, list):
+            return tools
+        return json.dumps([self._to_openai_tool(tool) for tool in decoded])
+
+    @staticmethod
+    def _to_openai_tool(tool: Any) -> Any:
+        # Provider-hosted tools such as `{"type": "web_search"}` keep their own shape.
+        if (
+            not isinstance(tool, dict)
+            or "function" in tool
+            or "name" not in tool
+            or tool.get("type", "function") != "function"
+        ):
+            return tool
+        function = {k: tool[k] for k in ("name", "description", "parameters") if k in tool}
+        return {"type": "function", "function": function}
+
+    def _get_tool_calls(self, attributes: Mapping[str, Any]) -> list[Any] | None:
+        # Malformed tool calls are dropped rather than passed through to the chat view.
+        tool_calls = self._decode_json_value(attributes.get("tool_calls"))
+        return tool_calls if isinstance(tool_calls, list) and tool_calls else None
 
     def _decode_json_value(self, value: Any) -> Any:
         """Decode JSON-serialized string values."""
@@ -81,7 +165,8 @@ class GenAiTranslator(OtelSchemaTranslator):
         GenAI semantic convention events for LLM messages:
         - gen_ai.system.message
         - gen_ai.user.message
-        - gen_ai.assistant.message
+        - gen_ai.assistant.message (including `tool_calls`)
+        - gen_ai.tool.message
 
         Args:
             events: List of span events
@@ -105,11 +190,20 @@ class GenAiTranslator(OtelSchemaTranslator):
                     messages.append({"role": "user", "content": self._decode_json_value(content)})
 
             elif event_name == "gen_ai.assistant.message":
+                content = event_attrs.get("content")
+                tool_calls = self._get_tool_calls(event_attrs)
+                if content or tool_calls:
+                    message = {"role": "assistant", "content": self._decode_json_value(content)}
+                    if tool_calls:
+                        message["tool_calls"] = tool_calls
+                    messages.append(message)
+
+            elif event_name == "gen_ai.tool.message":
                 if content := event_attrs.get("content"):
-                    messages.append({
-                        "role": "assistant",
-                        "content": self._decode_json_value(content),
-                    })
+                    message = {"role": "tool", "content": self._decode_json_value(content)}
+                    if tool_call_id := event_attrs.get("id"):
+                        message["tool_call_id"] = self._decode_json_value(tool_call_id)
+                    messages.append(message)
 
         return json.dumps(messages) if messages else None
 
@@ -136,11 +230,23 @@ class GenAiTranslator(OtelSchemaTranslator):
             event_attrs = event.get("attributes", {})
 
             if event_name == "gen_ai.choice":
-                if content := event_attrs.get("content"):
-                    role = event_attrs.get("role", "assistant")
-                    messages.append({
+                # The deprecated spec nests the content and tool calls under `message`, while
+                # some instrumentations put them directly on the event.
+                body = self._decode_json_value(event_attrs.get("message"))
+                if not isinstance(body, dict):
+                    body = event_attrs
+                content = body.get("content")
+                tool_calls = self._get_tool_calls(body)
+                if content or tool_calls:
+                    role = body.get("role") or event_attrs.get("role", "assistant")
+                    message = {
                         "role": self._decode_json_value(role),
                         "content": self._decode_json_value(content),
-                    })
+                    }
+                    if tool_calls:
+                        message["tool_calls"] = tool_calls
+                    if finish_reason := event_attrs.get("finish_reason"):
+                        message["finish_reason"] = self._decode_json_value(finish_reason)
+                    messages.append(message)
 
         return json.dumps(messages) if messages else None
