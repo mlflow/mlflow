@@ -185,11 +185,20 @@ def windows(monkeypatch):
         ("file:////fileserver/share/mlruns", {("unc", "fileserver", None)}),
         ("file://localhost.example.com/share", {("unc", "localhost.example.com", None)}),
         ("\\\\\\share\\mlruns", {("malformed", "", None)}),
-        ("\\\\?\\UNC\\fileserver\\share", {("malformed", "?", None)}),
+        (r"\\?\UNC\FileServer\share", {("unc", "fileserver", None)}),
+        (r"\\?\unc\fileserver\share/0", {("unc", "fileserver", None)}),
+        (r"\\?\UNC\fileserver\..\example.com\share", {("malformed", "?", None)}),
+        ("//?/UNC/fileserver/../example.com/share", {("malformed", "?", None)}),
+        (r"\\?\UNC\\example.com\share", {("malformed", "", None)}),
+        (r"\\?\UNC", {("malformed", "", None)}),
+        (r"\\?\C:\mlruns", {("malformed", "?", None)}),
         ("\\\\.\\pipe\\name", {("malformed", ".", None)}),
         ("\\??\\UNC\\fileserver\\share", {("malformed", "??", None)}),
         ("/??/UNC/fileserver/share", {("malformed", "??", None)}),
         ("file:///%3F%3F/UNC/fileserver/share", {("malformed", "??", None)}),
+        ("file:///a/../%3F%3F/UNC/fileserver/share", {("malformed", "??", None)}),
+        ("/a/..//??/UNC/fileserver/share", {("malformed", "??", None)}),
+        (r"\.\??\UNC\fileserver\share", {("malformed", "??", None)}),
         ("C:\\mlruns", None),
         ("C:/mlruns", None),
         ("file:///C:/mlruns", None),
@@ -233,7 +242,8 @@ def test_unc_paths_on_trusted_host_are_accepted(windows, monkeypatch, uri):
         "//example.com/share/mlruns",
         "file://example.com/share/mlruns",
         "file:////example.com/share/mlruns",
-        "\\\\?\\UNC\\fileserver\\share\\mlruns",
+        "\\\\?\\UNC\\example.com\\share\\mlruns",
+        "\\\\?\\UNC\\fileserver\\..\\example.com\\share",
         "\\??\\UNC\\fileserver\\share\\mlruns",
         "file:///%3F%3F/UNC/example.com/share",
     ],
@@ -258,6 +268,13 @@ def test_unc_paths_on_other_hosts_are_rejected(windows, monkeypatch, uri):
 def test_device_path_root_does_not_trust_other_hosts(windows, monkeypatch, env_var, root, uri):
     monkeypatch.setenv(env_var, root)
     assert rejected_host_addressed_scheme(uri) == "unc"
+
+
+@pytest.mark.parametrize("root", [r"\\fileserver\share", r"\\?\UNC\fileserver\share"])
+@pytest.mark.parametrize("uri", [r"\\fileserver\share/0", r"\\?\UNC\fileserver\share/0"])
+def test_extended_length_unc_path_matches_plain_unc_path(windows, monkeypatch, root, uri):
+    monkeypatch.setenv(_SERVER_ARTIFACT_ROOT_ENV_VAR, root)
+    assert rejected_host_addressed_scheme(uri) is None
 
 
 @pytest.mark.parametrize(

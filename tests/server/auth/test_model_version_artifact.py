@@ -18,6 +18,7 @@ from mlflow.entities.model_registry import ModelVersion
 from mlflow.environment_variables import MLFLOW_ALLOW_FILE_STORE, MLFLOW_FLASK_SERVER_SECRET_KEY
 from mlflow.exceptions import MlflowException
 from mlflow.server import auth as auth_module
+from mlflow.server.constants import ARTIFACT_ROOT_ENV_VAR
 from mlflow.store._unity_catalog.registry.rest_store import UcModelRegistryStore
 from mlflow.store._unity_catalog.registry.uc_oss_rest_store import UnityCatalogOssStore
 from mlflow.store.model_registry.file_store import FileStore
@@ -743,3 +744,20 @@ def test_registry_failure_is_not_reported_as_a_refusal():
 )
 def test_is_uri_within_artifact_root(uri, root, expected):
     assert auth_module._is_uri_within_artifact_root(uri, root) is expected
+
+
+@pytest.mark.parametrize(
+    ("uri", "root"),
+    [
+        ("//example.com/share/x", "file:///C:/mlruns/1"),
+        ("file:////example.com/share/x", "file:///C:/mlruns/1"),
+        ("file:///C:/mlruns/1/x", "//example.com/share"),
+    ],
+)
+def test_untrusted_unc_path_is_not_resolved(monkeypatch, uri, root):
+    monkeypatch.setenv(ARTIFACT_ROOT_ENV_VAR, "file:///C:/mlruns")
+    monkeypatch.setattr("mlflow.store.artifact.host_policy.is_windows", lambda: True)
+    monkeypatch.setattr("mlflow.utils.file_utils.is_windows", lambda: True)
+    with mock.patch.object(auth_module.pathlib.Path, "resolve") as mock_resolve:
+        assert not auth_module._is_uri_within_artifact_root(uri, root)
+    mock_resolve.assert_not_called()

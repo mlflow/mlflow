@@ -19,6 +19,7 @@ its backslash form) makes the local artifact repository open a network share on 
 policy treats it as host-addressed too, under the name ``unc``.
 """
 
+import ntpath
 import os
 import re
 import urllib.parse
@@ -73,8 +74,8 @@ _DEFAULT_PORTS: dict[str, tuple[int, ...]] = {
 }
 _MALFORMED = "malformed"
 _UNC_SCHEME = "unc"
-# An empty host is malformed, and `?` and `.` start device paths (`\\?\C:\...`), which can wrap a
-# UNC path to any host (`\\?\UNC\host\share`).
+# An empty host is malformed, and `?` and `.` start device paths (`\\?\C:\...`). The only device
+# path that identifies a host is `\\?\UNC\host\share`, the extended-length form of a UNC path.
 _INVALID_UNC_HOSTS = frozenset({"", "?", "."})
 
 Target = tuple[str, str, int | None]
@@ -117,12 +118,16 @@ def _windows_unc_targets(uri: str) -> frozenset[Target] | None:
     # converts to a UNC path (`//host/share`, `file://host/share`, `file:////host/share`, ...)
     # is covered. Windows accepts either separator.
     path = local_file_uri_to_path(uri).replace("/", "\\")
-    # `\??\` is equivalent to the `\\?\` device prefix, so it can also wrap a UNC path.
-    if path.startswith("\\??\\"):
+    # `\??\` is equivalent to the `\\?\` device prefix, so it can also wrap a UNC path. Opening the
+    # path normalizes it first, so `\a\..\??\` has the same prefix.
+    if ntpath.normpath(path).startswith("\\??\\"):
         return frozenset({(_MALFORMED, "??", None)})
     if not path.startswith("\\\\"):
         return None
-    hostname = path[2:].split("\\", 1)[0].lower()
+    hostname, *segments = path[2:].lower().split("\\")
+    # `..` could climb over the host of an extended-length path, so such a path stays malformed.
+    if hostname == "?" and segments[:1] == ["unc"] and ".." not in segments:
+        hostname = segments[1] if len(segments) > 1 else ""
     if hostname in _INVALID_UNC_HOSTS:
         return frozenset({(_MALFORMED, hostname, None)})
     return frozenset({(_UNC_SCHEME, hostname, None)})
