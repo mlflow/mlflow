@@ -111,6 +111,11 @@ jobs:
         run: |
           uv run --no-project dev/check_function_signatures.py --base-revision HEAD^1
 
+      - name: Check mock assertions
+        if: matrix.os == 'ubuntu-24.04' && github.event_name == 'pull_request'
+        run: |
+          uv run --no-project dev/check_mock_assertions.py --base-revision HEAD^1
+
       - name: Check whitespace-only changes
         if: matrix.os == 'ubuntu-24.04' && github.event_name == 'pull_request'
         env:
