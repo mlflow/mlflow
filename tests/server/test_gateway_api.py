@@ -11,6 +11,7 @@ from typing import Any
 from unittest import mock
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import anyio
 import httpx
 import numpy as np
 import pytest
@@ -2085,15 +2086,23 @@ async def test_disconnect_skips_queued_calls(store: SqlAlchemyStore, use_judge):
     release = threading.Event()
     loop = asyncio.get_running_loop()
     run_in_executor = loop.run_in_executor
+    judge_threads = anyio.CapacityLimiter(1)
 
     def submit(executor, func, *args):
         future = run_in_executor(pool, func, *args)
         messages.put_nowait({"type": "http.disconnect"})
         return future
 
+    @contextlib.asynccontextmanager
+    async def queued_judge_thread():
+        messages.put_nowait({"type": "http.disconnect"})
+        async with judge_threads:
+            yield
+
     with (
         ThreadPoolExecutor(max_workers=1, thread_name_prefix="gateway-test") as pool,
         patch.object(loop, "run_in_executor", new=submit),
+        patch("mlflow.gateway.guardrails._judge_threads", return_value=queued_judge_thread()),
         patch(
             "mlflow.server.gateway_api.load_guardrails", return_value=[guard] if use_judge else []
         ),
@@ -2101,11 +2110,13 @@ async def test_disconnect_skips_queued_calls(store: SqlAlchemyStore, use_judge):
     ):
         # The gateway must handle the disconnect while the only worker is still busy.
         pool.submit(release.wait)
+        judge_threads.acquire_on_behalf_of_nowait(release)
         task = asyncio.create_task(invocations(endpoint.name, request))
         try:
             done, _ = await asyncio.wait({task}, timeout=5)
         finally:
             release.set()
+            judge_threads.release_on_behalf_of(release)
         with pytest.raises(HTTPException, match="Client disconnected") as exc:
             await task
 

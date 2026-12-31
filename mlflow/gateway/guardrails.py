@@ -195,6 +195,7 @@ class JudgeGuardrail(Guardrail):
         host_header: ``Host`` header of the request being guarded, sent on the sanitization
             call so the server's Host allowlist and TLS certificate apply as they did to that
             request.
+        depth: Number of guardrail judges above the request being guarded.
     """
 
     def __init__(
@@ -207,6 +208,7 @@ class JudgeGuardrail(Guardrail):
         action_endpoint_name: str | None = None,
         gateway_uri: str | None = None,
         host_header: str | None = None,
+        depth: int = 0,
     ) -> None:
         self.scorer = scorer
         self.stage = stage
@@ -216,6 +218,7 @@ class JudgeGuardrail(Guardrail):
         self.action_endpoint_name = action_endpoint_name
         self.gateway_uri = gateway_uri
         self.host_header = host_header
+        self.depth = depth
 
     def _invoke_judge(
         self,
@@ -231,7 +234,7 @@ class JudgeGuardrail(Guardrail):
             kwargs["outputs"] = outputs
         # A judge on a gateway:/ model calls that endpoint over HTTP, which traces the call
         # under its own tracing mode (see `_sanitize` for why exclusion isn't propagated).
-        with server_gateway_uri(self.gateway_uri, auth_headers):
+        with server_gateway_uri(self.gateway_uri, auth_headers, guardrail_depth=self.depth + 1):
             return self.scorer(**kwargs)
 
     async def _invoke_untraced_judge(
@@ -543,6 +546,7 @@ class JudgeGuardrail(Guardrail):
         *,
         gateway_uri: str | None = None,
         host_header: str | None = None,
+        depth: int = 0,
     ) -> JudgeGuardrail:
         """Convert a ``GatewayGuardrail`` entity into a callable ``JudgeGuardrail``.
 
@@ -555,6 +559,7 @@ class JudgeGuardrail(Guardrail):
                 judge models and, with ``entity.action_endpoint_name``, by sanitization.
             host_header: ``Host`` header of the request being guarded, sent on the
                 sanitization call.
+            depth: Number of guardrail judges above the request being guarded.
 
         Returns:
             A ``JudgeGuardrail`` ready to process requests/responses.
@@ -579,4 +584,5 @@ class JudgeGuardrail(Guardrail):
             action_endpoint_name=entity.action_endpoint_name,
             gateway_uri=gateway_uri,
             host_header=host_header,
+            depth=depth,
         )

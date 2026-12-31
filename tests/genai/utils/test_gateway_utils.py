@@ -4,7 +4,11 @@ from unittest import mock
 import pytest
 
 from mlflow.exceptions import MlflowException
-from mlflow.gateway.constants import MLFLOW_GATEWAY_CALLER_HEADER, GatewayCaller
+from mlflow.gateway.constants import (
+    MLFLOW_GATEWAY_CALLER_HEADER,
+    MLFLOW_GATEWAY_GUARDRAIL_DEPTH_HEADER,
+    GatewayCaller,
+)
 from mlflow.genai.utils.gateway_utils import (
     GatewayLiteLLMConfig,
     _resolve_gateway_uri,
@@ -236,3 +240,14 @@ def test_server_credentials_take_precedence_over_caller_auth_headers(monkeypatch
 
     encoded = base64.b64encode(b"alice:secret123").decode("ascii")
     assert config.extra_headers == {"Authorization": f"Basic {encoded}"}
+
+
+def test_get_gateway_caller_headers_sends_guardrail_depth_set_by_server_gateway_uri():
+    with server_gateway_uri("http://127.0.0.1:5000", guardrail_depth=2):
+        assert get_gateway_caller_headers(default=GatewayCaller.JUDGE) == {
+            MLFLOW_GATEWAY_CALLER_HEADER: "judge",
+            MLFLOW_GATEWAY_GUARDRAIL_DEPTH_HEADER: "2",
+        }
+    with server_gateway_uri("http://127.0.0.1:5000"):
+        assert get_gateway_caller_headers() == {}
+    assert get_gateway_caller_headers() == {}
