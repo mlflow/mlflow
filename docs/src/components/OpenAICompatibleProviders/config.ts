@@ -35,6 +35,13 @@ export const OPENAI_COMPATIBLE_PROVIDERS: OpenAICompatibleProvider[] = [
     sampleModel: 'deepseek-chat',
   },
   {
+    id: 'inference',
+    name: 'Inference.net',
+    baseUrl: 'https://api.inference.net/v1',
+    apiKeyPlaceholder: '<your_inference_api_key>',
+    sampleModel: 'deepseek-v4.1-flash-1017',
+  },
+  {
     id: 'moonshot',
     name: 'Moonshot AI',
     displayName: 'Kimi (Moonshot AI)',

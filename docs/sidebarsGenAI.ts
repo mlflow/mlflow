@@ -480,6 +480,11 @@ const sidebarsGenAI: SidebarsConfig = {
                 },
                 {
                   type: 'doc',
+                  id: 'tracing/integrations/listing/inference',
+                  label: 'Inference.net',
+                },
+                {
+                  type: 'doc',
                   id: 'tracing/integrations/listing/moonshot',
                   label: 'Kimi (Moonshot AI)',
                 },
