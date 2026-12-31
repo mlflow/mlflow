@@ -73,11 +73,27 @@ def test_set_agent_does_not_retag_genai_experiment():
     [
         {},
         {"name": "agent", "experiment_id": "1"},
+        {"name": "agent", "agent_id": "1"},
+        {"experiment_id": "1", "agent_id": "1"},
     ],
 )
-def test_set_agent_requires_exactly_one_of_name_and_experiment_id(kwargs):
-    with pytest.raises(MlflowException, match="exactly one of: `name` or `experiment_id`"):
+def test_set_agent_requires_exactly_one_identifier(kwargs):
+    with pytest.raises(
+        MlflowException, match="exactly one of: `name`, `experiment_id` or `agent_id`"
+    ):
         mlflow.set_agent(**kwargs)
+
+
+def test_set_agent_with_agent_id():
+    experiment_id = mlflow.create_experiment("agent")
+
+    mlflow.set_agent(agent_id=experiment_id)
+
+    assert _get_experiment_id() == experiment_id
+    assert (
+        mlflow.get_experiment(experiment_id).tags[MLFLOW_EXPERIMENT_KIND]
+        == ExperimentKind.GENAI_DEVELOPMENT
+    )
 
 
 @pytest.mark.usefixtures("databricks_uri")
