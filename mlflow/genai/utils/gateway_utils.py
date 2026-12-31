@@ -9,7 +9,11 @@ import requests
 
 from mlflow.environment_variables import MLFLOW_GATEWAY_URI
 from mlflow.exceptions import MlflowException
-from mlflow.gateway.constants import MLFLOW_GATEWAY_CALLER_HEADER, GatewayCaller
+from mlflow.gateway.constants import (
+    MLFLOW_GATEWAY_CALLER_HEADER,
+    MLFLOW_GATEWAY_GUARDRAIL_DEPTH_HEADER,
+    GatewayCaller,
+)
 from mlflow.tracking import get_tracking_uri
 from mlflow.utils.credentials import read_mlflow_creds
 from mlflow.utils.uri import append_to_uri_path, is_http_uri
@@ -23,6 +27,10 @@ _server_gateway_uri: ContextVar[str | None] = ContextVar("_server_gateway_uri", 
 _server_gateway_auth_headers: ContextVar[dict[str, str] | None] = ContextVar(
     "_server_gateway_auth_headers", default=None
 )
+
+# Number of guardrail judges above the calls made in this context, which the server uses to stop
+# guardrails whose judges call each other's endpoints in a cycle.
+_guardrail_depth: ContextVar[int | None] = ContextVar("_guardrail_depth", default=None)
 
 # The built-in feature that owns the LLM calls made in this context. Features set it around the
 # calls themselves rather than at their entry point, because they fan calls out to worker threads,
@@ -170,7 +178,11 @@ def get_server_gateway_request_auth() -> requests.auth.AuthBase | None:
 
 
 @contextmanager
-def server_gateway_uri(uri: str | None, auth_headers: dict[str, str] | None = None):
+def server_gateway_uri(
+    uri: str | None,
+    auth_headers: dict[str, str] | None = None,
+    guardrail_depth: int | None = None,
+):
     """
     Route ``gateway:/`` model calls made in this context to the MLflow server at ``uri``.
 
@@ -178,12 +190,16 @@ def server_gateway_uri(uri: str | None, auth_headers: dict[str, str] | None = No
         uri: URL at which the server reaches itself.
         auth_headers: Credential headers (lowercase names) of the request being handled. Calls to
             ``uri`` present them unless the server has MLflow credentials of its own.
+        guardrail_depth: Guardrail nesting depth sent on the calls, when they are made by a
+            guardrail judge.
     """
     uri_token = _server_gateway_uri.set(uri)
     headers_token = _server_gateway_auth_headers.set(auth_headers)
+    depth_token = _guardrail_depth.set(guardrail_depth)
     try:
         yield
     finally:
+        _guardrail_depth.reset(depth_token)
         _server_gateway_auth_headers.reset(headers_token)
         _server_gateway_uri.reset(uri_token)
 
@@ -207,7 +223,13 @@ def gateway_caller(caller: GatewayCaller | None):
 
 
 def get_gateway_caller_headers(default: GatewayCaller | None = None) -> dict[str, str]:
-    """The caller header for the feature set by ``gateway_caller``, or for ``default``."""
+    """
+    The caller header for the feature set by ``gateway_caller``, or for ``default``, and the
+    guardrail depth set by ``server_gateway_uri``.
+    """
+    headers = {}
     if caller := _gateway_caller.get() or default:
-        return {MLFLOW_GATEWAY_CALLER_HEADER: caller.value}
-    return {}
+        headers[MLFLOW_GATEWAY_CALLER_HEADER] = caller.value
+    if (depth := _guardrail_depth.get()) is not None:
+        headers[MLFLOW_GATEWAY_GUARDRAIL_DEPTH_HEADER] = str(depth)
+    return headers

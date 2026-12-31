@@ -8,6 +8,8 @@ from contextvars import ContextVar
 from typing import Any, AsyncGenerator, TypeVar
 from urllib.parse import unquote, urlparse, urlunparse
 
+import anyio
+
 from mlflow.environment_variables import MLFLOW_GATEWAY_ROUTE_TIMEOUT_SECONDS
 from mlflow.gateway.constants import MLFLOW_GATEWAY_AUTH_HEADER
 from mlflow.utils.uri import append_to_uri_path
@@ -46,9 +48,16 @@ SUPPORTED_ACCEPT_ENCODING = "gzip, deflate, identity"
 
 
 async def run_tracked_call_in_thread(
-    call: Callable[[], _T], *, on_cancel: Callable[[_T | None], None] | None = None
+    call: Callable[[], _T],
+    *,
+    on_cancel: Callable[[_T | None], None] | None = None,
+    limiter: anyio.CapacityLimiter | None = None,
 ) -> _T:
-    """Skip queued calls on cancellation, but let running calls finish recording usage."""
+    """Skip queued calls on cancellation, but let running calls finish recording usage.
+
+    The call runs in asyncio's default thread pool, or in an AnyIO worker thread when
+    ``limiter`` is given.
+    """
     lock = threading.Lock()
     started = False
     cancelled = False
@@ -62,7 +71,10 @@ async def run_tracked_call_in_thread(
             started = True
         return call()
 
-    task = asyncio.create_task(asyncio.to_thread(run))
+    if limiter is None:
+        task = asyncio.create_task(asyncio.to_thread(run))
+    else:
+        task = asyncio.create_task(anyio.to_thread.run_sync(run, limiter=limiter))
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:

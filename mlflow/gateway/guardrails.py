@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import abc
 import asyncio
+import functools
 import json
 import logging
+import math
 import urllib.parse
 from contextlib import contextmanager, nullcontext
 from typing import TYPE_CHECKING, Any
 
 import aiohttp
+import anyio
 from fastapi import HTTPException
 from packaging.version import Version
 
@@ -21,6 +24,7 @@ from mlflow.entities.gateway_guardrail import (
     GuardrailStage,
 )
 from mlflow.exceptions import MlflowException
+from mlflow.gateway.constants import MLFLOW_GATEWAY_GUARDRAIL_DEPTH_HEADER
 from mlflow.gateway.providers.utils import run_tracked_call_in_thread, send_request
 from mlflow.genai.judges.utils import CategoricalRating
 from mlflow.genai.utils.gateway_utils import server_gateway_uri
@@ -36,6 +40,16 @@ _logger = logging.getLogger(__name__)
 # In practice scorers return bool or str (e.g. "yes"/"no"), but Feedback and
 # list[Feedback] are also supported for richer structured output.
 ScorerResult = bool | str | Feedback | list[Feedback]
+
+
+# A ``gateway:/`` judge blocks its thread on an HTTP call back into this server, and serving
+# that call can need asyncio's default thread pool (authentication, DNS). A judge whose
+# endpoint has a guardrail of its own waits for another judge thread, so any cap on judge
+# threads can deadlock the worker; the cost is one thread per in-flight guarded request.
+@functools.cache
+def _judge_threads() -> anyio.CapacityLimiter:
+    return anyio.CapacityLimiter(math.inf)
+
 
 # Header added to internal sanitization requests so the gateway can skip guardrails
 # on the call, preventing recursive guardrail execution loops.
@@ -182,6 +196,7 @@ class JudgeGuardrail(Guardrail):
         host_header: ``Host`` header of the request being guarded, sent on the sanitization
             call so the server's Host allowlist and TLS certificate apply as they did to that
             request.
+        depth: Number of guardrail judges above the request being guarded.
     """
 
     def __init__(
@@ -194,6 +209,7 @@ class JudgeGuardrail(Guardrail):
         action_endpoint_name: str | None = None,
         gateway_uri: str | None = None,
         host_header: str | None = None,
+        depth: int = 0,
     ) -> None:
         self.scorer = scorer
         self.stage = stage
@@ -203,6 +219,7 @@ class JudgeGuardrail(Guardrail):
         self.action_endpoint_name = action_endpoint_name
         self.gateway_uri = gateway_uri
         self.host_header = host_header
+        self.depth = depth
 
     def _invoke_judge(
         self,
@@ -218,8 +235,21 @@ class JudgeGuardrail(Guardrail):
             kwargs["outputs"] = outputs
         # A judge on a gateway:/ model calls that endpoint over HTTP, which traces the call
         # under its own tracing mode (see `_sanitize` for why exclusion isn't propagated).
-        with server_gateway_uri(self.gateway_uri, auth_headers):
+        with server_gateway_uri(self.gateway_uri, auth_headers, guardrail_depth=self.depth + 1):
             return self.scorer(**kwargs)
+
+    async def _invoke_untraced_judge(
+        self,
+        inputs: dict[str, Any],
+        outputs: dict[str, Any] | None = None,
+        auth_headers: dict[str, str] | None = None,
+    ) -> ScorerResult:
+        call = functools.partial(
+            self._invoke_judge, inputs=inputs, outputs=outputs, auth_headers=auth_headers
+        )
+        # AnyIO shields a direct await in a cancel scope until the thread finishes (seen on
+        # 3.6.2, 4.0.0 and 4.16); the wrapping task returns at once, as asyncio.to_thread did.
+        return await asyncio.create_task(anyio.to_thread.run_sync(call, limiter=_judge_threads()))
 
     async def _invoke_traced_judge(
         self,
@@ -231,7 +261,8 @@ class JudgeGuardrail(Guardrail):
             result = await run_tracked_call_in_thread(
                 lambda: self._invoke_judge(
                     inputs=inputs, outputs=outputs, auth_headers=auth_headers
-                )
+                ),
+                limiter=_judge_threads(),
             )
             passed = self._is_passing(result)
             span.set_outputs({"passed": passed, "rationale": self._get_rationale(result)})
@@ -363,6 +394,7 @@ class JudgeGuardrail(Guardrail):
         )
         # Bypass guardrails on the sanitization call to prevent recursive loops.
         headers[_SANITIZE_BYPASS_HEADER] = "1"
+        headers[MLFLOW_GATEWAY_GUARDRAIL_DEPTH_HEADER] = str(self.depth + 1)
         # Resolve the action endpoint in the guarded request's workspace. Without the header,
         # the server resolves the name in the default workspace.
         if ws := get_request_workspace():
@@ -463,9 +495,7 @@ class JudgeGuardrail(Guardrail):
             return request
 
         if not usage_tracking:
-            result = await asyncio.to_thread(
-                self._invoke_judge, inputs=request, auth_headers=auth_headers
-            )
+            result = await self._invoke_untraced_judge(request, auth_headers=auth_headers)
             return await self._enforce(request, result, auth_headers, payload_schema=payload_schema)
 
         with _guardrail_span(f"guardrail/{self.name}", SpanType.GUARDRAIL) as gspan:
@@ -493,9 +523,7 @@ class JudgeGuardrail(Guardrail):
             return response
 
         if not usage_tracking:
-            result = await asyncio.to_thread(
-                self._invoke_judge, inputs=request, outputs=response, auth_headers=auth_headers
-            )
+            result = await self._invoke_untraced_judge(request, response, auth_headers=auth_headers)
             return await self._enforce(
                 response, result, auth_headers, payload_schema=payload_schema
             )
@@ -520,6 +548,7 @@ class JudgeGuardrail(Guardrail):
         *,
         gateway_uri: str | None = None,
         host_header: str | None = None,
+        depth: int = 0,
     ) -> JudgeGuardrail:
         """Convert a ``GatewayGuardrail`` entity into a callable ``JudgeGuardrail``.
 
@@ -532,6 +561,7 @@ class JudgeGuardrail(Guardrail):
                 judge models and, with ``entity.action_endpoint_name``, by sanitization.
             host_header: ``Host`` header of the request being guarded, sent on the
                 sanitization call.
+            depth: Number of guardrail judges above the request being guarded.
 
         Returns:
             A ``JudgeGuardrail`` ready to process requests/responses.
@@ -556,4 +586,5 @@ class JudgeGuardrail(Guardrail):
             action_endpoint_name=entity.action_endpoint_name,
             gateway_uri=gateway_uri,
             host_header=host_header,
+            depth=depth,
         )
