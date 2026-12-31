@@ -8133,16 +8133,15 @@ def redact_guardrail_config_scorer(resp: Response) -> None:
 
 
 def _scorer_listing_gate(username: str) -> RetentionGate:
-    workspace_fallback = ((RESOURCE_TYPE_WORKSPACE, "*"),)
+    # No workspace fallback, matching the point routes: a workspace grant reaches a row only at
+    # MANAGE (applied by retention_gate), so (workspace, "*", USE) lists no scorer it cannot read.
     return retention_gate(
         username,
         (RESOURCE_TYPE_WORKSPACE, "*"),
         [
             Requirement(RESOURCE_TYPE_SCORER_VERSION, "*", ACTION_NOT_DENIED),
-            Requirement(
-                RESOURCE_TYPE_EXPERIMENT, "*", "read", fallback_if_no_grant=workspace_fallback
-            ),
-            Requirement(RESOURCE_TYPE_SCORER, "*", "read", fallback_if_no_grant=workspace_fallback),
+            Requirement(RESOURCE_TYPE_EXPERIMENT, "*", "read"),
+            Requirement(RESOURCE_TYPE_SCORER, "*", "read"),
         ],
     )
 
