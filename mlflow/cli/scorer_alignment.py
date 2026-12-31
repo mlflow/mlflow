@@ -19,7 +19,7 @@ from mlflow.genai.evaluation.comparison.significance_tests import _bootstrap_mea
 from mlflow.genai.judges.base import Judge
 from mlflow.genai.review_queues.validation import MAX_ITEM_IDS_PER_ADD_REQUEST
 from mlflow.genai.scorers.registry import get_scorer
-from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST, ErrorCode
+from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, RESOURCE_DOES_NOT_EXIST, ErrorCode
 from mlflow.store.entities import PagedList
 from mlflow.store.tracking import SEARCH_TRACES_DEFAULT_MAX_RESULTS
 from mlflow.tracing.fluent import search_traces
@@ -143,17 +143,33 @@ def _labeled_traces(
     feedback_filter = f"feedback.`{scorer_name}` IS NOT NULL"
     if filter_string:
         feedback_filter = f"{feedback_filter} AND {filter_string}"
+    filters = [feedback_filter, filter_string]  # fallback is used once the server rejects the first
 
     def page(size: int, token: str | None) -> PagedList[Trace]:
-        result = client.search_traces(
-            locations=[experiment_id],
-            filter_string=feedback_filter,
-            include_spans=True,
-            max_results=SEARCH_TRACES_DEFAULT_MAX_RESULTS,
-            page_token=token,
-        )
-        labeled = [t for t in result if _label(t, scorer_name) is not None]
-        return PagedList(labeled[:size], result.token)
+        def search(f: str | None) -> PagedList[Trace]:
+            return client.search_traces(
+                locations=[experiment_id],
+                filter_string=f,
+                # The fallback search also matches unlabeled traces, so it skips their spans.
+                include_spans=len(filters) == 2,
+                # The server filter returns only labeled traces, so fetch just the requested size.
+                max_results=size if len(filters) == 2 else SEARCH_TRACES_DEFAULT_MAX_RESULTS,
+                page_token=token,
+            )
+
+        try:
+            result = search(filters[0])
+        except MlflowException as e:
+            # Databricks experiments without UC trace storage reject `feedback.` filters. The
+            # `_label` check below already drops unlabeled traces, so search without the clause.
+            if e.error_code != ErrorCode.Name(INVALID_PARAMETER_VALUE) or len(filters) == 1:
+                raise
+            filters.pop(0)
+            result = search(filters[0])
+        labeled = [t for t in result if _label(t, scorer_name) is not None][:size]
+        if len(filters) == 1:
+            labeled = [client.get_trace(t.info.trace_id, display=False) for t in labeled]
+        return PagedList(labeled, result.token)
 
     return get_results_from_paginated_fn(page, SEARCH_TRACES_DEFAULT_MAX_RESULTS, max_traces)
 
@@ -366,12 +382,21 @@ def align_scorer(
             include_spans=False,
             return_type="list",
         )
+        if not traces:
+            raise MlflowException.invalid_parameter_value(
+                f"No traces found in experiment {experiment_id!r}."
+            )
         labeled_ids = {trace.info.trace_id for trace in labeled}
         if pending := [trace for trace in traces if trace.info.trace_id not in labeled_ids]:
             queue = _queue_traces_for_review(
                 experiment_id, scorer_name, pending, scorer.feedback_value_type
             )
             message = f"Review: {queue}; then rerun."
+        elif len(traces) < max_traces:
+            # Every trace in the experiment is labeled, so raising --max-traces cannot help.
+            message = (
+                "All matching traces are labeled; label more traces or adjust --test-fraction."
+            )
         else:
             message = (
                 f"No unlabeled traces among the newest {max_traces}; "
