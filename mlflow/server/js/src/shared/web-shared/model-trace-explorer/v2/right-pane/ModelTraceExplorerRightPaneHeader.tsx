@@ -32,7 +32,12 @@ import { Link, useParams } from '../../RoutingUtils';
 import { SELECTED_TRACE_ID_QUERY_PARAM, SESSION_ID_METADATA_KEY } from '../../constants';
 import { isUserFacingTag, truncateToFirstLineWithMaxLength } from '../../TagUtils';
 import { AssessmentPaneToggle } from '../assessments-pane/AssessmentPaneToggle';
-import { formatCompactNumber, getSpanTokenUsage, type SpanTokenUsage } from '../ModelTraceTokenUsage.utils';
+import {
+  formatCompactNumber,
+  getSpanTokenUsage,
+  type SpanTokenUsage,
+  type TokenUsageDetailKey,
+} from '../ModelTraceTokenUsage.utils';
 import { ModelTraceExplorerLinkedPromptsPopover } from '../../linked-prompts/ModelTraceExplorerLinkedPromptsPopover';
 import { MLFLOW_LINKED_PROMPTS_TAG, parseLinkedPrompts } from '../../linked-prompts/utils';
 import { useModelTraceExplorerViewControls } from '../ModelTraceExplorerViewStateContext';
@@ -190,6 +195,40 @@ const BreakdownRow = ({ label, value, bold = false }: { label: ReactNode; value:
   );
 };
 
+const INPUT_DETAIL_ROWS: { field: TokenUsageDetailKey; label: ReactNode }[] = [
+  {
+    field: 'text_input_tokens',
+    label: <FormattedMessage defaultMessage="Text input" description="Label for text input token usage" />,
+  },
+  {
+    field: 'image_input_tokens',
+    label: <FormattedMessage defaultMessage="Image input" description="Label for image input token usage" />,
+  },
+  {
+    field: 'audio_input_tokens',
+    label: <FormattedMessage defaultMessage="Audio input" description="Label for audio input token usage" />,
+  },
+];
+
+const OUTPUT_DETAIL_ROWS: { field: TokenUsageDetailKey; label: ReactNode }[] = [
+  {
+    field: 'reasoning_output_tokens',
+    label: <FormattedMessage defaultMessage="Reasoning tokens" description="Label for reasoning output token usage" />,
+  },
+  {
+    field: 'text_output_tokens',
+    label: <FormattedMessage defaultMessage="Text output" description="Label for text output token usage" />,
+  },
+  {
+    field: 'image_output_tokens',
+    label: <FormattedMessage defaultMessage="Image output" description="Label for image output token usage" />,
+  },
+  {
+    field: 'audio_output_tokens',
+    label: <FormattedMessage defaultMessage="Audio output" description="Label for audio output token usage" />,
+  },
+];
+
 export const TokenUsageMetadataItem = ({ tokenUsage }: { tokenUsage: HeaderTokenUsage }): JSX.Element => {
   const { theme } = useDesignSystemTheme();
   const cacheReadTokens = tokenUsage.cache_read_input_tokens ?? null;
@@ -243,6 +282,10 @@ export const TokenUsageMetadataItem = ({ tokenUsage }: { tokenUsage: HeaderToken
               )
             }
           />
+          {INPUT_DETAIL_ROWS.map(
+            ({ field, label }) =>
+              tokenUsage[field] !== undefined && <BreakdownRow key={field} label={label} value={tokenUsage[field]} />,
+          )}
           <BreakdownRow
             label={
               <FormattedMessage defaultMessage="Cache read" description="Label for cache read input token usage" />
@@ -271,6 +314,10 @@ export const TokenUsageMetadataItem = ({ tokenUsage }: { tokenUsage: HeaderToken
               )
             }
           />
+          {OUTPUT_DETAIL_ROWS.map(
+            ({ field, label }) =>
+              tokenUsage[field] !== undefined && <BreakdownRow key={field} label={label} value={tokenUsage[field]} />,
+          )}
           <div
             css={{
               borderTop: `1px solid ${theme.colors.borderDecorative}`,

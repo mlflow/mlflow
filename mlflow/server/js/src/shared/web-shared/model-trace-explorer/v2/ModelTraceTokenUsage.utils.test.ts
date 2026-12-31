@@ -21,6 +21,44 @@ describe('formatCompactNumber', () => {
 });
 
 describe('getSpanTokenUsage', () => {
+  it('keeps reasoning and modality breakdowns from the mlflow blob', () => {
+    const span = {
+      attributes: {
+        'mlflow.chat.tokenUsage': JSON.stringify({
+          input_tokens: 10,
+          output_tokens: 5,
+          total_tokens: 15,
+          reasoning_output_tokens: 3,
+          text_input_tokens: 6,
+          image_input_tokens: 4,
+          audio_output_tokens: 2,
+          image_cache_read_input_tokens: 1,
+        }),
+      },
+    };
+
+    expect(getSpanTokenUsage(span)).toEqual({
+      input_tokens: 10,
+      output_tokens: 5,
+      total_tokens: 15,
+      reasoning_output_tokens: 3,
+      text_input_tokens: 6,
+      image_input_tokens: 4,
+      audio_output_tokens: 2,
+      image_cache_read_input_tokens: 1,
+    });
+  });
+
+  it('omits breakdown keys that the mlflow blob does not carry', () => {
+    const span = {
+      attributes: {
+        'mlflow.chat.tokenUsage': JSON.stringify({ input_tokens: 10, output_tokens: 5, total_tokens: 15 }),
+      },
+    };
+
+    expect(getSpanTokenUsage(span)).toEqual({ input_tokens: 10, output_tokens: 5, total_tokens: 15 });
+  });
+
   it.each(['unavailable', 'falsehood', 'nullish', '"not an object"', '{'])(
     'falls back to OTel counts for an invalid usage blob %j',
     (value) => {
