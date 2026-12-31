@@ -603,6 +603,24 @@ def test_delete_artifacts_with_nonexistent_path_succeeds(local_artifact_repo):
     local_artifact_repo.delete_artifacts("nonexistent")
 
 
+@pytest.mark.parametrize("to_uri", [str, pathlib.Path.as_uri])
+def test_delete_artifacts_keeps_sibling_with_decoded_name(tmp_path, to_uri):
+    target = tmp_path / "a%2Bb"
+    sibling = tmp_path / "a+b"
+    for directory in (target, sibling):
+        directory.mkdir()
+        (directory / "a%20b.txt").write_text("x")
+        (directory / "a b.txt").write_text("x")
+
+    repo = LocalArtifactRepository(to_uri(target))
+    repo.delete_artifacts("a%20b.txt")
+    assert [p.name for p in target.iterdir()] == ["a b.txt"]
+
+    repo.delete_artifacts()
+    assert not target.exists()
+    assert len(list(sibling.iterdir())) == 2
+
+
 def test_download_artifacts_invalid_remote_file_path(local_artifact_repo):
     with pytest.raises(MlflowException, match="Invalid path"):
         local_artifact_repo.download_artifacts("/absolute/path/to/file")

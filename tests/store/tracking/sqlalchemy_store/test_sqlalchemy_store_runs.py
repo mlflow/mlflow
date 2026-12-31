@@ -4270,6 +4270,29 @@ def test_log_outputs(store: SqlAlchemyStore):
     assert run.outputs.model_outputs == [LoggedModelOutput(model.model_id, 1)]
 
 
+def test_log_outputs_keeps_first_output_for_duplicate_models(store: SqlAlchemyStore):
+    exp_id = store.create_experiment(f"exp-{uuid.uuid4()}")
+    run_id = store.create_run(
+        experiment_id=exp_id, user_id="user", start_time=0, run_name="test", tags=[]
+    ).info.run_id
+    model_1 = store.create_logged_model(experiment_id=exp_id)
+    model_2 = store.create_logged_model(experiment_id=exp_id)
+
+    # Duplicates within a single call
+    store.log_outputs(
+        run_id, [LoggedModelOutput(model_1.model_id, 1), LoggedModelOutput(model_1.model_id, 2)]
+    )
+    assert store.get_run(run_id).outputs.model_outputs == [LoggedModelOutput(model_1.model_id, 1)]
+
+    # An already logged model must not prevent new models in the same call from being logged
+    store.log_outputs(
+        run_id, [LoggedModelOutput(model_1.model_id, 3), LoggedModelOutput(model_2.model_id, 3)]
+    )
+    outputs = store.get_run(run_id).outputs.model_outputs
+    assert {o.model_id: o.step for o in outputs} == {model_1.model_id: 1, model_2.model_id: 3}
+    assert len(outputs) == 2
+
+
 def test_search_logged_models_quoted_value_that_looks_like_a_tuple(store: SqlAlchemyStore):
     exp_id = store.create_experiment(f"exp-{uuid.uuid4()}")
     model = store.create_logged_model(
@@ -5526,3 +5549,34 @@ def test_set_logged_model_tags_bulk_upsert(store: SqlAlchemyStore):
         ],
     )
     assert store.get_logged_model(model.model_id).tags["dup"] == "third"
+
+
+def test_log_logged_model_params_upserts_existing_keys(store: SqlAlchemyStore):
+    exp_id = store.create_experiment("exp")
+    model = store.create_logged_model(
+        exp_id, params=[LoggedModelParameter("lr", "0.01"), LoggedModelParameter("epochs", "5")]
+    )
+
+    store.log_logged_model_params(
+        model.model_id,
+        [LoggedModelParameter("lr", "0.02"), LoggedModelParameter("batch_size", "32")],
+    )
+
+    assert store.get_logged_model(model.model_id).params == {
+        "lr": "0.02",
+        "epochs": "5",
+        "batch_size": "32",
+    }
+
+
+def test_logged_model_params_duplicate_keys_keep_last_value(store: SqlAlchemyStore):
+    exp_id = store.create_experiment("exp")
+    params = [LoggedModelParameter("lr", "0.01"), LoggedModelParameter("lr", "0.02")]
+
+    model = store.create_logged_model(exp_id, params=params)
+    assert model.params == {"lr": "0.02"}
+    assert store.get_logged_model(model.model_id).params == {"lr": "0.02"}
+
+    model = store.create_logged_model(exp_id)
+    store.log_logged_model_params(model.model_id, params)
+    assert store.get_logged_model(model.model_id).params == {"lr": "0.02"}

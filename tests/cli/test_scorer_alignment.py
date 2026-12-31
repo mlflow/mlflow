@@ -10,6 +10,7 @@ from click.testing import CliRunner
 import mlflow
 from mlflow.cli.scorer_alignment import (
     _is_test_trace,
+    _labeled_traces,
     _queue_traces_for_review,
     _review_input,
     align_scorer,
@@ -23,6 +24,8 @@ from mlflow.genai.databricks.review_queues import _client as review_client
 from mlflow.genai.judges import make_judge, optimizers
 from mlflow.genai.scorers import Safety, get_scorer, make_scorer_ensemble
 from mlflow.mcp.server import fn_wrapper, get_input_schema
+from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
+from mlflow.tracking import MlflowClient
 from mlflow.tracking._tracking_service.utils import _use_tracking_uri
 from mlflow.utils import get_results_from_paginated_fn
 
@@ -177,6 +180,58 @@ def test_align_uses_labeled_traces_outside_recent_window(
     assert not review_queues.list_review_queues(experiment_id=experiment)
 
 
+def test_labeled_traces_fall_back_when_server_rejects_feedback_filter(experiment, monkeypatch):
+    _register_scorer(experiment)
+    labeled = {_trace(i, human="YES", tag="keep") for i in range(3, 6)}
+    _trace(6, tag="keep")
+    _trace(7, human="YES", tag="other")
+    search = MlflowClient.search_traces
+    filters = []
+
+    def reject_feedback_filter(self, *args, **kwargs):
+        filters.append((kwargs["filter_string"], kwargs["include_spans"]))
+        if "feedback." in kwargs["filter_string"]:
+            raise MlflowException("Invalid table name feedback", INVALID_PARAMETER_VALUE)
+        return search(self, *args, **kwargs)
+
+    monkeypatch.setattr(MlflowClient, "search_traces", reject_feedback_filter)
+    traces = _labeled_traces(
+        experiment_id=experiment, scorer_name="quality", filter_string="tag.group = 'keep'"
+    )
+    assert {t.info.trace_id for t in traces} == labeled
+    assert all(t.data.spans for t in traces)
+    assert filters == [
+        ("feedback.`quality` IS NOT NULL AND tag.group = 'keep'", True),
+        ("tag.group = 'keep'", False),
+    ]
+
+
+def test_labeled_traces_request_only_the_page_size_from_the_server_filter(experiment, monkeypatch):
+    _register_scorer(experiment)
+    for index in range(3, 13):
+        _trace(index, human="YES", tag="keep")
+    search = MlflowClient.search_traces
+    page_sizes = []
+
+    def record_page_size(self, *args, **kwargs):
+        page_sizes.append(kwargs["max_results"])
+        return search(self, *args, **kwargs)
+
+    monkeypatch.setattr(MlflowClient, "search_traces", record_page_size)
+    traces = _labeled_traces(experiment_id=experiment, scorer_name="quality", max_traces=4)
+    assert len(traces) == 4
+    assert all(t.data.spans for t in traces)
+    assert page_sizes == [4]
+
+
+def test_labeled_traces_reraise_other_search_errors(experiment, monkeypatch):
+    monkeypatch.setattr(
+        MlflowClient, "search_traces", mock.Mock(side_effect=MlflowException("boom"))
+    )
+    with pytest.raises(MlflowException, match="boom"):
+        _labeled_traces(experiment_id=experiment, scorer_name="quality")
+
+
 def test_align_requires_ten_test_traces(experiment, model_calls, monkeypatch):
     _register_scorer(experiment)
     trace_ids = [_trace(index, human="yes") for index in range(3, 33)]
@@ -188,6 +243,8 @@ def test_align_requires_ten_test_traces(experiment, model_calls, monkeypatch):
     result = align_scorer(experiment_id=experiment, scorer_name="quality", seed=nine_test)
     assert result["status"] == "awaiting_labels"
     assert "30 labeled traces found; need 1 train and 10 test traces" in result["message"]
+    assert "All matching traces are labeled" in result["message"]
+    assert "--max-traces" not in result["message"]
     assert not _IdentityOptimizer.calls
     ten_test = next(
         seed
@@ -196,6 +253,26 @@ def test_align_requires_ten_test_traces(experiment, model_calls, monkeypatch):
     )
     result = align_scorer(experiment_id=experiment, scorer_name="quality", seed=ten_test)
     assert result["status"] == "aligned"
+
+
+def test_align_rejects_experiment_with_no_traces(experiment):
+    _register_scorer(experiment)
+
+    with pytest.raises(MlflowException, match="No traces found in experiment"):
+        align_scorer(experiment_id=experiment, scorer_name="quality")
+
+
+@pytest.mark.parametrize(
+    ("command", "error_message"),
+    [("align", "No traces found in experiment"), ("evaluate", "No human feedback")],
+)
+def test_cli_commands_render_mlflow_errors_without_tracebacks(experiment, command, error_message):
+    _register_scorer(experiment)
+    result = CliRunner().invoke(commands, [command, "-x", experiment, "-n", "quality"])
+
+    assert result.exit_code != 0
+    assert error_message in result.output
+    assert "Traceback" not in result.output
 
 
 def test_split_keeps_traces_on_same_side_when_labels_are_added(
@@ -230,10 +307,7 @@ def test_integer_literal_review_input(experiment, monkeypatch):
     _register_scorer(experiment, Literal[1, 2])
     _trace(3, human=1)
     result = align_scorer(experiment_id=experiment, scorer_name="quality")
-    assert (
-        "No unlabeled traces among the newest 50; raise --max-traces to look further back."
-        in result["message"]
-    )
+    assert "All matching traces are labeled" in result["message"]
     assert not review_queues.list_review_queues(experiment_id=experiment)
     trace_ids = {_trace(4), _trace(5)}
     assert (
@@ -611,17 +685,19 @@ def test_mcp_numeric_options_with_real_scorer(experiment, model_calls, monkeypat
         max_traces=2,
         test_fraction=0.5,
         seed=_seed_splitting(trace_ids, test_fraction=0.5),
+        output="json",
     )
-    assert "was kept" in result
+    assert json.loads(result)["status"] == "aligned"
     evaluate_command = commands.commands["evaluate"]
     evaluate_schema = get_input_schema(evaluate_command.params)["properties"]
     assert evaluate_schema["repeats"]["type"] == "integer"
     assert evaluate_schema["max_traces"]["type"] == "integer"
     result = fn_wrapper(evaluate_command)(
-        experiment_id=experiment, scorer_name="quality", repeats=2, max_traces=1
+        experiment_id=experiment, scorer_name="quality", repeats=2, max_traces=1, output="json"
     )
-    assert "n labeled" in result
-    assert "n errored" in result
+    summary = json.loads(result)
+    assert summary["n_labeled"] == 1
+    assert summary["n_errored"] == 0
 
 
 @pytest.mark.parametrize(

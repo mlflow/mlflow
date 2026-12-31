@@ -32,7 +32,12 @@ from mlflow.gateway.utils import (
     is_valid_mosiacml_chat_model,
     normalize_databricks_base_url,
 )
-from mlflow.utils.validation import GATEWAY_REGION_KEYS, _validate_region_name
+from mlflow.utils.validation import (
+    GATEWAY_REGION_KEYS,
+    GATEWAY_SNOWFLAKE_ACCOUNT_KEYS,
+    _validate_region_name,
+    _validate_snowflake_account_id,
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -404,6 +409,8 @@ class LiteLLMConfig(ConfigModel):
         # The values aren't echoed, since this map also holds the secret's values.
         for key in sorted(GATEWAY_REGION_KEYS & set(auth_config)):
             _validate_region_name(auth_config[key], key, show_value=False)
+        for key in sorted(GATEWAY_SNOWFLAKE_ACCOUNT_KEYS & set(auth_config)):
+            _validate_snowflake_account_id(auth_config[key], key, show_value=False)
 
         # Remove MLflow-specific auth_mode as it's not supported by LiteLLM
         auth_config.pop(_AuthConfigKey.AUTH_MODE, None)

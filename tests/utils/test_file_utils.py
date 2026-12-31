@@ -198,6 +198,21 @@ def test_local_file_uri_to_path_keeps_question_mark_and_hash(input_uri, expected
     assert local_file_uri_to_path(input_uri) == str(Path(expected_path))
 
 
+@pytest.mark.parametrize(
+    ("input_uri", "expected_path"),
+    [
+        ("/tmp/a%2Bb/c", "/tmp/a%2Bb/c"),
+        ("/tmp/a%252Bb/c", "/tmp/a%252Bb/c"),
+        ("/tmp/100%/c", "/tmp/100%/c"),
+        ("a%20b", "a%20b"),
+        ("file:///tmp/a%2Bb/c", "/tmp/a+b/c"),
+        ("file:///tmp/a%252Bb/c", "/tmp/a%2Bb/c"),
+    ],
+)
+def test_local_file_uri_to_path_decodes_only_file_uris(input_uri, expected_path):
+    assert local_file_uri_to_path(input_uri) == str(Path(expected_path))
+
+
 @pytest.mark.parametrize("dirname", ["a+b", "a%2Bb", "a#b", "a b"])
 def test_path_to_local_sqlite_uri_preserves_literal_path(tmp_path, dirname):
     db_path = tmp_path / dirname / "mlflow.db"

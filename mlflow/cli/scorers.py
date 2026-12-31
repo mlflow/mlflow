@@ -6,6 +6,7 @@ from typing import Any, Literal
 import click
 
 from mlflow.environment_variables import MLFLOW_EXPERIMENT_ID
+from mlflow.exceptions import MlflowException
 from mlflow.genai.judges import make_judge
 from mlflow.genai.scorers import list_scorers as list_scorers_api
 from mlflow.genai.scorers.builtin_scorers import _builtin_scorer_catalog
@@ -365,18 +366,21 @@ def align(
     )
     from mlflow.cli.scorer_alignment import align_scorer
 
-    with redirect_stdout(sys.stderr):
-        result = align_scorer(
-            experiment_id=experiment_id,
-            scorer_name=scorer_name,
-            model=model,
-            embedding_model=embedding_model,
-            optimizer=optimizer,
-            max_traces=max_traces,
-            filter_string=filter_string,
-            test_fraction=test_fraction,
-            seed=seed,
-        )
+    try:
+        with redirect_stdout(sys.stderr):
+            result = align_scorer(
+                experiment_id=experiment_id,
+                scorer_name=scorer_name,
+                model=model,
+                embedding_model=embedding_model,
+                optimizer=optimizer,
+                max_traces=max_traces,
+                filter_string=filter_string,
+                test_fraction=test_fraction,
+                seed=seed,
+            )
+    except MlflowException as e:
+        raise click.ClickException(str(e)) from None
     if output == "json":
         click.echo(json.dumps(result, indent=2))
     elif result["status"] == "awaiting_labels":
@@ -442,13 +446,16 @@ def evaluate(
     )
     from mlflow.cli.scorer_alignment import evaluate_scorer
 
-    with redirect_stdout(sys.stderr):
-        summary = evaluate_scorer(
-            experiment_id=experiment_id,
-            scorer_name=scorer_name,
-            repeats=repeats,
-            max_traces=max_traces,
-        )
+    try:
+        with redirect_stdout(sys.stderr):
+            summary = evaluate_scorer(
+                experiment_id=experiment_id,
+                scorer_name=scorer_name,
+                repeats=repeats,
+                max_traces=max_traces,
+            )
+    except MlflowException as e:
+        raise click.ClickException(str(e)) from None
     if output == "json":
         click.echo(json.dumps(summary, indent=2))
         return

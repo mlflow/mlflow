@@ -2797,17 +2797,24 @@ class SqlAlchemyStore(
         with self.ManagedSessionMaker(read_only=False) as session:
             run = self._get_run(run_uuid=run_id, session=session)
             self._check_run_is_active(run)
-            session.add_all(
-                SqlInput(
-                    input_uuid=uuid.uuid4().hex,
-                    source_type="RUN_OUTPUT",
-                    source_id=run_id,
-                    destination_type="MODEL_OUTPUT",
-                    destination_id=model.model_id,
-                    step=model.step,
+            # Keep the first output logged for each model, consistent with `FileStore.log_outputs`
+            seen_model_ids = {
+                output.model_id for output in self._get_model_outputs(run_id, session)
+            }
+            for model in models:
+                if model.model_id in seen_model_ids:
+                    continue
+                seen_model_ids.add(model.model_id)
+                session.add(
+                    SqlInput(
+                        input_uuid=uuid.uuid4().hex,
+                        source_type="RUN_OUTPUT",
+                        source_id=run_id,
+                        destination_type="MODEL_OUTPUT",
+                        destination_id=model.model_id,
+                        step=model.step,
+                    )
                 )
-                for model in models
-            )
 
     def _get_model_inputs(
         self,
@@ -2943,14 +2950,16 @@ class SqlAlchemyStore(
             session.add(logged_model)
 
             if params:
+                # Dedupe by key so a repeated key keeps the last value.
+                deduped_params = {param.key: param.value for param in params}
                 session.add_all(
                     SqlLoggedModelParam(
                         model_id=logged_model.model_id,
                         experiment_id=experiment_id,
-                        param_key=param.key,
-                        param_value=param.value,
+                        param_key=key,
+                        param_value=value,
                     )
-                    for param in params
+                    for key, value in deduped_params.items()
                 )
 
             if tags:
@@ -2970,15 +2979,19 @@ class SqlAlchemyStore(
     def log_logged_model_params(self, model_id: str, params: list[LoggedModelParameter]):
         with self.ManagedSessionMaker(read_only=False) as session:
             logged_model = self._get_logged_model_record(session, model_id)
-            session.add_all(
-                SqlLoggedModelParam(
-                    model_id=model_id,
-                    experiment_id=logged_model.experiment_id,
-                    param_key=param.key,
-                    param_value=param.value,
-                )
-                for param in params
-            )
+            # Dedupe by key so a repeated key in one call keeps the last value; PostgreSQL's
+            # ``ON CONFLICT DO UPDATE`` rejects statements that touch the same row twice.
+            deduped = {param.key: param.value for param in params}
+            rows = [
+                {
+                    "model_id": model_id,
+                    "experiment_id": logged_model.experiment_id,
+                    "param_key": key,
+                    "param_value": value,
+                }
+                for key, value in deduped.items()
+            ]
+            _bulk_upsert(session, SqlLoggedModelParam, rows)
 
     def _get_logged_model_record(self, session, model_id: str) -> SqlLoggedModel:
         logged_model = (

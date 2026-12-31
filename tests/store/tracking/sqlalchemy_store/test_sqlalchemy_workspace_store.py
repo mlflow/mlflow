@@ -1684,7 +1684,9 @@ def test_logged_model_operations_are_workspace_scoped(workspace_tracking_store):
     with WorkspaceContext("team-model-a"):
         exp_a = workspace_tracking_store.create_experiment("exp-model-a")
         run_a = workspace_tracking_store.create_run(exp_a, "alice", _now_ms(), [], "run-a")
-        model_a = workspace_tracking_store.create_logged_model(exp_a, "model-a", run_a.info.run_id)
+        model_a = workspace_tracking_store.create_logged_model(
+            exp_a, "model-a", run_a.info.run_id, params=[LoggedModelParameter("key", "original")]
+        )
 
     with WorkspaceContext("team-model-b"):
         workspace_tracking_store.create_experiment("exp-model-b")
@@ -1713,6 +1715,17 @@ def test_logged_model_operations_are_workspace_scoped(workspace_tracking_store):
 
         with pytest.raises(MlflowException, match="not found"):
             workspace_tracking_store.delete_logged_model_tag(model_a.model_id, "key")
+
+    with WorkspaceContext("team-model-a"):
+        assert workspace_tracking_store.get_logged_model(model_a.model_id).params == {
+            "key": "original"
+        }
+        workspace_tracking_store.log_logged_model_params(
+            model_a.model_id, [LoggedModelParameter("key", "updated")]
+        )
+        assert workspace_tracking_store.get_logged_model(model_a.model_id).params == {
+            "key": "updated"
+        }
 
 
 def test_experiment_lifecycle_of_logged_models_is_workspace_scoped(workspace_tracking_store):

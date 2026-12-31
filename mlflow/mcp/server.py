@@ -117,11 +117,12 @@ def fn_wrapper(command: click.Command) -> Callable[..., str]:
         click_unset = getattr(click.core, "UNSET", object())
 
         # Capture stdout and stderr
-        string_io = io.StringIO()
+        stdout_io = io.StringIO()
+        stderr_io = io.StringIO()
         with (
             _OUTPUT_CAPTURE_LOCK,
-            contextlib.redirect_stdout(string_io),
-            contextlib.redirect_stderr(string_io),
+            contextlib.redirect_stdout(stdout_io),
+            contextlib.redirect_stderr(stderr_io),
         ):
             # Fill in defaults for missing optional arguments
             for param in command.params:
@@ -154,7 +155,7 @@ def fn_wrapper(command: click.Command) -> Callable[..., str]:
                     kwargs[param.name] = param.type.convert(kwargs[param.name], param, None)
 
             command.callback(**kwargs)  # type: ignore[misc]
-        return string_io.getvalue().strip()
+        return stdout_io.getvalue().strip() or stderr_io.getvalue().strip()
 
     return wrapper
 
