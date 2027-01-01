@@ -1569,7 +1569,8 @@ def _iter_key_values(
                 yield from _iter_key_values(nested, nested_keys, nested_skip, schema_skip)
     elif isinstance(value, list):
         for nested in value:
-            nested_keys, nested_skip = keys, skip
+            nested_keys = keys
+            nested_skip = skip
             if isinstance(nested, list) and len(nested) == 2 and isinstance(nested[0], str):
                 if nested[0] in keys:
                     yield nested[0], nested[1]
