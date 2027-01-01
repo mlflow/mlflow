@@ -1897,7 +1897,17 @@ def test_validate_scorer_destination_options_rejects_json_object_api_key(make_sc
 @pytest.mark.parametrize("make_scorer", [_instructions_judge, _trulens_scorer])
 @pytest.mark.parametrize(
     "api_key",
-    ["sk-123", "", None, "123", '"quoted"', '"\\"sk-123\\""', "[]", "{not json", "[" * 100_000],
+    [
+        "sk-123",
+        "",
+        None,
+        "123",
+        '"quoted"',
+        '"\\"sk-123\\""',
+        "[]",
+        "{not json",
+        pytest.param("[" * 100_000, id="too-deeply-nested"),
+    ],
 )
 def test_validate_scorer_destination_options_accepts_plain_api_key(make_scorer, api_key):
     _validate_scorer_destination_options(make_scorer({"api_key": api_key}))
