@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
+import mlflow
 from mlflow.entities import Metric, Param, RunTag
 from mlflow.environment_variables import MLFLOW_ARTIFACT_LOCATION_MAX_LENGTH
 from mlflow.exceptions import MlflowException
@@ -1899,6 +1900,28 @@ def test_validate_trace_archival_repository_support_rejects_symlink_into_artifac
 
     with pytest.raises(MlflowException, match="overlaps the artifacts destination"):
         _validate_trace_archival_repository_support((tmp_path / "link").as_uri())
+
+
+def test_validate_trace_archival_repository_support_rejects_run_and_model_uris(
+    tmp_path, serve_artifacts_from
+):
+    destination = tmp_path / "artifacts"
+    experiment_id = mlflow.create_experiment(
+        "archive", artifact_location=(destination / "1").as_uri()
+    )
+    with mlflow.start_run(experiment_id=experiment_id) as run:
+        pass
+    model = mlflow.initialize_logged_model(name="model", experiment_id=experiment_id)
+    locations = [f"runs:/{run.info.run_id}/archive", f"models:/{model.model_id}"]
+
+    for location in locations:
+        assert _validate_trace_archival_repository_support(location) == location
+
+    serve_artifacts_from(str(destination))
+    for location in locations:
+        with pytest.raises(MlflowException, match="when the server proxies artifacts") as exc:
+            _validate_trace_archival_repository_support(location)
+        assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
 
 
 @pytest.mark.parametrize("archive_name", ["archive", "artifacts-archive", "artifact"])

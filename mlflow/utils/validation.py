@@ -265,6 +265,16 @@ def _validate_trace_archival_location_outside_artifacts_destination(
     authorizes paths by their leading segments, which do not name the workspace or experiment
     that archived traces belong to.
     """
+    # These resolve to the artifact location of a run or model, which can be inside the
+    # destination and, for model aliases and stages, can change after this check.
+    scheme = urllib.parse.urlparse(location).scheme
+    if scheme in ("runs", "models"):
+        raise MlflowException.invalid_parameter_value(
+            f"Invalid value for '{parameter_name}'. Trace archival location {location!r} cannot "
+            f"use the `{scheme}:` scheme when the server proxies artifacts, because it can resolve "
+            "to a path inside `--artifacts-destination`. Use the URI of a storage location."
+        )
+
     location_scope, location_segments = _storage_location_key(location)
     destination_scope, destination_segments = _storage_location_key(artifacts_destination)
     common = min(len(location_segments), len(destination_segments))
