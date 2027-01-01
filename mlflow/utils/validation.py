@@ -242,12 +242,17 @@ def _storage_location_key(uri: str) -> tuple[str, tuple[str, ...]]:
         path = os.path.normcase(os.path.realpath(local_file_uri_to_path(uri)))
         return "file", pathlib.PurePath(path).parts
     netloc = parsed.netloc.lower()
+    path = parsed.path
     if scheme in ("wasbs", "abfss"):
         # `wasbs://<container>@<account>.blob.<suffix>` and
         # `abfss://<container>@<account>.dfs.<suffix>` address the same storage.
+        if scheme == "abfss":
+            # `AzureDataLakeArtifactRepository` percent-decodes the path.
+            path = urllib.parse.unquote(path)
         scheme = "azure"
-        netloc = re.sub(r"^([^@]*@[^.]*)\.(?:blob|dfs)\.", r"\1.", netloc)
-    segments = tuple(segment for segment in parsed.path.split("/") if segment not in ("", "."))
+        netloc = netloc.removesuffix(":443")
+        netloc = re.sub(r"^([^@]*@[^.]*)\.(?:privatelink\.)?(?:blob|dfs)\.", r"\1.", netloc)
+    segments = tuple(segment for segment in path.split("/") if segment not in ("", "."))
     return f"{scheme}://{netloc}", segments
 
 
@@ -280,11 +285,14 @@ def _validate_trace_archival_repository_support(
     location = _validate_trace_archival_location(value, parameter_name=parameter_name)
     parameter_name = parameter_name or "trace_archival_location"
 
-    # Imported lazily because `mlflow.server` pulls in the server dependencies.
-    from mlflow.server.constants import ARTIFACTS_DESTINATION_ENV_VAR, SERVE_ARTIFACTS_ENV_VAR
+    # Imported lazily to avoid a module import cycle.
+    from mlflow.store.artifact.host_policy import (
+        _SERVER_ARTIFACTS_DESTINATION_ENV_VAR,
+        _SERVER_SERVE_ARTIFACTS_ENV_VAR,
+    )
 
-    if os.environ.get(SERVE_ARTIFACTS_ENV_VAR) == "true" and (
-        artifacts_destination := os.environ.get(ARTIFACTS_DESTINATION_ENV_VAR)
+    if os.environ.get(_SERVER_SERVE_ARTIFACTS_ENV_VAR) == "true" and (
+        artifacts_destination := os.environ.get(_SERVER_ARTIFACTS_DESTINATION_ENV_VAR)
     ):
         _validate_trace_archival_location_outside_artifacts_destination(
             location, artifacts_destination, parameter_name=parameter_name

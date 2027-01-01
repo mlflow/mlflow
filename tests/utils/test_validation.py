@@ -3,6 +3,8 @@ import json
 import os
 import re
 import socket
+import subprocess
+import sys
 import time
 from pathlib import Path
 from unittest.mock import patch
@@ -1919,6 +1921,20 @@ def test_validate_trace_archival_repository_support_ignores_destination_when_not
     assert _validate_trace_archival_repository_support(location) == location
 
 
+def test_validate_trace_archival_repository_support_does_not_require_flask(tmp_path):
+    # Clients that use a database tracking URI directly reach this check without the server extras.
+    code = """
+import sys
+
+sys.modules["flask"] = None
+
+from mlflow.utils.validation import _validate_trace_archival_repository_support
+
+_validate_trace_archival_repository_support(sys.argv[1])
+"""
+    subprocess.check_call([sys.executable, "-c", code, (tmp_path / "archive").as_uri()])
+
+
 @pytest.mark.parametrize(
     ("location", "artifacts_destination"),
     [
@@ -1931,6 +1947,22 @@ def test_validate_trace_archival_repository_support_ignores_destination_when_not
         (
             "abfss://data@account.dfs.core.windows.net/artifacts/archive",
             "wasbs://data@account.blob.core.windows.net/artifacts",
+        ),
+        (
+            "abfss://data@account.dfs.core.windows.net/%61rtifacts/archive",
+            "abfss://data@account.dfs.core.windows.net/artifacts",
+        ),
+        (
+            "abfss://data@account.dfs.core.windows.net/my%20artifacts/archive",
+            "abfss://data@account.dfs.core.windows.net/my artifacts",
+        ),
+        (
+            "abfss://data@account.dfs.core.windows.net:443/artifacts/archive",
+            "abfss://data@account.dfs.core.windows.net/artifacts",
+        ),
+        (
+            "abfss://data@account.privatelink.dfs.core.windows.net/artifacts/archive",
+            "abfss://data@account.dfs.core.windows.net/artifacts",
         ),
     ],
 )
@@ -1957,6 +1989,11 @@ def test_validate_trace_archival_location_outside_artifacts_destination_rejects_
         ),
         (
             "abfss://archive@account.dfs.core.windows.net/artifacts",
+            "wasbs://data@account.blob.core.windows.net/artifacts",
+        ),
+        # Unlike `abfss`, the `wasbs` repository uses the path without decoding it.
+        (
+            "wasbs://data@account.blob.core.windows.net/%61rtifacts/archive",
             "wasbs://data@account.blob.core.windows.net/artifacts",
         ),
     ],
