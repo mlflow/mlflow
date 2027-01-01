@@ -146,7 +146,7 @@ def compute_aggregated_metrics(
     # run where no feedback had a value and the custom aggregation did not run.
     for name, count in unevaluable_counts.items():
         if any(
-            not isinstance(agg, str) and agg.__name__ == "unevaluable_count"
+            not isinstance(agg, str) and getattr(agg, "__name__", None) == "unevaluable_count"
             for agg in _aggregations_for(name, scorer_aggregations)
         ):
             continue

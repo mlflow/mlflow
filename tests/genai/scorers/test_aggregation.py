@@ -1,3 +1,4 @@
+from functools import partial
 from unittest import mock
 
 import numpy as np
@@ -402,6 +403,30 @@ def test_compute_aggregated_metrics_custom_unevaluable_count_owns_key_when_nothi
     result = compute_aggregated_metrics(eval_results, [scorer])
 
     assert result == {}
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        ([1.0, None], {"scorer/mean": pytest.approx(1.0), "scorer/unevaluable_count": 1}),
+        ([None], {"scorer/unevaluable_count": 1}),
+        (["unknown"], {"scorer/unevaluable_count": 1}),
+    ],
+)
+def test_compute_aggregated_metrics_unnamed_aggregation_keeps_unevaluable_count(values, expected):
+    # A functools.partial has no __name__; it must not stop the built-in metrics.
+    def weighted(scores: list[float], *, factor: float) -> float:
+        return sum(scores) * factor
+
+    scorer = Scorer(name="scorer", aggregations=["mean", partial(weighted, factor=2)])
+    eval_results = [
+        EvalResult(eval_item=_EVAL_ITEM, assessments=[Feedback(name="scorer", value=value)])
+        for value in values
+    ]
+
+    result = compute_aggregated_metrics(eval_results, [scorer])
+
+    assert result == expected
 
 
 @pytest.mark.parametrize("value", ["pass", ["good"], {"rating": "good"}, ""])
