@@ -12,6 +12,9 @@ import anyio
 
 from mlflow.environment_variables import MLFLOW_GATEWAY_ROUTE_TIMEOUT_SECONDS
 from mlflow.gateway.constants import MLFLOW_GATEWAY_AUTH_HEADER
+from mlflow.tracking.request_auth.assistant_delegation_request_auth_provider import (
+    ASSISTANT_DELEGATION_HEADER,
+)
 from mlflow.utils.uri import append_to_uri_path
 
 _T = TypeVar("_T")
@@ -35,6 +38,8 @@ _STRIPPED_HEADERS = frozenset({
     "accept-encoding",
     "content-encoding",
     MLFLOW_GATEWAY_AUTH_HEADER.lower(),
+    ASSISTANT_DELEGATION_HEADER.lower(),
+    "cookie",
 })
 
 # Accumulates the total time (ms) spent waiting for provider HTTP responses in the current
@@ -119,8 +124,9 @@ async def _aiohttp_post(
     # aiohttp may send both and upstream can respond with Brotli, which is not supported.
     # Also drop Content-Encoding, which describes the body the client sent, not the JSON
     # re-serialized below (e.g. a zstd-encoded request body is decompressed before it gets
-    # here). And drop X-MLflow-Authorization (MLflow's own RBAC credential on gateway routes)
-    # so it is never forwarded to the upstream provider. This is the single egress choke
+    # here). And drop the caller's MLflow credentials (X-MLflow-Authorization, the Assistant
+    # delegation token, and any session cookie of the auth app) so they are never forwarded to
+    # the upstream provider. This is the single egress choke
     # point all proxy/passthrough paths funnel through, so SSRF protection lives here too:
     # the upstream host may come from a user-supplied secret `api_base`, so the connection
     # target is checked at connect time (see mlflow.gateway.ssrf) and redirects are never
