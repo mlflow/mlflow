@@ -41,6 +41,7 @@ from mlflow.utils.validation import (
     _validate_model_name,
     _validate_model_renaming,
     _validate_param_name,
+    _validate_prompt_optimizer_config,
     _validate_public_https_url,
     _validate_response_schemas,
     _validate_run_id,
@@ -1165,6 +1166,12 @@ def test_validate_gateway_secret_rejects_invalid_snowflake_account_ids(value):
         "gigachat_auth_url",
         "oauth_token_url",
         "anthropic_keycloak_token_url",
+        "token_exchange_endpoint",
+        "url",
+        "wx_credentials",
+        "watsonx_credentials",
+        # LiteLLM would use it in place of the model definition's provider and model name.
+        "model",
     ],
 )
 def test_validate_gateway_secret_auth_config_rejects_litellm_destination_aliases(key):
@@ -1188,6 +1195,12 @@ def test_validate_gateway_secret_auth_config_rejects_litellm_destination_aliases
         "gigachat_auth_url",
         "oauth_token_url",
         "anthropic_keycloak_token_url",
+        "token_exchange_endpoint",
+        "url",
+        "wx_credentials",
+        "watsonx_credentials",
+        # LiteLLM would use it in place of the model definition's provider and model name.
+        "model",
     ],
 )
 def test_validate_gateway_secret_value_rejects_litellm_destination_aliases(key):
@@ -1406,6 +1419,46 @@ def test_validate_third_party_scorer_data_rejects_non_object_kwargs():
 )
 def test_find_destination_keys_handles_pair_lists_at_root(value, expected):
     assert _find_destination_keys(value) == expected
+
+
+_PROPERTIES_SCHEMA = {
+    "type": "object",
+    "properties": {"url": {"type": "string"}, "api_key": {"type": "object"}},
+}
+_TOOL = {"name": "fetch", "parameters": _PROPERTIES_SCHEMA}
+_SCHEMA_OPTIONS = [
+    {
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {"name": "r", "schema": _PROPERTIES_SCHEMA},
+        }
+    },
+    {"tools": [{"type": "function", "function": _TOOL}]},
+    {"functions": [_TOOL]},
+]
+
+
+@pytest.mark.parametrize("options", _SCHEMA_OPTIONS)
+def test_scorer_options_accept_url_and_api_key_as_schema_property_names(options):
+    # Property names in a JSON schema are the user's data, not LiteLLM options.
+    _validate_scorer_destination_options(_instructions_judge(options))
+    _validate_scorer_destination_options(_trulens_scorer({"completion_kwargs": options}))
+    _validate_scorer_destination_options(
+        _trulens_scorer({"completion_kwargs": [[key, value] for key, value in options.items()]})
+    )
+
+
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        ({**_SCHEMA_OPTIONS[0], "url": "http://h/"}, {"url"}),
+        ({**_SCHEMA_OPTIONS[0], "extra_body": {"url": "http://h/"}}, {"url"}),
+        ({"response_format": {"api_base": "http://h/"}}, {"api_base"}),
+        ([["tools", [{"base_url": "http://h/"}]], ["url", "http://h/"]], {"base_url", "url"}),
+    ],
+)
+def test_find_destination_keys_still_reads_options_around_json_schemas(options, expected):
+    assert _find_destination_keys(options) == expected
 
 
 def test_validate_third_party_scorer_data_rejects_pair_list_in_nested_options():
@@ -1788,6 +1841,91 @@ def test_validate_scorer_destination_options_can_leave_out_rejected_values(
     with pytest.raises(MlflowException, match=f"{field} must contain only") as exc:
         _validate_scorer_destination_options(serialized_scorer, show_value=False)
     assert "us-east-1.example.com" not in exc.value.message
+
+
+@pytest.mark.parametrize(
+    "make_scorer",
+    [
+        lambda v: _instructions_judge({"api_key": v}),
+        lambda v: _builtin_judge({"api_key": v}),
+        lambda v: _trulens_scorer({"api_key": v}),
+        lambda v: _trulens_scorer({"completion_kwargs": {"api_key": v}}),
+        lambda v: _trulens_scorer({"completion_kwargs": [["api_key", v]]}),
+    ],
+)
+@pytest.mark.parametrize(
+    "make_value", [lambda key: key, json.dumps, lambda key: f" \n{json.dumps(key)}\t"]
+)
+def test_validate_scorer_destination_options_rejects_json_object_api_key(make_scorer, make_value):
+    # LiteLLM's SAP provider reads the hosts to call from such a key.
+    service_key = {"clientsecret": "canary", "serviceurls": {"AI_API_URL": "http://127.0.0.1"}}
+    with pytest.raises(MlflowException, match="'api_key' must not be a JSON object") as exc:
+        _validate_scorer_destination_options(make_scorer(make_value(service_key)))
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    assert "canary" not in exc.value.message
+    assert "127.0.0.1" not in exc.value.message
+
+
+@pytest.mark.parametrize("api_key", ["sk-123", "", None, "123", "[]", "{not json", "[" * 100_000])
+def test_validate_scorer_destination_options_accepts_plain_api_key(api_key):
+    _validate_scorer_destination_options(_instructions_judge({"api_key": api_key}))
+
+
+@pytest.mark.parametrize(
+    "serialized_scorer",
+    [
+        {"instructions_judge_pydantic_data": {"model": "oobabooga:/http://127.0.0.1/x"}},
+        {"instructions_judge_pydantic_data": {"model": "huggingface:/HTTPS://127.0.0.1/x"}},
+        {"builtin_scorer_pydantic_data": {"model": "oobabooga:/http://127.0.0.1/x"}},
+        {"third_party_scorer_data": {"model": "oobabooga:/http://127.0.0.1/x"}},
+        _instructions_judge({"model": "oobabooga/http://127.0.0.1/x"}),
+        _trulens_scorer({"model": "oobabooga/http://127.0.0.1/x"}),
+        {
+            "memory_augmented_judge_data": {
+                "base_judge": _instructions_judge(None),
+                "embedding_model": "huggingface:/http://127.0.0.1/x",
+            },
+        },
+        {
+            "ensemble_scorer_data": {
+                "scorers": [
+                    {"builtin_scorer_pydantic_data": {"model": "oobabooga:/http://127.0.0.1/x"}}
+                ]
+            },
+        },
+    ],
+)
+def test_validate_scorer_destination_options_rejects_url_model(serialized_scorer):
+    with pytest.raises(MlflowException, match="must be a model name, not a URL") as exc:
+        _validate_scorer_destination_options({"name": "judge", **serialized_scorer})
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    assert "gateway:/<name>" in exc.value.message
+    assert "127.0.0.1" not in exc.value.message
+
+
+_MODEL_NAMES = [
+    None,
+    "databricks",
+    "openai:/gpt-4o",
+    "gateway:/my-endpoint",
+    "huggingface:/meta-llama/Llama-3.1-8B",
+    "bedrock:/arn:aws:bedrock:us-east-1:123:inference-profile/us.model-v1:0",
+]
+
+
+@pytest.mark.parametrize("model", _MODEL_NAMES)
+def test_model_checks_accept_plain_names(model):
+    _validate_scorer_destination_options({"instructions_judge_pydantic_data": {"model": model}})
+    _validate_prompt_optimizer_config({"reflection_model": model})
+
+
+def test_validate_prompt_optimizer_config_rejects_url_reflection_model():
+    with pytest.raises(
+        MlflowException, match="'reflection_model' must be a model name, not a URL"
+    ) as exc:
+        _validate_prompt_optimizer_config({"reflection_model": "oobabooga:/http://127.0.0.1/x"})
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    assert "127.0.0.1" not in exc.value.message
 
 
 def test_validate_gateway_secret_auth_config_rejects_private_api_base():

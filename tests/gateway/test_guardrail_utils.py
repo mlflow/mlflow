@@ -531,20 +531,37 @@ def test_load_guardrails_skips_failed_conversion():
     assert result == [good_judge]
 
 
-def test_load_guardrails_fails_request_for_custom_scorer_guardrail():
-    # A guardrail backed by a custom @scorer cannot run in the server, so loading it must fail the
-    # request rather than silently dropping the guardrail and serving traffic without it.
+@pytest.mark.parametrize(
+    ("serialized_scorer", "error"),
+    [
+        (
+            {
+                "name": "custom",
+                "call_source": "return True",
+                "call_signature": "(outputs)",
+                "original_func_name": "custom",
+            },
+            "Guardrail 'safety' uses a custom",
+        ),
+        # Saved before the server checked the scorer's model.
+        (
+            {
+                "name": "judge",
+                "instructions_judge_pydantic_data": {"model": "oobabooga:/http://127.0.0.1/x"},
+            },
+            "Guardrail 'safety' cannot run its scorer: .* must be a model name, not a URL",
+        ),
+    ],
+)
+def test_load_guardrails_fails_request_for_unsupported_scorer(serialized_scorer, error):
+    # These guardrails cannot run in the server, so loading one must fail the request rather than
+    # silently dropping the guardrail and serving traffic without it.
     config = _make_guardrail_config(stage="BEFORE")
     config.guardrail.scorer = ScorerVersion(
         experiment_id="0",
         scorer_name="custom",
         scorer_version=1,
-        serialized_scorer=json.dumps({
-            "name": "custom",
-            "call_source": "return True",
-            "call_signature": "(outputs)",
-            "original_func_name": "custom",
-        }),
+        serialized_scorer=json.dumps(serialized_scorer),
         creation_time=0,
         scorer_id="s-custom",
     )
@@ -556,7 +573,7 @@ def test_load_guardrails_fails_request_for_custom_scorer_guardrail():
     request = mock.MagicMock()
     request.base_url = "http://localhost:5000/"
 
-    with pytest.raises(UnsupportedGuardrailScorerError, match="Guardrail 'safety' uses a custom"):
+    with pytest.raises(UnsupportedGuardrailScorerError, match=error):
         load_guardrails(store, endpoint_config, request)
 
 

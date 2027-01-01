@@ -692,6 +692,39 @@ def test_from_entity_rejects_custom_code_scorer():
         JudgeGuardrail.from_entity(entity)
 
 
+@pytest.mark.parametrize(
+    ("options", "reason"),
+    [
+        ({"model": "oobabooga:/http://127.0.0.1/x"}, "must be a model name, not a URL"),
+        (
+            {"model": "openai:/gpt-4o", "inference_params": {"api_base": "http://127.0.0.1/"}},
+            "inference_params must not contain 'api_base'",
+        ),
+        (
+            {"model": "sap:/gpt-4o", "inference_params": {"api_key": '{"url": "http://h/"}'}},
+            "'api_key' must not be a JSON object",
+        ),
+    ],
+)
+def test_from_entity_rejects_scorer_with_destination_options(options, reason):
+    entity = mock.MagicMock()
+    entity.name = "stored-guard"
+    entity.scorer.serialized_scorer = {
+        "name": "judge",
+        "instructions_judge_pydantic_data": options,
+    }
+
+    with (
+        mock.patch("mlflow.genai.scorers.Scorer.model_validate") as mock_validate,
+        pytest.raises(UnsupportedGuardrailScorerError, match=reason) as exc,
+    ):
+        JudgeGuardrail.from_entity(entity)
+
+    assert "Guardrail 'stored-guard' cannot run its scorer" in exc.value.message
+    assert "127.0.0.1" not in exc.value.message
+    mock_validate.assert_not_called()
+
+
 def _judge_entity(judge):
     entity = mock.MagicMock()
     entity.scorer.serialized_scorer = json.loads(json.dumps(judge.model_dump()))

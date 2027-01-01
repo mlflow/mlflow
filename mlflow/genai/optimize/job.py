@@ -29,9 +29,9 @@ from mlflow.telemetry.track import record_usage_event
 from mlflow.tracking.client import MlflowClient
 from mlflow.tracking.fluent import set_experiment, start_run
 from mlflow.utils.validation import (
-    _validate_judge_inference_params,
+    _validate_model_is_not_url,
     _validate_prompt_optimizer_config,
-    _validate_third_party_scorer_data,
+    _validate_scorer_destination_options,
 )
 
 _logger = logging.getLogger(__name__)
@@ -259,8 +259,7 @@ def _load_scorers(scorer_names: list[str], experiment_id: str) -> list[Scorer]:
         # Scorers registered before the server checked scorer payloads can carry options the
         # server now rejects, so the same checks run on the stored form here.
         serialized = scorer.model_dump()
-        _validate_third_party_scorer_data(serialized)
-        _validate_judge_inference_params(serialized)
+        _validate_scorer_destination_options(serialized)
         scorers.append(scorer)
 
     return scorers
@@ -303,6 +302,11 @@ def _build_predict_fn(prompt_uri: str) -> Callable[..., Any]:
         ) from e
 
     litellm_model = f"{provider}/{model_name}"
+    _validate_model_is_not_url(
+        litellm_model,
+        f"The model configuration of prompt {prompt_uri}",
+        "Set the provider's base URL in the optimization job's environment instead.",
+    )
 
     def predict_fn(**kwargs: Any) -> Any:
         _validate_no_format_options(kwargs)

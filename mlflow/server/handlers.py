@@ -501,11 +501,11 @@ from mlflow.utils.validation import (
     _validate_experiment_artifact_location,
     _validate_experiment_artifact_location_length,
     _validate_experiment_id,
+    _validate_gateway_model_name,
     _validate_gateway_secret_auth_config,
     _validate_gateway_secret_value,
-    _validate_judge_inference_params,
     _validate_prompt_optimizer_config,
-    _validate_third_party_scorer_data,
+    _validate_scorer_destination_options,
     _validate_trace_archival_location,
     _validate_trace_archival_retention_string,
     invalid_value,
@@ -7159,10 +7159,11 @@ def _validate_serialized_scorer_payload(serialized_scorer: str) -> None:
     is deserialized. Reconstructing them server-side is blocked unless the operator opts in with
     `MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS`; the check is recursive, so a decorator nested inside an
     ensemble is caught too (see `custom_scorer_execution_blocked`). Decorator scorers with empty
-    source code, which can never run, are rejected too. Third-party scorer kwargs and judge
-    inference params that would steer the judge's outbound requests are always rejected,
-    independent of that flag. Applied to caller payloads and to registered scorers fetched from
-    the store, since rows written before these checks existed can carry the same fields.
+    source code, which can never run, are rejected too. Third-party scorer kwargs, judge
+    inference params and model names that would steer the judge's outbound requests are always
+    rejected, independent of that flag. Applied to caller payloads and to registered scorers
+    fetched from the store, since rows written before these checks existed can carry the same
+    fields.
     """
     try:
         serialized_data = json.loads(serialized_scorer)
@@ -7177,8 +7178,7 @@ def _validate_serialized_scorer_payload(serialized_scorer: str) -> None:
         raise MlflowException.invalid_parameter_value(
             custom_scorer_without_source_error_message(name)
         )
-    _validate_third_party_scorer_data(serialized_data)
-    _validate_judge_inference_params(serialized_data)
+    _validate_scorer_destination_options(serialized_data)
 
 
 @catch_mlflow_exception
@@ -7832,6 +7832,14 @@ def _list_gateway_endpoints():
 # =============================================================================
 
 
+def _validate_gateway_model_definition(provider: str, model_name: str) -> None:
+    from mlflow.server.gateway_api import _is_called_through_litellm
+
+    # Providers that MLflow calls itself take the address from the secret, never the model name.
+    if _is_called_through_litellm(provider):
+        _validate_gateway_model_name(provider, model_name)
+
+
 @catch_mlflow_exception
 @_disable_if_artifacts_only
 @_disable_if_gateway_disabled
@@ -7846,6 +7854,7 @@ def _create_gateway_model_definition():
             "created_by": [_assert_string],
         },
     )
+    _validate_gateway_model_definition(request_message.provider, request_message.model_name)
     model_definition = _get_tracking_store().create_gateway_model_definition(
         name=request_message.name,
         secret_id=request_message.secret_id,
@@ -7911,6 +7920,14 @@ def _update_gateway_model_definition():
             "provider": [_assert_string],
         },
     )
+    if request_message.provider or request_message.model_name:
+        stored = _get_tracking_store().get_gateway_model_definition(
+            request_message.model_definition_id
+        )
+        _validate_gateway_model_definition(
+            request_message.provider or stored.provider,
+            request_message.model_name or stored.model_name,
+        )
     model_definition = _get_tracking_store().update_gateway_model_definition(
         model_definition_id=request_message.model_definition_id,
         name=request_message.name or None,

@@ -3697,6 +3697,38 @@ def test_create_gateway_guardrail_rejects_custom_code_scorer(store: SqlAlchemySt
         )
 
 
+@pytest.mark.parametrize(
+    ("options", "reason"),
+    [
+        ({"model": "oobabooga:/http://127.0.0.1/x"}, "must be a model name, not a URL"),
+        (
+            {"model": "openai:/gpt-4o", "inference_params": {"api_base": "http://127.0.0.1/"}},
+            "inference_params must not contain 'api_base'",
+        ),
+    ],
+)
+def test_create_gateway_guardrail_rejects_scorer_with_destination_options(
+    store: SqlAlchemyStore, options, reason
+):
+    # The store keeps what it is given, like scorers registered before the server checked them.
+    experiment_id = store.create_experiment(f"guardrail-options-{uuid.uuid4().hex[:8]}")
+    scorer = store.register_scorer(
+        experiment_id,
+        "stored-judge",
+        json.dumps({"name": "judge", "instructions_judge_pydantic_data": options}),
+    )
+
+    with pytest.raises(MlflowException, match=reason) as exc:
+        store.create_gateway_guardrail(
+            name="stored-guardrail",
+            scorer_id=scorer.scorer_id,
+            scorer_version=scorer.scorer_version,
+            stage=GuardrailStage.BEFORE,
+            action=GuardrailAction.VALIDATION,
+        )
+    assert "127.0.0.1" not in exc.value.message
+
+
 def test_get_gateway_guardrail(store: SqlAlchemyStore):
     scorer = _create_scorer(store)
 

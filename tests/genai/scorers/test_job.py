@@ -74,24 +74,36 @@ def test_invoke_scorer_job_restores_registered_version():
     assert result == {}
 
 
-def test_invoke_scorer_job_checks_scorer_options_before_loading_it():
+@pytest.mark.parametrize(
+    ("options", "error"),
+    [
+        (
+            {
+                "model": "openai:/gpt-4o-mini",
+                "inference_params": {
+                    "enable_json_schema_validation": True,
+                    "response_format": {
+                        "type": "json_schema",
+                        "json_schema": {"name": "s", "schema": {"$ref": "definitions.json"}},
+                    },
+                },
+            },
+            "Invalid JSON schema in 'schema'",
+        ),
+        ({"model": "oobabooga:/http://127.0.0.1/x"}, "'model' must be a model name, not a URL"),
+    ],
+)
+def test_invoke_scorer_job_checks_scorer_options_before_loading_it(options, error):
     scorer = {
         "name": "judge",
         "instructions_judge_pydantic_data": {
             "instructions": "Is {{ outputs }} polite?",
-            "model": "openai:/gpt-4o-mini",
-            "inference_params": {
-                "enable_json_schema_validation": True,
-                "response_format": {
-                    "type": "json_schema",
-                    "json_schema": {"name": "s", "schema": {"$ref": "definitions.json"}},
-                },
-            },
+            **options,
         },
     }
     with (
         mock.patch("mlflow.genai.scorers.job.Scorer.model_validate_json") as mock_validate,
-        pytest.raises(MlflowException, match="Invalid JSON schema in 'schema'"),
+        pytest.raises(MlflowException, match=error),
     ):
         invoke_scorer_job(
             experiment_id="exp-123", serialized_scorer=json.dumps(scorer), trace_ids=["trace-1"]

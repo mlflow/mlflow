@@ -130,6 +130,13 @@ def test_create_metaprompt_optimizer_missing_reflection_model():
         _create_optimizer("metaprompt", config)
 
 
+@pytest.mark.parametrize("optimizer_type", ["gepa", "metaprompt"])
+def test_create_optimizer_rejects_url_reflection_model(optimizer_type):
+    # A job queued before the submit handler checked this runs with its stored config.
+    with pytest.raises(MlflowException, match="'reflection_model' must be a model name, not a URL"):
+        _create_optimizer(optimizer_type, {"reflection_model": "oobabooga:/http://127.0.0.1/x"})
+
+
 def _optimizer_config(optimizer_type, llm_options, model="openai:/gpt-4o"):
     if optimizer_type == "gepa":
         options = {"gepa_kwargs": {"reflection_lm_kwargs": llm_options}, "max_metric_calls": 3}
@@ -328,6 +335,7 @@ def test_load_scorers_loads_non_scorer_module_names_from_registry(name):
     ("inference_params", "error"),
     [
         ({"temperature": 0.0}, None),
+        ({"api_key": '{"url": "http://h/"}'}, "'api_key' must not be a JSON object"),
         ({"api_base": "http://localhost:8000/v1"}, "inference_params must not contain 'api_base'"),
         ({"aws_region_name": "us-east-1.example.com"}, "'aws_region_name' must contain only"),
     ],
@@ -371,6 +379,34 @@ def test_load_scorers_rejects_registered_third_party_destination_kwargs():
         ):
             _load_scorers(["coherence"], "exp-123")
     get_scorer.assert_called_once_with(name="coherence", experiment_id="exp-123")
+
+
+def test_load_scorers_rejects_registered_url_model():
+    registered = mock.Mock(**{
+        "model_dump.return_value": {
+            "name": "judge",
+            "instructions_judge_pydantic_data": {"model": "oobabooga:/http://127.0.0.1/x"},
+        }
+    })
+    with mock.patch("mlflow.genai.optimize.job.get_scorer", return_value=registered):
+        with pytest.raises(MlflowException, match="must be a model name, not a URL"):
+            _load_scorers(["judge"], "exp-123")
+
+
+@pytest.mark.parametrize(
+    ("provider", "model_name"),
+    [("oobabooga", "http://127.0.0.1/x"), ("http:", "/127.0.0.1/x")],
+)
+def test_build_predict_fn_rejects_url_model(provider, model_name):
+    prompt = mock.Mock(model_config={"provider": provider, "model_name": model_name})
+    with (
+        mock.patch("mlflow.genai.optimize.job.load_prompt", return_value=prompt),
+        mock.patch.dict("sys.modules", {"litellm": mock.MagicMock()}),
+        pytest.raises(MlflowException, match="must be a model name, not a URL") as exc,
+    ):
+        _build_predict_fn("prompts:/test/1")
+    assert "prompts:/test/1" in exc.value.message
+    assert "127.0.0.1" not in exc.value.message
 
 
 def test_build_predict_fn_success():

@@ -41,6 +41,11 @@ upstream_ssrf_protection: ContextVar[bool] = ContextVar(
 )
 
 
+# Request-scoped: set by mlflow.server.gateway_api for endpoints stored through the API, whose rows
+# can predate the checks on write. YAML configs belong to the gateway operator and are not checked.
+stored_model_check: ContextVar[bool] = ContextVar("gateway_stored_model_check", default=False)
+
+
 def upstream_protection_enabled() -> bool:
     """Whether upstream connections made for the current request must target public IPs."""
     return upstream_ssrf_protection.get() and not MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS.get()

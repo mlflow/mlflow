@@ -75,7 +75,7 @@ from mlflow.gateway.providers.base import (
 )
 from mlflow.gateway.providers.utils import provider_call_duration_ms, validate_proxy_path
 from mlflow.gateway.schemas import chat, embeddings, models
-from mlflow.gateway.ssrf import upstream_ssrf_protection
+from mlflow.gateway.ssrf import stored_model_check, upstream_ssrf_protection
 from mlflow.gateway.tracing_utils import (
     aggregate_anthropic_messages_stream_chunks,
     aggregate_chat_stream_chunks,
@@ -543,7 +543,8 @@ def _build_endpoint_config(
             portkey_config=model_config.secret_value.get("portkey_config"),
             provider_api_key=model_config.secret_value.get("provider_api_key"),
         )
-    elif model_config.provider == "sap":
+    elif model_config.provider.split("/", 1)[0] == "sap":
+        # LiteLLM reads the provider up to the first "/", so "sap/<model>" is SAP too.
         auth_config = model_config.auth_config or {}
         auth_url = auth_config.get("auth_url")
         service_key = json.dumps({
@@ -553,7 +554,7 @@ def _build_endpoint_config(
             "serviceurls": {"AI_API_URL": auth_config.get(_AuthConfigKey.API_BASE)},
         })
         provider_config = LiteLLMConfig(
-            litellm_provider="sap",
+            litellm_provider=model_config.provider,
             litellm_auth_config={"api_key": service_key},
         )
         model_config.provider = Provider.LITELLM
@@ -681,6 +682,28 @@ def _build_endpoint_config(
     return config
 
 
+def _is_called_through_litellm(provider: str) -> bool:
+    """Asks the lookup that every gateway call uses. Only the provider decides the answer, so the
+    other settings are placeholders. An unusable provider counts as called through LiteLLM.
+    """
+    model_config = GatewayModelConfig(
+        model_definition_id="",
+        provider=provider,
+        model_name="model",
+        secret_value={"api_key": "key"},
+        auth_config={
+            "api_base": "https://example.com",
+            "api_version": "version",
+            "vertex_project": "project",
+        },
+    )
+    try:
+        config = _build_endpoint_config("endpoint", model_config, EndpointType.LLM_V1_CHAT)
+    except Exception:
+        return True
+    return config.model.provider == Provider.LITELLM
+
+
 def _create_provider(
     endpoint_config: GatewayEndpointConfig,
     endpoint_type: EndpointType,
@@ -796,14 +819,14 @@ def _enable_upstream_ssrf_protection(
 ) -> None:
     """Enable connect-time SSRF protection for the rest of this request when needed.
 
-    Needed when a secret carries a user-supplied destination (``api_base``, or any of its
-    LiteLLM aliases in ``GATEWAY_DESTINATION_KEYS`` on rows stored before those were
-    rejected on write) and on the raw proxy, where the caller also controls the path.
+    Needed when a secret carries a user-supplied destination (``api_base``, SAP's ``auth_url``,
+    or any of the LiteLLM aliases in ``GATEWAY_DESTINATION_KEYS`` on rows stored before those
+    were rejected on write) and on the raw proxy, where the caller also controls the path.
     Providers' built-in base URLs such as Ollama's ``localhost:11434`` are operator code,
     so typed routes leave them alone.
     """
     if raw_proxy or any(
-        config and any(config.get(key) for key in GATEWAY_DESTINATION_KEYS)
+        config and any(config.get(key) for key in GATEWAY_DESTINATION_KEYS | {"auth_url"})
         for model in endpoint_config.models
         for config in (model.auth_config, model.secret_value)
     ):
@@ -838,6 +861,7 @@ def _create_provider_from_endpoint_name(
         endpoint_config = get_endpoint_config(endpoint_name=endpoint_name, store=store)
     _validate_system_one_endpoint(endpoint_config, system_one_route=system_one_route)
     _enable_upstream_ssrf_protection(endpoint_config)
+    stored_model_check.set(True)
     return _create_provider(
         endpoint_config,
         endpoint_type,

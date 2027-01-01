@@ -1248,7 +1248,9 @@ def _validate_gateway_api_base(url: str) -> None:
 # credentials. OAuth destinations such as ``gigachat_auth_url``, ``oauth_token_url`` (the
 # token endpoint for litellm's client-credentials flow) and ``anthropic_keycloak_token_url``
 # (the Keycloak token endpoint for litellm's Anthropic workload identity federation) receive
-# provider credentials and must follow the same policy.
+# provider credentials and must follow the same policy, as must ``token_exchange_endpoint`` (the
+# token endpoint for litellm's Microsoft 365 Copilot provider). watsonx reads its host from
+# ``url``, or from the ``url`` inside ``wx_credentials`` / ``watsonx_credentials``.
 GATEWAY_DESTINATION_KEYS = frozenset({
     "api_base",
     "base_url",
@@ -1261,12 +1263,16 @@ GATEWAY_DESTINATION_KEYS = frozenset({
     "gigachat_auth_url",
     "oauth_token_url",
     "anthropic_keycloak_token_url",
+    "token_exchange_endpoint",
+    "url",
+    "wx_credentials",
+    "watsonx_credentials",
 })
 # ``api_base`` is the one validated way to choose the upstream, so the aliases are rejected in
 # ``auth_config`` and nothing egress-controlling may hide in the encrypted, unvalidated
-# ``secret_value`` map.
-_GATEWAY_AUTH_CONFIG_RESERVED_KEYS = GATEWAY_DESTINATION_KEYS - {"api_base"}
-_GATEWAY_SECRET_VALUE_RESERVED_KEYS = GATEWAY_DESTINATION_KEYS
+# ``secret_value`` map. ``model`` would replace the model definition's provider and model name.
+_GATEWAY_AUTH_CONFIG_RESERVED_KEYS = (GATEWAY_DESTINATION_KEYS | {"model"}) - {"api_base"}
+_GATEWAY_SECRET_VALUE_RESERVED_KEYS = GATEWAY_DESTINATION_KEYS | {"model"}
 
 
 # Keys whose value becomes part of a provider's request host, such as
@@ -1522,22 +1528,15 @@ def _validate_gateway_secret_value(secret_value: dict[str, Any] | None) -> None:
     _validate_gateway_vertex_credentials(secret_value, "secret_value")
 
 
+# Options holding JSON schemas. Names inside them, such as a property called ``url``, are not
+# LiteLLM options.
+_JSON_SCHEMA_OPTION_KEYS = frozenset({"response_format", "tools", "functions"})
+# Names that LiteLLM doesn't use as a destination inside those options.
+_SCHEMA_PROPERTY_KEYS = frozenset({"url", "api_key"})
+
+
 def _find_destination_keys(value: Any) -> set[str]:
-    if isinstance(value, dict):
-        found = GATEWAY_DESTINATION_KEYS & set(value)
-        for nested in value.values():
-            found |= _find_destination_keys(nested)
-        return found
-    if isinstance(value, list):
-        found: set[str] = set()
-        for nested in value:
-            # `dict()` also accepts a list of two-item pairs, which is how nested option maps
-            # such as trulens' `completion_kwargs` are materialized.
-            if isinstance(nested, list) and len(nested) == 2 and isinstance(nested[0], str):
-                found |= GATEWAY_DESTINATION_KEYS & {nested[0]}
-            found |= _find_destination_keys(nested)
-        return found
-    return set()
+    return {key for key, _ in _iter_key_values(value, GATEWAY_DESTINATION_KEYS)}
 
 
 def _iter_key_values(
@@ -1546,24 +1545,63 @@ def _iter_key_values(
     """Yield ``(key, value)`` for every one of ``keys`` nested anywhere in ``value``, except inside
     the values of the keys in ``skip``.
 
-    Like ``_find_destination_keys``, this also reads the two-item pairs ``dict()`` accepts.
+    ``dict()`` also accepts a list of two-item pairs, which is how nested option maps such as
+    trulens' ``completion_kwargs`` are materialized, so those are read too. Inside JSON schema
+    options, ``_SCHEMA_PROPERTY_KEYS`` are ordinary property names and are skipped.
     """
     if isinstance(value, dict):
         for key, nested in value.items():
             if key in keys:
                 yield key, nested
             if key not in skip:
-                yield from _iter_key_values(nested, keys, skip)
+                is_schema = key in _JSON_SCHEMA_OPTION_KEYS
+                nested_keys = keys - _SCHEMA_PROPERTY_KEYS if is_schema else keys
+                yield from _iter_key_values(nested, nested_keys, skip)
     elif isinstance(value, list):
         for nested in value:
-            if (
-                isinstance(nested, list)
-                and len(nested) == 2
-                and isinstance(nested[0], str)
-                and nested[0] in keys
-            ):
-                yield nested[0], nested[1]
-            yield from _iter_key_values(nested, keys, skip)
+            nested_keys = keys
+            if isinstance(nested, list) and len(nested) == 2 and isinstance(nested[0], str):
+                if nested[0] in keys:
+                    yield nested[0], nested[1]
+                if nested[0] in _JSON_SCHEMA_OPTION_KEYS:
+                    nested_keys = keys - _SCHEMA_PROPERTY_KEYS
+            yield from _iter_key_values(nested, nested_keys, skip)
+
+
+def _validate_model_is_not_url(model: Any, field_name: str, remedy: str) -> None:
+    """LiteLLM sends some providers' requests to the model name when it is a URL. The value is left
+    out of the error, which can be logged for stored rows.
+    """
+    if isinstance(model, str) and re.search(r"https?://", model, re.IGNORECASE):
+        raise MlflowException.invalid_parameter_value(
+            f"{field_name} must be a model name, not a URL. {remedy}"
+        )
+
+
+def _validate_gateway_model_name(provider: str, model_name: str) -> None:
+    _validate_model_is_not_url(
+        f"{provider}/{model_name}",
+        "The model definition's provider and model_name",
+        "Set the endpoint's URL as 'api_base' in the gateway secret's auth_config instead.",
+    )
+
+
+def _validate_api_key_is_not_json_object(options: dict[str, Any] | None, source: str) -> None:
+    """LiteLLM's SAP provider reads an ``api_key`` that is a JSON object as a service key, which
+    names the hosts to call.
+    """
+    for _, value in _iter_key_values(options, frozenset({"api_key"})):
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except (ValueError, RecursionError):
+                continue
+        if isinstance(value, dict):
+            raise MlflowException.invalid_parameter_value(
+                f"{source} 'api_key' must not be a JSON object. For SAP AI Core, use a gateway "
+                "endpoint ('gateway:/<name>') or set the AICORE_SERVICE_KEY environment variable "
+                "on the server."
+            )
 
 
 # LiteLLM validates a response against the request's JSON schema (``post_call_processing`` in
@@ -1801,6 +1839,7 @@ def _validate_third_party_scorer_data(
                 _load_gateway_vertex_credentials(
                     value, f"third_party_scorer_data.kwargs {key!r}", allow_file=False
                 )
+        _validate_api_key_is_not_json_object(kwargs, "third_party_scorer_data.kwargs")
         _validate_response_schemas(kwargs)
 
 
@@ -1861,7 +1900,15 @@ def _validate_judge_inference_params(
         )
         # Like third-party scorer kwargs, these are used as stored, so a path is never accepted.
         _validate_gateway_vertex_credentials(params, f"{field}.inference_params", allow_file=False)
+        _validate_api_key_is_not_json_object(params, f"{field}.inference_params")
         _validate_response_schemas(params, request_can_disable=True)
+
+
+_SCORER_MODEL_KEYS = frozenset({"model", "embedding_model"})
+_MODEL_URL_REMEDY = (
+    "To call a custom endpoint, use a gateway endpoint ('gateway:/<name>') whose secret sets "
+    "'api_base'."
+)
 
 
 def _validate_scorer_destination_options(
@@ -1869,12 +1916,14 @@ def _validate_scorer_destination_options(
 ) -> None:
     """Reject a serialized scorer whose options set where its LLM client sends requests.
 
-    Runs the third-party scorer ``kwargs`` and judge ``inference_params`` checks. Pass
+    Runs the third-party scorer ``kwargs``, judge ``inference_params`` and model checks. Pass
     ``show_value=False`` when checking a stored scorer whose error is logged, so that rejected
     stored values stay out of the server logs.
     """
     _validate_third_party_scorer_data(serialized_scorer, show_value=show_value)
     _validate_judge_inference_params(serialized_scorer, show_value=show_value)
+    for key, value in _iter_key_values(serialized_scorer, _SCORER_MODEL_KEYS):
+        _validate_model_is_not_url(value, f"The scorer's {key!r}", _MODEL_URL_REMEDY)
 
 
 # LLM options a prompt optimization job may set for its reflection model. Endpoints and credentials
@@ -1910,6 +1959,9 @@ def _validate_prompt_optimizer_config(optimizer_config: Any) -> None:
         return value
 
     config = check_object(optimizer_config, "optimizer_config_json")
+    _validate_model_is_not_url(
+        config.get("reflection_model"), "'reflection_model'", _MODEL_URL_REMEDY
+    )
     gepa_kwargs = check_object(config.get("gepa_kwargs"), "gepa_kwargs")
     for field, value in (
         ("lm_kwargs", config.get("lm_kwargs")),

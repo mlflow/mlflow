@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import abc
 import asyncio
+import dataclasses
 import functools
 import json
 import logging
@@ -29,6 +30,7 @@ from mlflow.gateway.providers.utils import run_tracked_call_in_thread, send_requ
 from mlflow.genai.judges.utils import CategoricalRating
 from mlflow.genai.utils.gateway_utils import server_gateway_uri
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, INVALID_STATE
+from mlflow.utils.validation import _validate_scorer_destination_options
 from mlflow.utils.workspace_context import get_request_workspace
 from mlflow.utils.workspace_utils import WORKSPACE_HEADER_NAME
 
@@ -111,13 +113,13 @@ class UnsupportedGuardrailScorerError(MlflowException):
     guardrail, so an endpoint never serves traffic without a guardrail it is configured to run.
     """
 
-    def __init__(self, guardrail_name: str) -> None:
-        super().__init__(
-            f"Guardrail '{guardrail_name}' uses a custom scorer defined with the @scorer "
-            "decorator, which gateway guardrails do not support. Replace it with a built-in "
-            "scorer or a judge created with make_judge, or remove it from this endpoint.",
-            error_code=INVALID_STATE,
+    def __init__(self, guardrail_name: str, reason: str | None = None) -> None:
+        reason = reason or (
+            "uses a custom scorer defined with the @scorer decorator, which gateway guardrails do "
+            "not support. Replace it with a built-in scorer or a judge created with make_judge, "
+            "or remove it from this endpoint."
         )
+        super().__init__(f"Guardrail '{guardrail_name}' {reason}", error_code=INVALID_STATE)
 
 
 class Guardrail(abc.ABC):
@@ -576,6 +578,19 @@ class JudgeGuardrail(Guardrail):
         # guardrails (this also covers one registered before guardrail creation rejected them).
         if _serialized_scorer_is_custom_code(entity.scorer.serialized_scorer):
             raise UnsupportedGuardrailScorerError(entity.name)
+
+        # A scorer registered before the server checked its options can still carry them.
+        serialized_data = entity.scorer.serialized_scorer
+        if dataclasses.is_dataclass(serialized_data):
+            serialized_data = dataclasses.asdict(serialized_data)
+        try:
+            _validate_scorer_destination_options(serialized_data, show_value=False)
+        except MlflowException as e:
+            raise UnsupportedGuardrailScorerError(
+                entity.name,
+                f"cannot run its scorer: {e.message} Register a new version of the scorer and "
+                "recreate the guardrail with it, or remove the guardrail from this endpoint.",
+            ) from None
 
         return cls(
             scorer=Scorer.model_validate(entity.scorer.serialized_scorer),
