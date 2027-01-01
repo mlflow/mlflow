@@ -289,7 +289,8 @@ class Routes {
 
   static getRunPageRoute(experimentId: string, runUuid: string, artifactPath: string | null = null) {
     if (artifactPath) {
-      return this.getRunPageTabRoute(experimentId, runUuid, ['artifacts', artifactPath].join('/'));
+      const encodedArtifactPath = artifactPath.split('/').map(encodeURIComponent).join('/');
+      return this.getRunPageTabRoute(experimentId, runUuid, ['artifacts', encodedArtifactPath].join('/'));
     }
     return generatePath(RoutePaths.runPage, { experimentId, runUuid });
   }

@@ -209,6 +209,7 @@ _SECRET_DECRYPTION_CALL_SITES = {
     ),
     # The gateway decrypts the secret a model definition binds, not one the caller names.
     ("mlflow/store/tracking/gateway/config_resolver.py", "<module>"): (),
+    ("mlflow/store/tracking/gateway/config_resolver.py", "_get_decrypted_secret"): (),
     ("mlflow/store/tracking/gateway/config_resolver.py", "get_resource_endpoint_configs"): (
         "validate_can_create_gateway_model_definition",
         "validate_can_update_gateway_model_definition",
@@ -355,7 +356,7 @@ def test_no_ungated_fastapi_native_routes(basic_auth_app):
         and not a._matches_route_suffix(
             a._strip_static_prefix(route.path), a._PUBLIC_ROUTE_SUFFIXES
         )
-        and not any(m in route.path for m in a._KNOWN_UNGATED_FASTAPI_ROUTE_MARKERS)
+        and not a._is_known_ungated_fastapi_route(route.path, method)
     )
     assert not uncovered, (
         "Native FastAPI routes with no authorization validator that are not documented in "

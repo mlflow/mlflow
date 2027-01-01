@@ -308,6 +308,11 @@ def test_log_artifacts(mock_filesystem_client, mock_directory_client, tmp_path):
     subd.joinpath("b.txt").write_text("B")
     subd.joinpath("empty-file.txt").write_text("")
 
+    # Uploads run in parallel threads, so give each file its own client mock up front instead
+    # of sharing the lazily created `get_file_client.return_value`, which is not thread-safe.
+    file_clients = {name: mock.MagicMock() for name in ("a.txt", "b.txt", "empty-file.txt")}
+    mock_directory_client.get_file_client.side_effect = file_clients.__getitem__
+
     repo.log_artifacts(parentd)
 
     called_directories = [
@@ -326,9 +331,11 @@ def test_log_artifacts(mock_filesystem_client, mock_directory_client, tmp_path):
     assert len(uploaded_filenames) == 3
     assert set(uploaded_filenames) == {"a.txt", "b.txt", "empty-file.txt"}
 
-    mock_directory_client.get_file_client("a.txt").upload_data.assert_called()
-    mock_directory_client.get_file_client("b.txt").upload_data.assert_called()
-    mock_directory_client.get_file_client("subdir/empty-file.txt").create_file.assert_called()
+    for name in ("a.txt", "b.txt"):
+        file_clients[name].upload_data.assert_called_once()
+        file_clients[name].create_file.assert_not_called()
+    file_clients["empty-file.txt"].create_file.assert_called_once()
+    file_clients["empty-file.txt"].upload_data.assert_not_called()
 
 
 def test_log_artifacts_in_parallel_when_necessary(tmp_path, monkeypatch):

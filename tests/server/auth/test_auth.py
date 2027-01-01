@@ -41,6 +41,7 @@ from mlflow.genai.discovery.schedule import (
     ScheduleModel,
     parse_detection_schedule_owner,
 )
+from mlflow.genai.scorers import Guidelines, ScorerSamplingConfig, get_scorer
 from mlflow.protos.databricks_pb2 import (
     RESOURCE_DOES_NOT_EXIST,
     UNAUTHENTICATED,
@@ -146,6 +147,36 @@ def test_scorer_scope_ordinary_rest_client_loopback(client, monkeypatch, request
     grant_role_permission(client.tracking_uri, broad, "scorer", f"{e}/denied", "DENY")
     with User(broad, broad_password, monkeypatch):
         assert [s.scorer_name for s in remote.list_scorers(e)] == ["allowed"]
+
+
+@pytest.mark.parametrize(
+    "client", [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}], indirect=True
+)
+def test_scorer_tag_update_rest_permissions(client, monkeypatch):
+    with User(ADMIN_USERNAME, ADMIN_PASSWORD, monkeypatch):
+        experiment_id = client.create_experiment(f"tag-http-{random_str()}")
+        client._tracking_client.store.register_scorer(experiment_id, "judge", "{}")
+
+    endpoint = client.tracking_uri + "/api/3.0/mlflow/scorers"
+    scorer = {"experiment_id": experiment_id, "name": "judge"}
+    username, password = create_user(client.tracking_uri)
+    auth = (username, password)
+    grant_role_permission(client.tracking_uri, username, "experiment", experiment_id, "READ")
+    grant_role_permission(client.tracking_uri, username, "scorer", f"{experiment_id}/judge", "READ")
+    payload = {**scorer, "tags": {"team": "support"}}
+    assert requests.post(f"{endpoint}/update-tags", json=payload, auth=auth).status_code == 403
+
+    grant_role_permission(client.tracking_uri, username, "scorer", f"{experiment_id}/judge", "EDIT")
+    requests.post(f"{endpoint}/update-tags", json=payload, auth=auth).raise_for_status()
+    response = requests.get(f"{endpoint}/get", params=scorer, auth=auth)
+    response.raise_for_status()
+    assert response.json()["scorer"]["tags"] == {"team": "support"}
+
+    payload = {**scorer, "tags": {"status": "active"}, "delete_keys": ["team"]}
+    requests.post(f"{endpoint}/update-tags", json=payload, auth=auth).raise_for_status()
+    response = requests.get(f"{endpoint}/list", params={"experiment_id": experiment_id}, auth=auth)
+    response.raise_for_status()
+    assert [s["tags"] for s in response.json()["scorers"]] == [{"status": "active"}]
 
 
 def _isolate_auth_config(extra_env: dict[str, str], tmp_path: Path) -> dict[str, str]:
@@ -3020,6 +3051,29 @@ def test_search_runs(client: MlflowClient, monkeypatch: pytest.MonkeyPatch):
         assert len(returned_inaccessible) == 0
 
 
+@pytest.mark.parametrize("error", [RuntimeError("boom"), AttributeError("boom")])
+def test_filter_experiment_ids_denies_when_filtering_fails(monkeypatch, error):
+    monkeypatch.setattr(auth_module, "_auth_initialized", True)
+    monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
+    monkeypatch.setattr(
+        auth_module, "authenticate_request", lambda: SimpleNamespace(username="alice")
+    )
+    predicate = mock.Mock(side_effect=error)
+    monkeypatch.setattr(auth_module, "_role_based_read_predicate", predicate)
+
+    assert auth_module.filter_experiment_ids(["1", "2", "3"]) == []
+    predicate.assert_called_once()
+
+
+def test_filter_experiment_ids_skips_filtering_when_auth_disabled(monkeypatch):
+    monkeypatch.setattr(auth_module, "_auth_initialized", False)
+    authenticate = mock.Mock()
+    monkeypatch.setattr(auth_module, "authenticate_request", authenticate)
+
+    assert auth_module.filter_experiment_ids(["1", "2"]) == ["1", "2"]
+    authenticate.assert_not_called()
+
+
 def test_log_inputs_authorization(client: MlflowClient, monkeypatch: pytest.MonkeyPatch):
     username1, password1 = create_user(client.tracking_uri)
     username2, password2 = create_user(client.tracking_uri)
@@ -3215,6 +3269,92 @@ def test_scorer_read_permission(client, monkeypatch):
         )
         with pytest.raises(requests.HTTPError, match="403"):
             response.raise_for_status()
+
+
+def test_experiment_deny_applies_to_scorer_routes(client, monkeypatch):
+    owner, owner_pw = create_user(client.tracking_uri)
+    with User(owner, owner_pw, monkeypatch):
+        experiment_id = client.create_experiment(f"scorer-experiment-deny-{random_str()}")
+    _send_rest_tracking_post_request(
+        client.tracking_uri,
+        "/api/3.0/mlflow/scorers/register",
+        json_payload={
+            "experiment_id": experiment_id,
+            "name": "judge",
+            "serialized_scorer": '{"name": "judge", "type": "pyfunc"}',
+        },
+        auth=(owner, owner_pw),
+    ).raise_for_status()
+
+    endpoint = client.tracking_uri + "/api/3.0/mlflow/scorers"
+    scorer = {"experiment_id": experiment_id, "name": "judge"}
+    pattern = auth_module.store._scorer_pattern(experiment_id, "judge")
+
+    def statuses(auth):
+        return [
+            requests.get(f"{endpoint}/get", params=scorer, auth=auth).status_code,
+            requests.get(f"{endpoint}/versions", params=scorer, auth=auth).status_code,
+            requests.post(
+                f"{endpoint}/update-tags", json={**scorer, "tags": {"k": "v"}}, auth=auth
+            ).status_code,
+        ]
+
+    editor, editor_pw = create_user(client.tracking_uri)
+    grant_role_permission(client.tracking_uri, editor, "scorer", pattern, "EDIT")
+    assert statuses((editor, editor_pw)) == [200, 200, 200]
+
+    # A DENY on the experiment vetoes the scorer routes, even over a grant on the scorer.
+    grant_role_permission(client.tracking_uri, editor, "experiment", experiment_id, "DENY")
+    assert statuses((editor, editor_pw)) == [403, 403, 403]
+
+    manager, manager_pw = create_user(client.tracking_uri)
+    grant_role_permission(client.tracking_uri, manager, "scorer", pattern, "MANAGE")
+    grant_role_permission(client.tracking_uri, manager, "experiment", experiment_id, "DENY")
+    for body in [scorer, {**scorer, "version": 1}]:
+        response = requests.delete(f"{endpoint}/delete", json=body, auth=(manager, manager_pw))
+        assert response.status_code == 403
+
+    # Without a DENY, the default READ still lets other users read the scorer.
+    reader, reader_pw = create_user(client.tracking_uri)
+    assert statuses((reader, reader_pw)) == [200, 200, 403]
+
+
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/deny_auth.ini"}],
+    indirect=True,
+)
+@pytest.mark.parametrize(
+    ("deny_experiment", "expected_status"),
+    [(False, 200), (True, 403)],
+)
+def test_scorer_grant_under_deny_default(client, monkeypatch, deny_experiment, expected_status):
+    admin_auth = (ADMIN_USERNAME, ADMIN_PASSWORD)
+    with User(*admin_auth, monkeypatch):
+        experiment_id = client.create_experiment(f"scorer-deny-default-{random_str()}")
+    endpoint = client.tracking_uri + "/api/3.0/mlflow/scorers"
+    scorer = {"experiment_id": experiment_id, "name": "judge"}
+    for _ in range(2):
+        requests.post(
+            f"{endpoint}/register",
+            json={**scorer, "serialized_scorer": '{"name": "judge", "type": "pyfunc"}'},
+            auth=admin_auth,
+        ).raise_for_status()
+
+    auth = create_user(client.tracking_uri)
+    pattern = auth_module.store._scorer_pattern(experiment_id, "judge")
+    grant_role_permission(client.tracking_uri, auth[0], "scorer", pattern, "MANAGE")
+    if deny_experiment:
+        grant_role_permission(client.tracking_uri, auth[0], "experiment", experiment_id, "DENY")
+
+    responses = [
+        requests.get(f"{endpoint}/get", params=scorer, auth=auth),
+        requests.get(f"{endpoint}/versions", params=scorer, auth=auth),
+        requests.post(f"{endpoint}/update-tags", json={**scorer, "tags": {"k": "v"}}, auth=auth),
+        requests.delete(f"{endpoint}/delete", json={**scorer, "version": 1}, auth=auth),
+        requests.delete(f"{endpoint}/delete", json=scorer, auth=auth),
+    ]
+    assert [r.status_code for r in responses] == [expected_status] * 5
 
 
 def _graphql_query(tracking_uri, query, variables=None, auth=None):
@@ -3797,6 +3937,68 @@ def test_model_version_prompt_marker_cannot_escape_the_prompt_version_tier(clien
             auth=(owner, pw),
         )
         assert resp.status_code == 403
+
+
+@pytest.mark.parametrize(
+    ("version_tier", "tags", "source"),
+    [
+        ("registered_model_version", [], "s3://bucket/model"),
+        ("prompt_version", [{"key": "mlflow.prompt.is_prompt", "value": "true"}], "dummy-source"),
+    ],
+)
+def test_version_tier_deny_withholds_registered_model_aliases(
+    client, monkeypatch, version_tier, tags, source
+):
+    base = client.tracking_uri
+    owner, pw = create_user(base)
+    name = f"m_{uuid.uuid4().hex[:8]}"
+    with User(owner, pw, monkeypatch):
+        requests.post(
+            url=base + "/api/2.0/mlflow/registered-models/create",
+            json={"name": name, "tags": tags},
+            auth=(owner, pw),
+        ).raise_for_status()
+        requests.post(
+            url=base + "/api/2.0/mlflow/model-versions/create",
+            json={"name": name, "source": source, "tags": tags},
+            auth=(owner, pw),
+        ).raise_for_status()
+        requests.post(
+            url=base + "/api/2.0/mlflow/registered-models/alias",
+            json={"name": name, "alias": "champ", "version": "1"},
+            auth=(owner, pw),
+        ).raise_for_status()
+
+    def fetch():
+        got = requests.get(
+            url=base + "/api/2.0/mlflow/registered-models/get",
+            params={"name": name},
+            auth=(owner, pw),
+        )
+        got.raise_for_status()
+        searched = requests.get(
+            url=base + "/api/2.0/mlflow/registered-models/search",
+            # Search leaves prompts out unless the filter selects them by tag.
+            params={
+                "filter": f"name = '{name}'"
+                + "".join(f" AND tags.`{t['key']}` = '{t['value']}'" for t in tags)
+            },
+            auth=(owner, pw),
+        )
+        searched.raise_for_status()
+        (model,) = searched.json()["registered_models"]
+        return [got.json()["registered_model"], model]
+
+    with User(owner, pw, monkeypatch):
+        for model in fetch():
+            assert model["aliases"] == [{"alias": "champ", "version": "1"}]
+            assert len(model["latest_versions"]) == 1
+
+    grant_role_permission(base, owner, version_tier, "*", "DENY")
+    with User(owner, pw, monkeypatch):
+        for model in fetch():
+            assert model.get("aliases", []) == []
+            assert model.get("latest_versions", []) == []
 
 
 def test_duplicate_prompt_tags_do_not_escape_a_model_deny(client, monkeypatch):
@@ -6452,6 +6654,56 @@ def test_online_scoring_configs_deleted_experiment_retains_veto(client, monkeypa
             assert _get_online_configs(uri, [sid], (other, other_pw), prefix) == 403
 
 
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
+def test_scorer_stop_works_for_experiment_editor_without_scorer_grant(client, monkeypatch):
+    uri = client.tracking_uri
+    owner, owner_pw = create_user(uri)
+    editor, editor_pw = create_user(uri)
+    admin_auth = (ADMIN_USERNAME, ADMIN_PASSWORD)
+    mlflow.set_tracking_uri(uri)
+    _create_gateway_endpoint(uri, "judge", (owner, owner_pw))
+    with User(owner, owner_pw, monkeypatch):
+        experiment_id = client.create_experiment("stop_without_scorer_grant")
+        started = (
+            Guidelines(name="target", guidelines=["Be helpful"], model="gateway:/judge")
+            .register(experiment_id=experiment_id)
+            .start(
+                sampling_config=ScorerSamplingConfig(sample_rate=0.5, filter_string="status = 'OK'")
+            )
+        )
+        assert started.sample_rate == 0.5
+
+    _grant_experiment_permission(uri, experiment_id, editor, "EDIT", auth=admin_auth)
+    scorer_grant = {
+        "username": editor,
+        "resource_type": "scorer",
+        "resource_id": auth_module.store._scorer_pattern(experiment_id, "target"),
+    }
+    requests.post(
+        f"{uri}/api/3.0/mlflow/users/permissions/grant",
+        json={**scorer_grant, "permission": "READ"},
+        auth=admin_auth,
+    ).raise_for_status()
+    with User(editor, editor_pw, monkeypatch):
+        loaded = get_scorer(name="target", experiment_id=experiment_id)
+    requests.post(
+        f"{uri}/api/3.0/mlflow/users/permissions/revoke", json=scorer_grant, auth=admin_auth
+    ).raise_for_status()
+
+    # Loading the updated scorer to return it is denied, but only after the new config is stored
+    with User(editor, editor_pw, monkeypatch):
+        with pytest.raises(MlflowException, match="Permission denied"):
+            loaded.stop()
+
+    with User(owner, owner_pw, monkeypatch):
+        stored = get_scorer(name="target", experiment_id=experiment_id)
+    assert (stored.sample_rate, stored.filter_string) == (0.0, "status = 'OK'")
+
+
 def test_online_scoring_config_of_a_scorer_with_no_versions_left_stays_readable(
     client, monkeypatch
 ):
@@ -8308,6 +8560,54 @@ def test_mcp_server_nested_delete_requires_can_delete(fastapi_client, monkeypatc
 
 
 @pytest.mark.parametrize("prefix", [_MCP_AJAX_PREFIX, _MCP_REST_PREFIX])
+def test_mcp_server_version_patch_status_deleted_requires_can_delete(
+    fastapi_client, monkeypatch, prefix
+):
+    owner, owner_pw = create_user(fastapi_client.tracking_uri)
+    editor, editor_pw = create_user(fastapi_client.tracking_uri)
+    server_name = "com.test/patch-status-deleted"
+    version_url = f"{fastapi_client.tracking_uri}{prefix}/{server_name}/versions/1.0.0"
+
+    with User(owner, owner_pw, monkeypatch):
+        requests.post(
+            url=fastapi_client.tracking_uri + prefix,
+            json={"name": server_name},
+            auth=(owner, owner_pw),
+        ).raise_for_status()
+        requests.post(
+            url=f"{fastapi_client.tracking_uri}{prefix}/{server_name}/versions",
+            json=_version_create_body(server_name),
+            auth=(owner, owner_pw),
+        ).raise_for_status()
+
+    grant_role_permission(
+        fastapi_client.tracking_uri,
+        editor,
+        "mcp_server",
+        server_name,
+        "EDIT",
+    )
+
+    with User(editor, editor_pw, monkeypatch):
+        for status in ("active", "deprecated"):
+            resp = requests.patch(
+                url=version_url, json={"status": status}, auth=(editor, editor_pw)
+            )
+            assert resp.status_code == 200
+
+        resp = requests.patch(url=version_url, json={"status": "deleted"}, auth=(editor, editor_pw))
+        assert resp.status_code == 403
+
+        resp = requests.get(url=version_url, auth=(editor, editor_pw))
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "deprecated"
+
+    with User(owner, owner_pw, monkeypatch):
+        resp = requests.patch(url=version_url, json={"status": "deleted"}, auth=(owner, owner_pw))
+        assert resp.status_code == 200
+
+
+@pytest.mark.parametrize("prefix", [_MCP_AJAX_PREFIX, _MCP_REST_PREFIX])
 def test_mcp_server_patch_connect_options_allowed_for_edit(fastapi_client, monkeypatch, prefix):
     owner, owner_pw = create_user(fastapi_client.tracking_uri)
     editor, editor_pw = create_user(fastapi_client.tracking_uri)
@@ -8618,6 +8918,123 @@ def test_mcp_server_version_deny_applies_after_creation(fastapi_client, monkeypa
 
 
 @pytest.mark.parametrize("prefix", [_MCP_AJAX_PREFIX, _MCP_REST_PREFIX])
+def test_mcp_server_version_deny_withholds_version_derived_server_fields(
+    fastapi_client, monkeypatch, prefix
+):
+    uri = fastapi_client.tracking_uri
+    owner, owner_pw = create_user(uri)
+    denied, denied_pw = create_user(uri)
+    version_icon = {"src": "https://example.com/dark.png", "theme": "dark"}
+    server_icon = {"src": "https://example.com/light.png", "theme": "light"}
+    servers = {
+        "com.test/nodesc": {"name": "com.test/nodesc"},
+        "com.test/owndesc": {
+            "name": "com.test/owndesc",
+            "description": "server-desc",
+            "icons": [server_icon],
+        },
+    }
+    with User(owner, owner_pw, monkeypatch):
+        for name, body in servers.items():
+            requests.post(url=uri + prefix, json=body, auth=(owner, owner_pw)).raise_for_status()
+            requests.post(
+                url=f"{uri}{prefix}/{name}/versions",
+                json={
+                    "server_json": {
+                        "name": name,
+                        "version": "1.0.0",
+                        "description": "version-desc",
+                        "icons": [version_icon],
+                    },
+                    "source": "https://example.com/server.py",
+                    "status": "active",
+                },
+                auth=(owner, owner_pw),
+            ).raise_for_status()
+            requests.post(
+                url=f"{uri}{prefix}/{name}/aliases",
+                json={"alias": "prod", "version": "1.0.0"},
+                auth=(owner, owner_pw),
+            ).raise_for_status()
+    grant_role_permission(uri, denied, "mcp_server", "*", "READ")
+    grant_role_permission(uri, denied, "mcp_server_version", "*", "DENY")
+
+    def fetch(auth):
+        by_name = {
+            name: requests.get(url=f"{uri}{prefix}/{name}", auth=auth).json() for name in servers
+        }
+        resp = requests.get(url=uri + prefix, auth=auth)
+        assert resp.status_code == 200
+        searched = {s["name"]: s for s in resp.json()["mcp_servers"] if s["name"] in servers}
+        return by_name, searched
+
+    with User(owner, owner_pw, monkeypatch):
+        by_name, searched = fetch((owner, owner_pw))
+    for server in (by_name["com.test/nodesc"], searched["com.test/nodesc"]):
+        assert server["description"] == "version-desc"
+        assert [i["source"] for i in server["icons"]] == ["version"]
+        assert server["status"] == "active"
+        assert server["latest_version"] == "1.0.0"
+        assert server["aliases"] == [{"alias": "prod", "version": "1.0.0"}]
+
+    with User(denied, denied_pw, monkeypatch):
+        by_name, searched = fetch((denied, denied_pw))
+    for server in (by_name["com.test/nodesc"], searched["com.test/nodesc"]):
+        assert server["description"] is None
+        assert server["icons"] is None
+        assert server["status"] is None
+        assert server["latest_version"] is None
+        assert server["aliases"] == []
+    # The server's own description and icons are not version data, so they survive.
+    for server in (by_name["com.test/owndesc"], searched["com.test/owndesc"]):
+        assert server["description"] == "server-desc"
+        assert [(i["src"], i["source"]) for i in server["icons"]] == [
+            (server_icon["src"], "server")
+        ]
+        assert server["status"] is None
+        assert server["latest_version"] is None
+        assert server["aliases"] == []
+
+
+@pytest.mark.parametrize("prefix", [_MCP_AJAX_PREFIX, _MCP_REST_PREFIX])
+def test_mcp_server_version_deny_refuses_a_search_filtering_on_status(
+    fastapi_client, monkeypatch, prefix
+):
+    uri = fastapi_client.tracking_uri
+    owner, owner_pw = create_user(uri)
+    denied, denied_pw = create_user(uri)
+    server_name = "com.test/status-filter"
+    with User(owner, owner_pw, monkeypatch):
+        requests.post(
+            url=uri + prefix, json={"name": server_name}, auth=(owner, owner_pw)
+        ).raise_for_status()
+    grant_role_permission(uri, denied, "mcp_server", "*", "READ")
+    grant_role_permission(uri, denied, "mcp_server_version", "*", "DENY")
+
+    def search(filter_string, auth):
+        return requests.get(url=uri + prefix, params={"filter_string": filter_string}, auth=auth)
+
+    status_filters = [
+        "status = 'active'",
+        "attributes.status = 'active'",
+        "`status` = 'active'",
+        "status='active' AND name LIKE '%'",
+    ]
+    with User(denied, denied_pw, monkeypatch):
+        for filter_string in status_filters:
+            assert search(filter_string, (denied, denied_pw)).status_code == 403, filter_string
+        # An unparsable filter is rejected by the parser before any row is read.
+        assert search("status ==", (denied, denied_pw)).status_code == 400
+        resp = search(f"name = '{server_name}'", (denied, denied_pw))
+        assert resp.status_code == 200
+        assert [s["name"] for s in resp.json()["mcp_servers"]] == [server_name]
+
+    with User(owner, owner_pw, monkeypatch):
+        for filter_string in status_filters:
+            assert search(filter_string, (owner, owner_pw)).status_code == 200, filter_string
+
+
+@pytest.mark.parametrize("prefix", [_MCP_AJAX_PREFIX, _MCP_REST_PREFIX])
 def test_mcp_version_grant_widens_as_well_as_narrows(fastapi_client, monkeypatch, prefix):
     """A version grant must be able to raise the action on a version, not only lower it.
 
@@ -8755,6 +9172,57 @@ def test_mcp_access_endpoint_withholds_a_denied_version(fastapi_client, monkeypa
             assert endpoint_id in resp.text or method == "PATCH", f"{method} {route} lost the row"
             leaked = _mcp_version_content_in(resp.text)
             assert not leaked, f"{method} {route} disclosed {leaked}"
+
+
+@pytest.mark.parametrize("prefix", [_MCP_AJAX_PREFIX, _MCP_REST_PREFIX])
+def test_mcp_server_description_redaction_follows_provenance(fastapi_client, monkeypatch, prefix):
+    # Comparing the response description with the version's would answer a denied caller's
+    # guesses: a PATCH matching the version's description came back null, any other was echoed.
+    admin_auth = (ADMIN_USERNAME, ADMIN_PASSWORD)
+    owner, owner_pw = create_user(fastapi_client.tracking_uri)
+    base = fastapi_client.tracking_uri
+    server_name = f"com.test/description-provenance{prefix.count('ajax')}"
+    version_description = "secret version description"
+    with User(owner, owner_pw, monkeypatch):
+        requests.post(
+            url=base + prefix, json={"name": server_name}, auth=(owner, owner_pw)
+        ).raise_for_status()
+        body = _version_create_body(server_name)
+        body["server_json"]["description"] = version_description
+        requests.post(
+            url=f"{base}{prefix}/{server_name}/versions", json=body, auth=(owner, owner_pw)
+        ).raise_for_status()
+        resp = requests.get(url=f"{base}{prefix}/{server_name}", auth=(owner, owner_pw))
+        assert resp.json()["description"] == version_description
+
+    requests.post(
+        url=f"{base}/api/3.0/mlflow/users/permissions/grant",
+        json={
+            "username": owner,
+            "resource_type": "mcp_server_version",
+            "resource_id": "*",
+            "permission": "DENY",
+        },
+        auth=admin_auth,
+    ).raise_for_status()
+
+    def descriptions():
+        get = requests.get(url=f"{base}{prefix}/{server_name}", auth=(owner, owner_pw))
+        search = requests.get(url=base + prefix, auth=(owner, owner_pw))
+        (listed,) = [s for s in search.json()["mcp_servers"] if s["name"] == server_name]
+        return get.json()["description"], listed["description"]
+
+    with User(owner, owner_pw, monkeypatch):
+        assert descriptions() == (None, None)
+        for guess in ("wrong guess", version_description):
+            resp = requests.patch(
+                url=f"{base}{prefix}/{server_name}",
+                json={"description": guess},
+                auth=(owner, owner_pw),
+            )
+            assert resp.status_code == 200, resp.text
+            assert resp.json()["description"] == guess
+            assert descriptions() == (guess, guess)
 
 
 @pytest.mark.parametrize("prefix", [_MCP_AJAX_PREFIX, _MCP_REST_PREFIX])
@@ -9355,6 +9823,40 @@ _DATASETS_SEARCH = "/api/3.0/mlflow/datasets/search"
 _DATASETS_CREATE = "/api/3.0/mlflow/datasets/create"
 
 
+@pytest.mark.parametrize("prefix", ["api", "ajax-api"])
+@pytest.mark.parametrize(
+    "client", [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}], indirect=True
+)
+@pytest.mark.parametrize("legacy", [False, True])
+def test_dataset_tag_deletion_requires_update_permission(client, prefix, legacy):
+    base = client.tracking_uri
+    owner_auth = create_user(base)
+    other_auth = create_user(base)
+    experiment_id = _create_experiment(base, owner_auth, "tag-delete-auth")
+    dataset_id = _create_dataset(base, owner_auth, "tag-delete-auth", experiment_id)
+    key = "legacy" if legacy else "a/b?#%"
+    tags = {key: "target", "keep": "value"}
+    response = requests.patch(
+        f"{base}/api/3.0/mlflow/datasets/{dataset_id}/tags",
+        json={"tags": json.dumps(tags)},
+        auth=owner_auth,
+    )
+    assert response.status_code == 200, response.text
+    path = f"{base}/{prefix}/3.0/mlflow/datasets/{dataset_id}/tags"
+    if legacy:
+        path = f"{path}/{key}"
+    body = None if legacy else {"key": key}
+    response = requests.delete(path, json=body, auth=other_auth)
+    assert response.status_code == 403
+    get_path = f"{base}/api/3.0/mlflow/datasets/{dataset_id}"
+    assert json.loads(requests.get(get_path, auth=owner_auth).json()["dataset"]["tags"]) == tags
+    response = requests.delete(path, json=body, auth=owner_auth)
+    assert response.status_code == 200
+    assert json.loads(requests.get(get_path, auth=owner_auth).json()["dataset"]["tags"]) == {
+        "keep": "value"
+    }
+
+
 def _send_json(base, method, path, auth, data, params=None):
     return requests.request(
         method,
@@ -9502,6 +10004,76 @@ def test_dataset_search_omits_datasets_with_unreadable_linked_experiments(client
         if not page_token:
             break
     assert pages == [["shared-ds-2"], ["shared-ds-1"]]
+
+
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
+def test_dataset_search_paging_does_not_reveal_unreadable_datasets(client):
+    base = client.tracking_uri
+    alice = create_user(base)
+    bob = create_user(base)
+    private_exp = _create_experiment(base, alice, "private-exp")
+    shared_exp = _create_experiment(base, alice, "shared-exp")
+    grant = requests.post(
+        f"{base}/api/3.0/mlflow/users/permissions/grant",
+        json={
+            "username": bob[0],
+            "resource_type": "experiment",
+            "resource_id": shared_exp,
+            "permission": "READ",
+        },
+        auth=alice,
+    )
+    assert grant.status_code == 200
+    for name in ["ds-b", "ds-d"]:
+        _create_dataset(base, alice, name, shared_exp)
+
+    searches = [
+        {"max_results": 1, "order_by": ["name ASC"]},
+        {"max_results": 1, "order_by": ["name DESC"]},
+        {"max_results": 2, "order_by": ["name ASC"]},
+        {"max_results": 1, "order_by": ["name ASC"], "filter_string": "name IN ('ds-b', 'ds-c')"},
+        {"max_results": 1, "order_by": ["name DESC"], "filter_string": "name LIKE 'ds-%'"},
+    ]
+
+    def search_pages(auth):
+        # Every page of every search: the dataset names and the token that follows them.
+        results = []
+        for search in searches:
+            pages = []
+            page_token = None
+            while True:
+                body = {"experiment_ids": [shared_exp], **search}
+                if page_token:
+                    body["page_token"] = page_token
+                response = requests.post(f"{base}{_DATASETS_SEARCH}", json=body, auth=auth)
+                assert response.status_code == 200
+                page_token = response.json().get("next_page_token")
+                names = [d["name"] for d in response.json().get("datasets", [])]
+                pages.append((names, page_token))
+                if not page_token:
+                    break
+            results.append(pages)
+        return results
+
+    before = search_pages(bob)
+    assert [names for names, _ in before[0]] == [["ds-b"], ["ds-d"]]
+
+    # Datasets bob cannot read, sorting before, between and after the ones he can.
+    for name in ["ds-a", "ds-c", "ds-e"]:
+        body = {"name": name, "experiment_ids": [private_exp, shared_exp]}
+        response = requests.post(f"{base}{_DATASETS_CREATE}", json=body, auth=alice)
+        assert response.status_code == 200
+
+    assert search_pages(bob) == before
+    assert [names for names, _ in search_pages(alice)[2]] == [
+        ["ds-a", "ds-b"],
+        ["ds-c", "ds-d"],
+        ["ds-e"],
+    ]
 
 
 @pytest.mark.parametrize(
@@ -10961,3 +11533,26 @@ def test_finalize_logged_model_acts_on_url_model_id(client, monkeypatch):
         assert client.get_logged_model(victim_model.model_id).status == LoggedModelStatus.PENDING
     with User(attacker, attacker_password, monkeypatch):
         assert client.get_logged_model(own_model.model_id).status == LoggedModelStatus.FAILED
+
+
+@pytest.mark.parametrize("path", ["42\\run-id\\artifacts\\f", "42%5Crun-id%5Cartifacts%5Cf"])
+def test_parse_artifact_auth_target_rejects_backslash(path):
+    # Auth splits on `/` only, so a backslash path would otherwise name no experiment and fall
+    # back to the default permission, while some stores serve it from experiment 42.
+    assert auth_module._parse_artifact_auth_target(path).invalid
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "42/0123456789abcdef0123456789abcdef/artifacts/inputs\\mydir/data.csv",
+        "42/0123456789abcdef0123456789abcdef/artifacts/inputs%5Cmydir/data.csv",
+        "42/models/m-1/artifacts/a\\b.txt",
+    ],
+)
+def test_parse_artifact_auth_target_accepts_backslash_that_cannot_change_target(path):
+    # Windows clients build `inputs\mydir` with `os.path.join` in `log_artifacts`. Read either way,
+    # the path names the same experiment and tier, so it is judged as before.
+    target = auth_module._parse_artifact_auth_target(path)
+    assert not target.invalid
+    assert target.experiment_id == "42"

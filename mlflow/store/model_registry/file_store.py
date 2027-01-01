@@ -540,7 +540,7 @@ class FileStore(AbstractStore):
             for alias_file in alias_files
         ]
 
-    def _writeable_value(self, tag_value):
+    def _writable_value(self, tag_value):
         if tag_value is None:
             return ""
         elif is_string_type(tag_value):
@@ -562,7 +562,7 @@ class FileStore(AbstractStore):
         _validate_registered_model_tag(tag.key, tag.value)
         tag_path = self._get_registered_model_tag_path(name, tag.key)
         make_containing_dirs(tag_path)
-        write_to(tag_path, self._writeable_value(tag.value))
+        write_to(tag_path, self._writable_value(tag.value))
         updated_time = get_current_time_millis()
         self._update_registered_model_last_updated_time(name, updated_time)
 
@@ -902,6 +902,10 @@ class FileStore(AbstractStore):
         model_version = self._fetch_file_model_version_if_exists(name, version)
         return model_version.storage_location or model_version.source
 
+    def _get_model_version_and_location(self, name, version):
+        mv = self._fetch_file_model_version_if_exists(name, version)
+        return mv.to_mlflow_entity(), mv.storage_location or mv.source
+
     def _get_all_registered_model_paths(self):
         self._check_root_dir()
         return list_subdirs(join(self.root_directory, FileStore.MODELS_FOLDER_NAME), full_path=True)
@@ -999,7 +1003,7 @@ class FileStore(AbstractStore):
         _validate_model_version_tag(tag.key, tag.value)
         tag_path = self._get_registered_model_version_tag_path(name, version, tag.key)
         make_containing_dirs(tag_path)
-        write_to(tag_path, self._writeable_value(tag.value))
+        write_to(tag_path, self._writable_value(tag.value))
         updated_time = get_current_time_millis()
         self._update_registered_model_last_updated_time(name, updated_time)
 
@@ -1050,7 +1054,7 @@ class FileStore(AbstractStore):
         _validate_alias_name_reserved(alias)
         self._fetch_file_model_version_if_exists(name, version)
         make_containing_dirs(alias_path)
-        write_to(alias_path, self._writeable_value(version))
+        write_to(alias_path, self._writable_value(version))
         updated_time = get_current_time_millis()
         self._update_registered_model_last_updated_time(name, updated_time)
 

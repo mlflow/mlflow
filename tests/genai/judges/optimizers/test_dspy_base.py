@@ -1,3 +1,4 @@
+import json
 from typing import Any, Callable, Collection
 from unittest.mock import MagicMock, Mock, patch
 
@@ -10,6 +11,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.genai.judges import ModelAPI, make_judge
 from mlflow.genai.judges.optimizers.dspy import DSPyAlignmentOptimizer
 from mlflow.genai.judges.optimizers.dspy_utils import AgentEvalLM
+from mlflow.genai.judges.tools import GetTraceInfoTool
 from mlflow.metrics.genai.model_utils import convert_mlflow_uri_to_litellm
 
 from tests.genai.judges.optimizers.conftest import MockDSPyLM, MockJudge
@@ -502,6 +504,43 @@ def test_create_judge_from_dspy_program_with_demos():
     assert "inputs: Q1" in result.instructions
 
 
+@pytest.mark.parametrize("field", ["inputs", "outputs", "result", "rationale"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "Hello {{ display_name }}",
+        "Literal {{ inputs }} / {{trace}} / {{ conversation }}",
+        {"message": '{{ user.name }} says "hello"\n{{{ value }}}', "path": r"test\file"},
+    ],
+)
+def test_create_judge_from_dspy_program_preserves_literal_demo_values(field, value):
+    judge = make_judge(
+        name="render_quality",
+        instructions="Check {{ outputs }}" + (" against {{ inputs }}" if field == "inputs" else ""),
+        model="openai:/synthetic-model",
+        feedback_value_type=str,
+    )
+    optimizer = ConcreteDSPyOptimizer(model="openai:/synthetic-model")
+    program = optimizer._get_dspy_program_from_judge(judge)
+    demo = {"inputs": "Question", "outputs": "Answer", "result": "pass", "rationale": "Good"}
+    demo[field] = value
+    program.demos = [dspy.Example(**demo)]
+
+    aligned = optimizer._create_judge_from_dspy_program(program, judge)
+
+    assert aligned.template_variables == judge.template_variables
+    assert judge.instructions in aligned.instructions
+    # Template-looking demo data is represented losslessly as a JSON string literal.
+    prefix = f"{field}: "
+    demo_value = next(
+        line.removeprefix(prefix)
+        for line in aligned.instructions.splitlines()
+        if line.startswith(prefix)
+    )
+    assert json.loads(demo_value) == str(value)
+    assert demo_value in aligned._build_system_message(is_trace_based=False)
+
+
 def test_create_judge_from_dspy_program_preserves_feedback_value_type():
     optimizer = ConcreteDSPyOptimizer()
     judge = make_judge(
@@ -539,6 +578,7 @@ def test_create_judge_from_dspy_program_preserves_model_api():
 
 def test_create_judge_from_dspy_program_preserves_judge_config():
     optimizer = ConcreteDSPyOptimizer()
+    tool = GetTraceInfoTool()
     judge = make_judge(
         name="test_judge",
         instructions="Check {{inputs}} vs {{outputs}}",
@@ -549,12 +589,16 @@ def test_create_judge_from_dspy_program_preserves_judge_config():
         base_url="https://example.com/v1",
         extra_headers={"X-Custom": "value"},
         generate_rationale_first=True,
+        max_iterations=7,
+        tools=[tool],
     )
 
     program = dspy.Predict("inputs, outputs -> result, rationale")
     program.signature.instructions = "Check {{inputs}} vs {{outputs}}"
 
     result = optimizer._create_judge_from_dspy_program(program, judge)
+    assert result._max_iterations == 7
+    assert result._tools == [tool]
 
     assert result.description == "Test judge description"
     assert result.inference_params == {"temperature": 0.2}

@@ -7,6 +7,7 @@ import pytest
 
 import mlflow
 from mlflow.entities import AssessmentSource, AssessmentSourceType, Trace, TraceData
+from mlflow.entities.span import create_mlflow_span
 from mlflow.entities.trace_info import TraceInfo
 from mlflow.entities.trace_location import TraceLocation
 from mlflow.entities.trace_state import TraceState
@@ -16,6 +17,7 @@ from mlflow.genai import scorer
 from mlflow.genai.evaluation.entities import EvalItem, EvalResult
 from mlflow.genai.scorers.base import SCORER_BACKEND_TRACKING, _in_job_executor
 from mlflow.genai.scorers.job import (
+    _fetch_traces_batch,
     _online_scorers_this_job_can_run,
     _plan_invoke_scorer_job_for_docker,
     _run_session_scorer,
@@ -30,9 +32,16 @@ from mlflow.genai.scorers.online.session_processor import OnlineSessionScoringPr
 from mlflow.genai.scorers.online.trace_processor import OnlineTraceScoringProcessor
 from mlflow.server.constants import BACKEND_STORE_URI_ENV_VAR
 from mlflow.server.jobs.utils import _load_function
-from mlflow.tracing.constant import AssessmentMetadataKey, TraceMetadataKey
+from mlflow.tracing.constant import (
+    AssessmentMetadataKey,
+    SpansLocation,
+    TraceMetadataKey,
+    TraceTagKey,
+)
 from mlflow.tracking._tracking_service.utils import _get_store
 from mlflow.utils.workspace_context import WorkspaceContext
+
+from tests.tracing.helper import create_mock_otel_span
 
 
 @pytest.fixture(autouse=True)
@@ -65,22 +74,29 @@ def test_invoke_scorer_job_restores_registered_version():
     assert result == {}
 
 
-def test_invoke_scorer_job_rejects_url_model_scorer():
-    # A job queued before the submit handler checked model names runs with its stored payload.
-    serialized = json.dumps({
+def test_invoke_scorer_job_checks_scorer_options_before_loading_it():
+    scorer = {
         "name": "judge",
-        "instructions_judge_pydantic_data": {"model": "oobabooga:/https://host/path"},
-    })
+        "instructions_judge_pydantic_data": {
+            "instructions": "Is {{ outputs }} polite?",
+            "model": "openai:/gpt-4o-mini",
+            "inference_params": {
+                "enable_json_schema_validation": True,
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {"name": "s", "schema": {"$ref": "definitions.json"}},
+                },
+            },
+        },
+    }
     with (
-        mock.patch("mlflow.genai.scorers.job.Scorer.model_validate_json") as model_validate_json,
-        mock.patch("mlflow.genai.scorers.job._run_single_turn_scorer_batch") as run_batch,
+        mock.patch("mlflow.genai.scorers.job.Scorer.model_validate_json") as mock_validate,
+        pytest.raises(MlflowException, match="Invalid JSON schema in 'schema'"),
     ):
-        with pytest.raises(MlflowException, match="must be a model name, not a URL"):
-            invoke_scorer_job(
-                experiment_id="exp-123", serialized_scorer=serialized, trace_ids=["trace-1"]
-            )
-    model_validate_json.assert_not_called()
-    run_batch.assert_not_called()
+        invoke_scorer_job(
+            experiment_id="exp-123", serialized_scorer=json.dumps(scorer), trace_ids=["trace-1"]
+        )
+    mock_validate.assert_not_called()
 
 
 def test_run_session_scorer_warns_once_for_session_level():
@@ -103,21 +119,107 @@ def test_run_session_scorer_warns_once_for_session_level():
     eval_result = EvalResult(eval_item=EvalItem.from_trace(trace), assessments=[])
 
     with (
-        mock.patch("mlflow.genai.scorers.job._fetch_traces_batch", return_value={"tr-1": trace}),
+        mock.patch(
+            "mlflow.genai.scorers.job._fetch_traces_batch", return_value={"tr-1": trace}
+        ) as mock_fetch,
         mock.patch(
             "mlflow.genai.scorers.job.evaluate_session_level_scorers",
             return_value=eval_result,
         ) as mock_eval,
         mock.patch("mlflow.genai.scorers.base._logger.warning") as mock_warning,
     ):
-        _run_session_scorer(session_scorer, ["tr-1"], mock.Mock(), log_assessments=False)
-        _run_session_scorer(session_scorer, ["tr-1"], mock.Mock(), log_assessments=False)
+        _run_session_scorer(
+            session_scorer, ["tr-1"], mock.Mock(), log_assessments=False, experiment_id="0"
+        )
+        _run_session_scorer(
+            session_scorer, ["tr-1"], mock.Mock(), log_assessments=False, experiment_id="0"
+        )
 
+    assert mock_fetch.call_args_list == [mock.call(["tr-1"], mock.ANY, "0")] * 2
     # The scorer itself runs on every invocation; the session_level warning fires once.
     assert mock_eval.call_count == 2
     warnings = [c for c in mock_warning.call_args_list if "session_level" in str(c)]
     assert len(warnings) == 1
     assert "not yet supported for online scoring" in str(warnings[0])
+
+
+def test_run_session_scorer_passes_traces_in_chronological_order():
+    received = []
+
+    @scorer
+    def record_order(session):
+        received.extend(trace.info.trace_id for trace in session)
+        return True
+
+    traces = {
+        trace_id: Trace(
+            info=TraceInfo(
+                trace_id=trace_id,
+                trace_location=TraceLocation.from_experiment_id("0"),
+                request_time=request_time,
+                execution_duration=100,
+                state=TraceState.OK,
+                trace_metadata={TraceMetadataKey.TRACE_SESSION: "session-1"},
+                tags={},
+            ),
+            data=TraceData(spans=[]),
+        )
+        for trace_id, request_time in [("tr-3", 3000), ("tr-1", 1000), ("tr-2", 2000)]
+    }
+
+    with mock.patch(
+        "mlflow.genai.scorers.job._fetch_traces_batch", return_value=traces
+    ) as mock_fetch:
+        result = _run_session_scorer(
+            record_order, list(traces), mock.Mock(), log_assessments=False, experiment_id="0"
+        )
+
+    mock_fetch.assert_called_once()
+    assert received == ["tr-1", "tr-2", "tr-3"]
+    assert list(result) == ["tr-1"]
+
+
+def test_run_session_scorer_breaks_request_time_ties_by_root_span_start():
+    received = []
+
+    @scorer
+    def record_order(session):
+        received.extend(trace.info.trace_id for trace in session)
+        return True
+
+    traces = {
+        trace_id: Trace(
+            info=TraceInfo(
+                trace_id=trace_id,
+                trace_location=TraceLocation.from_experiment_id("0"),
+                request_time=1000,
+                execution_duration=100,
+                state=TraceState.OK,
+                trace_metadata={TraceMetadataKey.TRACE_SESSION: "session-1"},
+                tags={},
+            ),
+            data=TraceData(
+                spans=[
+                    create_mlflow_span(
+                        create_mock_otel_span(trace_id=1, span_id=1, start_time=start_time_ns),
+                        trace_id,
+                    )
+                ]
+            ),
+        )
+        for trace_id, start_time_ns in [("later", 1_000_600_000), ("early", 1_000_000_000)]
+    }
+
+    with mock.patch(
+        "mlflow.genai.scorers.job._fetch_traces_batch", return_value=traces
+    ) as mock_fetch:
+        result = _run_session_scorer(
+            record_order, list(traces), mock.Mock(), log_assessments=False, experiment_id="0"
+        )
+
+    mock_fetch.assert_called_once()
+    assert received == ["early", "later"]
+    assert list(result) == ["early"]
 
 
 def _custom_scorer_json() -> str:
@@ -171,8 +273,97 @@ def test_docker_plan_scores_in_container_step_and_logs_on_host(sqlite_tracking, 
         assert final[trace_id]["failures"] == []
         assessments = mlflow.get_trace(trace_id).info.assessments
         assert [a.name for a in assessments] == ["output_length"]
-        # The scorer gets the trace's outputs, as with mlflow.genai.evaluate.
-        assert assessments[0].value == len(str({"answer": "x" * (i + 1)}))
+        # The scorer gets the trace's outputs, as with mlflow.genai.evaluate. `json.dumps` tells
+        # the int that the scorer returned from a float.
+        expected = len(str({"answer": "x" * (i + 1)}))
+        assert json.dumps(assessments[0].value) == json.dumps(expected)
+
+
+def test_fetch_traces_batch_treats_traces_in_other_experiments_as_missing():
+    def _trace(trace_id, experiment_id):
+        return Trace(
+            info=TraceInfo(
+                trace_id=trace_id,
+                trace_location=TraceLocation.from_experiment_id(experiment_id),
+                request_time=1000,
+                execution_duration=100,
+                state=TraceState.OK,
+            ),
+            data=TraceData(spans=[]),
+        )
+
+    # The store returns the trace from another experiment to cover stores that ignore the scope.
+    store = mock.Mock()
+    store.batch_get_traces.return_value = [_trace("tr-1", "1"), _trace("tr-2", "2")]
+
+    assert set(_fetch_traces_batch(["tr-1"], store, "1")) == {"tr-1"}
+    store.batch_get_traces.assert_called_once_with(["tr-1"], experiment_ids=["1"])
+    with pytest.raises(MlflowException, match=r"Traces not found: \['tr-2'\]"):
+        _fetch_traces_batch(["tr-1", "tr-2"], store, "1")
+    assert store.batch_get_traces.call_args_list == [
+        mock.call(["tr-1"], experiment_ids=["1"]),
+        mock.call(["tr-1", "tr-2"], experiment_ids=["1"]),
+    ]
+    store.batch_get_trace_infos.assert_not_called()
+
+
+def test_fetch_traces_batch_does_not_download_artifact_spans_outside_its_experiment(
+    sqlite_tracking,
+):
+    experiment_id, trace_ids = sqlite_tracking
+    other_experiment_id = mlflow.create_experiment("other")
+    store = _get_store()
+    store.set_trace_tag(trace_ids[0], TraceTagKey.SPANS_LOCATION, SpansLocation.ARTIFACT_REPO)
+
+    # Stores such as RestStore omit artifact-backed traces from batch_get_traces, which sends the
+    # loader to its artifact fallback; the metadata lookup there still runs against SQL.
+    with (
+        mock.patch.object(store, "batch_get_traces", return_value=[]),
+        mock.patch(
+            "mlflow.genai.scorers.online.trace_loader.get_artifact_repository"
+        ) as mock_get_repo,
+    ):
+        with pytest.raises(MlflowException, match="Traces not found"):
+            _fetch_traces_batch(trace_ids[:1], store, other_experiment_id)
+        mock_get_repo.assert_not_called()
+
+        # Control: the same trace is read from the artifact repository in its own experiment.
+        mock_get_repo.return_value.download_trace_data.return_value = {"spans": []}
+        assert set(_fetch_traces_batch(trace_ids[:1], store, experiment_id)) == {trace_ids[0]}
+        mock_get_repo.assert_called_once()
+
+
+def test_invoke_scorer_job_does_not_read_traces_outside_its_experiment(sqlite_tracking):
+    _, trace_ids = sqlite_tracking
+    other_experiment_id = mlflow.create_experiment("other")
+
+    with pytest.raises(MlflowException, match="Traces not found"):
+        invoke_scorer_job(
+            experiment_id=other_experiment_id,
+            serialized_scorer=_custom_scorer_json(),
+            trace_ids=trace_ids[:1],
+            log_assessments=True,
+        )
+
+    assert mlflow.get_trace(trace_ids[0]).info.assessments == []
+
+
+def test_docker_plan_does_not_read_traces_outside_its_experiment(sqlite_tracking, tmp_path):
+    _, trace_ids = sqlite_tracking
+    other_experiment_id = mlflow.create_experiment("other")
+
+    with pytest.raises(MlflowException, match="Traces not found"):
+        _plan_invoke_scorer_job_for_docker(
+            params={
+                "experiment_id": other_experiment_id,
+                "serialized_scorer": _custom_scorer_json(),
+                "trace_ids": trace_ids[:1],
+            },
+            input_dir=tmp_path,
+            container_input_dir=str(tmp_path),
+        )
+
+    assert not (tmp_path / "traces.json").exists()
 
 
 def test_docker_plan_does_not_log_when_log_assessments_is_false(sqlite_tracking, tmp_path):
@@ -322,6 +513,11 @@ def test_docker_plan_logs_nothing_when_any_entry_is_malformed(
         {"failures": [{"error_code": 1, "error_message": "x"}]},
         {"assessments": [{"assessment_name": "a", "feedback": {"value": 1}, "rationale": 5}]},
         {"assessments": [{"assessment_name": "a", "feedback": {"error": {"error_code": 1}}}]},
+        {
+            "assessments": [
+                {"assessment_name": "a", "feedback": {"value": 1, "serialized_value": "1"}}
+            ]
+        },
     ],
 )
 def test_docker_plan_rejects_malformed_trace_results(sqlite_tracking, tmp_path, trace_result):

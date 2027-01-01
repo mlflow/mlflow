@@ -1,5 +1,6 @@
 import { every, isBoolean, isNumber, isString } from 'lodash';
 import { useEffect, useMemo, useState } from 'react';
+import { useRevealTraceSearchMatch } from '../ModelTraceExplorerSearchHighlights';
 
 import { Typography, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage } from '@databricks/i18n';
@@ -7,6 +8,7 @@ import { FormattedMessage } from '@databricks/i18n';
 import { ModelTraceExplorerAttachmentRenderer } from './ModelTraceExplorerAttachmentRenderer';
 import { ModelTraceExplorerChatToolsRenderer } from './ModelTraceExplorerChatToolsRenderer';
 import { ModelTraceExplorerRetrieverFieldRenderer } from './ModelTraceExplorerRetrieverFieldRenderer';
+import { LARGE_TRACE_TEXT_LIMIT } from '../ModelTraceExplorerLargeText';
 import { ModelTraceExplorerTextFieldRenderer } from './ModelTraceExplorerTextFieldRenderer';
 import { containsAttachmentUri, parseAttachmentUri } from '../../attachment-utils';
 import type { Assessment, SearchMatch } from '../ModelTrace.types';
@@ -221,6 +223,8 @@ export const ModelTraceExplorerFieldRenderer = ({
   useEffect(() => {
     setMessagesExpanded(false);
   }, [data]);
+  // Reveal a match after resetting the preview when search navigation mounts the field.
+  useRevealTraceSearchMatch(data, setMessagesExpanded);
 
   if (comparisonEnabled && comparisonRole) {
     const baseline = normalizeComparisonValue(comparisonRole === 'baseline' ? data : comparisonData);
@@ -430,7 +434,16 @@ export const ModelTraceExplorerFieldRenderer = ({
   }
 
   if (isRetrieverDocuments) {
-    return <ModelTraceExplorerRetrieverFieldRenderer title={title} documents={parsedData} assessments={assessments} />;
+    return (
+      <ModelTraceExplorerRetrieverFieldRenderer
+        title={title}
+        documents={parsedData}
+        assessments={assessments}
+        searchFilter={searchFilter}
+        searchData={data}
+        activeMatchIndex={containsActiveMatch && !activeMatch?.isKeyMatch ? activeMatch?.matchIndex : undefined}
+      />
+    );
   }
 
   // Check for attachment URIs embedded in complex JSON structures
@@ -460,6 +473,14 @@ export const ModelTraceExplorerFieldRenderer = ({
   }
 
   return (
-    <ModelTraceExplorerCodeSnippet title={title} data={data ?? ''} initialRenderMode={CodeSnippetRenderMode.YAML} />
+    <ModelTraceExplorerCodeSnippet
+      title={title}
+      data={data ?? ''}
+      initialRenderMode={CodeSnippetRenderMode.YAML}
+      searchFilter={data && data.length > LARGE_TRACE_TEXT_LIMIT ? searchFilter : undefined}
+      highlightTitle={false}
+      activeMatch={activeMatch}
+      containsActiveMatch={containsActiveMatch}
+    />
   );
 };

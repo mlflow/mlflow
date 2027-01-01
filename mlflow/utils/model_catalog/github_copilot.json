@@ -252,6 +252,28 @@
       },
       "last_updated_at": "2026-12-03"
     },
+    "claude-opus-5.6": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 4.0,
+        "output_per_million_tokens": 20.0,
+        "cache_read_per_million_tokens": 0.2,
+        "cache_write_per_million_tokens": 5.0,
+        "cache_write_1hr_per_million_tokens": 8.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-23"
+    },
     "claude-sonnet-4": {
       "mode": "chat",
       "context_window": {
@@ -331,6 +353,28 @@
         "response_schema": true
       },
       "last_updated_at": "2026-12-03"
+    },
+    "claude-sonnet-5.6": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 936000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 2.0,
+        "output_per_million_tokens": 10.0,
+        "cache_read_per_million_tokens": 0.1,
+        "cache_write_per_million_tokens": 2.5,
+        "cache_write_1hr_per_million_tokens": 4.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-23"
     },
     "gemini-2.5-pro": {
       "mode": "chat",
@@ -486,6 +530,26 @@
         "response_schema": false
       },
       "last_updated_at": "2026-11-19"
+    },
+    "gemini-helium": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 200000,
+        "max_output": 65536
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.5,
+        "output_per_million_tokens": 7.5,
+        "cache_read_per_million_tokens": 0.075
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-19"
     },
     "gpt-3.5-turbo": {
       "mode": "chat",
@@ -1200,6 +1264,36 @@
       },
       "last_updated_at": "2026-11-18"
     },
+    "gpt-6.3-astra": {
+      "mode": "responses",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 8.0,
+        "output_per_million_tokens": 40.0,
+        "cache_read_per_million_tokens": 0.4,
+        "cache_write_per_million_tokens": 10.0,
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "cache_write_per_million_tokens": 20.0,
+            "cache_read_per_million_tokens": 0.8,
+            "input_per_million_tokens": 16.0,
+            "output_per_million_tokens": 60.0
+          }
+        ]
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-16"
+    },
     "grok-4.5": {
       "mode": "chat",
       "context_window": {
@@ -1304,8 +1398,30 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "deprecation_date": "2026-12-14",
-      "last_updated_at": "2026-11-16"
+      "deprecation_date": "2026-12-18",
+      "last_updated_at": "2026-12-16"
+    },
+    "kimi-k3.1-pro": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 917504,
+        "max_output": 131072
+      },
+      "pricing": {
+        "input_per_million_tokens": 2.0,
+        "output_per_million_tokens": 10.0,
+        "cache_read_per_million_tokens": 0.2,
+        "cache_write_per_million_tokens": 2.0,
+        "cache_write_1hr_per_million_tokens": 4.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-16"
     },
     "mai-code-1-flash": {
       "mode": "chat",

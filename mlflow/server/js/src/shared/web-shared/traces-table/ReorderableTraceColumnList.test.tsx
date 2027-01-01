@@ -1,5 +1,5 @@
 import { describe, expect, jest, test } from '@jest/globals';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Button, DropdownMenu } from '@databricks/design-system';
 
@@ -98,5 +98,22 @@ describe('ReorderableTraceColumnList', () => {
     await user.keyboard('{Control>}{ArrowUp}{/Control}');
 
     expect(onReorderColumn).toHaveBeenCalledWith('assessment:relevance', 'trace_id');
+  });
+
+  test('fixed columns cannot be dragged or moved with the keyboard', async () => {
+    const onReorderColumn = jest.fn<ReorderableTraceColumnListProps['onReorderColumn']>();
+    await renderList({
+      columns: COLUMNS.map((column) =>
+        column.id === 'input' ? { ...column, disabled: true, reorderDisabled: true } : column,
+      ),
+      onReorderColumn,
+    });
+
+    expect(await screen.findByRole('button', { name: 'Reorder Input column' })).toBeDisabled();
+    fireEvent.keyDown(screen.getByRole('menuitemcheckbox', { name: 'Input' }), {
+      ctrlKey: true,
+      key: 'ArrowDown',
+    });
+    expect(onReorderColumn).not.toHaveBeenCalled();
   });
 });

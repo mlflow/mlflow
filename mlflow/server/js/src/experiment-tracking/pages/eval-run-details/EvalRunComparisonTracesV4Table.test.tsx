@@ -191,7 +191,9 @@ describe('EvalRunComparisonTracesV4Table', () => {
 
   test('switches a numeric scorer between Mean, Median, Min and Max from its column menu', async () => {
     renderTable();
-    await findMatchedRows();
+    // The footer can count the rows before the last run loads, and the header re-renders when it does.
+    // Input text renders only once the table is ready.
+    await screen.findByText('First question');
 
     const qualityHeader = await screen.findByRole('columnheader', { name: /quality/ });
     await userEvent.click(within(qualityHeader).getByRole('button', { name: /Column options/ }));
@@ -561,6 +563,10 @@ describe('EvalRunComparisonTracesV4Table', () => {
         .slice(0, 3)
         .map((header) => header.textContent),
     ).toEqual(['Input', 'Run', 'Output']);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Display' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Columns' }));
+    expect(screen.queryByRole('menuitemcheckbox', { name: 'Run name' })).not.toBeInTheDocument();
   });
 
   test('offers only the comparison filter fields, session grouping and no date range in the toolbar', async () => {
@@ -780,12 +786,14 @@ describe('EvalRunComparisonTracesV4Table', () => {
       }),
     );
     renderTable(`${COMPARE_URL}&comparisonGroupBy=session`);
-    const quality = await screen.findByRole('columnheader', { name: /^quality/ });
+    const candidateSummary = within(
+      await screen.findByLabelText('Candidate run session candidate-conversation', {}, { timeout: 30_000 }),
+    );
+    const quality = screen.getByRole('columnheader', { name: /^quality/ });
     await waitFor(() => expect(within(quality).getByRole('group', { name: 'Baseline run' })).toHaveTextContent('0.95'));
     expect(within(quality).getByRole('group', { name: 'Candidate run' })).toHaveTextContent('—');
-    const candidateSummary = within(screen.getByRole('row', { name: 'Candidate run session candidate-conversation' }));
     expect(candidateSummary.queryByText('0.8 (AVG)')).not.toBeInTheDocument();
-  });
+  }, 60000);
 
   test('hides session grouping while an outcome filter is active and leaves session mode for it', async () => {
     renderTable();

@@ -231,7 +231,7 @@ serviceMonitor:
 
 ### Autoscaling
 
-Automatically scale MLflow replicas based on CPU and memory utilization. Requires external storage (not SQLite) and resource requests to be configured:
+Automatically scale MLflow replicas based on CPU and memory utilization. Requires external storage (not SQLite) and resource requests to be configured. This example scales on CPU only:
 
 ```yaml
 autoscaling:
@@ -239,21 +239,23 @@ autoscaling:
   minReplicas: 2
   maxReplicas: 5
   targetCPUUtilizationPercentage: 75
-  targetMemoryUtilizationPercentage: 80
+  targetMemoryUtilizationPercentage: null
 
 # Also required:
 resources:
   requests:
     cpu: 250m
-    memory: 256Mi
+    memory: 3Gi
   limits:
     cpu: 500m
-    memory: 512Mi
+    memory: 4Gi
 
 mlflow:
   backendStoreUri: "postgresql://user:password@postgres:5432/mlflow"
   defaultArtifactRoot: "s3://my-bucket/mlflow"
 ```
+
+Memory is a poor scaling signal here. With background jobs on (the default), most of a replica's memory (about 3 GiB when idle) is a fixed baseline from its job processes and doesn't drop when load does, so a memory target keeps extra replicas running after load drops.
 
 ### Garbage collection
 
@@ -268,14 +270,16 @@ garbageCollection:
 
 ### Resource limits
 
+With background jobs on (the default), an idle server with 4 workers uses about 3 GiB of memory, because MLflow starts a job consumer process for each job type. To run in about 1 GiB, set `MLFLOW_SERVER_ENABLE_JOB_EXECUTION=false` in `env`. This turns off features that run as server jobs, such as online scoring and issue detection.
+
 ```yaml
 resources:
   requests:
     cpu: 500m
-    memory: 512Mi
+    memory: 3Gi
   limits:
     cpu: 1000m
-    memory: 1Gi
+    memory: 4Gi
 ```
 
 ## Example

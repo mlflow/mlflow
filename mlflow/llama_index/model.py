@@ -20,6 +20,7 @@ from mlflow.models.model import (
 )
 from mlflow.models.signature import _infer_signature_from_input_example
 from mlflow.models.utils import (
+    _get_saved_file_basename,
     _load_model_code_path,
     _save_example,
     _validate_and_get_model_code_path,
@@ -508,11 +509,11 @@ def _load_llama_model(path, flavor_conf):
     if model_code_path := pyfunc_flavor_conf.get(MODEL_CODE_PATH):
         # TODO: The code path saved in the MLModel file is the local absolute path to the code
         # file when it is saved. We should update the relative path in artifact directory.
-        model_code_path = os.path.join(path, os.path.basename(model_code_path))
+        model_code_path = os.path.join(path, _get_saved_file_basename(model_code_path))
 
         model_config = pyfunc_flavor_conf.get(MODEL_CONFIG) or flavor_conf.get(MODEL_CONFIG, {})
         if isinstance(model_config, str):
-            config_path = os.path.join(path, os.path.basename(model_config))
+            config_path = os.path.join(path, _get_saved_file_basename(model_config))
             model_config = _validate_and_get_model_config_from_file(config_path)
 
         return _load_model_code_path(model_code_path, model_config)

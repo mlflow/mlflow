@@ -5,7 +5,8 @@ import time
 import urllib.parse
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
+from functools import cached_property
 from typing import TYPE_CHECKING, Literal, Sequence
 
 import mlflow
@@ -54,6 +55,7 @@ from mlflow.protos.databricks_pb2 import (
     BAD_REQUEST,
     INVALID_PARAMETER_VALUE,
     NOT_FOUND,
+    PERMISSION_DENIED,
     RESOURCE_DOES_NOT_EXIST,
     ErrorCode,
 )
@@ -83,6 +85,38 @@ from mlflow.utils.uri import (
 )
 
 _logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def _volume_file_errors(volume_path: str):
+    """
+    Turn a failure to read a Unity Catalog Volume file into an error that names the Volume and,
+    when access is the problem, the grant the reader is missing.
+    """
+    from databricks.sdk.errors import NotFound, PermissionDenied
+
+    from mlflow.tracing.attachments import _volume_full_name
+
+    volume = _volume_full_name(volume_path)
+    try:
+        yield
+    except PermissionDenied as e:
+        raise MlflowException(
+            f"Can't read {volume_path}: reading it needs READ VOLUME on the Unity Catalog Volume "
+            f"{volume}.",
+            error_code=PERMISSION_DENIED,
+        ) from e
+    except NotFound as e:
+        raise MlflowException(
+            f"Can't read {volume_path}: it wasn't found in the Unity Catalog Volume {volume}. "
+            "Check that the file exists and that the reader has USE CATALOG and USE SCHEMA on "
+            "the Volume's catalog and schema.",
+            error_code=RESOURCE_DOES_NOT_EXIST,
+        ) from e
+    except Exception as e:
+        raise MlflowException(
+            f"Can't read {volume_path} from the Unity Catalog Volume {volume}: {e}"
+        ) from e
 
 
 class TracingClient:
@@ -426,13 +460,21 @@ class TracingClient:
 
         return PagedList(traces, next_token)
 
-    def batch_get_traces(self, trace_ids: list[str], location: str | None = None) -> list[Trace]:
+    def batch_get_traces(
+        self,
+        trace_ids: list[str],
+        location: str | None = None,
+        experiment_ids: list[str] | None = None,
+    ) -> list[Trace]:
         """
         Retrieve multiple traces by their IDs.
 
         Args:
             trace_ids: List of trace IDs to retrieve.
             location: Optional location (e.g., "catalog.schema" for UC schema) to search for traces.
+            experiment_ids: Optional list of experiment IDs to scope every store lookup to,
+                including the metadata lookup that selects artifact-backed downloads. Traces
+                in other experiments are skipped before their span data is loaded.
 
         Returns:
             List of Trace objects.
@@ -440,17 +482,20 @@ class TracingClient:
         if not trace_ids:
             return []
 
+        # Omit the argument when unscoped so stores without scope support keep working.
+        scope = {} if experiment_ids is None else {"experiment_ids": experiment_ids}
+
         # If location is provided, this is a UC schema/v4 call - delegate directly
         if location is not None:
-            return self.store.batch_get_traces(trace_ids, location)
+            return self.store.batch_get_traces(trace_ids, location, **scope)
 
         # Get trace infos (metadata only) to determine where spans are stored.
         # Fall back to store.batch_get_traces directly if the store doesn't
         # implement batch_get_trace_infos (e.g. DatabricksRestStore).
         try:
-            trace_infos = self.store.batch_get_trace_infos(trace_ids)
+            trace_infos = self.store.batch_get_trace_infos(trace_ids, **scope)
         except MlflowNotImplementedException:
-            return self.store.batch_get_traces(trace_ids, location)
+            return self.store.batch_get_traces(trace_ids, location, **scope)
 
         trace_infos_by_location = self._group_trace_infos_by_location(trace_infos)
 
@@ -458,19 +503,26 @@ class TracingClient:
         with ThreadPoolExecutor(
             max_workers=max_workers, thread_name_prefix="MlflowTracingBatchGet"
         ) as executor:
-            return self._load_traces_by_location(trace_infos_by_location, executor)
+            return self._load_traces_by_location(
+                trace_infos_by_location, executor, experiment_ids=experiment_ids
+            )
 
     def _download_spans_from_batch_get_traces(
-        self, trace_ids: list[str], location: str | None, executor: ThreadPoolExecutor
+        self,
+        trace_ids: list[str],
+        location: str | None,
+        executor: ThreadPoolExecutor,
+        experiment_ids: list[str] | None = None,
     ) -> list[Trace]:
         """
         Fetch full traces including spans from the store batch-get path.
         BatchGetTrace endpoint only support up to 10 traces in a single call.
         """
         traces = []
+        scope = {} if experiment_ids is None else {"experiment_ids": experiment_ids}
 
         def _fetch_minibatch(ids: list[str]) -> list[Trace]:
-            return self.store.batch_get_traces(ids, location) or []
+            return self.store.batch_get_traces(ids, location, **scope) or []
 
         batch_size = _MLFLOW_SEARCH_TRACES_MAX_BATCH_SIZE.get()
         batches = [trace_ids[i : i + batch_size] for i in range(0, len(trace_ids), batch_size)]
@@ -482,6 +534,7 @@ class TracingClient:
         self,
         trace_infos_by_location: dict[str, list[TraceInfo]],
         executor: ThreadPoolExecutor,
+        experiment_ids: list[str] | None = None,
     ) -> list[Trace]:
         traces = []
         for location, location_trace_infos in trace_infos_by_location.items():
@@ -499,7 +552,10 @@ class TracingClient:
                 batch_get_location = None if location == SpansLocation.ARCHIVE_REPO else location
                 traces.extend(
                     self._download_spans_from_batch_get_traces(
-                        [t.trace_id for t in location_trace_infos], batch_get_location, executor
+                        [t.trace_id for t in location_trace_infos],
+                        batch_get_location,
+                        executor,
+                        experiment_ids=experiment_ids,
                     )
                 )
         return traces
@@ -758,10 +814,13 @@ class TracingClient:
             if e.error_code not in (
                 ErrorCode.Name(RESOURCE_DOES_NOT_EXIST),
                 ErrorCode.Name(NOT_FOUND),
+                ErrorCode.Name(PERMISSION_DENIED),
             ) or (assessment.overrides and assessment.overrides in e.message):
                 raise
         # A trace that just ended in this process may not have been exported yet when async
-        # trace logging is enabled, so flush pending trace writes and retry once.
+        # trace logging is enabled, so flush pending trace writes and retry once. A basic-auth
+        # server hides missing traces from non-admins by returning PERMISSION_DENIED, so that
+        # error is retried too; a genuine denial is raised again by the retry.
         mlflow.flush_trace_async_logging()
         return self.store.create_assessment(assessment)
 
@@ -818,6 +877,29 @@ class TracingClient:
             return handlers._get_trace_repo_from_uri(artifact_uri)
         artifact_uri = add_databricks_profile_info_to_artifact_uri(artifact_uri, self.tracking_uri)
         return get_artifact_repository(artifact_uri)
+
+    @cached_property
+    def _volume_files(self):
+        """The Databricks Files API, authenticated as the identity reading the trace."""
+        from databricks.sdk import WorkspaceClient
+
+        from mlflow.utils.databricks_utils import get_databricks_workspace_client_config
+
+        # Without a Databricks tracking URI, fall back to the default Databricks credentials.
+        server_uri = self.tracking_uri if is_databricks_uri(self.tracking_uri) else "databricks"
+        return WorkspaceClient(config=get_databricks_workspace_client_config(server_uri)).files
+
+    def _get_volume_file_size(self, volume_path: str) -> int | None:
+        """Return the size in bytes of a Unity Catalog Volume file an attachment points at."""
+        with _volume_file_errors(volume_path):
+            size = self._volume_files.get_metadata(volume_path).content_length
+            # databricks-sdk 0.20.0 returns the header's value as a string.
+            return None if size is None else int(size)
+
+    def _download_volume_file(self, volume_path: str) -> bytes:
+        """Download a Unity Catalog Volume file an attachment points at."""
+        with _volume_file_errors(volume_path):
+            return self._volume_files.download(volume_path).contents.read()
 
     def _download_trace_data(self, trace_info: TraceInfo) -> TraceData:
         """

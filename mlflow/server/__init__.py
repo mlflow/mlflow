@@ -386,14 +386,19 @@ def _build_uvicorn_command(
 def _bootstrap_basic_auth() -> None:
     """Validate the basic-auth configuration and create the admin user before spawning workers.
 
-    A missing secret key or a missing/insecure bootstrap password then fails ``mlflow server``
-    with one error instead of an endless loop of the uvicorn supervisor restarting crashed
-    workers.
+    A missing secret key, a malformed page token key or a missing/insecure bootstrap password
+    then fails ``mlflow server`` with one error instead of an endless loop of the uvicorn
+    supervisor restarting crashed workers.
     """
     # `mlflow.server.auth` requires the optional `auth` extra, so only import it when needed.
-    from mlflow.server.auth import bootstrap_admin_user, get_flask_server_secret_key
+    from mlflow.server.auth import (
+        bootstrap_admin_user,
+        get_flask_server_secret_key,
+        get_page_token_encryption_key,
+    )
 
     get_flask_server_secret_key()
+    get_page_token_encryption_key()
     bootstrap_admin_user()
 
 

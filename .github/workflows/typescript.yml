@@ -6,6 +6,7 @@ on:
       - "docs/**"
       - "**.md"
       - "dev/clint/**"
+      - ".github/ISSUE_TEMPLATE/**"
       - ".github/workflows/copilot-*.yml"
       - ".github/workflows/docs.yml"
       - ".github/workflows/preview-docs.yml"
@@ -18,6 +19,8 @@ on:
       - "mlflow/server/js/**"
       - ".github/workflows/js.yml"
       - ".claude/**"
+      - "bin/**"
+      - ".pre-commit-config.yaml"
   push:
     branches:
       - master

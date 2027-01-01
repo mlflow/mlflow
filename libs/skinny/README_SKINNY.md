@@ -47,7 +47,6 @@ Learn more at [MLflow for LLMs and Agents](https://mlflow.org/docs/latest/genai)
 <a href="https://www.linkedin.com/company/mlflow-org/" target="_blank">
 <img src="https://custom-icon-badges.demolab.com/badge/LinkedIn-0A66C2?logo=linkedin-white&logoColor=fff"
       alt="follow on LinkedIn"></a>
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/mlflow/mlflow)
 
 </div>
 

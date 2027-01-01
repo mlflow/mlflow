@@ -53,8 +53,10 @@ computes them mechanically; a floor is only avoided by an exception below:
 - CI/pipeline changes (`.github/workflows`, `.github/actions`, `.claude/sandbox`).
 - Dependencies (`pyproject.toml`, `requirements/`, `package.json`).
 
-Floor exceptions: docs-only diffs are exempt from every floor;
-test-requirements pins are exempt from dependencies; pro-security CI changes
+Floor exceptions: docs-only diffs are exempt from every floor, and so are
+comment-only diffs (every changed line is a code comment, e.g. `#` lines in
+workflow YAML, with no behavioral effect); test-requirements pins are exempt
+from dependencies; pro-security CI changes
 (de-scoping, permission-narrowing, removing automation) are exempt from
 ci/pipeline.
 

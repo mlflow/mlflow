@@ -8,7 +8,6 @@ import shutil
 import sys
 import time
 import uuid
-from collections import defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict
 
@@ -162,6 +161,27 @@ def _validate_new_trace_id(trace_id: str) -> None:
         raise MlflowException(
             invalid_value(
                 "trace_id", trace_id, "must not contain '%', '?', '#' or control characters"
+            ),
+            error_code=INVALID_PARAMETER_VALUE,
+        )
+
+
+def _validate_new_assessment_id(assessment_id: str | None) -> None:
+    # Clients embed assessment ids in REST request paths, so a client-supplied id must stay one URL
+    # path segment: an empty id, "." and "..", "/" and a backslash (which browsers treat as "/")
+    # move the request to another route, and "%", "?", "#" and control characters change how the
+    # path is decoded or where it ends. Generated ids ("a-<hex>") always pass.
+    if assessment_id is None:
+        return
+    if assessment_id in ("", ".", "..") or any(
+        c in "/\\%?#" or ord(c) < 32 or ord(c) == 127 for c in assessment_id
+    ):
+        raise MlflowException(
+            invalid_value(
+                "assessment_id",
+                assessment_id,
+                "must be a single URL path segment without '/', '\\', '%', '?', '#' or "
+                "control characters",
             ),
             error_code=INVALID_PARAMETER_VALUE,
         )
@@ -946,7 +966,7 @@ class FileStore(AbstractStore):
             )
         ts = int(metric_parts[0])
         val = float(metric_parts[1])
-        step = int(metric_parts[2]) if len(metric_parts) == 3 else 0
+        step = int(metric_parts[2]) if len(metric_parts) >= 3 else 0
         dataset_name = str(metric_parts[3]) if len(metric_parts) == 5 else None
         dataset_digest = str(metric_parts[4]) if len(metric_parts) == 5 else None
         return Metric(
@@ -1118,7 +1138,9 @@ class FileStore(AbstractStore):
         self._log_run_metric(run_info, metric)
         if metric.model_id is not None:
             self._log_model_metric(
-                experiment_id=run_info.experiment_id,
+                experiment_id=self._get_model_experiment_id(
+                    metric.model_id, run_info.experiment_id
+                ),
                 model_id=metric.model_id,
                 run_id=run_id,
                 metric=metric,
@@ -1150,7 +1172,7 @@ class FileStore(AbstractStore):
         else:
             append_to(metric_path, f"{metric.timestamp} {metric.value} {metric.step} {run_id}\n")
 
-    def _writeable_value(self, tag_value):
+    def _writable_value(self, tag_value):
         if tag_value is None:
             return ""
         elif is_string_type(tag_value):
@@ -1167,16 +1189,16 @@ class FileStore(AbstractStore):
 
     def _log_run_param(self, run_info, param):
         param_path = self._get_param_path(run_info.experiment_id, run_info.run_id, param.key)
-        writeable_param_value = self._writeable_value(param.value)
+        writable_param_value = self._writable_value(param.value)
         if os.path.exists(param_path):
             self._validate_new_param_value(
                 param_path=param_path,
                 param_key=param.key,
                 run_id=run_info.run_id,
-                new_value=writeable_param_value,
+                new_value=writable_param_value,
             )
         make_containing_dirs(param_path)
-        write_to(param_path, writeable_param_value)
+        write_to(param_path, writable_param_value)
 
     def _validate_new_param_value(self, param_path, param_key, run_id, new_value):
         """
@@ -1214,7 +1236,7 @@ class FileStore(AbstractStore):
             )
         tag_path = self._get_experiment_tag_path(experiment_id, tag.key)
         make_containing_dirs(tag_path)
-        write_to(tag_path, self._writeable_value(tag.value))
+        write_to(tag_path, self._writable_value(tag.value))
 
     def delete_experiment_tag(self, experiment_id, key):
         """
@@ -1253,7 +1275,7 @@ class FileStore(AbstractStore):
         tag_path = self._get_tag_path(run_info.experiment_id, run_info.run_id, tag.key)
         make_containing_dirs(tag_path)
         # Don't add trailing newline
-        write_to(tag_path, self._writeable_value(tag.value))
+        write_to(tag_path, self._writable_value(tag.value))
 
     def delete_tag(self, run_id, key):
         """
@@ -1293,6 +1315,10 @@ class FileStore(AbstractStore):
                 _validate_file_store_key(entity.key, f"{name}[{idx}]")
         run_info = self._get_run_info(run_id)
         check_run_is_active(run_info)
+        model_experiment_ids = {
+            model_id: self._get_model_experiment_id(model_id, run_info.experiment_id)
+            for model_id in {m.model_id for m in metrics if m.model_id is not None}
+        }
         try:
             for param in params:
                 self._log_run_param(run_info, param)
@@ -1300,7 +1326,7 @@ class FileStore(AbstractStore):
                 self._log_run_metric(run_info, metric)
                 if metric.model_id is not None:
                     self._log_model_metric(
-                        experiment_id=run_info.experiment_id,
+                        experiment_id=model_experiment_ids[metric.model_id],
                         model_id=metric.model_id,
                         run_id=run_id,
                         metric=metric,
@@ -1780,8 +1806,9 @@ class FileStore(AbstractStore):
             _validate_tag_name(key)
             _validate_file_store_key(key)
             tag_path = os.path.join(trace_dir, sub_folder, key)
+            make_containing_dirs(tag_path)
             # value are written as strings
-            write_to(tag_path, self._writeable_value(value))
+            write_to(tag_path, self._writable_value(value))
 
     def _get_dict_from_trace_sub_folder(self, trace_dir, sub_folder):
         parent_path, files = self._get_resource_files(trace_dir, sub_folder)
@@ -2083,6 +2110,7 @@ class FileStore(AbstractStore):
                 span_id=existing_assessment.span_id,
                 create_time_ms=existing_assessment.create_time_ms,
                 last_update_time_ms=updated_timestamp,
+                rationale=rationale if rationale is not None else existing_assessment.rationale,
             )
         else:
             if feedback is not None:
@@ -2400,7 +2428,7 @@ class FileStore(AbstractStore):
             )
             make_containing_dirs(param_path)
             # Don't add trailing newline
-            write_to(param_path, self._writeable_value(param.value))
+            write_to(param_path, self._writable_value(param.value))
 
     def finalize_logged_model(self, model_id: str, status: LoggedModelStatus) -> LoggedModel:
         """
@@ -2444,7 +2472,7 @@ class FileStore(AbstractStore):
             )
             make_containing_dirs(tag_path)
             # Don't add trailing newline
-            write_to(tag_path, self._writeable_value(tag.value))
+            write_to(tag_path, self._writable_value(tag.value))
 
     def delete_logged_model_tag(self, model_id: str, key: str) -> None:
         """
@@ -2592,6 +2620,19 @@ class FileStore(AbstractStore):
             model_id,
         )
 
+    def _get_model_experiment_id(self, model_id: str, run_experiment_id: str) -> str:
+        """
+        Return the ID of the experiment that contains the model, which can differ from the
+        experiment of the run logging to it. Falls back to the run's experiment if the model
+        does not exist.
+        """
+        model_dir = self._get_model_dir(run_experiment_id, model_id)
+        # Avoid scanning every experiment in the common case
+        if exists(os.path.join(model_dir, FileStore.META_DATA_FILE_NAME)):
+            return run_experiment_id
+        model_experiment_id, _ = self._find_model_root(model_id)
+        return model_experiment_id or run_experiment_id
+
     def _find_model_root(self, model_id):
         self._check_root_dir()
         all_experiments = self._get_active_experiments(False) + self._get_deleted_experiments(False)
@@ -2603,6 +2644,10 @@ class FileStore(AbstractStore):
                 continue
             models = find(models_dir_path, model_id, full_path=True)
             if len(models) == 0:
+                continue
+            # Older versions wrote metrics logged from another experiment's run to a
+            # `models/<model_id>` directory without metadata in that experiment
+            if not exists(os.path.join(models[0], FileStore.META_DATA_FILE_NAME)):
                 continue
             return os.path.basename(os.path.dirname(os.path.abspath(models_dir_path))), models[0]
         return None, None
@@ -2652,17 +2697,21 @@ class FileStore(AbstractStore):
         if len(metric_objs) == 0:
             raise ValueError(f"Metric '{metric_name}' is malformed. No data found.")
 
-        # Group metrics by (dataset_name, dataset_digest)
-        grouped_metrics = defaultdict(list)
+        # `log_model` can log the same metric again. The SQLAlchemy store has one value per run,
+        # timestamp, and step, so keep the largest one, as `mlflow migrate-filestore` does.
+        unique_metrics: dict[tuple[int, int, str, str | None, str | None], Metric] = {}
         for metric in metric_objs:
-            key = (metric.dataset_name, metric.dataset_digest)
-            grouped_metrics[key].append(metric)
-
-        # Compute the max for each group
-        return [
-            max(group, key=lambda m: (m.step, m.timestamp, m.value))
-            for group in grouped_metrics.values()
-        ]
+            key = (
+                metric.timestamp,
+                metric.step,
+                metric.run_id,
+                metric.dataset_name,
+                metric.dataset_digest,
+            )
+            existing = unique_metrics.setdefault(key, metric)
+            if metric.value > existing.value:
+                unique_metrics[key] = metric
+        return list(unique_metrics.values())
 
     @staticmethod
     def _get_model_metric_from_line(model_id: str, metric_name: str, metric_line: str) -> Metric:
@@ -2742,7 +2791,7 @@ class FileStore(AbstractStore):
             models = self._list_models(experiment_id)
             all_models.extend(models)
         filtered = SearchLoggedModelsUtils.filter_logged_models(all_models, filter_string, datasets)
-        sorted_logged_models = SearchLoggedModelsUtils.sort(filtered, order_by)
+        sorted_logged_models = SearchLoggedModelsUtils.sort(filtered, order_by, datasets)
         logged_models, next_page_token = SearchLoggedModelsUtils.paginate(
             sorted_logged_models, page_token, max_results
         )

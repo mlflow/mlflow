@@ -303,8 +303,15 @@ describe('QueueSettingsModal save', () => {
     // The owner is auto-assigned, so it isn't a toggleable row; the other member is.
     expect(screen.queryByRole('checkbox', { name: 'owner1' })).not.toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'alice' })).toBeInTheDocument();
-    // Remove the only visible member, then save — the owner stays assigned.
+    const warning = 'Saving will unassign removed reviewers from their items.';
+    expect(screen.queryByText(warning)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('checkbox', { name: 'alice' }));
+    expect(screen.getByText(warning)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'alice' }));
+    expect(screen.queryByText(warning)).not.toBeInTheDocument();
+    // Remove the only visible member again, then save — the owner stays assigned.
+    fireEvent.click(screen.getByRole('checkbox', { name: 'alice' }));
+    expect(screen.getByText(warning)).toBeInTheDocument();
     fireEvent.click(screen.getByText('Save'));
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1));
     expect(mockUpdate).toHaveBeenCalledWith(expect.objectContaining({ users: ['owner1'] }));

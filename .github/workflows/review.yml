@@ -3,6 +3,7 @@
 # Share the Actions run URL when reporting a dry run in a PR description or comment.
 # To avoid unnecessary cross-references, don't mention the PR used for the dry run.
 # To publish the review, use the default branch for --ref and set -F dry_run=false.
+# Override either setting for one review with /review -m sonnet -e high.
 name: Review
 
 on:
@@ -18,16 +19,16 @@ on:
         description: "AI Gateway Claude model"
         required: false
         type: choice
-        default: system.ai.claude-opus-5-5
+        default: system.ai.claude-opus-5-6
         options:
-          - system.ai.claude-opus-5-5
-          - system.ai.claude-sonnet-5-5
+          - system.ai.claude-opus-5-6
+          - system.ai.claude-sonnet-5-6
           - system.ai.claude-haiku-5-5
       effort:
         description: "Reasoning effort"
         required: false
         type: choice
-        default: medium
+        default: high
         options: [low, medium, high, xhigh, max]
       dry_run:
         description: "Preview without posting a review or uploading media"
@@ -74,7 +75,10 @@ jobs:
       pull-requests: write
     outputs:
       allowed: ${{ steps.pr.outputs.allowed }}
+      conflict: ${{ steps.pr.outputs.conflict }}
       head: ${{ steps.pr.outputs.head }}
+      model: ${{ steps.pr.outputs.model }}
+      effort: ${{ steps.pr.outputs.effort }}
     steps:
       # The job-level author_association check is only a prefilter: it admits any collaborator
       # or org member, and dispatch skips it.
@@ -167,7 +171,37 @@ jobs:
       contents: read
       issues: read
       pull-requests: read
+    outputs:
+      model: ${{ steps.agent.outputs.model }}
+      effort: ${{ steps.agent.outputs.effort }}
+      usage: ${{ steps.usage.outputs.usage }}
     steps:
+      - name: Resolve agent model and effort
+        id: agent
+        env:
+          MODEL: ${{ inputs.model || needs.gate.outputs.model || vars.REVIEW_MODEL || 'system.ai.claude-opus-5-6' }}
+          EFFORT: ${{ inputs.effort || needs.gate.outputs.effort || vars.REVIEW_EFFORT || 'high' }}
+        run: |
+          # Keep the allowed values in sync with the workflow_dispatch choices.
+          case "$MODEL" in
+            opus | system.ai.claude-opus-5-6) MODEL=system.ai.claude-opus-5-6 ;;
+            sonnet | system.ai.claude-sonnet-5-6) MODEL=system.ai.claude-sonnet-5-6 ;;
+            haiku | system.ai.claude-haiku-5-5) MODEL=system.ai.claude-haiku-5-5 ;;
+            *)
+              echo "::error::Invalid model. Check --model or the REVIEW_MODEL repository variable."
+              exit 1
+              ;;
+          esac
+          case "$EFFORT" in
+            low | medium | high | xhigh | max) ;;
+            *)
+              echo "::error::Invalid effort. Check --effort or the REVIEW_EFFORT repository variable."
+              exit 1
+              ;;
+          esac
+          echo "model=$MODEL" >> "$GITHUB_OUTPUT"
+          echo "effort=$EFFORT" >> "$GITHUB_OUTPUT"
+          echo "Agent model: \`$MODEL\`, effort: \`$EFFORT\`" >> "$GITHUB_STEP_SUMMARY"
       # The workflow ref is the default branch for /review and the selected ref for dispatch.
       - parallel:
           - name: Checkout trusted workflow files
@@ -211,7 +245,9 @@ jobs:
             exit 1
           fi
       - parallel:
-          - run: |
+          - env:
+              GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            run: |
               trusted/.claude/scripts/install-claude.sh
           - run: |
               trusted/.claude/scripts/install-agent-browser.sh
@@ -317,8 +353,8 @@ jobs:
           ANTHROPIC_DEFAULT_SONNET_MODEL: system.ai.claude-sonnet-5
           # WebFetch reads fetched pages with this model. Without it, the main model reads them.
           ANTHROPIC_DEFAULT_HAIKU_MODEL: system.ai.claude-haiku-5-5
-          MODEL: ${{ inputs.model || 'system.ai.claude-opus-5-5' }}
-          EFFORT: ${{ inputs.effort || 'medium' }}
+          MODEL: ${{ steps.agent.outputs.model }}
+          EFFORT: ${{ steps.agent.outputs.effort }}
           SESSION_ID: ${{ steps.session.outputs.id }}
           CLAUDE_CODE_ENABLE_TELEMETRY: ${{ steps.telemetry.outcome == 'success' && '1' || '0' }}
           CLAUDE_CODE_ENHANCED_TELEMETRY_BETA: ${{ steps.telemetry.outcome == 'success' && '1' || '0' }}
@@ -357,7 +393,7 @@ jobs:
               --max-budget-usd 5 \
               --permission-mode auto \
               --settings .claude/skills/review/settings.json \
-              --disallowed-tools ScheduleWakeup \
+              --disallowed-tools "Monitor,ScheduleWakeup" \
               --print \
               --verbose \
               --output-format stream-json \
@@ -384,6 +420,16 @@ jobs:
               kill "$(cat "$RUNNER_TEMP/review-$proxy-proxy.pid")" 2>/dev/null || true
             fi
           done
+      - name: Extract review usage
+        id: usage
+        continue-on-error: true
+        run: |
+          usage=$(jq -c '
+            select(.type == "result")
+            | {num_turns, total_cost_usd, duration_ms}
+            | map_values(select(type == "number" and . >= 0))
+          ' "$RUNNER_TEMP/stream.jsonl" | tail -n 1)
+          echo "usage=$usage" >> "$GITHUB_OUTPUT"
       - name: Upload agent stream
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -423,6 +469,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      id-token: write
       pull-requests: read
     # Keep absolute media references from the review payload valid on this runner.
     env:
@@ -451,12 +498,11 @@ jobs:
           uv run --no-project python .claude/skills/review/scripts/cli.py embed \
             --payload "$REVIEW_TMP_DIR/out/payload.json" --media-dir "$REVIEW_TMP_DIR/out/media"
       # The review app posts reviews. A preview uses the read-only GITHUB_TOKEN.
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         id: app-token
         if: github.event_name != 'workflow_dispatch' || !inputs.dry_run
         with:
           client-id: ${{ secrets.REVIEW_CLIENT_ID }}
-          private-key: ${{ secrets.REVIEW_PRIVATE_KEY }}
           owner: mlflow
           repositories: mlflow
           permission-pull-requests: write
@@ -466,10 +512,14 @@ jobs:
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.issue.number || inputs.pr_number }}
           HEAD_SHA: ${{ needs.gate.outputs.head }}
+          MODEL: ${{ needs.review.outputs.model }}
+          EFFORT: ${{ needs.review.outputs.effort }}
+          USAGE: ${{ needs.review.outputs.usage }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
           args=(--repo "$REPO" --pr-number "$PR_NUMBER" --head-sha "$HEAD_SHA" --run-url "$RUN_URL")
+          args+=(--model "$MODEL" --effort "$EFFORT" --usage "$USAGE")
           args+=(--payload "$REVIEW_TMP_DIR/out/payload.json")
           if [ "$DRY_RUN" != true ]; then
             args+=(--no-dry-run)
@@ -479,7 +529,7 @@ jobs:
   report-failure:
     needs: [gate, review, publish]
     if: >-
-      always() && needs.gate.outputs.allowed == 'true' &&
+      always() && (needs.gate.outputs.allowed == 'true' || needs.gate.outputs.conflict != '') &&
       (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
     runs-on: ubuntu-slim
     timeout-minutes: 5
@@ -489,6 +539,7 @@ jobs:
       - name: Report review failure
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CONFLICT: ${{ needs.gate.outputs.conflict }}
           COMMENT_ID: ${{ github.event.comment.id }}
           PR_NUMBER: ${{ inputs.pr_number }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
@@ -498,7 +549,11 @@ jobs:
           if [[ -z "$COMMENT_ID" ]]; then
             retry='re-run the workflow with the same inputs'
           fi
-          notice=$(printf '> [!CAUTION]\n> Review failed. [Check the logs](%s). If the error was transient, %s. Otherwise, fix the cause before retrying.' "$run_url" "$retry")
+          if [[ -n "$CONFLICT" ]]; then
+            notice=$(printf '> [!CAUTION]\n> [Review failed](%s). %s Then %s.' "$run_url" "$CONFLICT" "$retry")
+          else
+            notice=$(printf '> [!CAUTION]\n> Review failed. [Check the logs](%s). If the error was transient, %s. Otherwise, fix the cause before retrying.' "$run_url" "$retry")
+          fi
           echo "$notice" >> "$GITHUB_STEP_SUMMARY"
           if [[ -n "$COMMENT_ID" ]]; then
             endpoint="repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT_ID"
@@ -545,6 +600,8 @@ jobs:
             .github/actions/mint-telemetry-token
             .github/actions/setup-python
       - name: Install Claude Code
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           .claude/scripts/install-claude.sh
           claude --version
@@ -621,7 +678,7 @@ jobs:
           ANTHROPIC_CUSTOM_HEADERS: |-
             ${{ steps.gateway.outputs.custom-headers }}
             x-databricks-use-coding-agent-mode: true
-          MODEL: ${{ vars.MERGE_RISK_MODEL || 'system.ai.claude-sonnet-5-5' }}
+          MODEL: ${{ vars.MERGE_RISK_MODEL || 'system.ai.claude-sonnet-5-6' }}
         run: |
           mkdir -p "$RUNNER_TEMP/merge-risk-out"
           token=$(cat /proc/sys/kernel/random/uuid)
@@ -630,7 +687,7 @@ jobs:
             --model "$MODEL" \
             --max-budget-usd 1 \
             --permission-mode auto \
-            --disallowed-tools "WebSearch,WebFetch,Task,Edit,NotebookEdit" \
+            --disallowed-tools "WebSearch,WebFetch,Task,Edit,NotebookEdit,Monitor,ScheduleWakeup" \
             --print \
             "/merge-risk $RUNNER_TEMP/pr.json $RUNNER_TEMP/pr.diff $RUNNER_TEMP/merge-risk-out" \
             > "$RUNNER_TEMP/merge-risk-claude.log" 2>&1 \
@@ -672,7 +729,7 @@ jobs:
           MERGE_RISK_MLFLOW_EXPERIMENT_ID: ${{ vars.MERGE_RISK_MLFLOW_EXPERIMENT_ID }}
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ steps.trace-token.outputs.token }}
-          MODEL: ${{ vars.MERGE_RISK_MODEL || 'system.ai.claude-sonnet-5-5' }}
+          MODEL: ${{ vars.MERGE_RISK_MODEL || 'system.ai.claude-sonnet-5-6' }}
         run: |
           uv run --no-project --with 'mlflow[databricks]' \
             python .claude/skills/merge-risk/scripts/log_trace.py \
@@ -688,4 +745,186 @@ jobs:
           fi
           if [ -f "$RUNNER_TEMP/merge-risk-gateway-proxy.pid" ]; then
             kill "$(cat "$RUNNER_TEMP/merge-risk-gateway-proxy.pid")" 2>/dev/null || true
+          fi
+
+  # Sec-review smoke test: a silent Claude Code run per review, using the
+  # sec-review skill. It runs beside the review and never feeds it: the review
+  # job, its skill, and its inputs are untouched, so the published review is the
+  # same with this job on or off. Read-only on GitHub (no labels, comments, or
+  # reactions). The result lives on an MLflow trace only; it never goes to this
+  # log, the step summary, or an artifact. Off until the repo variable
+  # SEC_REVIEW_EXPERIMENT_ID is set; best-effort and never fails a
+  # review. Unlike merge-risk it also runs on a dry run (tagged on the trace),
+  # because it posts nothing either way.
+  sec-review:
+    needs: gate
+    if: >-
+      needs.gate.outputs.allowed == 'true' &&
+      vars.SEC_REVIEW_EXPERIMENT_ID != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      # The runner context is not available in job-level env.
+      OUT_DIR: /tmp/sec-review
+      MODEL: ${{ vars.SEC_REVIEW_MODEL || 'system.ai.claude-opus-5-6' }}
+    steps:
+      # Same layout as the review job: the agent starts in trusted/ and only reads pr/.
+      - name: Checkout trusted workflow files
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: trusted
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          # Cone mode off: the list targets individual files and directories.
+          sparse-checkout: |
+            /.python-version
+            # pyproject.toml carries the uv version for setup-python.
+            /pyproject.toml
+            .claude/skills/sec-review
+            .claude/scripts
+            .claude/sandbox
+            .github/actions/setup-gateway
+            .github/actions/mint-telemetry-token
+            .github/actions/setup-python
+      - name: Checkout PR merge
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/pull/${{ github.event.issue.number || inputs.pr_number }}/merge
+          path: pr
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Install Claude Code
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          trusted/.claude/scripts/install-claude.sh
+          claude --version
+      - name: Fetch PR and diff
+        id: fetch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.issue.number || inputs.pr_number }}
+          HEAD_SHA: ${{ needs.gate.outputs.head }}
+        run: |
+          mkdir -p "$OUT_DIR"
+          if [ "$(git -C pr rev-parse HEAD^2)" != "$HEAD_SHA" ]; then
+            echo '::warning::PR head changed before checkout; skipping'
+            exit 0
+          fi
+          # GitHub declines to serve diffs over ~20k changed lines.
+          if ! gh pr diff "$PR_NUMBER" --repo "$REPO" \
+            | trusted/.claude/scripts/mask-diff.sh > "$OUT_DIR/pr.diff"; then
+            echo '::warning::GitHub declined to serve the diff (oversize); skipping'
+            exit 0
+          fi
+          # Fetched after the diff so a push during the fetches is caught here.
+          gh api "repos/$REPO/pulls/$PR_NUMBER" > "$OUT_DIR/pr.json"
+          if ! jq -e --arg head "$HEAD_SHA" '.head.sha == $head' "$OUT_DIR/pr.json" > /dev/null; then
+            echo '::warning::PR head changed while fetching the diff; skipping'
+            exit 0
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      # A missing gateway task or telemetry config must never fail the review.
+      - id: gateway
+        if: steps.fetch.outputs.ready == 'true'
+        uses: ./trusted/.github/actions/setup-gateway
+        continue-on-error: true
+        with:
+          task: sec-review
+          host: ${{ secrets.DATABRICKS_HOST }}
+          client-id: ${{ secrets.DATABRICKS_CLIENT_ID }}
+          client-secret: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+      - name: Start gateway proxy
+        id: gateway-proxy
+        if: steps.gateway.outcome == 'success'
+        continue-on-error: true
+        env:
+          GATEWAY_TOKEN: ${{ steps.gateway.outputs.token }}
+          GATEWAY_URL: ${{ steps.gateway.outputs.base-url }}
+        run: |
+          placeholder_token=$(openssl rand -hex 32)
+          echo "::add-mask::$placeholder_token"
+          printf 'placeholder-token=%s\n' "$placeholder_token" >> "$GITHUB_OUTPUT"
+          printf '%s\n%s\n' "$GATEWAY_TOKEN" "$placeholder_token" | env -u GATEWAY_TOKEN \
+            node trusted/.claude/sandbox/gateway-proxy.mjs \
+            > "$RUNNER_TEMP/sec-review-gateway-proxy.log" 2>&1 &
+          proxy_pid=$!
+          unset GATEWAY_TOKEN placeholder_token
+          echo "$proxy_pid" > "$RUNNER_TEMP/sec-review-gateway-proxy.pid"
+          for _ in $(seq 1 30); do
+            if ! kill -0 "$proxy_pid" 2>/dev/null; then
+              break
+            fi
+            if curl --noproxy '*' -fsS http://127.0.0.1:8080/healthz > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/sec-review-gateway-proxy.log"
+          exit 1
+      # The check and trace steps run uv, which is only on the runner after this shared setup.
+      - name: Set up Python for the sec-review check
+        if: steps.gateway-proxy.outcome == 'success'
+        uses: ./trusted/.github/actions/setup-python
+      - name: Check with the sec-review skill
+        id: check
+        if: steps.gateway-proxy.outcome == 'success'
+        continue-on-error: true
+        env:
+          ANTHROPIC_BASE_URL: http://localhost:8080/anthropic
+          # Placeholder the agent sends to the local gateway proxy; the proxy swaps in the real gateway token.
+          ANTHROPIC_AUTH_TOKEN: ${{ steps.gateway-proxy.outputs.placeholder-token }}
+          # Without coding agent mode, the gateway answers Claude Code's `anthropic-beta` headers with a 400.
+          ANTHROPIC_CUSTOM_HEADERS: |-
+            ${{ steps.gateway.outputs.custom-headers }}
+            x-databricks-use-coding-agent-mode: true
+        run: |
+          # check.py prints nothing about the result, so this log stays free of it.
+          timeout --kill-after=10s 30m uv run --no-project --with pyyaml \
+            python trusted/.claude/skills/sec-review/scripts/check.py \
+            --pr-json "$OUT_DIR/pr.json" \
+            --diff "$OUT_DIR/pr.diff" \
+            --pr-checkout "$GITHUB_WORKSPACE/pr" \
+            --model "$MODEL" \
+            --effort high \
+            --out "$OUT_DIR/result.json"
+      - id: trace-token
+        if: steps.check.outcome == 'success'
+        uses: ./trusted/.github/actions/mint-telemetry-token
+        continue-on-error: true
+        with:
+          host: ${{ secrets.DATABRICKS_HOST }}
+          client-id: ${{ secrets.DATABRICKS_CLIENT_ID }}
+          client-secret: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+      - name: Write the sec-review trace
+        if: steps.check.outcome == 'success' && steps.trace-token.outcome == 'success'
+        continue-on-error: true
+        env:
+          SEC_REVIEW_EXPERIMENT_ID: ${{ vars.SEC_REVIEW_EXPERIMENT_ID }}
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ steps.trace-token.outputs.token }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          args=()
+          if [[ "$DRY_RUN" == true ]]; then
+            args+=(--dry-run)
+          fi
+          uv run --no-project --with 'mlflow[databricks]' \
+            python trusted/.claude/skills/sec-review/scripts/log_result.py \
+            --pr-json "$OUT_DIR/pr.json" \
+            --result "$OUT_DIR/result.json" \
+            --model "$MODEL" \
+            "${args[@]}"
+      - name: Stop gateway proxy
+        if: always() && steps.gateway-proxy.outcome == 'success'
+        run: |
+          if [ -s "$RUNNER_TEMP/sec-review-gateway-proxy.log" ]; then
+            cat "$RUNNER_TEMP/sec-review-gateway-proxy.log"
+          fi
+          if [ -f "$RUNNER_TEMP/sec-review-gateway-proxy.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/sec-review-gateway-proxy.pid")" 2>/dev/null || true
           fi

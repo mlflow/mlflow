@@ -57,9 +57,10 @@ def publish(analysis: dict[str, Any], *, run_url: str, run_ids: set[int], dry_ru
         if dry_run:
             sys.stdout.write(f"Would create issue: {group['title']}\n\n{body}\n\n")
         else:
-            number = api("issues", {"title": group["title"], "body": body, "labels": ["nightly"]})[
-                "number"
-            ]
+            issue = api(
+                "issues", {"title": group["title"], "body": body, "labels": ["nightly", "bug"]}
+            )
+            number = issue["number"]
             sys.stdout.write(f"Created https://github.com/{REPOSITORY}/issues/{number}\n")
     if new_count == 0:
         sys.stdout.write("No new nightly issues.\n")
@@ -85,8 +86,8 @@ def rerun(url: str, *, run_ids: set[int], selected: set[int], dry_run: bool) -> 
             f"Warning: Skipping {url}, job does not belong to run {run_id} attempt 1.\n"
         )
         return
-    if target["conclusion"] not in {"failure", "timed_out"}:
-        sys.stderr.write(f"Warning: Skipping {url}, job did not fail or time out.\n")
+    if target["conclusion"] not in {"failure", "timed_out", "cancelled"}:
+        sys.stderr.write(f"Warning: Skipping {url}, job conclusion is {target['conclusion']}.\n")
         return
     selected.add(run_id)
     if dry_run:

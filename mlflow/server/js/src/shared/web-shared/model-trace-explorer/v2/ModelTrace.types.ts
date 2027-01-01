@@ -114,7 +114,7 @@ export type ModelTraceSpanV4 = {
     key: string;
     value: ModelTraceOtelAnyValue;
   }>;
-  status: { code: ModelSpanStatusCode };
+  status: ModelTraceSpanV3['status'];
   events?: ModelTraceEvent[];
   links?: ModelTraceSpanLink[];
   /* metadata for ui usage logging */
@@ -357,6 +357,7 @@ export interface SpanCostInfo {
 export interface ModelTraceSpanNode
   extends TimelineTreeNode, Pick<ModelTraceSpan, 'attributes' | 'type' | 'events' | 'links'> {
   assessments: Assessment[];
+  error?: { message?: string };
   inputs?: any;
   outputs?: any;
   children?: ModelTraceSpanNode[];

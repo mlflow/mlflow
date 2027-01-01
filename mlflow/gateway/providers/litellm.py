@@ -14,13 +14,23 @@ from mlflow.tracing.constant import TokenUsageKey
 from mlflow.utils.validation import (
     GATEWAY_DESTINATION_KEYS,
     GATEWAY_REGION_KEYS,
-    _validate_model_identifier,
+    GATEWAY_SNOWFLAKE_ACCOUNT_KEYS,
+    _validate_response_schemas,
+)
+
+# Request payloads must not set these: LiteLLM sends the request where they say, or builds the
+# request host from them.
+_CALLER_DESTINATION_KEYS = (
+    GATEWAY_DESTINATION_KEYS | GATEWAY_REGION_KEYS | GATEWAY_SNOWFLAKE_ACCOUNT_KEYS
 )
 
 # Credential selectors can take precedence over configured keys or select credentials from
 # the server's filesystem. They belong to endpoint configuration, never inference payloads.
 # The ``oauth_*`` keys switch on litellm's client-credentials flow, which posts to a token
 # endpoint before the model call and replaces the configured API key with the token it returns.
+# The ``anthropic_*`` and ``openai_*`` workload identity federation keys switch on litellm's
+# token exchange, which reads the assertion or client secret from the server's environment or
+# filesystem and mints the token that replaces the configured key.
 _LITELLM_CREDENTIAL_KEYS = frozenset({
     "aws_access_key_id",
     "aws_secret_access_key",
@@ -33,22 +43,30 @@ _LITELLM_CREDENTIAL_KEYS = frozenset({
     "aws_session_tags",
     "vertex_credentials",
     "vertex_ai_credentials",
-    "oci_key",
-    "oci_key_file",
-    "chatgpt_auth_file",
-    "cert_file_path",
-    "key_file_path",
-    "cert_str",
-    "key_str",
-    "client_secret",
-    "profile",
-    "apikey",
-    "token",
-    "zen_api_key",
     "oauth_client_credentials",
     "oauth_client_id",
     "oauth_client_secret",
     "oauth_scope",
+    "anthropic_disable_workload_identity_federation",
+    "anthropic_federation_rule_id",
+    "anthropic_federation_workspace_id",
+    "anthropic_organization_id",
+    "anthropic_service_account_id",
+    "anthropic_identity_source",
+    "anthropic_identity_token",
+    "anthropic_identity_token_file",
+    "anthropic_issuer_url",
+    "anthropic_issuer_subject",
+    "anthropic_issuer_audience",
+    "anthropic_issuer_ttl_seconds",
+    "anthropic_issuer_signing_key_ref",
+    "anthropic_keycloak_client_id",
+    "anthropic_keycloak_auth_method",
+    "anthropic_keycloak_client_secret_ref",
+    "anthropic_keycloak_scope",
+    "openai_identity_provider_id",
+    "openai_identity_token_file",
+    "openai_service_account_id",
 })
 
 
@@ -160,7 +178,13 @@ class LiteLLMProvider(BaseProvider):
 
         return kwargs
 
-    async def _prepare_litellm_kwargs(self, payload: dict[str, Any]) -> dict[str, Any]:
+    async def _prepare_litellm_kwargs(
+        self,
+        payload: dict[str, Any],
+        action: PassthroughAction | None = None,
+        *,
+        stream: bool = False,
+    ) -> dict[str, Any]:
         """Build LiteLLM kwargs and refuse any destination LiteLLM must not be sent to.
 
         LiteLLM sends requests through its own HTTP client rather than ``_aiohttp_post``, so
@@ -169,44 +193,22 @@ class LiteLLMProvider(BaseProvider):
 
         - The request payload never chooses the destination. Request models allow extra
           fields and LiteLLM would honor ``api_base``, its ``base_url`` alias, the other
-          ``GATEWAY_DESTINATION_KEYS`` and the region keys it builds hosts from
-          (``GATEWAY_REGION_KEYS``), so those are rejected whatever the secret holds.
+          ``GATEWAY_DESTINATION_KEYS`` and the region and Snowflake account keys it builds
+          hosts from, so those are rejected whatever the secret holds.
         - When upstream protection is on, the stored configuration may choose the upstream
           only through ``api_base`` (``base_url`` is folded in, since litellm prefers it),
           which is resolved and checked. The remaining destination keys are refused because
-          only ``api_base`` is validated on write. For SAP AI Core, the token and API URLs in the
-          service key built from the stored ``auth_url`` and ``api_base`` are resolved and
-          checked the same way.
-        - For endpoints the server builds from the tracking store, the model name is never a
-          URL. LiteLLM sends some providers' requests to a model that is an ``http(s)://`` URL,
-          and rows stored before model names were checked on write can still hold one. This
-          runs per call, so with fallbacks or a traffic split only the model being called fails
-          and the others still serve. A streaming response has already sent HTTP 200 by then, so
-          there the rejection reaches the client as an SSE error chunk.
+          only ``api_base`` is validated on write.
         """
         from fastapi import HTTPException
 
         from mlflow.gateway.ssrf import (
             GatewaySSRFProtectionError,
             assert_public_upstream_host,
-            stored_model_name_check,
             upstream_protection_enabled,
         )
 
-        if stored_model_name_check.get():
-            try:
-                _validate_model_identifier(
-                    self.adapter_class._get_litellm_model_name(self.config),
-                    "The endpoint's model name",
-                )
-                _validate_model_identifier(
-                    (self.litellm_config.litellm_auth_config or {}).get("model"),
-                    "The endpoint's secret model",
-                )
-            except MlflowException as e:
-                raise HTTPException(status_code=502, detail=e.message) from None
-
-        if caller_keys := sorted((GATEWAY_DESTINATION_KEYS | GATEWAY_REGION_KEYS) & set(payload)):
+        if caller_keys := sorted(_CALLER_DESTINATION_KEYS & set(payload)):
             raise HTTPException(
                 status_code=400,
                 detail=f"The request must not set {', '.join(map(repr, caller_keys))}: the "
@@ -219,6 +221,29 @@ class LiteLLMProvider(BaseProvider):
                 "provider credentials are fixed by the endpoint configuration.",
             )
         kwargs = self._build_litellm_kwargs(payload)
+        match action:
+            case PassthroughAction.GEMINI_STREAM_GENERATE_CONTENT:
+                stream = True
+            case (
+                PassthroughAction.OPENAI_CHAT
+                | PassthroughAction.OPENAI_RESPONSES
+                | PassthroughAction.ANTHROPIC_MESSAGES
+            ):
+                # These handlers stream if `stream` has any truthy value.
+                stream = bool(kwargs.get("stream"))
+        try:
+            # LiteLLM's Gemini route drops a request's `enable_json_schema_validation`.
+            _validate_response_schemas(
+                kwargs,
+                request_can_disable=action
+                not in (
+                    PassthroughAction.GEMINI_GENERATE_CONTENT,
+                    PassthroughAction.GEMINI_STREAM_GENERATE_CONTENT,
+                ),
+                stream=stream,
+            )
+        except MlflowException as e:
+            raise HTTPException(status_code=400, detail=e.message) from None
         if not upstream_protection_enabled():
             return kwargs
         if base_url := kwargs.pop("base_url", None):
@@ -229,36 +254,12 @@ class LiteLLMProvider(BaseProvider):
                 detail=f"The endpoint's secret sets {', '.join(map(repr, stored_keys))}, which "
                 "is not supported: only 'api_base' may choose the upstream.",
             )
-        for url in [kwargs.get("api_base"), *self._sap_service_key_urls(kwargs)]:
-            if not url:
-                continue
+        if api_base := kwargs.get("api_base"):
             try:
-                await assert_public_upstream_host(url)
+                await assert_public_upstream_host(api_base)
             except GatewaySSRFProtectionError as e:
                 raise HTTPException(status_code=502, detail=str(e)) from e
         return kwargs
-
-    def _sap_service_key_urls(self, kwargs: dict[str, Any]) -> list[str]:
-        """The token and API URLs inside the SAP AI Core service key passed as ``api_key``.
-
-        ``_build_endpoint_config`` in ``mlflow.server.gateway_api`` packs the stored
-        ``auth_url`` and ``api_base`` into this service key, which LiteLLM reads instead of
-        ``api_base``, so the hosts in it are checked here like ``api_base``.
-        """
-        if self.litellm_config.litellm_provider != "sap":
-            return []
-        try:
-            service_key = json.loads(kwargs.get("api_key") or "")
-        except (TypeError, ValueError):
-            return []
-        if not isinstance(service_key, dict):
-            return []
-        service_urls = service_key.get("serviceurls")
-        urls = [
-            service_key.get("url"),
-            service_urls.get("AI_API_URL") if isinstance(service_urls, dict) else None,
-        ]
-        return [url for url in urls if isinstance(url, str) and url]
 
     async def _chat(self, payload: chat.RequestPayload) -> chat.ResponsePayload:
         import litellm
@@ -320,15 +321,11 @@ class LiteLLMProvider(BaseProvider):
         self.check_for_model_field(payload_dict)
 
         kwargs = await self._prepare_litellm_kwargs(
-            self.adapter_class.chat_to_model(payload_dict, self.config)
+            self.adapter_class.chat_to_model(payload_dict, self.config), stream=True
         )
         kwargs["stream"] = True
 
-        if self._enable_tracing:
-            if kwargs.get("stream_options") is None:
-                kwargs["stream_options"] = {"include_usage": True}
-            elif "include_usage" not in kwargs["stream_options"]:
-                kwargs["stream_options"]["include_usage"] = True
+        self._set_stream_usage_default(kwargs)
 
         response = await litellm.acompletion(**kwargs)
 
@@ -595,7 +592,7 @@ class LiteLLMProvider(BaseProvider):
         self._validate_passthrough_action(action)
 
         model_name = self.adapter_class._get_litellm_model_name(self.config)
-        kwargs = await self._prepare_litellm_kwargs(payload)
+        kwargs = await self._prepare_litellm_kwargs(payload, action)
         kwargs["model"] = model_name
 
         match action:
@@ -632,12 +629,7 @@ class LiteLLMProvider(BaseProvider):
 
     def _stream_openai_responses(self, kwargs: dict[str, Any]) -> AsyncIterable[Any]:
         """Stream OpenAI Response API responses."""
-        # Inject stream_options.include_usage=true to get usage in final chunk (only when tracing)
-        if self._enable_tracing:
-            if kwargs.get("stream_options") is None:
-                kwargs["stream_options"] = {"include_usage": True}
-            elif "include_usage" not in kwargs["stream_options"]:
-                kwargs["stream_options"]["include_usage"] = True
+        self._set_stream_usage_default(kwargs)
 
         async def stream_generator():
             import litellm
@@ -704,12 +696,7 @@ class LiteLLMProvider(BaseProvider):
 
     def _stream_openai_chat(self, kwargs: dict[str, Any]) -> AsyncIterable[Any]:
         """Stream OpenAI Chat Completions API responses."""
-        # Inject stream_options.include_usage=true to get usage in final chunk (only when tracing)
-        if self._enable_tracing:
-            if kwargs.get("stream_options") is None:
-                kwargs["stream_options"] = {"include_usage": True}
-            elif "include_usage" not in kwargs["stream_options"]:
-                kwargs["stream_options"]["include_usage"] = True
+        self._set_stream_usage_default(kwargs)
 
         async def stream_generator():
             import litellm

@@ -578,6 +578,56 @@ def test_query_trace_metrics_count_by_name(store: SqlAlchemyStore):
     }
 
 
+def test_query_trace_metrics_count_by_custom_tag(store: SqlAlchemyStore):
+    exp_id = store.create_experiment("test_count_by_custom_tag")
+    tag_key = "deployment.region:primary"
+    next_day = 86_400_000
+    for index, (timestamp, status, tags) in enumerate([
+        (100, TraceStatus.OK, {tag_key: "west", "tier": "prod"}),
+        (200, TraceStatus.OK, {tag_key: "west", "tier": "prod"}),
+        (300, TraceStatus.ERROR, {tag_key: "east", "tier": "test"}),
+        (next_day + 100, TraceStatus.OK, {tag_key: "east"}),
+        (next_day + 200, TraceStatus.OK, {"tier": "prod"}),
+    ]):
+        store.start_trace(
+            TraceInfo(
+                trace_id=f"tag-trace-{index}",
+                trace_location=trace_location.TraceLocation.from_experiment_id(exp_id),
+                request_time=timestamp,
+                execution_duration=1,
+                state=status,
+                tags={**tags, TraceTagKey.TRACE_NAME: "workflow"},
+            )
+        )
+
+    query = {
+        "experiment_ids": [exp_id],
+        "view_type": MetricViewType.TRACES,
+        "metric_name": TraceMetricKey.TRACE_COUNT,
+        "aggregations": [MetricAggregation(aggregation_type=AggregationType.COUNT)],
+        "start_time_ms": 0,
+        "end_time_ms": 2 * next_day,
+    }
+    keys = store.query_trace_metrics(**query, dimensions=[TraceMetricDimensionKey.TAG_KEY])
+    assert {point.dimensions["tag_key"]: point.values["COUNT"] for point in keys} == {
+        tag_key: 4,
+        "tier": 4,
+    }
+    values = store.query_trace_metrics(
+        **query,
+        time_interval_seconds=86400,
+        dimensions=[f"{TraceMetricDimensionKey.TAG_VALUE_PREFIX}{tag_key}"],
+        filters=["trace.status = 'OK'"],
+    )
+    assert [
+        (point.dimensions["time_bucket"], point.dimensions["tag_value"], point.values["COUNT"])
+        for point in values
+    ] == [
+        ("1970-01-01T00:00:00+00:00", "west", 2),
+        ("1970-01-02T00:00:00+00:00", "east", 1),
+    ]
+
+
 def test_query_trace_metrics_count_by_multiple_dimensions(store: SqlAlchemyStore):
     exp_id = store.create_experiment("test_count_by_multiple_dimensions")
 
@@ -3716,6 +3766,47 @@ def test_query_assessment_metrics_excludes_overridden_assessments(store: SqlAlch
         "dimensions": {AssessmentMetricDimensionKey.ASSESSMENT_NAME: "user_satisfaction"},
         "values": {"AVG": 1.0},
     }
+
+
+def test_query_assessment_count_by_value_groups_equal_numbers(store: SqlAlchemyStore):
+    exp_id = store.create_experiment("test_assessment_count_by_value_groups_equal_numbers")
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    store.start_trace(
+        TraceInfo(
+            trace_id=trace_id,
+            trace_location=trace_location.TraceLocation.from_experiment_id(exp_id),
+            request_time=get_current_time_millis(),
+            execution_duration=100,
+            state=TraceStatus.OK,
+            tags={TraceTagKey.TRACE_NAME: "test_trace"},
+        )
+    )
+    # An int is stored as `4` and a float as `4.0`. `"4.0"` is a string, not a number.
+    for value in [4, 4.0, 4, 10.0, 10, 4.5, 4.05, "4.0", True]:
+        store.create_assessment(
+            Feedback(
+                trace_id=trace_id,
+                name="rating",
+                value=value,
+                source=AssessmentSource(
+                    source_type=AssessmentSourceType.HUMAN, source_id="user@test.com"
+                ),
+            )
+        )
+
+    result = store.query_trace_metrics(
+        experiment_ids=[exp_id],
+        view_type=MetricViewType.ASSESSMENTS,
+        metric_name=AssessmentMetricKey.ASSESSMENT_COUNT,
+        aggregations=[MetricAggregation(aggregation_type=AggregationType.COUNT)],
+        dimensions=[AssessmentMetricDimensionKey.ASSESSMENT_VALUE],
+    )
+
+    counts = {
+        point.dimensions[AssessmentMetricDimensionKey.ASSESSMENT_VALUE]: point.values["COUNT"]
+        for point in result
+    }
+    assert counts == {"4": 3, "10": 2, "4.5": 1, "4.05": 1, '"4.0"': 1, "true": 1}
 
 
 def test_query_assessment_value_avg_by_name(store: SqlAlchemyStore):

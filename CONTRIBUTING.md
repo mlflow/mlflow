@@ -111,8 +111,8 @@ assigned.
 2. An automated triage agent responds with an initial assessment.
 3. A maintainer labels the request `ready` if it is reasonable. [Significant
    changes](#write-designs-for-significant-changes) are labeled
-   `needs design` first. For small features, the maintainer may have the
-   agent implement it.
+   `needs design` first. For small features, a maintainer may have the
+   automated triage agent implement the feature.
 4. Comment on the issue to request assignment. Unclaimed issues are
    labeled `help wanted`.
 5. Once the open issue in `mlflow/mlflow` has both the `ready` and

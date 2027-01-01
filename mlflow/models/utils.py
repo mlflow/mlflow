@@ -4,6 +4,7 @@ import decimal
 import importlib
 import json
 import logging
+import ntpath
 import os
 import re
 import shutil
@@ -973,6 +974,8 @@ def _enforce_unnamed_col_schema(pf_input: pd.DataFrame, input_schema: Schema):
     for i, x in enumerate(input_names):
         if isinstance(input_types[i], DataType):
             new_pf_input[x] = _enforce_mlflow_datatype(x, pf_input[x], input_types[i])
+        elif isinstance(input_types[i], AnyType):
+            new_pf_input[x] = pf_input[x].infer_objects()
         # If the input_type is objects/arrays/maps, we assume pf_input must be a pandas DataFrame.
         # Otherwise, the schema is not valid.
         else:
@@ -1005,6 +1008,9 @@ def _enforce_named_col_schema(pf_input: pd.DataFrame, input_schema: Schema):
             new_pf_input[name] = _enforce_mlflow_datatype(
                 name, pf_input[name], input_type, required=required
             )
+        elif isinstance(input_type, AnyType):
+            # Object columns (e.g. from the `instances` format) must still reach models as numeric
+            new_pf_input[name] = pf_input[name].infer_objects()
         # If the input_type is objects/arrays/maps, we assume pf_input must be a pandas DataFrame.
         # Otherwise, the schema is not valid.
         else:
@@ -1417,6 +1423,8 @@ def _enforce_array(data: Any, arr: Array, required: bool = True):
             data_enforced = values.to_numpy(dtype=arr.dtype.to_numpy())
         else:
             data_enforced = data
+    elif isinstance(arr.dtype, AnyType):
+        data_enforced = list(data)
     else:
         data_enforced = [_enforce_type(x, arr.dtype, required=required) for x in data]
 
@@ -1481,6 +1489,9 @@ def _enforce_map(data: Any, map_type: Map, required: bool = True):
 
     if not all(isinstance(k, str) for k in data):
         raise MlflowException("Expected all keys in the map type data are string type.")
+
+    if isinstance(map_type.value_type, AnyType):
+        return dict(data)
 
     return {k: _enforce_type(v, map_type.value_type, required=required) for k, v in data.items()}
 
@@ -1966,6 +1977,15 @@ def _mock_dbutils(globals_dict):
             globals_dict[module_name] = original_global
         else:
             del globals_dict[module_name]
+
+
+def _get_saved_file_basename(path: str) -> str:
+    """
+    Return the file name of a path recorded in an MLmodel file. The path may have been recorded
+    on a different OS (e.g., a Windows path loaded on Linux), so both ``/`` and ``\\`` are treated
+    as separators regardless of the current OS.
+    """
+    return ntpath.basename(path)
 
 
 # Python's module caching mechanism prevents the re-importation of previously loaded modules by

@@ -210,9 +210,13 @@ class RunsArtifactRepository(ArtifactRepository):
         dst_path = dst_path or create_tmp_dir()
         run_out_path: str | None = None
         run_error: Exception | None = None
+        run_is_empty = False
         try:
             # This fails when the run has no artifacts, so we catch the exception
             run_out_path = self.repo.download_artifacts(artifact_path, dst_path)
+            # An empty run root returns the destination instead of raising. Check the run's listing
+            # rather than the destination, which may already contain unrelated files.
+            run_is_empty = not artifact_path and not self.repo.list_artifacts(artifact_path)
         except Exception as e:
             run_error = e
             _logger.debug(
@@ -230,7 +234,9 @@ class RunsArtifactRepository(ArtifactRepository):
                 f"Failed to download model artifacts from {self.artifact_uri}/{artifact_path}.",
                 exc_info=True,
             )
-        path = run_out_path or model_out_path
+        path = (
+            (model_out_path or run_out_path) if run_is_empty else (run_out_path or model_out_path)
+        )
         if path is None:
             raise MlflowException(
                 f"Failed to download artifacts from path {artifact_path!r}, "

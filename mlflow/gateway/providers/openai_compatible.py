@@ -208,6 +208,10 @@ class OpenAICompatibleProvider(BaseProvider):
         return getattr(self._provider_config, "api_base", None) or self.DEFAULT_API_BASE
 
     @property
+    def base_url(self) -> str:
+        return self._api_base
+
+    @property
     def _api_key(self) -> str:
         return self._provider_config.api_key
 
@@ -306,7 +310,7 @@ class OpenAICompatibleProvider(BaseProvider):
     # ---- passthrough ----
 
     def _extract_passthrough_token_usage(
-        self, action: PassthroughAction, result: dict[str, Any]
+        self, action: PassthroughAction | None, result: dict[str, Any]
     ) -> dict[str, int] | None:
         usage = result.get("usage")
         if not usage:
@@ -345,7 +349,7 @@ class OpenAICompatibleProvider(BaseProvider):
         )
         meta = await gen.__anext__()
         if meta["is_streaming"]:
-            return gen
+            return self._stream_passthrough_with_usage(gen)
         body = await gen.__anext__()
         await gen.aclose()
         return body
@@ -363,11 +367,7 @@ class OpenAICompatibleProvider(BaseProvider):
         supports_streaming = action != PassthroughAction.OPENAI_EMBEDDINGS
 
         if supports_streaming and payload_with_model.get("stream"):
-            if self._enable_tracing:
-                if payload_with_model.get("stream_options") is None:
-                    payload_with_model["stream_options"] = {"include_usage": True}
-                elif "include_usage" not in payload_with_model["stream_options"]:
-                    payload_with_model["stream_options"]["include_usage"] = True
+            self._set_stream_usage_default(payload_with_model)
 
             stream = send_stream_request(
                 headers=request_headers,

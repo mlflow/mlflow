@@ -40,8 +40,8 @@ def _setup(
     )
     schema = SimpleNamespace(experiment_id="123")
     store = SimpleNamespace(
-        get_review_queue=lambda _qid: queue,
-        get_review_queue_by_name=lambda _exp, name: queue,
+        get_review_queue=lambda _qid, with_item_counts=True: queue,
+        get_review_queue_by_name=lambda _exp, name, with_item_counts=True: queue,
         get_label_schema=lambda _sid: schema,
     )
     monkeypatch.setattr(auth, "authenticate_request", lambda: SimpleNamespace(username=username))
@@ -438,6 +438,26 @@ def test_delete_owner_can_delete_own_custom_but_not_user(monkeypatch):
 def test_read_label_schema_requires_read(monkeypatch, permission, expected):
     _setup(monkeypatch, permission=permission)
     assert auth.validate_can_read_label_schema() is expected
+
+
+@pytest.mark.parametrize(
+    ("permission", "owner", "allowed"),
+    [
+        ("MANAGE", "bob", True),
+        ("EDIT", "alice", True),
+        ("EDIT", "bob", False),
+        ("READ", "alice", False),
+    ],
+)
+def test_set_item_assignees_requires_owner_or_manage(monkeypatch, permission, owner, allowed):
+    _setup(monkeypatch, permission=permission, queue_users=["alice"], created_by=owner)
+    for path in (
+        auth.SET_REVIEW_QUEUE_ITEM_ASSIGNEES,
+        auth.AJAX_SET_REVIEW_QUEUE_ITEM_ASSIGNEES,
+        auth.AUTO_ASSIGN_REVIEW_QUEUE_ITEMS,
+        auth.AJAX_AUTO_ASSIGN_REVIEW_QUEUE_ITEMS,
+    ):
+        assert auth.BEFORE_REQUEST_VALIDATORS[path, "POST"]() is allowed
 
 
 def test_review_queue_item_requires_edit_and_membership(monkeypatch):

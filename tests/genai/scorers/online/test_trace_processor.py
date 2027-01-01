@@ -1,12 +1,15 @@
 import contextlib
 import json
 import threading
+import time
 import uuid
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from mlflow.entities import AssessmentSourceType, Trace, TraceData, TraceInfo
+from mlflow.entities.trace_location import TraceLocation
+from mlflow.entities.trace_state import TraceState
 from mlflow.exceptions import MlflowException
 from mlflow.genai import scorer
 from mlflow.genai.evaluation.rate_limiter import NoOpRateLimiter, RPSRateLimiter
@@ -30,6 +33,7 @@ from mlflow.genai.scorers.online.trace_processor import (
     OnlineTraceScoringProcessor,
     TraceScoringTask,
 )
+from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 
 
 def make_online_scorer(scorer, sample_rate: float = 1.0, filter_string: str | None = None):
@@ -391,8 +395,9 @@ def test_process_traces_truncates_and_sorts_across_filters(
 ):
     """
     Test that when multiple filters return MAX_TRACES_PER_JOB traces each,
-    we truncate to MAX_TRACES_PER_JOB total while preserving chronological order.
-    This ensures we don't skip earlier traces from certain filters.
+    we truncate to MAX_TRACES_PER_JOB total while preserving chronological order. Half of the
+    job is split evenly between the filters, and the oldest traces get the rest. Each filter
+    resumes after its own last trace.
 
     Uses overlapping timestamp ranges to verify correct chronological sorting
     across filters when truncating.
@@ -407,10 +412,10 @@ def test_process_traces_truncates_and_sorts_across_filters(
     sampler = OnlineScorerSampler(configs)
 
     # Compute timestamp ranges dynamically based on MAX_TRACES_PER_JOB
-    # Staging: starts at 0, covers full MAX_TRACES_PER_JOB range (0 to MAX-1)
+    # Staging: starts at the start of the time window, covers a full MAX_TRACES_PER_JOB range
     # Prod: starts at 80% through staging range, creating 20% overlap
-    staging_start = 0
-    prod_start = int(0.8 * MAX_TRACES_PER_JOB)
+    staging_start = 1000
+    prod_start = staging_start + int(0.8 * MAX_TRACES_PER_JOB)
 
     # Each filter returns MAX_TRACES_PER_JOB traces
     filter1_traces = [
@@ -458,26 +463,284 @@ def test_process_traces_truncates_and_sorts_across_filters(
     fetched_trace_ids = mock_trace_loader.fetch_traces.call_args[0][0]
     assert len(fetched_trace_ids) == MAX_TRACES_PER_JOB
 
-    # Build expected list of traces in chronological order:
-    # 1. Staging-only traces (timestamps 0 to prod_start-1)
-    # 2. Interleaved traces in overlap region (prod_start onwards)
-    staging_only_count = prod_start  # traces before overlap
-    overlap_pairs = (MAX_TRACES_PER_JOB - staging_only_count) // 2
+    # Each filter gets a quarter of the job, and staging has the oldest traces for the other half
+    num_prod = MAX_TRACES_PER_JOB // 4
+    num_staging = MAX_TRACES_PER_JOB - num_prod
+    assert fetched_trace_ids == [
+        *(f"tr-staging-{i}" for i in range(num_staging)),
+        *(f"tr-prod-{i}" for i in range(num_prod)),
+    ]
 
-    expected_trace_ids = [f"tr-staging-{i}" for i in range(staging_only_count)]
-    for i in range(overlap_pairs):
-        expected_trace_ids.append(f"tr-prod-{i}")
-        expected_trace_ids.append(f"tr-staging-{staging_only_count + i}")
-
-    # Verify exact traces processed in exact order
-    assert fetched_trace_ids == expected_trace_ids
-
-    # Verify checkpoint was updated to the last processed trace
     checkpoint = mock_checkpoint_manager.persist_checkpoint.call_args[0][0]
-    last_timestamp = prod_start + overlap_pairs - 1
-    last_trace_id = f"tr-staging-{staging_only_count + overlap_pairs - 1}"
-    assert checkpoint.timestamp_ms == last_timestamp
-    assert checkpoint.trace_id == last_trace_id
+    assert checkpoint == OnlineTraceScoringCheckpoint(
+        timestamp_ms=prod_start + num_prod - 1,
+        trace_id=f"tr-prod-{num_prod - 1}",
+        scorer_positions={"c2": (staging_start + num_staging - 1, f"tr-staging-{num_staging - 1}")},
+    )
+
+
+@pytest.fixture
+def small_trace_cap():
+    with patch("mlflow.genai.scorers.online.trace_processor.MAX_TRACES_PER_JOB", 3):
+        yield 3
+
+
+@pytest.fixture
+def store(db_uri, tmp_path):
+    return SqlAlchemyStore(db_uri, (tmp_path / "artifacts").as_uri())
+
+
+class _TraceBacklog:
+    """
+    Runs scoring jobs over traces in a real store, recording what each job scores. `offsets_ms`
+    are the traces' timestamps relative to `start_ms`; `vip` holds the indices of tagged traces.
+    """
+
+    def __init__(self, store, online_scorers, offsets_ms, vip=()):
+        experiment_id = store.create_experiment("backlog")
+        self.start_ms = int(time.time() * 1000) - 30 * 60 * 1000
+        self.trace_ids = [f"tr-{i:03d}" for i in range(len(offsets_ms))]
+        for i, offset_ms in enumerate(offsets_ms):
+            store.start_trace(
+                TraceInfo(
+                    trace_id=self.trace_ids[i],
+                    trace_location=TraceLocation.from_experiment_id(experiment_id),
+                    request_time=self.start_ms + offset_ms,
+                    state=TraceState.OK,
+                    tags={"tier": "vip"} if i in vip else {},
+                )
+            )
+        self.store = store
+        self.experiment_id = experiment_id
+        self.set_scorers(online_scorers)
+
+    def set_scorers(self, online_scorers):
+        self.processor = OnlineTraceScoringProcessor.create(
+            self.experiment_id, online_scorers, self.store
+        )
+
+    def run_job(self) -> dict[str, list[str]]:
+        scored: dict[str, list[str]] = {}
+
+        def record(tasks):
+            for trace_id, task in tasks.items():
+                for s in task.scorers:
+                    scored.setdefault(s.name, []).append(trace_id)
+
+        with (
+            patch.object(
+                self.processor._trace_loader,
+                "fetch_traces",
+                side_effect=lambda ids: [make_trace(i) for i in ids],
+            ),
+            patch.object(self.processor, "_execute_scoring", side_effect=record),
+        ):
+            self.processor.process_traces()
+        return scored
+
+    @property
+    def checkpoint(self) -> tuple[int, str | None]:
+        checkpoint = self.processor._checkpoint_manager.get_checkpoint()
+        return checkpoint.timestamp_ms - self.start_ms, checkpoint.trace_id
+
+    @property
+    def scorer_positions(self) -> dict[str, tuple[int, str]]:
+        checkpoint = self.processor._checkpoint_manager.get_checkpoint()
+        return {
+            name: (timestamp_ms - self.start_ms, item_id)
+            for name, (timestamp_ms, item_id) in checkpoint.scorer_positions.items()
+        }
+
+
+def test_process_traces_capped_filter_group_keeps_its_own_position(store, small_trace_cap):
+    backlog = _TraceBacklog(
+        store,
+        [
+            # Skips tr-000 and tr-004, so that the tasks fit in one job
+            make_online_scorer(Completeness(name="broad"), sample_rate=0.8),
+            make_online_scorer(Completeness(name="narrow"), filter_string="tags.tier = 'vip'"),
+        ],
+        offsets_ms=[0, 10, 20, 30, 40],
+        vip={4},
+    )
+
+    assert backlog.run_job() == {"broad": ["tr-001", "tr-002"], "narrow": ["tr-004"]}
+    assert backlog.checkpoint == (40, "tr-004")
+    assert backlog.scorer_positions == {"broad": (20, "tr-002")}
+
+    assert backlog.run_job() == {"broad": ["tr-003"]}
+    assert backlog.checkpoint == (40, "tr-004")
+
+
+def test_process_traces_advances_to_last_fetched_trace_when_capped_page_samples_nothing(
+    store, small_trace_cap
+):
+    backlog = _TraceBacklog(
+        store,
+        [make_online_scorer(Completeness(), sample_rate=0.0)],
+        offsets_ms=[0, 10, 20, 30],
+    )
+
+    assert backlog.run_job() == {}
+    assert backlog.checkpoint == (20, "tr-002")
+
+    # The page is no longer full, so the checkpoint moves to the end of the time window
+    assert backlog.run_job() == {}
+    offset_ms, trace_id = backlog.checkpoint
+    assert offset_ms > 30
+    assert trace_id is None
+
+
+def test_process_traces_advances_to_last_fetched_trace_when_all_sampled_traces_are_scored(
+    store, small_trace_cap
+):
+    backlog = _TraceBacklog(
+        store,
+        # Of the first page, selects only tr-001
+        [make_online_scorer(Completeness(name="low"), sample_rate=0.23)],
+        offsets_ms=[0, 10, 20, 30],
+    )
+
+    assert backlog.run_job() == {"low": ["tr-001"]}
+    assert backlog.checkpoint == (20, "tr-002")
+
+
+def test_process_traces_judges_with_overlapping_filters_converge(store):
+    backlog = _TraceBacklog(
+        store,
+        [
+            make_online_scorer(Completeness(name="behind")),
+            make_online_scorer(Completeness(name="ahead")),
+        ],
+        offsets_ms=[i * 10 for i in range(30)],
+    )
+    ids = backlog.trace_ids
+    backlog.processor._checkpoint_manager.persist_checkpoint(
+        OnlineTraceScoringCheckpoint(
+            timestamp_ms=backlog.start_ms + 70,
+            trace_id=ids[7],
+            scorer_positions={"behind": (backlog.start_ms, "")},
+        )
+    )
+
+    with patch("mlflow.genai.scorers.online.trace_processor.MAX_TRACES_PER_JOB", 8):
+        assert backlog.run_job() == {"behind": ids[:6], "ahead": ids[8:10]}
+        assert backlog.run_job() == {"behind": ids[6:13], "ahead": ids[10:14]}
+        # The judges now share almost every item. Each scores 7 new ones, because a fetch that
+        # resumes also returns the last processed item.
+        assert backlog.run_job() == {"behind": ids[13:20], "ahead": ids[14:21]}
+
+
+def test_process_traces_backlog_of_one_judge_does_not_delay_another(store, small_trace_cap):
+    broad = make_online_scorer(Completeness(name="broad"))
+    narrow = make_online_scorer(Completeness(name="narrow"), filter_string="tags.tier = 'vip'")
+    backlog = _TraceBacklog(
+        store, [broad, narrow], offsets_ms=[i * 10 for i in range(12)], vip={10, 11}
+    )
+
+    assert backlog.run_job() == {"broad": ["tr-000", "tr-001"], "narrow": ["tr-010"]}
+    assert backlog.run_job() == {"broad": ["tr-002", "tr-003"], "narrow": ["tr-011"]}
+    assert backlog.checkpoint == (110, "tr-011")
+    assert backlog.scorer_positions == {"broad": (30, "tr-003")}
+
+    # A judge that switches to the filter of a judge with a backlog must not re-score that backlog
+    backlog.set_scorers([broad, make_online_scorer(Completeness(name="narrow"))])
+    jobs = [backlog.run_job() for _ in range(5)]
+    assert [i for job in jobs for i in job.get("broad", [])] == backlog.trace_ids[4:]
+    assert not any("narrow" in job for job in jobs)
+    assert backlog.scorer_positions == {}
+
+
+@pytest.mark.parametrize(
+    "offsets_ms",
+    [
+        pytest.param([i * 10 for i in range(11)], id="distinct-timestamps"),
+        # More traces than the limit share a timestamp, so processed traces fill the whole page
+        pytest.param([0] * 8 + [10] * 3, id="tied-timestamps"),
+    ],
+)
+def test_process_traces_drains_backlog_across_jobs(store, small_trace_cap, offsets_ms):
+    vip = {1, 9, 10}
+    backlog = _TraceBacklog(
+        store,
+        [
+            make_online_scorer(Completeness(name="broad")),
+            make_online_scorer(Completeness(name="narrow"), filter_string="tags.tier = 'vip'"),
+        ],
+        offsets_ms=offsets_ms,
+        vip=vip,
+    )
+
+    jobs = [backlog.run_job() for _ in range(8)]
+
+    # Every trace is scored exactly once, in order
+    assert [t for job in jobs for t in job.get("broad", [])] == backlog.trace_ids
+    assert [t for job in jobs for t in job.get("narrow", [])] == [
+        backlog.trace_ids[i] for i in sorted(vip)
+    ]
+
+
+def test_process_traces_doubles_fetch_limit_past_processed_tied_traces(store, small_trace_cap):
+    backlog = _TraceBacklog(
+        store, [make_online_scorer(Completeness(name="broad"))], offsets_ms=[0] * 20
+    )
+    # The larger fetches return more unprocessed traces than one job may score
+    jobs = [backlog.run_job()["broad"] for _ in range(6)]
+    assert jobs == [backlog.trace_ids[i : i + 3] for i in range(0, 18, 3)]
+
+    loader = backlog.processor._trace_loader
+    with patch.object(
+        loader, "fetch_trace_infos_in_range", wraps=loader.fetch_trace_infos_in_range
+    ) as mock_fetch:
+        assert backlog.run_job() == {"broad": backlog.trace_ids[18:]}
+    assert [call.args[4] for call in mock_fetch.call_args_list] == [3, 6, 12, 24]
+
+
+@pytest.mark.parametrize(
+    ("trace_infos_by_filter", "expected_trace_ids"),
+    [
+        pytest.param(
+            {"prod": [1100, 1200, 1300], "dev": [1900]},
+            ["tr-1100", "tr-1200", "tr-1900"],
+            id="filter-capped",
+        ),
+        # Neither filter hits the limit, but together they exceed it
+        pytest.param(
+            {"prod": [1100, 1300], "dev": [1200, 1900]},
+            ["tr-1100", "tr-1200", "tr-1300"],
+            id="tasks-truncated",
+        ),
+    ],
+)
+def test_process_traces_checkpoint_stays_within_bound_when_full_traces_empty(
+    mock_trace_loader,
+    mock_checkpoint_manager,
+    small_trace_cap,
+    trace_infos_by_filter,
+    expected_trace_ids,
+):
+    def fetch_trace_infos(exp_id, min_ts, max_ts, filter_string, limit):
+        env = next(env for env in trace_infos_by_filter if f"'{env}'" in filter_string)
+        return [make_trace_info(f"tr-{ts}", ts) for ts in trace_infos_by_filter[env]]
+
+    mock_trace_loader.fetch_trace_infos_in_range.side_effect = fetch_trace_infos
+    mock_trace_loader.fetch_traces.return_value = []
+    processor = OnlineTraceScoringProcessor(
+        trace_loader=mock_trace_loader,
+        checkpoint_manager=mock_checkpoint_manager,
+        sampler=OnlineScorerSampler([
+            make_online_scorer(Completeness(name=env), filter_string=f"tags.env = '{env}'")
+            for env in trace_infos_by_filter
+        ]),
+        experiment_id="exp1",
+    )
+
+    processor.process_traces()
+
+    mock_trace_loader.fetch_traces.assert_called_once_with(expected_trace_ids)
+    mock_checkpoint_manager.persist_checkpoint.assert_called_once_with(
+        OnlineTraceScoringCheckpoint(timestamp_ms=1200, trace_id="tr-1200")
+    )
 
 
 def test_process_traces_deduplicates_scorers_across_filters(

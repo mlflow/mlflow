@@ -10,12 +10,12 @@ class ModelAPI(StrEnum):
     DEFAULT = "default"
     CHAT_COMPLETIONS = "chat_completions"
     DECISIONS = "decisions"
-    # TODO: Add RESPONSES when make_judge supports the OpenAI Responses API.
+    RESPONSES = "responses"
 
 
 _SUPPORTED_APIS = {
     "gemini": frozenset({ModelAPI.CHAT_COMPLETIONS, ModelAPI.DECISIONS}),
-    "openai": frozenset({ModelAPI.CHAT_COMPLETIONS, ModelAPI.DECISIONS}),
+    "openai": frozenset({ModelAPI.CHAT_COMPLETIONS, ModelAPI.DECISIONS, ModelAPI.RESPONSES}),
     "typesafe": frozenset({ModelAPI.DECISIONS}),
     "gateway": frozenset({ModelAPI.CHAT_COMPLETIONS, ModelAPI.DECISIONS}),
     "databricks": frozenset({ModelAPI.CHAT_COMPLETIONS, ModelAPI.DECISIONS}),
@@ -27,7 +27,7 @@ def _parse_model_api(model_api: ModelAPI | str | None) -> ModelAPI:
         return ModelAPI.DEFAULT if model_api is None else ModelAPI(model_api)
     except (TypeError, ValueError):
         raise MlflowException.invalid_parameter_value(
-            "model_api must be 'default', 'chat_completions', or 'decisions'."
+            "model_api must be 'default', 'chat_completions', 'decisions', or 'responses'."
         ) from None
 
 

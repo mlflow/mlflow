@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Typography, useDesignSystemTheme, SparkleIcon } from '@databricks/design-system';
+import { Typography, SparkleIcon } from '@databricks/design-system';
 import { FormattedMessage } from 'react-intl';
 import { OverviewChartHeader, OverviewChartContainer } from './OverviewChartComponents';
 import { formatCount, useChartColors } from '../utils/chartUtils';
@@ -26,7 +26,6 @@ export const AssessmentSummaryTable: React.FC<AssessmentSummaryTableProps> = ({
   countsByName,
   avgValuesByName,
 }) => {
-  const { theme } = useDesignSystemTheme();
   const { getChartColor } = useChartColors();
   const { sortColumn, sortDirection, handleSort } = useSortState<SortColumn>('totalCount');
   const { headerRowStyle, bodyRowStyle, cellStyle } = useSummaryTableStyles('minmax(80px, 2fr) 1fr 1fr');
@@ -74,7 +73,7 @@ export const AssessmentSummaryTable: React.FC<AssessmentSummaryTableProps> = ({
   return (
     <OverviewChartContainer componentId="mlflow.overview.quality.quality_summary_table">
       <OverviewChartHeader
-        icon={<SparkleIcon css={{ color: theme.colors.yellow500 }} />}
+        icon={<SparkleIcon css={{ color: 'var(--db-caution-text)' }} />}
         title={
           <FormattedMessage
             defaultMessage="Quality Summary"

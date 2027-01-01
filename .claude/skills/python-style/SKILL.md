@@ -331,7 +331,7 @@ Use a short polling interval and fail clearly if the timeout expires. A fixed sl
 
 ## Use the `db_uri` Fixture Instead of Creating a SQLite Database
 
-A brand-new SQLite file runs the full migration, so a function-scoped fixture pays that cost on every test (~8s each on Windows CI). The `db_uri` fixture in `tests/conftest.py` copies a session-cached, pre-migrated database, keeping tests isolated without re-running migrations.
+A brand-new SQLite file runs the full migration, so a function-scoped fixture pays that cost on every test (~8s each on Windows CI). The `db_uri` fixture in [tests/conftest.py](../../../tests/conftest.py) copies a session-cached, pre-migrated database, keeping tests isolated without re-running migrations.
 
 ```python
 # Bad

@@ -319,7 +319,7 @@ def _create_virtualenv(
                             " Copying instead. Exception: %s",
                             e,
                         )
-                        _copy_model_to_writeable_destination(local_model_path, tmpdir)
+                        _copy_model_to_writable_destination(local_model_path, tmpdir)
 
                     tmp_req_file = f"requirements.{uuid.uuid4().hex}.txt"
                     Path(tmpdir).joinpath(tmp_req_file).write_text("\n".join(deps))
@@ -362,22 +362,23 @@ def _create_virtualenv(
         return activate_cmd
 
 
-def _copy_model_to_writeable_destination(model_src, dst):
+def _copy_model_to_writable_destination(model_src, dst):
     """
-    Copies the specified `model_src` directory, which may be read-only, to the writeable `dst`
+    Copies the specified `model_src` directory, which may be read-only, to the writable `dst`
     directory.
     """
     os.makedirs(dst, exist_ok=True)
     for model_item in os.listdir(model_src):
+        src_path = os.path.join(model_src, model_item)
+        dst_path = os.path.join(dst, model_item)
+        if os.path.islink(dst_path):
+            os.unlink(dst_path)
         # Copy individual files and subdirectories, rather than using `shutil.copytree()`
         # because `shutil.copytree()` will apply the permissions from the source directory,
         # which may be read-only
-        copy_fn = shutil.copytree if os.path.isdir(model_item) else shutil.copy2
+        copy_fn = shutil.copytree if os.path.isdir(src_path) else shutil.copy2
 
-        copy_fn(
-            src=os.path.join(model_src, model_item),
-            dst=os.path.join(dst, model_item),
-        )
+        copy_fn(src=src_path, dst=dst_path)
 
 
 def _get_virtualenv_extra_env_vars(env_root_dir=None):

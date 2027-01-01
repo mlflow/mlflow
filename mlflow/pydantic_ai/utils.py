@@ -1,3 +1,4 @@
+import inspect
 import logging
 from dataclasses import asdict, is_dataclass
 from typing import Any
@@ -81,9 +82,10 @@ def parse_usage(result: Any) -> dict[str, int] | None:
             if usage_attr is None:
                 return None
 
-            # Handle both property (RunResult) and method (StreamedRunResult)
-            # StreamedRunResult has .usage() as a method
-            usage = usage_attr() if callable(usage_attr) else usage_attr
+            # `usage` is a method in older Pydantic AI versions and a property in newer ones.
+            # Don't use `callable` here: the property can return a `RunUsage` whose `__call__`
+            # only exists for backward compatibility and emits a deprecation warning.
+            usage = usage_attr() if inspect.ismethod(usage_attr) else usage_attr
 
         if usage is None:
             return None

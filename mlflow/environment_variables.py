@@ -85,10 +85,12 @@ class _BooleanEnvironmentVariable(_EnvironmentVariable):
             )
             return val.lower() in ["true", "1"]
 
-        if not self.defined:
+        if (val := os.environ.get(self.name)) is None:
             return self.default
 
-        val = os.environ.get(self.name)
+        return self.parse(val)
+
+    def parse(self, val: str) -> bool:
         lowercased = val.lower()
         if lowercased not in ["true", "false", "1", "0"]:
             raise ValueError(
@@ -620,6 +622,16 @@ MLFLOW_AUTH_ADMIN_USERNAME = _EnvironmentVariable("MLFLOW_AUTH_ADMIN_USERNAME", 
 #: (default: ``None``)
 MLFLOW_AUTH_ADMIN_PASSWORD = _EnvironmentVariable("MLFLOW_AUTH_ADMIN_PASSWORD", str, None)
 
+#: Specifies the key that MLflow Authentication encrypts page tokens with when a registered model
+#: or model version search can match rows the caller may not read. It must be 32 random bytes,
+#: base64-encoded (for example, the output of ``openssl rand -base64 32``), and the same on every
+#: server and worker. Without it those searches return the same pages, but every request reads
+#: the listing again from its start.
+#: (default: ``None``)
+MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY = _EnvironmentVariable(
+    "MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY", str, None
+)
+
 #: Specifies and takes precedence for setting the UC OSS basic/bearer auth on http requests.
 #: (default: ``None``)
 MLFLOW_UC_OSS_TOKEN = _EnvironmentVariable("MLFLOW_UC_OSS_TOKEN", str, None)
@@ -1044,7 +1056,7 @@ MLFLOW_GENAI_OPTIMIZE_MAX_WORKERS = _EnvironmentVariable(
 #: Default LLM judge model URI used by built-in judges and scorers (e.g.
 #: ``Guidelines``, ``Safety``) when no ``model`` is passed explicitly. When unset,
 #: MLflow falls back to the Databricks managed judge on Databricks tracking URIs
-#: and ``openai:/gpt-4.1-mini`` otherwise. Set this to point every default judge
+#: and ``openai:/gpt-6-luna`` otherwise. Set this to point every default judge
 #: at a single model URI, e.g. ``openai:/gpt-5-mini``. (default: unset)
 MLFLOW_GENAI_JUDGE_DEFAULT_MODEL = _EnvironmentVariable(
     "MLFLOW_GENAI_JUDGE_DEFAULT_MODEL", str, None
@@ -1684,12 +1696,37 @@ MLFLOW_WEBHOOK_REQUEST_MAX_RETRIES = _EnvironmentVariable(
 #: (default: ``60``)
 MLFLOW_WEBHOOK_CACHE_TTL = _EnvironmentVariable("MLFLOW_WEBHOOK_CACHE_TTL", int, 60)
 
+#: Whether to include the authenticated request username as a top-level ``user``
+#: field in webhook delivery payloads.
+#: (default: ``False``)
+MLFLOW_WEBHOOK_INCLUDE_USER = _BooleanEnvironmentVariable("MLFLOW_WEBHOOK_INCLUDE_USER", False)
+
 #: Whether to allow webhook URLs that resolve to private/internal IP addresses.
 #: When set to ``true``, SSRF protection is disabled and webhooks can target
 #: localhost, private IPs, and cloud metadata endpoints.
 #: This should only be enabled for local development. (default: ``false``)
 _MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS = _BooleanEnvironmentVariable(
     "MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS", False
+)
+
+#: Deployment-provided secret that authenticates inbound issue merge webhooks.
+MLFLOW_ISSUE_MERGE_WEBHOOK_SECRET = _EnvironmentVariable(
+    "MLFLOW_ISSUE_MERGE_WEBHOOK_SECRET", str, None
+)
+
+#: HTTPS repository whose merge events can resolve linked issues on this server.
+MLFLOW_ISSUE_MERGE_WEBHOOK_REPOSITORY = _EnvironmentVariable(
+    "MLFLOW_ISSUE_MERGE_WEBHOOK_REPOSITORY", str, None
+)
+
+#: Experiment where the issue merge webhook can resolve linked issues.
+MLFLOW_ISSUE_MERGE_WEBHOOK_EXPERIMENT_ID = _EnvironmentVariable(
+    "MLFLOW_ISSUE_MERGE_WEBHOOK_EXPERIMENT_ID", int, None
+)
+
+#: Workspace for the issue merge webhook on servers with workspaces enabled.
+MLFLOW_ISSUE_MERGE_WEBHOOK_WORKSPACE = _EnvironmentVariable(
+    "MLFLOW_ISSUE_MERGE_WEBHOOK_WORKSPACE", str, None
 )
 
 
@@ -2015,8 +2052,11 @@ MLFLOW_ALLOW_PICKLE_DESERIALIZATION = _BooleanEnvironmentVariable(
 #: Keras models loaded with ``mlflow.tensorflow.load_model`` or ``load_checkpoint`` (Keras 2
 #: models saved in the H5 or SavedModel format, H5 models loaded with Keras earlier than 3.11.3,
 #: and models loaded with Keras 3 earlier than 3.11.0, which can contain ``Lambda`` layer
-#: bytecode; ``mlflow.keras.load_model`` with Keras 3 is not checked), H2O binary models, which H2O
-#: reads with Java deserialization, and all PyFunc models,
+#: bytecode; ``mlflow.keras.load_model`` with Keras 3 is not checked), PyTorch Lightning
+#: checkpoints loaded with ``mlflow.pytorch.load_checkpoint`` that need pickle or name an
+#: ``_instantiator`` function, as checkpoints saved through ``LightningCLI`` can (every checkpoint
+#: is refused with Lightning earlier than 2.6.6 or torch earlier than 2.10), H2O binary models,
+#: which H2O reads with Java deserialization, and all PyFunc models,
 #: because a PyFunc model names the Python module that loads it. Set it to ``false`` to refuse
 #: such models. Only set it to ``true`` for models you trust.
 #: (default: ``True``)

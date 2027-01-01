@@ -1,3 +1,4 @@
+import contextlib
 import copy
 import json
 import os
@@ -40,8 +41,8 @@ from mlflow.utils.validation import (
     _validate_model_name,
     _validate_model_renaming,
     _validate_param_name,
-    _validate_prompt_optimizer_config,
     _validate_public_https_url,
+    _validate_response_schemas,
     _validate_run_id,
     _validate_scorer_destination_options,
     _validate_tag_name,
@@ -103,6 +104,7 @@ GOOD_METRIC_OR_PARAM_NAMES = [
     "a/b/c",
     "a.b.c",
     ".a",
+    "..foo",
     "b.",
     "a..a/._./o_O/.e.",
     "a b/c d",
@@ -167,10 +169,14 @@ BAD_ALIAS_NAMES = [
         ("a/b/c", False),
         ("a.b/c", False),
         (".a", False),
+        ("..foo", False),
+        ("..foo/bar", False),
+        ("...", False),
         # Not unique paths
         ("./a", True),
         ("a/b/../c", True),
         (".", True),
+        ("..", True),
         ("../a/b", True),
         ("/a/b/c", True),
     ],
@@ -1107,14 +1113,14 @@ def test_validate_gateway_secret_value_rejects_api_base():
     assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
 
 
-@pytest.mark.parametrize("key", ["aws_region_name", "vertex_location", "vertex_ai_location"])
+@pytest.mark.parametrize("key", sorted(GATEWAY_REGION_KEYS))
 @pytest.mark.parametrize("value", ["", "us-east-1", "europe-west4", "us-isob-east-1"])
 def test_validate_gateway_secret_region_keys_accept_region_names(key, value):
     assert _validate_gateway_secret_auth_config({key: value}) == {key: value}
     _validate_gateway_secret_value({key: value})
 
 
-@pytest.mark.parametrize("key", ["aws_region_name", "vertex_location", "vertex_ai_location"])
+@pytest.mark.parametrize("key", sorted(GATEWAY_REGION_KEYS))
 @pytest.mark.parametrize(
     "value", ["evil.example", "evil.example/#", "US-EAST-1", "us-east-1\n", 1, 0, False, [], {}]
 )
@@ -1124,6 +1130,26 @@ def test_validate_gateway_secret_region_keys_reject_non_region_names(key, value)
     assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
     with pytest.raises(MlflowException, match=f"secret_value '{key}' must contain only"):
         _validate_gateway_secret_value({key: value})
+
+
+@pytest.mark.parametrize("value", ["", "myorg-myaccount", "MYORG_MY_ACCOUNT", "xy12345.us-east-1"])
+def test_validate_gateway_secret_accepts_snowflake_account_ids(value):
+    config = {"account_id": value}
+    assert _validate_gateway_secret_auth_config(config) == config
+    _validate_gateway_secret_value(config)
+
+
+@pytest.mark.parametrize("value", ["127.0.0.1:8443/x#", "user@example.com", "xy12345\n", 1, []])
+def test_validate_gateway_secret_rejects_invalid_snowflake_account_ids(value):
+    with pytest.raises(MlflowException, match="auth_config 'account_id' must contain only") as exc:
+        _validate_gateway_secret_auth_config({"account_id": value})
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    # The rejected value isn't echoed, since it sits next to secrets.
+    with pytest.raises(
+        MlflowException, match="secret_value 'account_id' must contain only .* periods$"
+    ) as exc:
+        _validate_gateway_secret_value({"account_id": value})
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
 
 
 @pytest.mark.parametrize(
@@ -1137,15 +1163,8 @@ def test_validate_gateway_secret_region_keys_reject_non_region_names(key, value)
         "aws_sts_endpoint",
         "sagemaker_base_url",
         "gigachat_auth_url",
-        "aws_bedrock_control_plane_endpoint",
-        "token_exchange_endpoint",
-        "url",
-        "wx_credentials",
-        "watsonx_credentials",
-        "cert_url",
-        "deployment_url",
-        "service_key",
         "oauth_token_url",
+        "anthropic_keycloak_token_url",
     ],
 )
 def test_validate_gateway_secret_auth_config_rejects_litellm_destination_aliases(key):
@@ -1167,16 +1186,8 @@ def test_validate_gateway_secret_auth_config_rejects_litellm_destination_aliases
         "aws_sts_endpoint",
         "sagemaker_base_url",
         "gigachat_auth_url",
-        "aws_bedrock_control_plane_endpoint",
-        "token_exchange_endpoint",
-        "url",
-        "wx_credentials",
-        "watsonx_credentials",
-        "auth_url",
-        "cert_url",
-        "deployment_url",
-        "service_key",
         "oauth_token_url",
+        "anthropic_keycloak_token_url",
     ],
 )
 def test_validate_gateway_secret_value_rejects_litellm_destination_aliases(key):
@@ -1397,46 +1408,6 @@ def test_find_destination_keys_handles_pair_lists_at_root(value, expected):
     assert _find_destination_keys(value) == expected
 
 
-_URL_PROPERTY_SCHEMA = {
-    "type": "object",
-    "properties": {"url": {"type": "string"}, "api_base": {"type": "string"}},
-}
-
-
-@pytest.mark.parametrize(
-    "value",
-    [
-        {
-            "response_format": {
-                "type": "json_schema",
-                "json_schema": {"name": "r", "schema": _URL_PROPERTY_SCHEMA},
-            }
-        },
-        {
-            "tools": [
-                {
-                    "type": "function",
-                    "function": {"name": "fetch", "parameters": _URL_PROPERTY_SCHEMA},
-                }
-            ]
-        },
-        {"functions": [{"name": "fetch", "parameters": _URL_PROPERTY_SCHEMA}]},
-        {"completion_kwargs": [["response_format", _URL_PROPERTY_SCHEMA]]},
-    ],
-)
-def test_find_destination_keys_skips_json_schemas(value):
-    # Schema property names are request data, not LiteLLM options.
-    assert _find_destination_keys(value) == set()
-
-
-def test_find_destination_keys_reads_options_next_to_json_schemas():
-    value = {
-        "response_format": {"type": "json_schema", "json_schema": {"schema": _URL_PROPERTY_SCHEMA}},
-        "extra_body": {"url": "http://localhost:8001/v1"},
-    }
-    assert _find_destination_keys(value) == {"url"}
-
-
 def test_validate_third_party_scorer_data_rejects_pair_list_in_nested_options():
     with pytest.raises(MlflowException, match="must not contain 'api_base'"):
         _validate_third_party_scorer_data(
@@ -1461,6 +1432,23 @@ def test_validate_third_party_scorer_data_rejects_non_region_names(key, value):
         MlflowException, match=f"third_party_scorer_data.kwargs '{key}' must contain only"
     ) as exc:
         _validate_third_party_scorer_data(_trulens_scorer({key: value}))
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+@pytest.mark.parametrize(
+    "serialized_scorer",
+    [
+        _trulens_scorer({"account_id": "127.0.0.1:8443/x#"}),
+        _trulens_scorer({"completion_kwargs": {"account_id": "myorg-myaccount.example.com/x#"}}),
+        _trulens_scorer({"completion_kwargs": [["account_id", "xy12345.us-east-1\n"]]}),
+        _trulens_scorer({"model_kwargs": {"extra": [{"account_id": 1}]}}),
+    ],
+)
+def test_validate_third_party_scorer_data_rejects_invalid_snowflake_account_ids(serialized_scorer):
+    with pytest.raises(
+        MlflowException, match="'account_id' must contain only letters, digits, underscores"
+    ) as exc:
+        _validate_third_party_scorer_data(serialized_scorer)
     assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
 
 
@@ -1497,8 +1485,11 @@ def test_validate_third_party_scorer_data_rejects_nested_non_region_names(serial
         _trulens_scorer({"aws_region_name": "us-east-1"}),
         _trulens_scorer({"vertex_location": "europe-west4", "vertex_ai_location": ""}),
         _trulens_scorer({"completion_kwargs": {"aws_region_name": "us-isob-east-1"}}),
+        _trulens_scorer({"oci_region": "us-ashburn-1"}),
         _trulens_scorer({"completion_kwargs": [["vertex_location", "us-central1"]]}),
         _trulens_scorer({"completion_kwargs": [[["aws_region_name"], "x"]]}),
+        _trulens_scorer({"account_id": "myorg-myaccount"}),
+        _trulens_scorer({"completion_kwargs": {"account_id": "xy12345.us-east-1.aws"}}),
         {"name": "builtin", "builtin_scorer_class": "Safety"},
         {"name": "not-a-dict", "third_party_scorer_data": "x"},
         {
@@ -1653,6 +1644,41 @@ def test_validate_judge_inference_params_rejects_non_region_names(make_scorer, f
 
 
 @pytest.mark.parametrize(
+    ("make_scorer", "field"),
+    [
+        (_instructions_judge, "instructions_judge_pydantic_data"),
+        (_builtin_judge, "builtin_scorer_pydantic_data"),
+    ],
+)
+@pytest.mark.parametrize(
+    "value",
+    [
+        "127.0.0.1:8443/x#",
+        "myorg-myaccount.example.com/x",
+        "myorg-myaccount?x",
+        "user@example.com",
+        "xy12345.us-east-1\n",
+        1,
+    ],
+)
+def test_validate_judge_inference_params_rejects_invalid_snowflake_account_ids(
+    make_scorer, field, value
+):
+    with pytest.raises(
+        MlflowException, match=f"{field}.inference_params 'account_id' must contain only"
+    ) as exc:
+        _validate_judge_inference_params(make_scorer({"account_id": value, "api_key": "k"}))
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+def test_validate_judge_inference_params_hides_rejected_account_id_when_asked():
+    with pytest.raises(MlflowException, match="periods$"):
+        _validate_judge_inference_params(
+            _instructions_judge({"account_id": "127.0.0.1:8443/x#"}), show_value=False
+        )
+
+
+@pytest.mark.parametrize(
     "serialized_scorer",
     [
         _instructions_judge(None),
@@ -1661,195 +1687,19 @@ def test_validate_judge_inference_params_rejects_non_region_names(make_scorer, f
         _builtin_judge({"temperature": 0.0}),
         _instructions_judge({"aws_region_name": "us-east-1"}),
         _builtin_judge({"vertex_location": "europe-west4", "vertex_ai_location": ""}),
+        _instructions_judge({"oci_region": "us-ashburn-1"}),
+        _instructions_judge({"account_id": "myorg-myaccount", "api_key": "k"}),
+        _instructions_judge({"account_id": "MYORG_MY_ACCOUNT"}),
+        _builtin_judge({"account_id": "xy12345.us-east-1.aws"}),
+        _instructions_judge({"account_id": ""}),
         {"name": "judge", "instructions_judge_pydantic_data": {"instructions": "x", "model": "y"}},
         {"name": "builtin", "builtin_scorer_class": "Safety"},
         {"name": "not-a-dict", "instructions_judge_pydantic_data": "x"},
         _trulens_scorer({"threshold": 0.7}),
-        _instructions_judge({
-            "response_format": {
-                "type": "json_schema",
-                "json_schema": {"name": "r", "schema": _URL_PROPERTY_SCHEMA},
-            }
-        }),
     ],
 )
 def test_validate_judge_inference_params_accepts_benign_payloads(serialized_scorer):
     _validate_judge_inference_params(serialized_scorer)
-
-
-@pytest.mark.parametrize(
-    "serialized_scorer",
-    [
-        {
-            "name": "j",
-            "instructions_judge_pydantic_data": {"model": "oobabooga:/http://127.0.0.1/x"},
-        },
-        {"name": "j", "instructions_judge_pydantic_data": {"model": "huggingface:/https://h/x"}},
-        {"name": "c", "builtin_scorer_pydantic_data": {"model": "https://169.254.169.254/x"}},
-        {"name": "t", "third_party_scorer_data": {"kwargs": {"model": "oobabooga/http://h/x"}}},
-        {
-            "name": "memalign",
-            "memory_augmented_judge_data": {
-                "base_judge": _instructions_judge(None),
-                "embedding_model": "huggingface:/http://127.0.0.1/embed",
-            },
-        },
-        {
-            "name": "ensemble",
-            "ensemble_scorer_data": {
-                "scorers": [{"name": "j", "builtin_scorer_pydantic_data": {"model": "a:/b://c"}}]
-            },
-        },
-    ],
-)
-def test_validate_scorer_destination_options_rejects_url_model(serialized_scorer):
-    with pytest.raises(MlflowException, match="must be a model name, not a URL") as exc:
-        _validate_scorer_destination_options(serialized_scorer)
-    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
-    assert "gateway:/<name>" in exc.value.message
-
-
-@pytest.mark.parametrize(
-    "model", ["openai:/gpt-4o", "gateway:/my-endpoint", "endpoints:/my-endpoint", "databricks"]
-)
-def test_validate_scorer_destination_options_accepts_model_names(model):
-    _validate_scorer_destination_options({
-        "name": "j",
-        "instructions_judge_pydantic_data": {"model": model},
-    })
-
-
-@pytest.mark.parametrize(
-    "inference_params",
-    [
-        {
-            "response_format": {
-                "type": "json_schema",
-                "json_schema": {
-                    "name": "r",
-                    "schema": {
-                        "type": "object",
-                        "examples": [{"model": "https://huggingface.co/org/model"}],
-                    },
-                },
-            }
-        },
-        {
-            "tools": [
-                {
-                    "type": "function",
-                    "function": {
-                        "name": "lookup",
-                        "parameters": {"type": "object", "default": {"model": "http://h/x"}},
-                    },
-                }
-            ]
-        },
-    ],
-)
-def test_validate_scorer_destination_options_ignores_models_in_json_schemas(inference_params):
-    # Schema data is request content, not the model the judge calls.
-    _validate_scorer_destination_options({
-        "name": "j",
-        "instructions_judge_pydantic_data": {
-            "model": "openai:/gpt-4o",
-            "inference_params": inference_params,
-        },
-    })
-
-
-@pytest.mark.parametrize(
-    ("optimizer_config", "match"),
-    [
-        ({"reflection_model": "oobabooga:/http://h/x"}, "'reflection_model' must be a model name"),
-        ({"gepa_kwargs": {"task_lm": "openai/gpt-4o"}}, "must not contain 'task_lm'"),
-        (
-            {"gepa_kwargs": {"mlflow_tracking_uri": "http://h/"}},
-            "must not contain 'mlflow_tracking_uri'",
-        ),
-        (
-            {"gepa_kwargs": {"use_wandb": True, "wandb_init_kwargs": {}}},
-            "must not contain 'use_wandb', 'wandb_init_kwargs'",
-        ),
-        (
-            {"gepa_kwargs": {"reflection_lm_kwargs": {"api_base": "http://h/"}}},
-            "optimizer_config.gepa_kwargs must not contain 'api_base'",
-        ),
-        (
-            {"gepa_kwargs": {"reflection_lm_kwargs": {"model": "huggingface/https://h/x"}}},
-            "optimizer_config.gepa_kwargs 'model' must be a model name, not a URL",
-        ),
-        ({"lm_kwargs": {"base_url": "http://h/"}}, "lm_kwargs must not contain 'base_url'"),
-        ({"lm_kwargs": {"url": "http://h/"}}, "lm_kwargs must not contain 'url'"),
-        (
-            {"lm_kwargs": {"model": "oobabooga/http://h/x"}},
-            "lm_kwargs 'model' must be a model name, not a URL",
-        ),
-        ({"lm_kwargs": {"aws_region_name": "evil.example/#"}}, "must contain only lowercase"),
-        (
-            {"gepa_kwargs": {"reflection_lm_kwargs": {"aws_region_name": "evil.example/#"}}},
-            "gepa_kwargs.reflection_lm_kwargs 'aws_region_name' must contain only lowercase",
-        ),
-        (
-            {"gepa_kwargs": {"reflection_lm_kwargs": {"vertex_location": "us.example.com"}}},
-            "gepa_kwargs.reflection_lm_kwargs 'vertex_location' must contain only lowercase",
-        ),
-        (
-            {"gepa_kwargs": {"reflection_lm_kwargs": {"vertex_credentials": "/etc/hosts"}}},
-            "gepa_kwargs.reflection_lm_kwargs 'vertex_credentials'",
-        ),
-        (
-            {"gepa_kwargs": {"reflection_lm_kwargs": [["temperature", 0.5]]}},
-            "gepa_kwargs.reflection_lm_kwargs must be a JSON object",
-        ),
-        ({"lm_kwargs": [["api_base", "http://h/"]]}, "lm_kwargs must be a JSON object"),
-        ({"gepa_kwargs": "use_wandb"}, "gepa_kwargs must be a JSON object"),
-    ],
-)
-def test_validate_prompt_optimizer_config_rejects_destination_options(optimizer_config, match):
-    with pytest.raises(MlflowException, match=match) as exc:
-        _validate_prompt_optimizer_config({"reflection_model": "openai:/gpt-4o"} | optimizer_config)
-    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
-
-
-@pytest.mark.parametrize(
-    "optimizer_config",
-    [
-        None,
-        {},
-        {"reflection_model": "openai:/gpt-4o", "max_metric_calls": 10},
-        {"reflection_model": "gateway:/my-endpoint", "lm_kwargs": {"temperature": 1.0}},
-        {
-            "reflection_model": "openai:/gpt-4o",
-            "gepa_kwargs": {
-                "reflection_lm_kwargs": {
-                    "temperature": 0.5,
-                    "max_tokens": 4096,
-                    "aws_region_name": "us-east-1",
-                },
-                "seed": 1,
-                "use_merge": True,
-                "use_mlflow": True,
-            },
-        },
-    ],
-)
-def test_validate_prompt_optimizer_config_accepts_tuning_options(optimizer_config):
-    _validate_prompt_optimizer_config(optimizer_config)
-
-
-def test_validate_scorer_destination_options_rejects_url_model_next_to_json_schema():
-    with pytest.raises(MlflowException, match="must be a model name, not a URL"):
-        _validate_scorer_destination_options({
-            "name": "j",
-            "instructions_judge_pydantic_data": {
-                "model": "openai:/gpt-4o",
-                "inference_params": {
-                    "response_format": {"type": "json_object"},
-                    "model": "oobabooga/http://127.0.0.1/x",
-                },
-            },
-        })
 
 
 @pytest.mark.parametrize(
@@ -1963,17 +1813,6 @@ def test_validate_gateway_secret_auth_config_rejects_private_auth_url():
             })
 
 
-def test_validate_gateway_secret_auth_config_accepts_public_auth_url():
-    # SAP AI Core keeps its token URL in auth_config, where it is validated like api_base.
-    auth_config = {"client_id": "id", "auth_url": "https://auth.example.com/oauth/token"}
-    with patch(
-        "mlflow.utils.validation.socket.getaddrinfo",
-        side_effect=_mock_getaddrinfo("8.8.8.8"),
-    ) as mock_getaddrinfo:
-        assert _validate_gateway_secret_auth_config(auth_config) == auth_config
-    mock_getaddrinfo.assert_called_once()
-
-
 def test_validate_gateway_secret_auth_config_accepts_public_api_base():
     with patch(
         "mlflow.utils.validation.socket.getaddrinfo",
@@ -2001,3 +1840,383 @@ def test_validate_text_field_rejects_values_the_database_would_refuse(value, mat
     with pytest.raises(MlflowException, match=match) as exc:
         _validate_text_field("Field", value, 5)
     assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+_DRAFT_4 = "http://json-schema.org/draft-04/schema"
+_DRAFT_7 = "http://json-schema.org/draft-07/schema#"
+_EXTERNAL_REF_SCHEMA = {
+    "type": "object",
+    "properties": {"name": {"$ref": "definitions.json#/$defs/Name"}},
+}
+
+
+_URL_ID = "https://example.com/name.json"
+
+# Each needs a reference to be rejected.
+_UNSUPPORTED_ID_SCHEMAS = [
+    ({"$defs": {"Name": {"$id": _URL_ID, "type": "string"}}}, "$id"),
+    ({"$id": "https://example.com/root.json", "$defs": {"Name": {"$id": "name.json"}}}, "$id"),
+    ({"properties": {"schema": {"$id": _URL_ID}}}, "$id"),
+    # Drafts 3 and 4 spell `$id` as `id`, and both count unless `$schema` is a known draft.
+    *(
+        ({"$schema": dialect, "definitions": {"Name": {"id": _URL_ID}}}, "id")
+        for dialect in (
+            _DRAFT_4,
+            f"{_DRAFT_4}#",
+            f"{_DRAFT_4}?#",
+            f"{_DRAFT_4}\t",
+            _DRAFT_4.replace("schema", "sche\nma"),
+            "https://example.com/dialect",
+        )
+    ),
+    ({"$defs": {"Name": {"$schema": _DRAFT_4, "id": _URL_ID}}}, "id"),
+    ({"id": _URL_ID, "$defs": {"Name": {"$schema": _DRAFT_4}}}, "id"),
+    # A top-level URL has to be a plain one.
+    ({"$id": f"{_URL_ID}#name"}, "$id"),
+    ({"$id": f"{_URL_ID}##"}, "$id"),
+    ({"$schema": _DRAFT_4, "id": "https://example.com/schemas/"}, "id"),
+]
+
+
+def _json_schema_options(schema, **options):
+    return {
+        "response_format": {"type": "json_schema", "json_schema": {"name": "s", "schema": schema}},
+        **options,
+    }
+
+
+@pytest.fixture
+def litellm_schema_validation(monkeypatch):
+    litellm = pytest.importorskip("litellm")
+
+    def set_enabled(enabled):
+        monkeypatch.setattr(litellm, "enable_json_schema_validation", enabled)
+
+    set_enabled(False)
+    return set_enabled
+
+
+@pytest.mark.parametrize(
+    ("schema", "keyword"),
+    [
+        ({"$ref": "definitions.json"}, "$ref"),
+        (_EXTERNAL_REF_SCHEMA, "$ref"),
+        ({"items": {"$dynamicRef": "definitions.json#node"}}, "$dynamicRef"),
+        ({"anyOf": [{"type": "null"}, {"$ref": "definitions.json"}]}, "$ref"),
+        # A local reference can point at any value in the document.
+        ({"$ref": "#/const", "const": {"$ref": "definitions.json"}}, "$ref"),
+        # An identifier changes how a reference anywhere in the schema resolves.
+        *(
+            (schema | reference, keyword)
+            for schema, keyword in _UNSUPPORTED_ID_SCHEMAS
+            for reference in (
+                {"$ref": "#"},
+                {"items": {"$dynamicRef": "#node"}},
+                {"anyOf": [{"$recursiveRef": "#"}]},
+                {"const": {"$ref": "#"}},
+                {"examples": [{"$ref": "#"}]},
+            )
+        ),
+        ({"$defs": {"Name": {"$id": _URL_ID, "items": {"$ref": "#"}}}}, "$id"),
+        # A nested draft can change which keyword identifies a schema with a custom `$schema`.
+        (
+            {
+                "$schema": "https://example.com/dialect",
+                "id": _URL_ID,
+                "properties": {"name": {"$schema": f"{_DRAFT_4}#", "$ref": "#"}},
+            },
+            "id",
+        ),
+    ],
+)
+def test_validate_response_schemas_rejects_schemas_that_are_not_self_contained(
+    schema, keyword, litellm_schema_validation
+):
+    options = _json_schema_options(schema, enable_json_schema_validation=True)
+    with pytest.raises(MlflowException, match="Invalid JSON schema in 'schema'") as exc:
+        _validate_response_schemas(options)
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    assert f"the '{keyword}' keyword" in exc.value.message
+    assert "name.json" not in exc.value.message
+    assert "definitions.json" not in exc.value.message
+
+    _validate_response_schemas(_json_schema_options(schema))
+    _validate_response_schemas(_json_schema_options(schema, enable_json_schema_validation=False))
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"$defs": {"Name": {"type": "string"}}, "properties": {"n": {"$ref": "#/$defs/Name"}}},
+        {"$ref": "#"},
+        {"$id": "root.json", "$schema": _DRAFT_7, "type": "object"},
+        {"$schema": f"{_DRAFT_4}#", "id": "root.json", "type": "object"},
+        # Object properties can share a keyword's name.
+        {
+            "$schema": _DRAFT_4,
+            "properties": {
+                "id": {"type": "string"},
+                "$id": {"type": "string"},
+                "$ref": {"type": "string"},
+                "$schema": {"type": "string"},
+            },
+        },
+        *(schema for schema, _ in _UNSUPPORTED_ID_SCHEMAS),
+        {"$id": _URL_ID, "$ref": "#"},
+        # With a custom `$schema`, either keyword can be the top-level identifier.
+        {"$schema": "https://example.com/dialect", "$id": _URL_ID, "$ref": "#"},
+        {"$schema": "https://example.com/dialect", "id": _URL_ID, "$ref": "#"},
+        {"$schema": "https://example.com/dialect", "$id": _URL_ID, "id": _URL_ID, "$ref": "#"},
+        {"$id": f"{_URL_ID}#", "$schema": _DRAFT_7, "$ref": "#"},
+        {"$schema": f"{_DRAFT_4}#", "id": _URL_ID, "$ref": "#"},
+        {"$defs": {"Name": {"$schema": _DRAFT_7}}, "$ref": "#/$defs/Name"},
+        {"$id": _URL_ID, "$defs": {"Name": {"$schema": _DRAFT_7}}, "$ref": "#/$defs/Name"},
+        # Relative identifiers can't form a URL on their own.
+        {"$id": "root.json", "$defs": {"Name": {"$id": "name.json"}}, "$ref": "#/$defs/Name"},
+        # `$id` is an ordinary value in draft 4, and `id` is after it.
+        {"$schema": _DRAFT_4, "definitions": {"Name": {"$id": _URL_ID}}, "$ref": "#"},
+        {"$schema": _DRAFT_7, "definitions": {"Name": {"id": _URL_ID}}, "$ref": "#"},
+        {
+            "$schema": _DRAFT_7,
+            "id": "catalog:label",
+            "definitions": {"Name": {"$id": "name.json"}},
+            "$ref": "#/definitions/Name",
+        },
+        {
+            "$schema": _DRAFT_4,
+            "$id": _URL_ID,
+            "definitions": {"Name": {"id": "name.json"}},
+            "$ref": "#/definitions/Name",
+        },
+        # A property named like a reference keyword is not a reference.
+        {"properties": {"$ref": {"type": "string"}, "name": {"$id": "name.json"}}},
+        True,
+        None,
+    ],
+)
+def test_validate_response_schemas_accepts_self_contained_schemas(schema):
+    _validate_response_schemas(_json_schema_options(schema, enable_json_schema_validation=True))
+
+
+@pytest.mark.parametrize(
+    ("options", "field"),
+    [
+        (
+            {
+                "response_format": {
+                    "type": "json_object",
+                    "response_schema": _EXTERNAL_REF_SCHEMA,
+                    "enforce_validation": True,
+                }
+            },
+            "response_schema",
+        ),
+        (
+            {
+                "enable_json_schema_validation": True,
+                "extra_body": [["response_schema", _EXTERNAL_REF_SCHEMA]],
+            },
+            "response_schema",
+        ),
+        *(
+            (
+                {
+                    "enable_json_schema_validation": True,
+                    "generationConfig": {key: _EXTERNAL_REF_SCHEMA},
+                },
+                key,
+            )
+            for key in ("responseSchema", "response_json_schema", "responseJsonSchema")
+        ),
+    ],
+)
+def test_validate_response_schemas_finds_schemas_in_every_option(
+    options, field, litellm_schema_validation
+):
+    with pytest.raises(MlflowException, match=f"Invalid JSON schema in '{field}'"):
+        _validate_response_schemas(options)
+
+
+@pytest.mark.parametrize("option", ["messages", "input", "contents", "tools"])
+def test_validate_response_schemas_ignores_content_and_tools(option):
+    _validate_response_schemas({
+        "enable_json_schema_validation": True,
+        option: [{"schema": _EXTERNAL_REF_SCHEMA}],
+    })
+
+
+def _completion_without_request_setting(model, messages, **kwargs):
+    """LiteLLM's signature before 1.82.1, which ignored the request's setting."""
+
+
+def _completion_with_request_setting(model, messages, enable_json_schema_validation=None, **kwargs):
+    pass
+
+
+@pytest.mark.parametrize("options", [{}, {"enable_json_schema_validation": False}])
+def test_validate_response_schemas_follows_litellm_setting(options, litellm_schema_validation):
+    options = _json_schema_options(_EXTERNAL_REF_SCHEMA, **options)
+    _validate_response_schemas(options)
+    litellm_schema_validation(True)
+    with pytest.raises(MlflowException, match="Invalid JSON schema in 'schema'"):
+        _validate_response_schemas(options)
+
+
+@pytest.mark.parametrize(
+    ("completion", "options", "is_checked"),
+    [
+        (_completion_with_request_setting, {"enable_json_schema_validation": False}, False),
+        (_completion_without_request_setting, {"enable_json_schema_validation": False}, True),
+        # `inspect.signature` can't read this one.
+        (type, {"enable_json_schema_validation": False}, True),
+        *(
+            (_completion_with_request_setting, options, True)
+            for options in (
+                {},
+                {"enable_json_schema_validation": None},
+                {"enable_json_schema_validation": 0},
+                {"enable_json_schema_validation": "false"},
+                {"extra_body": {"enable_json_schema_validation": False}},
+                # A fallback's own value replaces the request's.
+                *(
+                    {
+                        "enable_json_schema_validation": False,
+                        "fallbacks": [{"model": "m", "enable_json_schema_validation": value}],
+                    }
+                    for value in (None, True)
+                ),
+                # LiteLLM always applies this one.
+                {
+                    "enable_json_schema_validation": False,
+                    "response_format": {
+                        "type": "json_object",
+                        "response_schema": _EXTERNAL_REF_SCHEMA,
+                        "enforce_validation": True,
+                    },
+                },
+            )
+        ),
+    ],
+)
+def test_validate_response_schemas_lets_a_request_disable_litellm_setting(
+    completion, options, is_checked, litellm_schema_validation, monkeypatch
+):
+    monkeypatch.setattr("litellm.completion", completion)
+    litellm_schema_validation(True)
+    options = _json_schema_options(_EXTERNAL_REF_SCHEMA, **options)
+    with (
+        pytest.raises(MlflowException, match="Invalid JSON schema in")
+        if is_checked
+        else contextlib.nullcontext()
+    ):
+        _validate_response_schemas(options, request_can_disable=True)
+
+
+def test_validate_response_schemas_ignores_properties_named_like_the_options(
+    litellm_schema_validation,
+):
+    schema = {
+        "properties": {"enforce_validation": {"type": "boolean"}},
+        "$ref": "definitions.json",
+    }
+    _validate_response_schemas(_json_schema_options(schema))
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {},
+        {"stream": False},
+        {"messages": [{"role": "user", "content": {"stream": False}}]},
+        {"tools": None},
+        {"tools": [{"type": "function", "function": {"name": "f"}}, {"name": "g"}]},
+        {"tools": [{"type": "custom", "name": "f"}]},
+        {"tools": [{"functionDeclarations": [{"name": "stream"}]}]},
+    ],
+)
+def test_validate_response_schemas_skips_streaming_calls(options):
+    options |= _json_schema_options(_EXTERNAL_REF_SCHEMA, enable_json_schema_validation=True)
+    _validate_response_schemas(options, stream=True)
+    with pytest.raises(MlflowException, match="Invalid JSON schema in 'schema'"):
+        _validate_response_schemas(options)
+
+
+@pytest.mark.parametrize("name", ["stream", "complete_response", "fallbacks"])
+@pytest.mark.parametrize(
+    "make_options",
+    [
+        _json_schema_options,
+        lambda s: {"response_format": {"type": "json_object", "response_schema": s}},
+        lambda s: {"text": {"format": {"type": "json_schema", "schema": s}}},
+        lambda s: {"output_config": {"format": {"type": "json_schema", "schema": s}}},
+        lambda s: {"generationConfig": {"responseSchema": s}},
+        lambda s: {"generationConfig": {"responseJsonSchema": s}},
+    ],
+)
+def test_validate_response_schemas_skips_streaming_calls_with_properties_named_like_options(
+    name, make_options
+):
+    schema = {"type": "object", "properties": {name: _EXTERNAL_REF_SCHEMA}}
+    options = make_options(schema) | {"enable_json_schema_validation": True}
+    _validate_response_schemas(options, stream=True)
+    with pytest.raises(MlflowException, match="Invalid JSON schema in"):
+        _validate_response_schemas(options | {"extra_body": {name: None}}, stream=True)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"complete_response": True},
+        {"fallbacks": ["m"]},
+        {"extra_body": {"stream": False}},
+        {"extra_body": [{"complete_response": True}]},
+        {"tools": [{"name": "f"}, {"type": "file_search"}]},
+        {"tools": [{"type": "mcp"}]},
+        {"tools": [{"type": "advisor_20260301"}]},
+        {"tools": [{"type": None}]},
+        {"tools": ["file_search"]},
+        {"tools": {"type": "file_search"}},
+    ],
+)
+def test_validate_response_schemas_checks_streaming_calls_that_may_be_completed_first(options):
+    options |= _json_schema_options(_EXTERNAL_REF_SCHEMA, enable_json_schema_validation=True)
+    with pytest.raises(MlflowException, match="Invalid JSON schema in 'schema'"):
+        _validate_response_schemas(options, stream=True)
+
+
+@pytest.mark.parametrize("options", [None, {}, {"temperature": 0.0}])
+def test_validate_response_schemas_accepts_options_without_a_schema(options):
+    _validate_response_schemas(options)
+
+
+@pytest.mark.parametrize(
+    "make_scorer",
+    [
+        _instructions_judge,
+        _builtin_judge,
+        _trulens_scorer,
+        lambda options: _trulens_scorer({"completion_kwargs": options}),
+    ],
+)
+def test_validate_scorer_destination_options_checks_response_schemas(make_scorer):
+    options = _json_schema_options(_EXTERNAL_REF_SCHEMA, enable_json_schema_validation=True)
+    with pytest.raises(MlflowException, match="Invalid JSON schema in 'schema'"):
+        _validate_scorer_destination_options(make_scorer(options))
+
+
+@pytest.mark.parametrize(
+    ("make_scorer", "is_checked"),
+    [(_instructions_judge, False), (_builtin_judge, False), (_trulens_scorer, True)],
+)
+def test_validate_scorer_destination_options_lets_a_judge_disable_litellm_setting(
+    make_scorer, is_checked, litellm_schema_validation, monkeypatch
+):
+    monkeypatch.setattr("litellm.completion", _completion_with_request_setting)
+    litellm_schema_validation(True)
+    options = _json_schema_options(_EXTERNAL_REF_SCHEMA, enable_json_schema_validation=False)
+    with (
+        pytest.raises(MlflowException, match="Invalid JSON schema in 'schema'")
+        if is_checked
+        else contextlib.nullcontext()
+    ):
+        _validate_scorer_destination_options(make_scorer(options))

@@ -2,9 +2,11 @@
 Utilities for validating user inputs such as metric names and parameter names.
 """
 
+import inspect
 import ipaddress
 import json
 import logging
+import math
 import numbers
 import os
 import posixpath
@@ -350,7 +352,7 @@ def bad_character_message():
 
 def path_not_unique(name):
     norm = posixpath.normpath(name)
-    return norm != str(name) or norm == "." or norm.startswith("..") or norm.startswith("/")
+    return norm != str(name) or norm in (".", "..") or norm.startswith(("../", "/"))
 
 
 def _validate_file_store_key(name, path="key"):
@@ -1209,6 +1211,18 @@ def _validate_public_https_url(
         _validate_hostname_resolves_to_public_ips(hostname, field_name)
 
 
+def _validate_gateway_traffic_weights(
+    weights: list[float], *, require_positive_total: bool = True
+) -> None:
+    if any(not math.isfinite(weight) or weight < 0 for weight in weights) or (
+        require_positive_total and not any(weight > 0 for weight in weights)
+    ):
+        requirement = " with a positive total" if require_positive_total else ""
+        raise MlflowException.invalid_parameter_value(
+            f"Routing weights must be finite, non-negative weights{requirement}."
+        )
+
+
 def _validate_gateway_api_base(url: str) -> None:
     """Validate an AI Gateway secret's ``api_base``: public HTTPS only by default.
 
@@ -1231,11 +1245,10 @@ def _validate_gateway_api_base(url: str) -> None:
 # the provider and with it the default endpoint, and the ``aws_*_endpoint`` options override
 # the AWS endpoints litellm would otherwise derive from the region. ``sagemaker_base_url``
 # replaces the whole SageMaker runtime URL, which litellm then SigV4-signs with the stored AWS
-# credentials. OAuth destinations such as ``gigachat_auth_url`` and ``oauth_token_url`` (the
-# token endpoint for litellm's client-credentials flow) receive provider credentials and must
-# follow the same policy. watsonx reads its host from ``url`` or from the ``url`` inside
-# ``wx_credentials`` / ``watsonx_credentials``, and SAP AI Core reads its token and API hosts
-# from ``auth_url``, ``cert_url``, ``deployment_url`` and the URLs inside ``service_key``.
+# credentials. OAuth destinations such as ``gigachat_auth_url``, ``oauth_token_url`` (the
+# token endpoint for litellm's client-credentials flow) and ``anthropic_keycloak_token_url``
+# (the Keycloak token endpoint for litellm's Anthropic workload identity federation) receive
+# provider credentials and must follow the same policy.
 GATEWAY_DESTINATION_KEYS = frozenset({
     "api_base",
     "base_url",
@@ -1243,25 +1256,16 @@ GATEWAY_DESTINATION_KEYS = frozenset({
     "fallbacks",
     "custom_llm_provider",
     "aws_bedrock_runtime_endpoint",
-    "aws_bedrock_control_plane_endpoint",
     "aws_sts_endpoint",
     "sagemaker_base_url",
     "gigachat_auth_url",
-    "token_exchange_endpoint",
-    "url",
-    "wx_credentials",
-    "watsonx_credentials",
-    "auth_url",
-    "cert_url",
-    "deployment_url",
-    "service_key",
     "oauth_token_url",
+    "anthropic_keycloak_token_url",
 })
 # ``api_base`` is the one validated way to choose the upstream, so the aliases are rejected in
 # ``auth_config`` and nothing egress-controlling may hide in the encrypted, unvalidated
-# ``secret_value`` map. SAP's ``auth_url`` is the exception in ``auth_config``, where it is
-# validated like ``api_base``.
-_GATEWAY_AUTH_CONFIG_RESERVED_KEYS = GATEWAY_DESTINATION_KEYS - {"api_base", "auth_url"}
+# ``secret_value`` map.
+_GATEWAY_AUTH_CONFIG_RESERVED_KEYS = GATEWAY_DESTINATION_KEYS - {"api_base"}
 _GATEWAY_SECRET_VALUE_RESERVED_KEYS = GATEWAY_DESTINATION_KEYS
 
 
@@ -1269,7 +1273,12 @@ _GATEWAY_SECRET_VALUE_RESERVED_KEYS = GATEWAY_DESTINATION_KEYS
 # ``bedrock-runtime.{aws_region_name}.amazonaws.com``. The native providers and LiteLLM both build
 # hosts this way, so each value must be a bare region name.
 # ``vertex_ai_location`` is litellm's alias for ``vertex_location``.
-GATEWAY_REGION_KEYS = frozenset({"aws_region_name", "vertex_location", "vertex_ai_location"})
+GATEWAY_REGION_KEYS = frozenset({
+    "aws_region_name",
+    "vertex_location",
+    "vertex_ai_location",
+    "oci_region",
+})
 
 
 def _validate_region_name(value: Any, field_name: str, *, show_value: bool = True) -> Any:
@@ -1290,6 +1299,36 @@ def _validate_gateway_region_keys(
     for key in sorted(GATEWAY_REGION_KEYS & set(config or {})):
         try:
             _validate_region_name(config[key], f"{source} {key!r}", show_value=show_value)
+        except ValueError as e:
+            raise MlflowException.invalid_parameter_value(str(e)) from None
+
+
+# LiteLLM sends Snowflake requests to ``https://{account_id}.snowflakecomputing.com``, and
+# releases before 1.83.13 insert ``account_id`` unchecked, so a value such as ``host:443/path#``
+# would choose the host. Snowflake account identifiers (``myorg-myaccount``, or a legacy locator
+# such as ``xy12345.us-east-1``) only use these characters.
+GATEWAY_SNOWFLAKE_ACCOUNT_KEYS = frozenset({"account_id"})
+
+
+def _validate_snowflake_account_id(value: Any, field_name: str, *, show_value: bool = True) -> Any:
+    """Raise ``ValueError`` unless ``value`` is unset or a bare Snowflake account identifier."""
+    if value is None or value == "":
+        return value
+    if not (isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.-]+", value)):
+        got = f"; got {value!r}" if show_value else ""
+        raise ValueError(
+            f"{field_name} must contain only letters, digits, underscores, hyphens, and "
+            f"periods{got}"
+        )
+    return value
+
+
+def _validate_gateway_snowflake_account_keys(
+    config: dict[str, Any] | None, source: str, *, show_value: bool = True
+) -> None:
+    for key in sorted(GATEWAY_SNOWFLAKE_ACCOUNT_KEYS & set(config or {})):
+        try:
+            _validate_snowflake_account_id(config[key], f"{source} {key!r}", show_value=show_value)
         except ValueError as e:
             raise MlflowException.invalid_parameter_value(str(e)) from None
 
@@ -1452,6 +1491,7 @@ def _validate_gateway_secret_auth_config(
             "key in secret_value."
         )
     _validate_gateway_region_keys(normalized, "auth_config")
+    _validate_gateway_snowflake_account_keys(normalized, "auth_config")
     if auth_url := normalized.get("auth_url"):
         _validate_gateway_api_base(auth_url)
     api_base = normalized.get("api_base")
@@ -1478,20 +1518,15 @@ def _validate_gateway_secret_value(secret_value: dict[str, Any] | None) -> None:
     # The LiteLLM provider merges secret_value into its kwargs too. Values aren't echoed, since
     # they sit next to secrets.
     _validate_gateway_region_keys(secret_value, "secret_value", show_value=False)
+    _validate_gateway_snowflake_account_keys(secret_value, "secret_value", show_value=False)
     _validate_gateway_vertex_credentials(secret_value, "secret_value")
-
-
-# Options holding JSON schemas (structured output and tool definitions). Their property names are
-# request data, never LiteLLM options, so a schema property named ``url`` is not a destination.
-_JSON_SCHEMA_OPTION_KEYS = frozenset({"response_format", "tools", "functions"})
 
 
 def _find_destination_keys(value: Any) -> set[str]:
     if isinstance(value, dict):
         found = GATEWAY_DESTINATION_KEYS & set(value)
-        for key, nested in value.items():
-            if key not in _JSON_SCHEMA_OPTION_KEYS:
-                found |= _find_destination_keys(nested)
+        for nested in value.values():
+            found |= _find_destination_keys(nested)
         return found
     if isinstance(value, list):
         found: set[str] = set()
@@ -1500,33 +1535,201 @@ def _find_destination_keys(value: Any) -> set[str]:
             # such as trulens' `completion_kwargs` are materialized.
             if isinstance(nested, list) and len(nested) == 2 and isinstance(nested[0], str):
                 found |= GATEWAY_DESTINATION_KEYS & {nested[0]}
-                if nested[0] in _JSON_SCHEMA_OPTION_KEYS:
-                    continue
             found |= _find_destination_keys(nested)
         return found
     return set()
 
 
-def _iter_key_values(value: Any, keys: frozenset[str]) -> Iterator[tuple[str, Any]]:
-    """Yield ``(key, value)`` for every one of ``keys`` nested anywhere in ``value``.
+def _iter_key_values(
+    value: Any, keys: frozenset[str], skip: frozenset[str] = frozenset()
+) -> Iterator[tuple[str, Any]]:
+    """Yield ``(key, value)`` for every one of ``keys`` nested anywhere in ``value``, except inside
+    the values of the keys in ``skip``.
 
-    Like ``_find_destination_keys``, this also reads the two-item pairs ``dict()`` accepts and
-    does not look inside JSON schemas (``_JSON_SCHEMA_OPTION_KEYS``).
+    Like ``_find_destination_keys``, this also reads the two-item pairs ``dict()`` accepts.
     """
     if isinstance(value, dict):
         for key, nested in value.items():
             if key in keys:
                 yield key, nested
-            if key not in _JSON_SCHEMA_OPTION_KEYS:
-                yield from _iter_key_values(nested, keys)
+            if key not in skip:
+                yield from _iter_key_values(nested, keys, skip)
     elif isinstance(value, list):
         for nested in value:
-            if isinstance(nested, list) and len(nested) == 2 and isinstance(nested[0], str):
-                if nested[0] in keys:
-                    yield nested[0], nested[1]
-                if nested[0] in _JSON_SCHEMA_OPTION_KEYS:
-                    continue
-            yield from _iter_key_values(nested, keys)
+            if (
+                isinstance(nested, list)
+                and len(nested) == 2
+                and isinstance(nested[0], str)
+                and nested[0] in keys
+            ):
+                yield nested[0], nested[1]
+            yield from _iter_key_values(nested, keys, skip)
+
+
+# LiteLLM validates a response against the request's JSON schema (``post_call_processing`` in
+# ``litellm/utils.py``) when ``enable_json_schema_validation`` is True, in the request or as
+# ``litellm.enable_json_schema_validation``, or when a ``json_object`` response format has
+# ``enforce_validation`` set to True.
+_SCHEMA_VALIDATION_OPTIONS = frozenset({"enable_json_schema_validation", "enforce_validation"})
+_RESPONSE_SCHEMA_KEYS = frozenset({
+    "schema",
+    "response_schema",
+    "responseSchema",
+    "response_json_schema",
+    "responseJsonSchema",
+})
+# Top-level LLM options that carry content or tool definitions rather than a response schema.
+_NON_RESPONSE_SCHEMA_OPTIONS = frozenset({"messages", "input", "contents", "tools"})
+# LLM options that can replace a call's ``stream`` or make LiteLLM return a complete response.
+_NON_STREAMING_OPTIONS = frozenset({"stream", "complete_response", "fallbacks"})
+
+
+def _litellm_validates_response_schemas(disabled_by_request: bool) -> bool:
+    try:
+        import litellm
+    except ImportError:
+        return False
+    if litellm.enable_json_schema_validation is not True:
+        return False
+    if not disabled_by_request:
+        return True
+    # Since 1.82.1, LiteLLM has a parameter that lets a request turn the global setting off.
+    try:
+        parameters = inspect.signature(litellm.completion).parameters
+    except (TypeError, ValueError):
+        return True
+    return "enable_json_schema_validation" not in parameters
+
+
+# The keyword that identifies a schema, by its `$schema`. Drafts 3 and 4 spell `$id` as `id`.
+_JSON_SCHEMA_ID_KEYWORDS = {None: "$id"} | {
+    f"{draft}{suffix}": "id" if draft.endswith(("-03/schema", "-04/schema")) else "$id"
+    for draft in (
+        "http://json-schema.org/draft-03/schema",
+        "http://json-schema.org/draft-04/schema",
+        "http://json-schema.org/draft-06/schema",
+        "http://json-schema.org/draft-07/schema",
+        "https://json-schema.org/draft/2019-09/schema",
+        "https://json-schema.org/draft/2020-12/schema",
+    )
+    for suffix in ("", "#")
+}
+# An absolute URL that every supported jsonschema version uses as written when it resolves a local
+# reference: no fragment, `;` or empty or dot path segment, and no trailing punctuation.
+_PLAIN_JSON_SCHEMA_ID = re.compile(
+    r"(urn:[\w:.-]*|[a-z][a-z0-9+.-]*:///?(?![/.]|.*(//|/\.(?!\w)))[\w.~:/?@%+,=&!-]*)[\w!]#?",
+    re.ASCII,
+)
+
+
+def _iter_dicts(value: Any) -> Iterator[dict[str, Any]]:
+    if isinstance(value, dict):
+        yield value
+        value = value.values()
+    elif not isinstance(value, list):
+        return
+    for nested in value:
+        yield from _iter_dicts(nested)
+
+
+def _validate_local_json_schema(schema: Any, field_name: str) -> None:
+    """Require a JSON schema to be self-contained: local references, resolved against the schema
+    itself.
+    """
+    schemas = list(_iter_dicts(schema))
+
+    def find(*keywords: str) -> list[tuple[bool, str, str]]:
+        # Only strings are keywords: an object property of the same name maps to a schema.
+        return [
+            (s is schema, keyword, s[keyword])
+            for s in schemas
+            for keyword in keywords
+            if isinstance(s.get(keyword), str)
+        ]
+
+    for _, keyword, ref in find("$ref", "$dynamicRef"):
+        if not ref.startswith("#"):
+            raise MlflowException.invalid_parameter_value(
+                f"Invalid JSON schema in {field_name!r}: when response schema validation "
+                f"is enabled, the {keyword!r} keyword must be a local reference that "
+                "starts with '#', such as '#/$defs/Name'."
+            )
+
+    dialect = schema.get("$schema") if isinstance(schema, dict) else None
+    if dialect is None or isinstance(dialect, str):
+        root_keyword = _JSON_SCHEMA_ID_KEYWORDS.get(dialect)
+    else:
+        root_keyword = None
+    # With an unknown or nested dialect, either keyword can be an identifier.
+    has_nested_dialect = any(not is_root for is_root, _, _ in find("$schema"))
+    ids = find("$id", "id") if root_keyword is None or has_nested_dialect else find(root_keyword)
+    # Identifiers only change how references are resolved, and only matter if one is a URL.
+    if not find("$ref", "$dynamicRef", "$recursiveRef") or not any(":" in i for _, _, i in ids):
+        return
+    for is_root, keyword, value in ids:
+        if (
+            not is_root
+            or (keyword != root_keyword and (root_keyword is not None or has_nested_dialect))
+            or (":" in value and not _PLAIN_JSON_SCHEMA_ID.fullmatch(value))
+        ):
+            raise MlflowException.invalid_parameter_value(
+                f"Invalid JSON schema in {field_name!r}: when response schema validation is "
+                f"enabled, a schema that contains references can only use the {keyword!r} keyword "
+                "at its top level, with a plain absolute URL that has no fragment or trailing "
+                "slash, such as 'https://example.com/schema.json'. Remove or change the "
+                f"{keyword!r} keyword."
+            )
+
+
+def _litellm_only_streams(options: dict[str, Any]) -> bool:
+    """Whether LiteLLM never completes the response of a call with ``options`` and ``stream=True``.
+
+    LiteLLM doesn't validate a streamed response. To run a hosted tool, such as file search, it can
+    complete the response first and then stream the result, so only the caller's own tools count.
+    """
+    tools = options.get("tools") or []
+    options = {
+        k: v for k, v in options.items() if k not in _NON_RESPONSE_SCHEMA_OPTIONS | {"stream"}
+    }
+    return (
+        # A response schema can have properties with the same names as these options.
+        not any(_iter_key_values(options, _NON_STREAMING_OPTIONS, skip=_RESPONSE_SCHEMA_KEYS))
+        and isinstance(tools, list)
+        and all(
+            isinstance(tool, dict) and tool.get("type", "function") in ("function", "custom")
+            for tool in tools
+        )
+    )
+
+
+def _validate_response_schemas(
+    options: dict[str, Any] | None, *, request_can_disable: bool = False, stream: bool = False
+) -> None:
+    """Require the response schemas in LLM options to be self-contained if they will be used to
+    validate the response. Nothing is checked when response schema validation is off.
+
+    Set ``request_can_disable`` only if LiteLLM applies a top-level
+    ``enable_json_schema_validation`` in ``options`` to the call, so that False turns off its
+    global setting.
+
+    Set ``stream`` only if the call is made with ``stream=True``, whatever ``options`` contains.
+    """
+    if stream and _litellm_only_streams(options or {}):
+        return
+    options = {k: v for k, v in (options or {}).items() if k not in _NON_RESPONSE_SCHEMA_OPTIONS}
+    schemas = list(_iter_key_values(options, _RESPONSE_SCHEMA_KEYS))
+    if not schemas:
+        return
+    settings = list(_iter_key_values(options, _SCHEMA_VALIDATION_OPTIONS))
+    # Nested values count too: one in `fallbacks`, even None, replaces the top-level value.
+    disabled = (
+        request_can_disable
+        and options.get("enable_json_schema_validation") is False
+        and all(v is False for k, v in settings if k == "enable_json_schema_validation")
+    )
+    if any(v is True for _, v in settings) or _litellm_validates_response_schemas(disabled):
+        for key, schema in schemas:
+            _validate_local_json_schema(schema, key)
 
 
 def _iter_third_party_scorer_data(value: Any) -> Iterator[dict[str, Any]]:
@@ -1559,8 +1762,9 @@ def _validate_third_party_scorer_data(
     gateway destination keys are rejected here at any nesting depth (``completion_kwargs``,
     ``model_kwargs``, ...) and inside any wrapping scorer. Providers build request hosts from
     the region keys, so those must be bare region names at any nesting depth too, and Vertex AI
-    service account keys must pass ``_load_gateway_vertex_credentials``.
-    ``show_value=False`` leaves a rejected region value out of the error message.
+    service account keys must pass ``_load_gateway_vertex_credentials``. Snowflake's
+    ``account_id`` becomes part of the host too, so it must be a bare account identifier.
+    ``show_value=False`` leaves a rejected region or account value out of the error message.
     """
     for data in _iter_third_party_scorer_data(serialized_scorer):
         kwargs = data.get("kwargs")
@@ -1584,12 +1788,20 @@ def _validate_third_party_scorer_data(
                 )
             except ValueError as e:
                 raise MlflowException.invalid_parameter_value(str(e)) from None
+        for key, value in _iter_key_values(kwargs, GATEWAY_SNOWFLAKE_ACCOUNT_KEYS):
+            try:
+                _validate_snowflake_account_id(
+                    value, f"third_party_scorer_data.kwargs {key!r}", show_value=show_value
+                )
+            except ValueError as e:
+                raise MlflowException.invalid_parameter_value(str(e)) from None
         # The kwargs reach the scorer's LLM client as stored, so a path is never accepted here.
         for key, value in _iter_key_values(kwargs, GATEWAY_VERTEX_CREDENTIAL_KEYS):
             if value:
                 _load_gateway_vertex_credentials(
                     value, f"third_party_scorer_data.kwargs {key!r}", allow_file=False
                 )
+        _validate_response_schemas(kwargs)
 
 
 # Serialized judges whose data carries ``inference_params``: ``InstructionsJudge`` (``make_judge``)
@@ -1624,83 +1836,32 @@ def _validate_judge_inference_params(
     judge endpoint is configured on the server, so the gateway destination keys rejected for
     third-party scorer kwargs are rejected here too, at any nesting depth and inside any
     wrapping scorer. Providers build request hosts from the region keys, so those must be bare
-    region names, and Vertex AI service account keys must pass
-    ``_load_gateway_vertex_credentials``. ``show_value=False`` leaves a rejected region value
-    out of the error message.
+    region names, Snowflake's ``account_id`` must be a bare account identifier, and Vertex AI
+    service account keys must pass ``_load_gateway_vertex_credentials``. ``show_value=False``
+    leaves a rejected region or account value out of the error message.
     """
     for field, data in _iter_judge_pydantic_data(serialized_scorer):
-        _validate_llm_client_options(
-            data.get("inference_params"),
-            f"{field}.inference_params",
-            client="the judge's",
-            show_value=show_value,
+        params = data.get("inference_params")
+        # The adapter applies these with `dict.update`, which also accepts a list of key/value
+        # pairs, so only a mapping (or null) is a valid shape.
+        if params is not None and not isinstance(params, dict):
+            raise MlflowException.invalid_parameter_value(
+                f"{field}.inference_params must be a JSON object, got {type(params).__name__}."
+            )
+        if found := sorted(_find_destination_keys(params)):
+            raise MlflowException.invalid_parameter_value(
+                f"{field}.inference_params must not contain {', '.join(map(repr, found))}: "
+                "these options choose where the judge's LLM client sends requests. Configure "
+                "the judge endpoint on the server instead, for example through a gateway "
+                "endpoint ('gateway:/<name>') or the provider's environment variables."
+            )
+        _validate_gateway_region_keys(params, f"{field}.inference_params", show_value=show_value)
+        _validate_gateway_snowflake_account_keys(
+            params, f"{field}.inference_params", show_value=show_value
         )
-
-
-def _validate_llm_client_options(
-    params: Any, field: str, *, client: str, show_value: bool = True
-) -> None:
-    """Reject LLM client options, passed to ``litellm.completion()`` as given, that set where
-    requests are sent.
-
-    Shared by judge ``inference_params`` and the prompt optimizers' LM options. ``client`` names
-    whose LLM client it is in the error, for example ``"the judge's"``.
-    """
-    # These are applied with `dict.update` or `**`; `dict.update` also accepts a list of
-    # key/value pairs, so only a mapping (or null) is a valid shape.
-    if params is not None and not isinstance(params, dict):
-        raise MlflowException.invalid_parameter_value(
-            f"{field} must be a JSON object, got {type(params).__name__}."
-        )
-    if found := sorted(_find_destination_keys(params)):
-        raise MlflowException.invalid_parameter_value(
-            f"{field} must not contain {', '.join(map(repr, found))}: these options choose "
-            f"where {client} LLM client sends requests. Configure the endpoint on the server "
-            "instead, for example through a gateway endpoint ('gateway:/<name>') or the "
-            "provider's environment variables."
-        )
-    _validate_gateway_region_keys(params, field, show_value=show_value)
-    # Like third-party scorer kwargs, these are used as stored, so a path is never accepted.
-    _validate_gateway_vertex_credentials(params, field, allow_file=False)
-
-
-# Serialized scorer fields that name the model a judge, a built-in scorer, a third-party scorer or
-# a MemAlign judge calls.
-_SCORER_MODEL_KEYS = frozenset({"model", "model_name", "reflection_lm", "embedding_model"})
-
-
-_GATEWAY_API_BASE_REMEDY = (
-    "Set a custom endpoint through the 'api_base' of a gateway secret instead."
-)
-# Judges and prompt optimization's reflection model reach a custom endpoint through the gateway.
-_GATEWAY_ENDPOINT_REMEDY = (
-    "To call a custom endpoint, use a gateway endpoint ('gateway:/<name>') whose secret sets "
-    "'api_base'."
-)
-# The optimized prompt's own model is called with LiteLLM directly, outside the gateway.
-_PROMPT_MODEL_CONFIG_REMEDY = (
-    "Register a prompt version whose model_config names the model without a URL, and set the "
-    "provider's base URL in the environment the optimization job runs in (for example "
-    "HF_API_BASE for 'huggingface'), or run the optimization client-side with "
-    "mlflow.genai.optimize_prompts."
-)
-
-
-def _validate_model_identifier(
-    model: Any, field_name: str, remedy: str = _GATEWAY_API_BASE_REMEDY
-) -> None:
-    """Reject a model identifier that is a URL, such as ``oobabooga:/https://host/path``.
-
-    LiteLLM sends requests for some providers (for example ``oobabooga`` and ``huggingface``)
-    to the model name itself when it is an ``http(s)://`` URL, so a URL there would choose the
-    upstream without going through the validated ``api_base``. The value is left out of the
-    error, since it can come from a stored row whose error is logged. ``remedy`` tells the
-    caller how to reach a custom endpoint from where the model is used.
-    """
-    if isinstance(model, str) and "://" in model:
-        raise MlflowException.invalid_parameter_value(
-            f"{field_name} must be a model name, not a URL. {remedy}"
-        )
+        # Like third-party scorer kwargs, these are used as stored, so a path is never accepted.
+        _validate_gateway_vertex_credentials(params, f"{field}.inference_params", allow_file=False)
+        _validate_response_schemas(params, request_can_disable=True)
 
 
 def _validate_scorer_destination_options(
@@ -1708,69 +1869,67 @@ def _validate_scorer_destination_options(
 ) -> None:
     """Reject a serialized scorer whose options set where its LLM client sends requests.
 
-    Runs the third-party scorer ``kwargs`` and judge ``inference_params`` checks, and rejects a
-    model identifier that is a URL anywhere in the scorer. Pass ``show_value=False`` when
-    checking a stored scorer whose error is logged, so that rejected stored values stay out of
-    the server logs.
+    Runs the third-party scorer ``kwargs`` and judge ``inference_params`` checks. Pass
+    ``show_value=False`` when checking a stored scorer whose error is logged, so that rejected
+    stored values stay out of the server logs.
     """
     _validate_third_party_scorer_data(serialized_scorer, show_value=show_value)
     _validate_judge_inference_params(serialized_scorer, show_value=show_value)
-    for key, value in _iter_key_values(serialized_scorer, _SCORER_MODEL_KEYS):
-        _validate_model_identifier(value, f"The scorer's {key!r}", _GATEWAY_ENDPOINT_REMEDY)
 
 
-# GEPA ``optimize`` options a server-run optimization must not take from its config. Each picks a
-# model or a place the run's data is sent: the task model, an MLflow tracking server, or a W&B
-# account or host.
-_GEPA_DESTINATION_OPTIONS = frozenset({
-    "task_lm",
-    "mlflow_tracking_uri",
-    "use_wandb",
-    "wandb_api_key",
-    "wandb_init_kwargs",
-    "wandb_attach_existing",
-})
+# LLM options a prompt optimization job may set for its reflection model. Endpoints and credentials
+# come from the server or a gateway endpoint instead.
+_PROMPT_OPTIMIZER_LLM_OPTIONS = GATEWAY_REGION_KEYS | {
+    "frequency_penalty",
+    "max_completion_tokens",
+    "max_retries",
+    "max_tokens",
+    "num_retries",
+    "presence_penalty",
+    "reasoning_effort",
+    "seed",
+    "stop",
+    "temperature",
+    "thinking",
+    "timeout",
+    "top_k",
+    "top_p",
+}
 
 
 def _validate_prompt_optimizer_config(optimizer_config: Any) -> None:
-    """Reject prompt optimizer options that choose a model or where requests are sent.
+    """Allow only common generation settings in a prompt optimization job's LLM options."""
 
-    Covers the ``reflection_model``, MetaPrompt's ``lm_kwargs`` (the reflection call's
-    ``inference_params``), and GEPA's ``gepa_kwargs``, which go to ``gepa.optimize`` as given:
-    the destination options in ``_GEPA_DESTINATION_OPTIONS`` are refused, and ``gepa_kwargs``
-    and its ``reflection_lm_kwargs``, which GEPA passes to its LLM client, each get the same LLM
-    client option checks as judge ``inference_params``. Model identifiers that are URLs are
-    refused anywhere in them.
-    """
-    if not isinstance(optimizer_config, dict):
-        return
-    _validate_model_identifier(
-        optimizer_config.get("reflection_model"), "'reflection_model'", _GATEWAY_ENDPOINT_REMEDY
-    )
-    gepa_kwargs = optimizer_config.get("gepa_kwargs")
-    if isinstance(gepa_kwargs, dict) and (
-        found := sorted(_GEPA_DESTINATION_OPTIONS & set(gepa_kwargs))
+    def check_object(value: Any, field: str) -> dict[str, Any]:
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            raise MlflowException.invalid_parameter_value(
+                f"{field} must be a JSON object, got {type(value).__name__}."
+            )
+        return value
+
+    config = check_object(optimizer_config, "optimizer_config_json")
+    gepa_kwargs = check_object(config.get("gepa_kwargs"), "gepa_kwargs")
+    for field, value in (
+        ("lm_kwargs", config.get("lm_kwargs")),
+        ("gepa_kwargs.reflection_lm_kwargs", gepa_kwargs.get("reflection_lm_kwargs")),
     ):
-        raise MlflowException.invalid_parameter_value(
-            f"optimizer_config.gepa_kwargs must not contain {', '.join(map(repr, found))}: these "
-            "options choose a model or where the optimization sends requests or run data. Set "
-            "the models with 'reflection_model' and the prompt's model_config."
-        )
-    option_maps = [
-        ("optimizer_config.lm_kwargs", optimizer_config.get("lm_kwargs")),
-        ("optimizer_config.gepa_kwargs", gepa_kwargs),
-    ]
-    if isinstance(gepa_kwargs, dict):
-        # The region and Vertex AI credential checks read only the top level of a map, and GEPA
-        # hands this nested map to its LLM client, so it is checked as a map of its own too.
-        option_maps.append((
-            "optimizer_config.gepa_kwargs.reflection_lm_kwargs",
-            gepa_kwargs.get("reflection_lm_kwargs"),
-        ))
-    for field, options in option_maps:
-        _validate_llm_client_options(options, field, client="the optimizer's")
-        for name, value in _iter_key_values(options, _SCORER_MODEL_KEYS):
-            _validate_model_identifier(value, f"{field} {name!r}", _GATEWAY_ENDPOINT_REMEDY)
+        params = check_object(value, field)
+        if unsupported := sorted(set(params) - _PROMPT_OPTIMIZER_LLM_OPTIONS):
+            raise MlflowException.invalid_parameter_value(
+                f"{field} does not support {', '.join(map(repr, unsupported))} in prompt "
+                "optimization jobs. Supported options: "
+                f"{', '.join(sorted(_PROMPT_OPTIMIZER_LLM_OPTIONS))}. Configure "
+                "endpoints and credentials on the server or through a gateway endpoint."
+            )
+        _validate_gateway_region_keys(params, field)
+        region = params.get("aws_region_name")
+        if region and not re.fullmatch(r"[a-z]{2,4}(-[a-z]+)+-[0-9]+", region):
+            raise MlflowException.invalid_parameter_value(
+                f"{field} 'aws_region_name' must be an AWS region such as 'us-east-1'; "
+                f"got {region!r}"
+            )
 
 
 def _validate_icon_url(url: str) -> None:

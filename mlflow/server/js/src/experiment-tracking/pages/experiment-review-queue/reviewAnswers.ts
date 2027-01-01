@@ -1,5 +1,9 @@
-import type { LabelSchema } from '../../components/label-schemas';
+import { getSerializedExpectationValue } from '@databricks/web-shared/model-trace-explorer';
+
+import { shouldEnableReviewQueueManagedParity } from '../../../common/utils/FeatureUtils';
+import type { LabelSchema, LabelSchemaInput } from '../../components/label-schemas';
 import type { LabelSchemaValue } from '../../components/label-schemas';
+import { isValidTraceSchemaValue } from '../../components/label-schemas/traceSchemaAnswers';
 import { sameUser } from './queuePermissions';
 
 /**
@@ -19,6 +23,45 @@ export const schemaAssessmentKind = (schema: LabelSchema): AssessmentKind =>
  */
 export const isAnswered = (value: LabelSchemaValue): boolean =>
   value !== undefined && value !== null && value !== '' && !(Array.isArray(value) && value.length === 0);
+
+/** How an answer breaks its question's input constraints. */
+export type AnswerViolation =
+  | { kind: 'min'; min: number }
+  | { kind: 'max'; max: number }
+  | { kind: 'maxLength'; maxLength: number }
+  | { kind: 'invalidOption' }
+  | { kind: 'invalidType' };
+
+/**
+ * The first constraint `value` breaks for a question's `input`, or `undefined`
+ * when it is valid or unanswered. The widgets bound what can be picked, but a
+ * typed number, or a prior answer recorded before the question changed, can
+ * still fall outside them.
+ */
+export const validateAnswer = (input: LabelSchemaInput, value: LabelSchemaValue): AnswerViolation | undefined => {
+  if (!isAnswered(value)) {
+    return undefined;
+  }
+  if (input.numeric && typeof value === 'number') {
+    const { min_value: min, max_value: max } = input.numeric;
+    if (min != null && value < min) {
+      return { kind: 'min', min };
+    }
+    if (max != null && value > max) {
+      return { kind: 'max', max };
+    }
+  }
+  const maxLength = input.text?.max_length;
+  if (maxLength != null && typeof value === 'string' && value.length > maxLength) {
+    return { kind: 'maxLength', maxLength };
+  }
+  // Anything else that doesn't fit the question, such as a prior answer of the
+  // wrong type recorded before the question changed.
+  if (!isValidTraceSchemaValue(input, value)) {
+    return { kind: input.categorical ? 'invalidOption' : 'invalidType' };
+  }
+  return undefined;
+};
 
 /**
  * A prior answer already recorded on a trace, normalized from a trace
@@ -79,6 +122,19 @@ const assessmentTime = (assessment: RawTraceAssessment): number | undefined => {
 };
 
 /**
+ * A serialized JSON list of strings (how the server returns a multi-select
+ * expectation) as a `string[]`, or `undefined` for anything else.
+ */
+const parseSerializedStringList = (serializedValue: string): string[] | undefined => {
+  try {
+    const parsed: unknown = JSON.parse(serializedValue);
+    return Array.isArray(parsed) && parsed.every((item) => typeof item === 'string') ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
  * Normalize raw trace assessments into {@link PriorAnswer}s. Feedback and
  * expectation assessments carry their value in different places (and an
  * expectation may be serialized); this collapses them to a single `value`.
@@ -117,10 +173,16 @@ export const extractPriorAnswers = (assessments: RawTraceAssessment[], reviewerS
       value = assessment.feedback.value;
     } else if (assessment.expectation) {
       kind = 'expectation';
-      value =
-        assessment.expectation.value !== undefined
-          ? assessment.expectation.value
-          : assessment.expectation.serialized_value?.value;
+      const serializedValue = assessment.expectation.serialized_value?.value;
+      if (assessment.expectation.value !== undefined) {
+        value = assessment.expectation.value;
+      } else if (serializedValue !== undefined) {
+        value =
+          (shouldEnableReviewQueueManagedParity() && parseSerializedStringList(serializedValue)) ||
+          getSerializedExpectationValue(serializedValue);
+      } else {
+        value = undefined;
+      }
     } else {
       // Neither feedback nor expectation (e.g. an issue reference) — not an answer.
       continue;

@@ -50,7 +50,7 @@ import {
   TRACE_V4_SHARE_URL_PARAM_KEY,
 } from '../utils/tracesV4SavedViewState';
 import { capturedV4StatesMatch } from '../utils/tracesV4DirtyState';
-import { isSupportedFilterClause, useMlflowTraceFilterFields } from '../utils/filterModel';
+import { isSupportedFilterClause, useMlflowTraceFilterFields, validateMetadataFilters } from '../utils/filterModel';
 import {
   getTraceV3SavedViewIdFromTagKey,
   getTraceV3SavedViewTagKey,
@@ -107,6 +107,7 @@ interface UseTracesV4SavedViewsParams {
   setFilterModel: (next: TraceFilterModel) => void;
   /** Candidate assessment names, so restored assessment-filter clauses validate against live fields. */
   assessmentNames?: string[];
+  previewRegexSupported?: boolean;
   /**
    * Live assessment-column visibility by name (localStorage-backed, not URL) — captured into a view on
    * save and diffed for dirty. Defaults to an empty map so a page with no assessments captures nothing.
@@ -139,6 +140,7 @@ export const useTracesV4SavedViews = ({
   resetColumns,
   setFilterModel,
   assessmentNames = [],
+  previewRegexSupported,
   assessmentVisibility = {},
   setAssessmentVisibility,
   customVisibility = {},
@@ -157,11 +159,13 @@ export const useTracesV4SavedViews = ({
   // Stabilize the names by content so a fresh `[]`/array identity doesn't churn `filterFields` →
   // `supportedFilters` → the effects that depend on it every render.
   const stableAssessmentNames = useArrayMemo(assessmentNames);
-  const filterFields = useMlflowTraceFilterFields(stableAssessmentNames);
+  const filterFields = useMlflowTraceFilterFields(stableAssessmentNames, undefined, { previewRegexSupported });
   const supportedFilters = useCallback(
     (filters: TraceFilterModel | undefined): TraceFilterModel =>
-      (filters ?? EMPTY_FILTER_MODEL).filter((clause) => isSupportedFilterClause(filterFields, clause)),
-    [filterFields],
+      (filters ?? EMPTY_FILTER_MODEL).filter(
+        (clause) => isSupportedFilterClause(filterFields, clause) && !validateMetadataFilters([clause], intl),
+      ),
+    [filterFields, intl],
   );
 
   // KNOWN LIMITATION (mirrors V3): read-only enforcement is deferred — the traces Apollo query does

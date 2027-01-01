@@ -67,6 +67,7 @@ const providerConfigs = {
 } satisfies Record<string, ProviderConfig>;
 
 const buildModel = (apiKey: string): TrafficSplitModel => ({
+  clientId: 'model-1',
   modelDefinitionName: 'model-def',
   provider: 'openai',
   modelName: 'gpt-4o',

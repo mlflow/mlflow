@@ -6,7 +6,15 @@
  */
 
 import React from 'react';
-import { Button, LegacySelect, Switch, Tooltip, Radio, QuestionMarkIcon } from '@databricks/design-system';
+import {
+  Button,
+  DownloadIcon,
+  LegacySelect,
+  Switch,
+  Tooltip,
+  Radio,
+  QuestionMarkIcon,
+} from '@databricks/design-system';
 import { Progress } from '../../common/components/Progress';
 import { CHART_TYPE_LINE } from './MetricsPlotPanel';
 import { EXPERIMENT_RUNS_SAMPLE_METRIC_AUTO_REFRESH_INTERVAL } from '../utils/MetricsUtils';
@@ -231,7 +239,7 @@ class MetricsPlotControlsImpl extends React.Component<Props> {
               defaultMessage="Download data"
               description="String for the download csv button to download metrics from this run offline in a CSV format"
             />
-            <i className="fa fa-download" />
+            <DownloadIcon />
           </Button>
         </div>
       </div>

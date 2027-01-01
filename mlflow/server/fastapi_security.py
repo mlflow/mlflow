@@ -20,9 +20,9 @@ from mlflow.server.security_utils import (
     is_allowed_host_header,
     is_api_endpoint,
     is_health_endpoint,
+    is_notebook_trace_renderer_asset,
     should_block_cors_request,
 )
-from mlflow.tracing.constant import TRACE_RENDERER_ASSET_PATH
 
 _logger = logging.getLogger(__name__)
 
@@ -77,8 +77,7 @@ class SecurityHeadersMiddleware:
                 headers[b"x-content-type-options"] = b"nosniff"
 
                 # Skip X-Frame-Options for notebook renderer to allow iframe embedding in notebooks
-                path = scope.get("path", "")
-                is_notebook_renderer = path.startswith(TRACE_RENDERER_ASSET_PATH)
+                is_notebook_renderer = is_notebook_trace_renderer_asset(scope.get("path", ""))
 
                 if (
                     self.x_frame_options

@@ -481,6 +481,69 @@ def test_create_assessment_with_overrides(store_and_trace_info):
     assert retrieved_original.value == "poor"
 
 
+def test_create_expectation_with_rationale_and_overrides(store_and_trace_info):
+    store, trace_info = store_and_trace_info
+
+    original = store.create_assessment(
+        Expectation(
+            trace_id=trace_info.request_id,
+            name="should_escalate",
+            value="yes",
+            rationale="Asked for a human twice.",
+        )
+    )
+    override = store.create_assessment(
+        Expectation(
+            trace_id=trace_info.request_id,
+            name="should_escalate",
+            value="no",
+            rationale="Changed my mind.",
+            overrides=original.assessment_id,
+        )
+    )
+
+    retrieved_override = store.get_assessment(trace_info.request_id, override.assessment_id)
+    assert retrieved_override.rationale == "Changed my mind."
+    assert retrieved_override.overrides == original.assessment_id
+    assert retrieved_override.valid is True
+
+    retrieved_original = store.get_assessment(trace_info.request_id, original.assessment_id)
+    assert retrieved_original.rationale == "Asked for a human twice."
+    assert retrieved_original.valid is False
+
+
+def test_update_expectation_preserves_and_replaces_rationale(store_and_trace_info):
+    store, trace_info = store_and_trace_info
+
+    created = store.create_assessment(
+        Expectation(
+            trace_id=trace_info.request_id,
+            name="should_escalate",
+            value="yes",
+            rationale="Asked for a human twice.",
+        )
+    )
+
+    updated = store.update_assessment(
+        trace_id=trace_info.request_id,
+        assessment_id=created.assessment_id,
+        expectation=ExpectationValue(value="no"),
+    )
+    assert updated.rationale == "Asked for a human twice."
+    retrieved = store.get_assessment(trace_info.request_id, created.assessment_id)
+    assert retrieved.value == "no"
+    assert retrieved.rationale == "Asked for a human twice."
+
+    updated = store.update_assessment(
+        trace_id=trace_info.request_id,
+        assessment_id=created.assessment_id,
+        rationale="Changed my mind.",
+    )
+    assert updated.rationale == "Changed my mind."
+    retrieved = store.get_assessment(trace_info.request_id, created.assessment_id)
+    assert retrieved.rationale == "Changed my mind."
+
+
 def test_create_assessment_override_nonexistent(store_and_trace_info):
     store, trace_info = store_and_trace_info
 
@@ -894,3 +957,82 @@ def test_start_trace_rejects_assessment_from_another_trace(store):
 
     kept = store.get_assessment("tr-victim", victim.assessment_id)
     assert kept.value == "good"
+
+
+@pytest.mark.parametrize(
+    "assessment_id",
+    [
+        "",
+        "../../../workspaces/other",
+        "a-1/other",
+        "a-1\\other",
+        ".",
+        "..",
+        "a-1?x=1",
+        "a-1#x",
+        "a-1%2F",
+        "a-1\nx",
+    ],
+)
+def test_create_assessment_rejects_assessment_id_outside_one_path_segment(
+    store_and_trace_info, assessment_id
+):
+    store, trace_info = store_and_trace_info
+    feedback = Feedback(
+        trace_id=trace_info.request_id,
+        name="correctness",
+        value=True,
+        source=AssessmentSource(source_type=AssessmentSourceType.HUMAN, source_id="user1"),
+    )
+    feedback.assessment_id = assessment_id
+
+    with pytest.raises(MlflowException, match="assessment_id") as e:
+        store.create_assessment(feedback)
+    assert e.value.error_code == "INVALID_PARAMETER_VALUE"
+    assert store.get_trace_info(trace_info.request_id).assessments == []
+
+
+@pytest.mark.parametrize(
+    "assessment_id", ["a-0123456789abcdef", "my_assessment.v1", "...", "a-1.", ".. "]
+)
+def test_create_assessment_accepts_client_assessment_id(store_and_trace_info, assessment_id):
+    store, trace_info = store_and_trace_info
+    feedback = Feedback(
+        trace_id=trace_info.request_id,
+        name="correctness",
+        value=True,
+        source=AssessmentSource(source_type=AssessmentSourceType.HUMAN, source_id="user1"),
+    )
+    feedback.assessment_id = assessment_id
+
+    created = store.create_assessment(feedback)
+
+    assert created.assessment_id == assessment_id
+    assert store.get_assessment(trace_info.request_id, assessment_id).name == "correctness"
+
+
+@pytest.mark.parametrize("assessment_id", ["", "../../../workspaces/other"])
+def test_start_trace_rejects_assessment_id_outside_one_path_segment(store, assessment_id):
+    exp_id = store.create_experiment("test_start_trace_assessment_id")
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    feedback = Feedback(
+        name="correctness",
+        value=True,
+        source=AssessmentSource(source_type=AssessmentSourceType.HUMAN, source_id="user1"),
+    )
+    feedback.assessment_id = assessment_id
+
+    with pytest.raises(MlflowException, match="assessment_id") as e:
+        store.start_trace(
+            TraceInfo(
+                trace_id=trace_id,
+                trace_location=trace_location.TraceLocation.from_experiment_id(exp_id),
+                request_time=get_current_time_millis(),
+                execution_duration=0,
+                state=TraceState.OK,
+                assessments=[feedback],
+            )
+        )
+    assert e.value.error_code == "INVALID_PARAMETER_VALUE"
+    with pytest.raises(MlflowException, match="not found"):
+        store.get_trace_info(trace_id)

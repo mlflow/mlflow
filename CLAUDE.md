@@ -170,6 +170,11 @@ later. When in doubt, split.
 
 Use [gh-stack](https://github.com/github/gh-stack) to manage stacked pull requests.
 
+### PR Artifacts
+
+Use [gh-pr-artifact](https://github.com/github/gh-pr-artifact) to publish Markdown or HTML reports
+to a pull request (e.g., `gh pr-artifact publish 123 report.md`).
+
 ### Creating Pull Requests
 
 - Follow the instructions at the top of [the PR template](./.github/pull_request_template.md) carefully.
@@ -182,6 +187,10 @@ Use [gh-stack](https://github.com/github/gh-stack) to manage stacked pull reques
   EOF
   )"
   ```
+
+### Addressing Review Comments
+
+Resolve review threads with a concise reply when no further discussion or action is needed.
 
 ### Checking CI Status
 
@@ -197,6 +206,13 @@ gh run view <run-id>
 # Watch a run in progress
 gh run watch
 ```
+
+### Approving Workflows on External PRs
+
+External PR workflows require maintainer approval. Check for `action_required` runs
+when a PR opens or reopens, after reviews, and after every push.
+Review the changes, then approve each run with `gh api -X POST repos/mlflow/mlflow/actions/runs/<run-id>/approve`.
+If approval returns HTTP 403, try `gh run rerun <run-id> -R mlflow/mlflow`.
 
 ## Pre-commit Hooks
 

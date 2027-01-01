@@ -5,6 +5,7 @@ from __future__ import annotations
 import abc
 import contextlib
 import logging
+import re
 import threading
 import time
 from concurrent.futures import CancelledError
@@ -14,6 +15,9 @@ if TYPE_CHECKING:
     from mlflow.genai.scorers.base import Scorer
 
 _logger = logging.getLogger(__name__)
+
+# Match "429" only as a standalone number so IDs like "14291" are not treated as throttles.
+_HTTP_429_PATTERN = re.compile(r"(?<!\d)429(?!\d)")
 
 
 @contextlib.contextmanager
@@ -67,7 +71,7 @@ def is_rate_limit_error(exc: BaseException) -> bool:
 
     # 3. Fallback: string matching
     exc_str = str(exc).lower()
-    if "429" in exc_str or "rate limit" in exc_str:
+    if _HTTP_429_PATTERN.search(exc_str) or "rate limit" in exc_str:
         return True
 
     return False

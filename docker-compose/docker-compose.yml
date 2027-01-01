@@ -14,7 +14,7 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     ports:
-      - ${PGPORT}:${PGPORT}
+      - "127.0.0.1:${PGPORT}:${PGPORT}"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB} -p ${PGPORT}"]
       interval: 5s
@@ -32,8 +32,8 @@ services:
       RUSTFS_SECRET_KEY: ${AWS_SECRET_ACCESS_KEY:-s3admin}
       RUSTFS_CONSOLE_ENABLE: ${RUSTFS_CONSOLE_ENABLE:-true}
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
     volumes:
       - storage-data:/data
     restart: unless-stopped
@@ -107,7 +107,7 @@ services:
           --host "${MLFLOW_HOST}" \
           --port "${MLFLOW_PORT}"
     ports:
-      - "${MLFLOW_PORT}:${MLFLOW_PORT}"
+      - "127.0.0.1:${MLFLOW_PORT}:${MLFLOW_PORT}"
     healthcheck:
       test:
         [

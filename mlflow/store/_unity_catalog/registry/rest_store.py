@@ -164,6 +164,7 @@ from mlflow.utils.databricks_utils import (
     get_databricks_host_creds,
     is_databricks_uri,
 )
+from mlflow.utils.file_utils import create_tmp_dir, local_file_uri_to_path
 from mlflow.utils.mlflow_tags import (
     MLFLOW_DATABRICKS_JOB_ID,
     MLFLOW_DATABRICKS_JOB_RUN_ID,
@@ -178,7 +179,7 @@ from mlflow.utils.rest_utils import (
     http_request,
     verify_rest_response,
 )
-from mlflow.utils.uri import is_fuse_or_uc_volumes_uri
+from mlflow.utils.uri import is_file_uri, is_fuse_or_uc_volumes_uri, is_models_uri
 
 _TRACKING_METHOD_TO_INFO = extract_api_info_for_service(MlflowService, _REST_API_PATH_PREFIX)
 _METHOD_TO_INFO = {
@@ -903,11 +904,17 @@ class UcModelRegistryStore(BaseRestStore):
         if local_model_path is not None:
             yield local_model_path
         else:
+            # A `models:/` source can resolve to artifacts on the local filesystem, which
+            # download_artifacts() returns in place unless `dst_path` is specified. Always copy
+            # them, so that the cleanup below never removes the original files.
+            dst_path = create_tmp_dir() if is_models_uri(source) else None
             try:
                 local_model_dir = mlflow.artifacts.download_artifacts(
-                    artifact_uri=source, tracking_uri=self.tracking_uri
+                    artifact_uri=source, dst_path=dst_path, tracking_uri=self.tracking_uri
                 )
             except Exception as e:
+                if dst_path is not None:
+                    shutil.rmtree(dst_path, ignore_errors=True)
                 raise MlflowException(
                     f"Unable to download model artifacts from source artifact location "
                     f"'{source}' in order to upload them to Unity Catalog. Please ensure "
@@ -919,12 +926,18 @@ class UcModelRegistryStore(BaseRestStore):
             finally:
                 # Clean up temporary model directory at end of block. We assume a temporary
                 # model directory was created if the `source` is not a local path
-                # (must be downloaded from remote to a temporary directory) and
+                # or `file:` URI (must be downloaded from remote to a temporary directory) and
                 # `local_model_dir` is not a FUSE-mounted path. The check for FUSE-mounted
                 # paths is important as mlflow.artifacts.download_artifacts() can return
                 # a FUSE mounted path equivalent to the (remote) source path in some cases,
                 # e.g. return /dbfs/some/path for source dbfs:/some/path.
-                if not os.path.exists(source) and not is_fuse_or_uc_volumes_uri(local_model_dir):
+                is_local_source = os.path.exists(source) or (
+                    is_file_uri(source) and os.path.exists(local_file_uri_to_path(source))
+                )
+                if dst_path is not None:
+                    # `local_model_dir` can be a subdirectory of `dst_path`
+                    shutil.rmtree(dst_path)
+                elif not is_local_source and not is_fuse_or_uc_volumes_uri(local_model_dir):
                     shutil.rmtree(local_model_dir)
 
     def _get_logged_model_from_model_id(self, model_id) -> LoggedModel | None:

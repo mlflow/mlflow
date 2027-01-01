@@ -522,6 +522,21 @@
       },
       "last_updated_at": "2026-11-18"
     },
+    "qwen/qwen4-35b-a3b": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 1048576
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-16"
+    },
     "snowflake/arctic-embed-l": {
       "mode": "embedding",
       "capabilities": {

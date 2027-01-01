@@ -138,7 +138,6 @@ def test_decisions_refusal_and_malformed_answers_fail(monkeypatch, answer, error
     [
         ({"model_api": "unknown"}, "model_api must"),
         ({"model_api": ""}, "model_api must"),
-        ({"model_api": "responses"}, "model_api must"),
         ({"model_api": "decisions", "feedback_value_type": str}, "require"),
         ({"model_api": "decisions", "feedback_value_type": Literal[1, 2]}, "string"),
         ({"model_api": "decisions", "inference_params": {"temperature": 0}}, "inference"),

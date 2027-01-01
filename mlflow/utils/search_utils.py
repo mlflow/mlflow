@@ -57,12 +57,15 @@ def _convert_like_pattern_to_regex(pattern: str, flags: int = 0):
     regex = re.escape(pattern)
     regex = regex.replace("%", ".*").replace("_", ".")
 
+    # SQL LIKE wildcards match any character, including newlines, and a pattern must match the
+    # whole string. `re.DOTALL` lets `.` match newlines, and `\Z` (unlike `$`) does not match
+    # before a trailing newline.
     if not pattern.startswith("%"):
-        regex = "^" + regex
+        regex = r"\A" + regex
     if not pattern.endswith("%"):
-        regex = regex + "$"
+        regex = regex + r"\Z"
 
-    return re.compile(regex, flags)
+    return re.compile(regex, flags | re.DOTALL)
 
 
 def _like(string, pattern):
@@ -1102,7 +1105,7 @@ class SearchUtils:
     def _parse_list_from_sql_token(cls, token):
         try:
             parsed = ast.literal_eval(token.value)
-        except SyntaxError as e:
+        except (SyntaxError, ValueError) as e:
             raise MlflowException(
                 "While parsing a list in the query,"
                 " expected a non-empty list of string values, but got ill-formed list.",
@@ -1771,7 +1774,10 @@ class SearchTraceUtils(SearchUtils):
     Utility class for searching traces.
     """
 
+    TRACE_PREVIEW_ATTRIBUTES = {"request": "request_preview", "response": "response_preview"}
+
     VALID_SEARCH_ATTRIBUTE_KEYS = {
+        *TRACE_PREVIEW_ATTRIBUTES,
         "request_id",
         "timestamp",
         "timestamp_ms",
@@ -1812,7 +1818,19 @@ class SearchTraceUtils(SearchUtils):
         "end_time",
     }
 
-    VALID_TAG_COMPARATORS = {"!=", "=", "LIKE", "ILIKE", "RLIKE", "IS NULL", "IS NOT NULL"}
+    # IN / NOT IN are accepted only for the tag-backed trace name (`attributes.name`); see
+    # `parse_search_filter_for_search_traces`.
+    VALID_TAG_COMPARATORS = {
+        "!=",
+        "=",
+        "LIKE",
+        "ILIKE",
+        "RLIKE",
+        "IS NULL",
+        "IS NOT NULL",
+        "IN",
+        "NOT IN",
+    }
     VALID_STRING_ATTRIBUTE_COMPARATORS = {"!=", "=", "IN", "NOT IN", "LIKE", "ILIKE", "RLIKE"}
     VALID_SPAN_ATTRIBUTE_COMPARATORS = {"!=", "=", "IN", "NOT IN", "LIKE", "ILIKE", "RLIKE"}
     # The SQL store matches `span.attributes.<key>` against the serialized span content,
@@ -1820,6 +1838,10 @@ class SearchTraceUtils(SearchUtils):
     VALID_SPAN_CUSTOM_ATTRIBUTE_COMPARATORS = {"LIKE", "ILIKE", "RLIKE"}
     VALID_METADATA_COMPARATORS = {"!=", "=", "LIKE", "ILIKE", "RLIKE", "IS NULL", "IS NOT NULL"}
     NUMERIC_ASSESSMENT_COMPARATORS = {">", ">=", "<", "<="}
+    _JSON_NUMBER_PATTERN = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
+    # Below this magnitude every integer has its own double. From here on, different integers share
+    # one, so a numeric comparison can no longer tell them apart.
+    _MAX_EXACT_FLOAT_INTEGER = 2**53
     VALID_ASSESSMENT_COMPARATORS = {
         "!=",
         "=",
@@ -1901,6 +1923,15 @@ class SearchTraceUtils(SearchUtils):
         if not filter_string:
             return traces
         parsed = cls.parse_search_filter_for_search_traces(filter_string)
+        if any(
+            clause["type"] == cls._ATTRIBUTE_IDENTIFIER
+            and clause["key"] in cls.TRACE_PREVIEW_ATTRIBUTES.values()
+            and clause["comparator"].upper() == "RLIKE"
+            for clause in parsed
+        ):
+            raise MlflowException.invalid_parameter_value(
+                "RLIKE filters on trace request and response require a SQL-backed tracking store."
+            )
 
         def trace_matches(trace):
             return all(cls._does_trace_match_clause(trace, s) for s in parsed)
@@ -1965,8 +1996,21 @@ class SearchTraceUtils(SearchUtils):
 
     @classmethod
     def parse_search_filter_for_search_traces(cls, filter_string):
-        parsed = cls.parse_search_filter(filter_string)
-        return [cls._replace_key_to_tag_or_metadata(p) for p in parsed]
+        parsed = [
+            cls._replace_key_to_tag_or_metadata(p) for p in cls.parse_search_filter(filter_string)
+        ]
+        for p in parsed:
+            if (
+                p["type"] == cls._TAG_IDENTIFIER
+                and p["comparator"].upper() in ("IN", "NOT IN")
+                and p["key"] != TraceTagKey.TRACE_NAME
+            ):
+                raise MlflowException(
+                    f"Invalid comparator '{p['comparator']}' for tag '{p['key']}'. "
+                    f"Tags support {sorted(cls.VALID_TAG_COMPARATORS - {'IN', 'NOT IN'})}.",
+                    error_code=INVALID_PARAMETER_VALUE,
+                )
+        return parsed
 
     @classmethod
     def _replace_key_to_tag_or_metadata(cls, parsed: dict[str, Any]):
@@ -1987,6 +2031,8 @@ class SearchTraceUtils(SearchUtils):
         elif key in cls.SEARCH_KEY_TO_SPAN:
             parsed["type"] = cls._SPAN_IDENTIFIER
             parsed["key"] = cls.SEARCH_KEY_TO_SPAN[key]
+        elif key in cls.TRACE_PREVIEW_ATTRIBUTES and parsed["type"] == cls._ATTRIBUTE_IDENTIFIER:
+            parsed["key"] = cls.TRACE_PREVIEW_ATTRIBUTES[key]
         elif key in cls.SEARCH_KEY_TO_ATTRIBUTE:
             parsed["key"] = cls.SEARCH_KEY_TO_ATTRIBUTE[key]
         return parsed
@@ -2081,6 +2127,17 @@ class SearchTraceUtils(SearchUtils):
                 )
             return True
         return False
+
+    @classmethod
+    def _parse_assessment_number(cls, value: str) -> float | None:
+        """
+        Returns the number that ``value`` spells in JSON, or ``None`` if it isn't a number that
+        assessment values can be compared against numerically.
+        """
+        if not cls._JSON_NUMBER_PATTERN.fullmatch(value):
+            return None
+        number = float(value)
+        return number if abs(number) < cls._MAX_EXACT_FLOAT_INTEGER else None
 
     @staticmethod
     def _get_sql_json_comparison_func(
@@ -2239,8 +2296,12 @@ class SearchTraceUtils(SearchUtils):
     def _get_value(cls, identifier_type, key, token):
         if identifier_type == cls._TAG_IDENTIFIER:
             if token.ttype in cls.STRING_VALUE_TYPES or isinstance(token, Identifier):
+                if key == TraceTagKey.TRACE_NAME:
+                    return cls._parse_trace_filter_literal(token.value)
                 return cls._strip_quotes(token.value, expect_quoted_value=True)
             elif isinstance(token, Parenthesis):
+                if key == TraceTagKey.TRACE_NAME:
+                    return cls._parse_trace_filter_literal_list(token)
                 return cls._parse_attribute_lists(token)
             raise MlflowException(
                 "Expected a quoted string value for "
@@ -2249,7 +2310,10 @@ class SearchTraceUtils(SearchUtils):
                 error_code=INVALID_PARAMETER_VALUE,
             )
         elif identifier_type == cls._ATTRIBUTE_IDENTIFIER:
+            is_trace_name = cls.SEARCH_KEY_TO_TAG.get(key.lower()) == TraceTagKey.TRACE_NAME
             if token.ttype in cls.STRING_VALUE_TYPES or isinstance(token, Identifier):
+                if is_trace_name or key in cls.TRACE_PREVIEW_ATTRIBUTES:
+                    return cls._parse_trace_filter_literal(token.value)
                 return cls._strip_quotes(token.value, expect_quoted_value=True)
             elif isinstance(token, Parenthesis):
                 if key not in cls.SUPPORT_IN_COMPARISON_ATTRIBUTE_KEYS:
@@ -2258,6 +2322,8 @@ class SearchTraceUtils(SearchUtils):
                         "supports comparison with a list of quoted string values.",
                         error_code=INVALID_PARAMETER_VALUE,
                     )
+                if is_trace_name:
+                    return cls._parse_trace_filter_literal_list(token)
                 return cls._parse_attribute_lists(token)
             elif token.ttype in cls.NUMERIC_VALUE_TYPES:
                 if key not in cls.NUMERIC_ATTRIBUTES:
@@ -2289,19 +2355,11 @@ class SearchTraceUtils(SearchUtils):
         elif identifier_type == cls._SPAN_IDENTIFIER:
             if token.ttype in cls.STRING_VALUE_TYPES or isinstance(token, Identifier):
                 if key in {"name", "type"}:
-                    return cls._parse_span_filter_literal(token.value)
+                    return cls._parse_trace_filter_literal(token.value)
                 return cls._strip_quotes(token.value, expect_quoted_value=True)
             elif isinstance(token, Parenthesis):
                 if key in {"name", "type"}:
-                    # Normalize SQL literals before the existing Python-literal list validator.
-                    value = "".join(
-                        repr(cls._parse_span_filter_literal(item.value))
-                        if item.ttype
-                        in (TokenType.Literal.String.Single, TokenType.Literal.String.Symbol)
-                        else item.value
-                        for item in token.flatten()
-                    )
-                    token = Token(token.ttype, value)
+                    return cls._parse_trace_filter_literal_list(token)
                 return cls._parse_attribute_lists(token)
             else:
                 raise MlflowException(
@@ -2344,9 +2402,20 @@ class SearchTraceUtils(SearchUtils):
             )
 
     @classmethod
-    def _parse_span_filter_literal(cls, literal):
+    def _parse_trace_filter_literal(cls, literal):
         value = cls._strip_quotes(literal, expect_quoted_value=True)
         return value.replace("''", "'") if literal.startswith("'") else value
+
+    @classmethod
+    def _parse_trace_filter_literal_list(cls, token):
+        # Decode SQL strings before passing them to the Python-literal list validator.
+        value = "".join(
+            repr(cls._parse_trace_filter_literal(item.value))
+            if item.ttype in (TokenType.Literal.String.Single, TokenType.Literal.String.Symbol)
+            else item.value
+            for item in token.flatten()
+        )
+        return cls._parse_attribute_lists(Token(token.ttype, value))
 
     @classmethod
     def _parse_attribute_lists(cls, token):
@@ -2624,7 +2693,7 @@ class SearchEvaluationDatasetsUtils(SearchUtils):
             return {"type": "attribute", "key": key}
         else:
             if tokens[0] == "tags":
-                key = tokens[1]
+                key = cls._trim_backticks(cls._strip_quotes(tokens[1]))
                 return {"type": "tag", "key": key}
             else:
                 raise MlflowException.invalid_parameter_value(
@@ -2668,9 +2737,59 @@ class SearchLoggedModelsUtils(SearchUtils):
         "status",
         "source_run_id",
     } | NUMERIC_ATTRIBUTES
-    VALID_TAG_COMPARATORS = {"!=", "=", "LIKE", "ILIKE"}
-    VALID_PARAM_COMPARATORS = {"!=", "=", "LIKE", "ILIKE"}
+    VALID_TAG_COMPARATORS = {"!=", "=", "LIKE", "ILIKE", "IN", "NOT IN"}
+    VALID_PARAM_COMPARATORS = {"!=", "=", "LIKE", "ILIKE", "IN", "NOT IN"}
     VALID_ORDER_BY_ATTRIBUTE_KEYS = VALID_SEARCH_ATTRIBUTE_KEYS
+    ATTRIBUTE_ALIASES = {
+        "creation_time": "creation_timestamp",
+    }
+
+    @classmethod
+    def _get_latest_metric_value(
+        cls,
+        metrics: list[Metric],
+        key: str,
+        datasets: list[dict[str, Any]] | None = None,
+    ) -> float | None:
+        # `model.metrics` has the full history for each key. Pick the latest entry the same way as
+        # `_get_latest_logged_model_metrics_subquery` in the SQLAlchemy store.
+        latest_metric = max(
+            (
+                metric
+                for metric in metrics
+                if metric.key == key
+                and (
+                    not datasets
+                    or any(cls._is_metric_on_dataset(metric, dataset) for dataset in datasets)
+                )
+            ),
+            key=lambda metric: (
+                metric.step,
+                metric.timestamp,
+                # NaN compares false with everything, so `max` would depend on the logging order.
+                0 if math.isnan(metric.value) else metric.value,
+            ),
+            default=None,
+        )
+        return latest_metric.value if latest_metric else None
+
+    @classmethod
+    def _get_value(cls, identifier_type, key, token):
+        if identifier_type in (cls._PARAM_IDENTIFIER, cls._TAG_IDENTIFIER) and isinstance(
+            token, Parenthesis
+        ):
+            return cls._parse_list_from_sql_token(token)
+        return super()._get_value(identifier_type, key, token)
+
+    @classmethod
+    def _get_comparison(cls, comparison):
+        comp = super()._get_comparison(comparison)
+        if isinstance(comp["value"], tuple) and comp["comparator"].upper() not in ("IN", "NOT IN"):
+            raise MlflowException.invalid_parameter_value(
+                f"List values for {comp['type']} '{comp['key']}' are only supported with the "
+                f"IN and NOT IN comparators, got '{comp['comparator']}'."
+            )
+        return comp
 
     @classmethod
     def _does_logged_model_match_clause(
@@ -2687,21 +2806,14 @@ class SearchLoggedModelsUtils(SearchUtils):
         key = SearchUtils.translate_key_alias(key)
 
         if cls.is_metric(key_type, comparator):
-            matching_metrics = [metric for metric in model.metrics if metric.key == key]
-            if datasets:
-                matching_metrics = [
-                    metric
-                    for metric in matching_metrics
-                    if any(cls._is_metric_on_dataset(metric, dataset) for dataset in datasets)
-                ]
-            lhs = matching_metrics[0].value if matching_metrics else None
+            lhs = cls._get_latest_metric_value(model.metrics, key, datasets)
             value = float(value)
         elif cls.is_param(key_type, comparator):
             lhs = model.params.get(key, None)
         elif cls.is_tag(key_type, comparator):
             lhs = model.tags.get(key, None)
         elif cls.is_numeric_attribute(key_type, key, comparator):
-            lhs = getattr(model, key)
+            lhs = getattr(model, cls.ATTRIBUTE_ALIASES.get(key, key))
             if isinstance(value, str):
                 value = int(value)
         elif hasattr(model, key):
@@ -2792,11 +2904,11 @@ class SearchLoggedModelsUtils(SearchUtils):
                 "`dataset_digest` can only be specified if `dataset_name` is also specified."
             )
 
-        aliases = {
-            "creation_time": "creation_timestamp",
-        }
         return cls.OrderBy(
-            aliases.get(field_name, field_name), ascending, dataset_name, dataset_digest
+            cls.ATTRIBUTE_ALIASES.get(field_name, field_name),
+            ascending,
+            dataset_name,
+            dataset_digest,
         )
 
     @classmethod
@@ -2804,21 +2916,23 @@ class SearchLoggedModelsUtils(SearchUtils):
         cls,
         model: LoggedModel,
         order_by: OrderBy,
+        datasets: list[dict[str, Any]] | None = None,
     ):
         if "." in order_by.field_name:
             metric_key = order_by.field_name.split(".", 1)[1]
-            filtered_metrics = sorted(
+            latest_metric_value = cls._get_latest_metric_value(
                 [
                     m
                     for m in model.metrics
-                    if m.key == metric_key
-                    and (not order_by.dataset_name or m.dataset_name == order_by.dataset_name)
+                    if (not order_by.dataset_name or m.dataset_name == order_by.dataset_name)
                     and (not order_by.dataset_digest or m.dataset_digest == order_by.dataset_digest)
                 ],
-                key=lambda metric: metric.timestamp,
-                reverse=True,
+                metric_key,
+                datasets,
             )
-            latest_metric_value = None if len(filtered_metrics) == 0 else filtered_metrics[0].value
+            # The SQL store saves NaN as NULL, so sort NaN last like a missing metric.
+            if latest_metric_value is not None and math.isnan(latest_metric_value):
+                latest_metric_value = None
             return (
                 _LoggedModelMetricComp(latest_metric_value)
                 if order_by.ascending
@@ -2829,7 +2943,11 @@ class SearchLoggedModelsUtils(SearchUtils):
         return value if order_by.ascending else _Reversor(value)
 
     @classmethod
-    def _get_sort_key(cls, order_by_list: list[dict[str, Any]] | None):
+    def _get_sort_key(
+        cls,
+        order_by_list: list[dict[str, Any]] | None,
+        datasets: list[dict[str, Any]] | None = None,
+    ):
         parsed_order_by = list(map(cls.parse_order_by_for_logged_models, order_by_list or []))
 
         # Add a tie-breaker
@@ -2839,13 +2957,13 @@ class SearchLoggedModelsUtils(SearchUtils):
             parsed_order_by.append(cls.OrderBy("model_id"))
 
         return lambda logged_model: tuple(
-            cls._apply_reversor_for_logged_model(logged_model, order_by)
+            cls._apply_reversor_for_logged_model(logged_model, order_by, datasets)
             for order_by in parsed_order_by
         )
 
     @classmethod
-    def sort(cls, models, order_by_list):
-        return sorted(models, key=cls._get_sort_key(order_by_list))
+    def sort(cls, models, order_by_list, datasets: list[dict[str, Any]] | None = None):
+        return sorted(models, key=cls._get_sort_key(order_by_list, datasets))
 
 
 class _LoggedModelMetricComp:
@@ -2896,6 +3014,10 @@ class SearchLoggedModelsPaginationToken:
         filter_string: str | None,
         order_by: list[dict[str, Any]] | None,
     ) -> None:
+        # `decode` turns an empty filter string or order-by list into None, so normalize the
+        # request the same way; otherwise `""` and `[]` never match their own page token.
+        filter_string = filter_string or None
+        order_by = order_by or None
         if self.experiment_ids != experiment_ids:
             raise MlflowException.invalid_parameter_value(
                 f"Experiment IDs in the page token do not match the requested experiment IDs. "

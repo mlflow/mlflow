@@ -248,8 +248,9 @@ def _get_span_type(instance) -> str:
             return SpanType.AGENT
         elif isinstance(instance, LLM):
             return SpanType.LLM
-        elif isinstance(instance, Flow):
-            return SpanType.CHAIN
+        elif isinstance(instance, crewai.Knowledge):
+            return SpanType.RETRIEVER
+
         CREWAI_VERSION = Version(crewai.__version__)
         # crewai 1.14.5 renamed base_agent_executor_mixin.CrewAgentExecutorMixin to
         # base_agent_executor.BaseAgentExecutor
@@ -262,23 +263,15 @@ def _get_span_type(instance) -> str:
         if isinstance(instance, executor_cls):
             return SpanType.MEMORY
 
-        # Knowledge and Memory are not available before 0.83.0
-        if CREWAI_VERSION >= Version("0.83.0"):
-            memory_classes = (
+        if CREWAI_VERSION < Version("1.10.0") and isinstance(
+            instance,
+            (
                 crewai.memory.ShortTermMemory,
                 crewai.memory.LongTermMemory,
                 crewai.memory.EntityMemory,
-            )
-            # UserMemory was removed in 0.157.0:
-            # https://github.com/crewAIInc/crewAI/pull/3225
-            if CREWAI_VERSION < Version("0.157.0"):
-                memory_classes = (*memory_classes, crewai.memory.UserMemory)
-
-            if isinstance(instance, memory_classes):
-                return SpanType.MEMORY
-
-            if isinstance(instance, crewai.Knowledge):
-                return SpanType.RETRIEVER
+            ),
+        ):
+            return SpanType.MEMORY
     except AttributeError as e:
         _logger.warning("An exception happens when resolving the span type. Exception: %s", e)
 
@@ -381,11 +374,10 @@ def _set_span_attributes(span: LiveSpan, instance):
                 if value is not None:
                     _set_sanitized_attribute(span, key, value)
 
-        elif Version(crewai.__version__) >= Version("0.83.0"):
-            if isinstance(instance, crewai.Knowledge):
-                for key, value in instance.__dict__.items():
-                    if value is not None and key != "storage":
-                        _set_sanitized_attribute(span, key, value)
+        elif isinstance(instance, crewai.Knowledge):
+            for key, value in instance.__dict__.items():
+                if value is not None and key != "storage":
+                    _set_sanitized_attribute(span, key, value)
 
     except AttributeError as e:
         _logger.warning("An exception happens when saving span attributes. Exception: %s", e)

@@ -74,16 +74,15 @@ module.exports = async ({ github, context, core }) => {
   if (!isAgentBotPr && ["mlflow-app[bot]", "dependabot[bot]"].includes(authorLogin)) {
     return;
   }
-  // Release PRs (e.g. version bumps) are filed by org members from `release/*` branches
-  // and don't need a maintainer approval.
-  if (
-    ["MEMBER", "OWNER"].includes(pr?.author_association) &&
-    pr?.head?.ref?.startsWith("release/")
-  ) {
+
+  const maintainers = await getMaintainers({ github, context });
+  // Release PRs (e.g. version bumps) are filed by maintainers from `release/*` branches
+  // and don't need a maintainer approval. Check the repository role instead of
+  // `author_association`, which is `COLLABORATOR` for a private org member.
+  if (maintainers.includes(authorLogin) && pr?.head?.ref?.startsWith("release/")) {
     return;
   }
 
-  const maintainers = await getMaintainers({ github, context });
   const reviews = await github.paginate(github.rest.pulls.listReviews, {
     owner: context.repo.owner,
     repo: context.repo.repo,

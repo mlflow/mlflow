@@ -8,6 +8,7 @@ cwd=$(echo "$input" | jq -r '.workspace.current_dir')
 dir=$(basename "$cwd")
 model=$(echo "$input" | jq -r '.model.display_name // empty')
 model=${model% (1M context)}
+effort=$(echo "$input" | jq -r '.effort.level // empty')
 
 cd "$cwd" 2>/dev/null || cd /
 branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
@@ -24,7 +25,7 @@ five=$(echo "$input" | jq -r '.rate_limits.five_hour.used_percentage // empty')
 
 output="$dir"
 [ -n "$branch" ] && output="$output ($branch$dirty)"
-[ -n "$model" ] && output="$output | $model"
+[ -n "$model" ] && output="$output | $model${effort:+ ($effort)}"
 [ -n "$used" ] && output="$output | ctx $(printf "%.0f" "$used")%"
 [ -n "$five" ] && output="$output | 5h $(printf "%.0f" "$five")%"
 

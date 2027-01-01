@@ -12,6 +12,7 @@ from mlflow.server.security_utils import (
     is_allowed_host_header,
     is_api_endpoint,
     is_health_endpoint,
+    is_notebook_trace_renderer_asset,
 )
 
 
@@ -217,6 +218,84 @@ def test_notebook_trace_renderer_skips_x_frame_options(monkeypatch: pytest.Monke
     response = client.get("/static-files/other-page.html")
     assert response.status_code == 200
     assert response.headers.get("X-Frame-Options") == "DENY"
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("/static-files/lib/notebook-trace-renderer/index.html", True),
+        ("/static-files/lib/notebook-trace-renderer/js/main.abc123.js", True),
+        ("/static-files/lib/notebook-trace-renderer", False),
+        ("/static-files/lib/notebook-trace-renderer/", False),
+        ("/static-files/lib/notebook-trace-renderer-other/index.html", False),
+        ("/static-files/index.html", False),
+        ("/static-files/lib/notebook-trace-renderer/../../index.html", False),
+        ("/static-files/lib/notebook-trace-renderer/./index.html", False),
+        ("/static-files/lib/notebook-trace-renderer//index.html", False),
+        ("/static-files/lib/notebook-trace-renderer/..", False),
+        ("/static-files/lib/notebook-trace-renderer/%2e%2e/%2e%2e/index.html", False),
+        ("/static-files/lib/notebook-trace-renderer/..%2f..%2findex.html", False),
+        ("/static-files/lib/notebook-trace-renderer/..\\..\\index.html", False),
+        ("/prefix/static-files/lib/notebook-trace-renderer/index.html", False),
+    ],
+)
+def test_is_notebook_trace_renderer_asset(path, expected):
+    assert is_notebook_trace_renderer_asset(path) == expected
+
+
+# Request paths as sent on the wire. The server decodes them once before the security
+# middleware sees them, so encoded separators and dot segments turn into traversal.
+_RENDERER_FRAMING_CASES = [
+    ("/static-files/lib/notebook-trace-renderer/index.html", False),
+    ("/static-files/lib/notebook-trace-renderer/js/main.js", False),
+    ("/static-files/index.html", True),
+    ("/static-files%2flib%2fnotebook-trace-renderer%2f..%2f..%2findex.html", True),
+    ("/static-files%2Flib%2Fnotebook-trace-renderer%2F..%2F..%2Findex.html", True),
+    ("/static-files/lib/notebook-trace-renderer/..%2f..%2findex.html", True),
+    ("/static-files/lib/notebook-trace-renderer/%2e%2e/%2e%2e/index.html", True),
+    ("/static-files/lib/notebook-trace-renderer/%252e%252e%252findex.html", True),
+    ("/static-files/lib/notebook-trace-renderer/..%5c..%5cindex.html", True),
+    ("/static-files/lib/notebook-trace-renderer/%2f%2findex.html", True),
+    ("/static-files/lib/notebook-trace-renderer-other%2f..%2f..%2findex.html", True),
+]
+
+
+@pytest.mark.parametrize(("request_path", "expect_header"), _RENDERER_FRAMING_CASES)
+def test_flask_x_frame_options_exemption_requires_canonical_renderer_path(
+    request_path, expect_header, monkeypatch: pytest.MonkeyPatch
+):
+    app = Flask(__name__)
+
+    @app.route("/static-files/<path:path>")
+    def static_files(path):
+        return "OK"
+
+    monkeypatch.setenv("MLFLOW_SERVER_X_FRAME_OPTIONS", "DENY")
+    security.init_security_middleware(app)
+
+    response = Client(app).get(request_path)
+    assert response.status_code == 200
+    assert response.headers.get("X-Frame-Options") == ("DENY" if expect_header else None)
+
+
+@pytest.mark.parametrize(("request_path", "expect_header"), _RENDERER_FRAMING_CASES)
+def test_fastapi_x_frame_options_exemption_requires_canonical_renderer_path(
+    request_path, expect_header, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("MLFLOW_SERVER_X_FRAME_OPTIONS", "DENY")
+    app = FastAPI()
+
+    @app.get("/{path:path}")
+    async def catch_all(path: str):
+        return {"ok": True}
+
+    init_fastapi_security(app)
+
+    response = TestClient(app, raise_server_exceptions=False).get(
+        request_path, headers={"Host": "localhost"}
+    )
+    assert response.status_code == 200
+    assert response.headers.get("X-Frame-Options") == ("DENY" if expect_header else None)
 
 
 @pytest.mark.parametrize(

@@ -198,6 +198,17 @@ def search_runs_output_format(request):
     return request.param
 
 
+def test_get_experiment_id_from_env_when_experiment_is_created_concurrently(monkeypatch):
+    name = "created-concurrently"
+    experiment = mlflow.get_experiment(mlflow.create_experiment(name))
+    monkeypatch.setenv(MLFLOW_EXPERIMENT_NAME.name, name)
+    with mock.patch(
+        "mlflow.tracking.fluent.MlflowClient.get_experiment_by_name",
+        side_effect=[None, experiment],
+    ):
+        assert _get_experiment_id_from_env() == experiment.experiment_id
+
+
 def test_get_experiment_id_from_env(monkeypatch):
     # When no env variables are set
     assert not MLFLOW_EXPERIMENT_NAME.defined
@@ -2420,6 +2431,23 @@ def test_log_metric_link_to_active_model():
     assert logged_model.model_id == model.model_id
     assert logged_model.metrics[0].key == "metric"
     assert logged_model.metrics[0].value == 1
+
+
+def test_log_metric_links_to_all_models_logged_at_step():
+    class Model(mlflow.pyfunc.PythonModel):
+        def predict(self, context, model_input):
+            return model_input
+
+    with mlflow.start_run() as run:
+        model_a = mlflow.pyfunc.log_model(name="model_a", python_model=Model())
+        model_b = mlflow.pyfunc.log_model(name="model_b", python_model=Model())
+        mlflow.log_metric("accuracy", 0.9)
+        mlflow.log_metric("f1", 0.8, synchronous=False).wait()
+
+    for model_info in (model_a, model_b):
+        logged_model = mlflow.get_logged_model(model_id=model_info.model_id)
+        assert {m.key: m.value for m in logged_model.metrics} == {"accuracy": 0.9, "f1": 0.8}
+    assert len(MlflowClient().get_metric_history(run.info.run_id, "accuracy")) == 1
 
 
 def test_log_metrics_link_to_active_model():

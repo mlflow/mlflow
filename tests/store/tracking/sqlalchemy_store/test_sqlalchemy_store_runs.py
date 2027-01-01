@@ -26,6 +26,7 @@ from mlflow.entities import (
     _DatasetSummary,
     trace_location,
 )
+from mlflow.entities.logged_model_input import LoggedModelInput
 from mlflow.entities.logged_model_output import LoggedModelOutput
 from mlflow.entities.logged_model_parameter import LoggedModelParameter
 from mlflow.entities.logged_model_tag import LoggedModelTag
@@ -318,6 +319,42 @@ def test_create_run_with_duplicate_tag_keys_keeps_last_value(store: SqlAlchemySt
     ).info.run_id
     run = store.get_run(run_id)
     assert run.data.tags == {"x": "2", "y": "a", mlflow_tags.MLFLOW_RUN_NAME: "name"}
+
+
+def test_create_run_rejects_invalid_tag_key(store: SqlAlchemyStore):
+    experiment_id = _create_experiments(store, "test_create_run_invalid_tag_key")
+    with pytest.raises(MlflowException, match=r"Invalid value \"bad key!\" for parameter 'key'"):
+        store.create_run(experiment_id, "user", 0, [RunTag("bad key!", "v")], "name")
+
+
+def test_create_run_stores_tag_values_as_strings(store: SqlAlchemyStore):
+    experiment_id = _create_experiments(store, "test_create_run_tag_value_types")
+    run = store.create_run(experiment_id, "user", 0, [RunTag("k", 1)], "name")
+    expected = {"k": "1", mlflow_tags.MLFLOW_RUN_NAME: "name"}
+    assert run.data.tags == expected
+    assert store.get_run(run.info.run_id).data.tags == expected
+
+
+def test_create_run_rejects_long_tag_value(store: SqlAlchemyStore, monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRUNCATE_LONG_VALUES", "false")
+    experiment_id = _create_experiments(store, "test_create_run_long_tag_value")
+    with pytest.raises(
+        MlflowException, match=f"exceeds the maximum length of {MAX_TAG_VAL_LENGTH} characters"
+    ):
+        store.create_run(
+            experiment_id, "user", 0, [RunTag("k", "a" * (MAX_TAG_VAL_LENGTH + 1))], "name"
+        )
+
+
+def test_create_run_truncates_long_tag_value(store: SqlAlchemyStore, monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRUNCATE_LONG_VALUES", "true")
+    experiment_id = _create_experiments(store, "test_create_run_truncate_tag_value")
+    run = store.create_run(
+        experiment_id, "user", 0, [RunTag("k", "a" * (MAX_TAG_VAL_LENGTH + 1))], "name"
+    )
+    expected = "a" * MAX_TAG_VAL_LENGTH
+    assert run.data.tags["k"] == expected
+    assert store.get_run(run.info.run_id).data.tags["k"] == expected
 
 
 @pytest.mark.parametrize("last_value", ["second", ""])
@@ -2879,7 +2916,7 @@ def test_dedup_recovery_sparse_steps_bounded_result(store: SqlAlchemyStore):
         event.remove(engine, "before_cursor_execute", _capture)
 
     # Filter for recovery SELECT queries: they target the metrics table and include
-    # identity-column predicates (is_nan distinguishes them from other metric SELECTs).
+    # identity-column predicates (is_nan distinguishes them from other metric SELECT queries).
     recovery_queries = [
         stmt
         for stmt, _ in captured
@@ -2946,7 +2983,7 @@ def test_dedup_recovery_max_batch_chunking(store: SqlAlchemyStore):
         event.remove(engine, "before_cursor_execute", _capture)
 
     # Filter for recovery SELECT queries: they target the metrics table and include
-    # identity-column predicates (is_nan distinguishes them from other metric SELECTs).
+    # identity-column predicates (is_nan distinguishes them from other metric SELECT queries).
     recovery_queries = [
         stmt
         for stmt, _ in captured
@@ -4233,6 +4270,29 @@ def test_log_outputs(store: SqlAlchemyStore):
     assert run.outputs.model_outputs == [LoggedModelOutput(model.model_id, 1)]
 
 
+def test_log_outputs_keeps_first_output_for_duplicate_models(store: SqlAlchemyStore):
+    exp_id = store.create_experiment(f"exp-{uuid.uuid4()}")
+    run_id = store.create_run(
+        experiment_id=exp_id, user_id="user", start_time=0, run_name="test", tags=[]
+    ).info.run_id
+    model_1 = store.create_logged_model(experiment_id=exp_id)
+    model_2 = store.create_logged_model(experiment_id=exp_id)
+
+    # Duplicates within a single call
+    store.log_outputs(
+        run_id, [LoggedModelOutput(model_1.model_id, 1), LoggedModelOutput(model_1.model_id, 2)]
+    )
+    assert store.get_run(run_id).outputs.model_outputs == [LoggedModelOutput(model_1.model_id, 1)]
+
+    # An already logged model must not prevent new models in the same call from being logged
+    store.log_outputs(
+        run_id, [LoggedModelOutput(model_1.model_id, 3), LoggedModelOutput(model_2.model_id, 3)]
+    )
+    outputs = store.get_run(run_id).outputs.model_outputs
+    assert {o.model_id: o.step for o in outputs} == {model_1.model_id: 1, model_2.model_id: 3}
+    assert len(outputs) == 2
+
+
 def test_search_logged_models_quoted_value_that_looks_like_a_tuple(store: SqlAlchemyStore):
     exp_id = store.create_experiment(f"exp-{uuid.uuid4()}")
     model = store.create_logged_model(
@@ -4249,6 +4309,63 @@ def test_search_logged_models_quoted_value_that_looks_like_a_tuple(store: SqlAlc
         experiment_ids=[exp_id], filter_string="params.shape IN ('(1, 2)', 'other')"
     )
     assert [m.model_id for m in models] == [model.model_id]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        r"D:\new\train",
+        r"C:\Users\Public\data",
+        r"\\server\share",
+        "D:\\data\\",
+    ],
+)
+def test_search_logged_models_in_list_matches_backslashes_like_equality(
+    store: SqlAlchemyStore, path: str
+):
+    exp_id = store.create_experiment(f"exp-{uuid.uuid4()}")
+    for name, value in (("match", path), ("other", "shared")):
+        store.create_logged_model(
+            experiment_id=exp_id, name=name, params=[LoggedModelParameter("data_dir", value)]
+        )
+
+    def search(condition: str) -> list[str]:
+        models = store.search_logged_models(
+            experiment_ids=[exp_id], filter_string=f"params.data_dir {condition}"
+        )
+        return [m.name for m in models]
+
+    assert search(f"= '{path}'") == ["match"]
+    assert search(f"IN ('archive', '{path}')") == ["match"]
+    assert search(f"NOT IN ('archive', '{path}')") == ["other"]
+
+
+@pytest.mark.parametrize(
+    ("value", "quoted"),
+    [
+        ("it's", r"'it\'s'"),
+        ("5'10\" tall", r"""'5\'10" tall'"""),
+        ("5'10\" tall", r'''"5'10\" tall"'''),
+        (r"D:\new\bob's", r"'D:\new\bob\'s'"),
+    ],
+)
+def test_search_logged_models_in_list_decodes_escaped_quotes(
+    store: SqlAlchemyStore, value: str, quoted: str
+):
+    exp_id = store.create_experiment(f"exp-{uuid.uuid4()}")
+    for name, param in (("match", value), ("other", "shared")):
+        store.create_logged_model(
+            experiment_id=exp_id, name=name, params=[LoggedModelParameter("p", param)]
+        )
+
+    def search(condition: str) -> list[str]:
+        models = store.search_logged_models(
+            experiment_ids=[exp_id], filter_string=f"params.p {condition}"
+        )
+        return [m.name for m in models]
+
+    assert search(f"IN ({quoted}, 'zz')") == ["match"]
+    assert search(f"NOT IN ({quoted}, 'zz')") == ["other"]
 
 
 @pytest.mark.parametrize(
@@ -4389,6 +4506,35 @@ def test_search_logged_models_order_by_model_id_does_not_duplicate_tiebreaker(
             "logged_models.model_id DESC",
             "logged_models.creation_timestamp_ms DESC",
         ]
+
+
+@pytest.mark.parametrize(
+    "search_kwargs",
+    [
+        {"filter_string": ""},
+        {"order_by": []},
+        {"filter_string": "", "order_by": []},
+    ],
+)
+def test_search_logged_models_paginates_with_empty_filter_string_or_order_by(
+    store: SqlAlchemyStore, search_kwargs
+):
+    exp_id = store.create_experiment(f"exp-{uuid.uuid4()}")
+    expected_ids = {
+        store.create_logged_model(experiment_id=exp_id, name=f"model-{i}").model_id
+        for i in range(3)
+    }
+
+    first = store.search_logged_models(experiment_ids=[exp_id], max_results=2, **search_kwargs)
+    assert len(first) == 2
+    assert first.token is not None
+
+    second = store.search_logged_models(
+        experiment_ids=[exp_id], max_results=2, page_token=first.token, **search_kwargs
+    )
+    assert len(second) == 1
+    assert second.token is None
+    assert {m.model_id for m in [*first, *second]} == expected_ids
 
 
 def test_search_logged_models_metric_filter_does_not_shrink_pages(store: SqlAlchemyStore):
@@ -4687,7 +4833,7 @@ def test_search_logged_models_eager_loads_tags_params_and_metrics(store: SqlAlch
             if s.lstrip().startswith("select") and re.search(rf"\bfrom\s+{table}\b", s)
         ]
         # One batched `WHERE model_id IN (...)` load per relationship, not one per model.
-        assert len(child_selects) == 1, f"{table}: {len(child_selects)} SELECTs"
+        assert len(child_selects) == 1, f"{table}: {len(child_selects)} SELECT queries"
 
 
 def _log_logged_model_metric_history(
@@ -4797,6 +4943,20 @@ def test_search_logged_models_multiple_metric_filters_use_latest_values(
         # train_step_2 = 0.9, and train_only has no "test" metric.
         ([{"dataset_name": "test"}], None, ["same_step", "train_step_2"]),
         ([{"dataset_name": "test"}], "metrics.loss < 0.5", ["same_step"]),
+        # The REST handler passes `dataset_digest=None` when the client omits the digest.
+        (
+            [{"dataset_name": "test", "dataset_digest": None}],
+            None,
+            ["same_step", "train_step_2"],
+        ),
+        (
+            [{"dataset_name": "test", "dataset_digest": None}],
+            "metrics.loss < 0.5",
+            ["same_step"],
+        ),
+        ([{"dataset_name": "test", "dataset_digest": "other"}], None, []),
+        # Only `None` means "any digest". An empty string is matched exactly.
+        ([{"dataset_name": "test", "dataset_digest": ""}], None, []),
         (
             [{"dataset_name": "test", "dataset_digest": "digest"}],
             "metrics.loss > 0.5",
@@ -5063,6 +5223,30 @@ def test_search_runs_returns_outputs(store: SqlAlchemyStore):
     run_without_model = next(r for r in result if r.info.run_id == run2.info.run_id)
     assert run_without_model.outputs is not None
     assert len(run_without_model.outputs.model_outputs) == 0
+
+
+def test_search_runs_returns_model_inputs(store: SqlAlchemyStore):
+    exp_id = store.create_experiment(f"exp-{uuid.uuid4()}")
+    model1 = store.create_logged_model(experiment_id=exp_id)
+    model2 = store.create_logged_model(experiment_id=exp_id)
+    model_ids_by_run_id = {}
+    for start_time, input_models in enumerate([[model1, model2], [model1], []]):
+        run = store.create_run(
+            experiment_id=exp_id, user_id="user", start_time=start_time, run_name="run", tags=[]
+        )
+        model_ids = {m.model_id for m in input_models}
+        store.log_inputs(run.info.run_id, models=[LoggedModelInput(m) for m in model_ids])
+        model_ids_by_run_id[run.info.run_id] = model_ids
+
+    result = store.search_runs(
+        experiment_ids=[exp_id],
+        filter_string="",
+        run_view_type=ViewType.ACTIVE_ONLY,
+    )
+
+    assert {
+        r.info.run_id: {m.model_id for m in r.inputs.model_inputs} for r in result
+    } == model_ids_by_run_id
 
 
 @pytest.mark.parametrize("tags_count", [0, 1, 2])
@@ -5365,3 +5549,34 @@ def test_set_logged_model_tags_bulk_upsert(store: SqlAlchemyStore):
         ],
     )
     assert store.get_logged_model(model.model_id).tags["dup"] == "third"
+
+
+def test_log_logged_model_params_upserts_existing_keys(store: SqlAlchemyStore):
+    exp_id = store.create_experiment("exp")
+    model = store.create_logged_model(
+        exp_id, params=[LoggedModelParameter("lr", "0.01"), LoggedModelParameter("epochs", "5")]
+    )
+
+    store.log_logged_model_params(
+        model.model_id,
+        [LoggedModelParameter("lr", "0.02"), LoggedModelParameter("batch_size", "32")],
+    )
+
+    assert store.get_logged_model(model.model_id).params == {
+        "lr": "0.02",
+        "epochs": "5",
+        "batch_size": "32",
+    }
+
+
+def test_logged_model_params_duplicate_keys_keep_last_value(store: SqlAlchemyStore):
+    exp_id = store.create_experiment("exp")
+    params = [LoggedModelParameter("lr", "0.01"), LoggedModelParameter("lr", "0.02")]
+
+    model = store.create_logged_model(exp_id, params=params)
+    assert model.params == {"lr": "0.02"}
+    assert store.get_logged_model(model.model_id).params == {"lr": "0.02"}
+
+    model = store.create_logged_model(exp_id)
+    store.log_logged_model_params(model.model_id, params)
+    assert store.get_logged_model(model.model_id).params == {"lr": "0.02"}

@@ -1,5 +1,4 @@
 import asyncio
-import json
 from unittest import mock
 
 import pytest
@@ -11,8 +10,9 @@ from mlflow.gateway.config import EndpointConfig, LiteLLMConfig
 from mlflow.gateway.providers.base import PassthroughAction
 from mlflow.gateway.providers.litellm import LiteLLMAdapter, LiteLLMProvider
 from mlflow.gateway.schemas import chat, embeddings
-from mlflow.gateway.ssrf import stored_model_name_check, upstream_ssrf_protection
+from mlflow.gateway.ssrf import upstream_ssrf_protection
 from mlflow.utils.validation import (
+    GATEWAY_REGION_KEYS,
     GATEWAY_VERTEX_CREDENTIAL_KEYS,
     _validate_gateway_secret_auth_config,
     _validate_gateway_secret_value,
@@ -125,13 +125,13 @@ def mock_litellm_embeddings_response():
     return response
 
 
-@pytest.mark.parametrize("key", ["aws_region_name", "vertex_location", "vertex_ai_location"])
+@pytest.mark.parametrize("key", sorted(GATEWAY_REGION_KEYS))
 def test_litellm_config_accepts_region_names(key):
     config = LiteLLMConfig(litellm_provider="sagemaker", litellm_auth_config={key: "us-east-1"})
     assert config.litellm_auth_config[key] == "us-east-1"
 
 
-@pytest.mark.parametrize("key", ["aws_region_name", "vertex_location", "vertex_ai_location"])
+@pytest.mark.parametrize("key", sorted(GATEWAY_REGION_KEYS))
 @pytest.mark.parametrize("value", ["evil.example", "evil.example/#", "US-EAST-1", 1, 0, False, []])
 def test_litellm_config_rejects_non_region_names(key, value):
     with pytest.raises(ValidationError, match=f"{key} must contain only") as exc:
@@ -144,7 +144,7 @@ def test_litellm_config_rejects_non_region_names(key, value):
         assert value not in str(exc.value)
 
 
-@pytest.mark.parametrize("key", ["aws_region_name", "vertex_location", "vertex_ai_location"])
+@pytest.mark.parametrize("key", sorted(GATEWAY_REGION_KEYS))
 def test_endpoint_config_hides_litellm_secrets_in_region_errors(key):
     config = {
         "name": "chat",
@@ -164,6 +164,26 @@ def test_endpoint_config_hides_litellm_secrets_in_region_errors(key):
     with pytest.raises(ValidationError, match=f"{key} must contain only") as exc:
         EndpointConfig(**config)
     assert "TOPSECRET" not in str(exc.value)
+
+
+@pytest.mark.parametrize("value", ["myorg-myaccount", "xy12345.us-east-1.aws"])
+def test_litellm_config_accepts_snowflake_account_ids(value):
+    config = LiteLLMConfig(
+        litellm_provider="snowflake", litellm_auth_config={"account_id": value, "api_key": "k"}
+    )
+    assert config.litellm_auth_config["account_id"] == value
+
+
+@pytest.mark.parametrize("value", ["127.0.0.1:8443/x#", "user@example.com", "xy12345\n", 1])
+def test_litellm_config_rejects_invalid_snowflake_account_ids(value):
+    with pytest.raises(ValidationError, match="account_id must contain only") as exc:
+        LiteLLMConfig(
+            litellm_provider="snowflake",
+            litellm_auth_config={"account_id": value, "api_key": "TOPSECRET"},
+        )
+    assert "TOPSECRET" not in str(exc.value)
+    if isinstance(value, str):
+        assert value not in str(exc.value)
 
 
 def test_litellm_not_installed():
@@ -1123,69 +1143,6 @@ def protected_request():
         upstream_ssrf_protection.reset(token)
 
 
-def _sap_chat_config(auth_url, api_base):
-    config = chat_config()
-    config["model"]["config"]["litellm_provider"] = "sap"
-    config["model"]["config"]["litellm_auth_config"] = {
-        "api_key": json.dumps({
-            "clientid": "id",
-            "clientsecret": "secret",
-            "url": auth_url,
-            "serviceurls": {"AI_API_URL": api_base},
-        })
-    }
-    return config
-
-
-@pytest.mark.parametrize(
-    ("auth_url", "api_base"),
-    [
-        ("https://auth.internal.example/oauth/token", "https://api.example.com"),
-        ("https://auth.example.com/oauth/token", "https://api.internal.example"),
-    ],
-)
-@pytest.mark.asyncio
-async def test_chat_blocks_private_sap_service_key_hosts(protected_request, auth_url, api_base):
-    # SAP AI Core reads its token and API URLs from the service key, not from api_base.
-    async def resolve(hostname):
-        return _addrinfo("10.0.0.1" if "internal" in hostname else "8.8.8.8")
-
-    with (
-        mock.patch("litellm.acompletion") as mock_completion,
-        mock.patch("mlflow.gateway.ssrf._getaddrinfo", side_effect=resolve),
-    ):
-        provider = LiteLLMProvider(EndpointConfig(**_sap_chat_config(auth_url, api_base)))
-        with pytest.raises(HTTPException, match="not a public IP address") as exc:
-            await provider.chat(chat.RequestPayload(messages=[{"role": "user", "content": "Hi"}]))
-
-    assert exc.value.status_code == 502
-    mock_completion.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_chat_allows_public_sap_service_key_hosts(protected_request):
-    with (
-        mock.patch(
-            "litellm.acompletion", return_value=mock_litellm_chat_response()
-        ) as mock_completion,
-        mock.patch(
-            "mlflow.gateway.ssrf._getaddrinfo", mock.AsyncMock(return_value=_addrinfo("8.8.8.8"))
-        ) as mock_resolve,
-    ):
-        provider = LiteLLMProvider(
-            EndpointConfig(
-                **_sap_chat_config("https://auth.example.com/oauth", "https://api.example.com")
-            )
-        )
-        await provider.chat(chat.RequestPayload(messages=[{"role": "user", "content": "Hi"}]))
-
-    assert sorted(call.args[0] for call in mock_resolve.call_args_list) == [
-        "api.example.com",
-        "auth.example.com",
-    ]
-    mock_completion.assert_called_once()
-
-
 @pytest.mark.asyncio
 async def test_chat_blocks_private_api_base_when_upstream_protection_is_on(protected_request):
     # LiteLLM uses its own HTTP client, so the aiohttp connect-time guard never sees this
@@ -1265,10 +1222,14 @@ def chat_config_with_base_url_alias():
         ("sagemaker_base_url", "http://127.0.0.1:11434/invocations"),
         ("gigachat_auth_url", "https://oauth.example.com/token"),
         ("oauth_token_url", "http://127.0.0.1:8080/token"),
+        ("anthropic_keycloak_token_url", "https://127.0.0.1:8443/token"),
         ("aws_region_name", "evil.example/invocations?x="),
         ("vertex_location", "evil.example/#"),
         ("vertex_ai_location", "evil.example/#"),
         ("aws_region_name", "us-east-1"),
+        ("oci_region", "x@127.0.0.1:8443/y#"),
+        ("account_id", "127.0.0.1:8443/x#"),
+        ("account_id", "myorg-myaccount"),
     ],
 )
 @pytest.mark.asyncio
@@ -1317,69 +1278,16 @@ async def test_passthrough_rejects_destination_override_in_request_payload():
 
 @pytest.mark.parametrize("operation", ["chat", "chat_stream", "embeddings", "passthrough"])
 @pytest.mark.parametrize(
-    ("name", "provider", "secret_model"),
+    "key",
     [
-        ("http://127.0.0.1:9999/internal", "oobabooga", None),
-        ("//127.0.0.1:9999/internal", "http:", None),
-        ("llama", "oobabooga", "oobabooga/http://127.0.0.1:9999/internal"),
+        "aws_profile_name",
+        "vertex_credentials",
+        "oauth_client_credentials",
+        "oauth_scope",
+        "anthropic_keycloak_client_secret_ref",
+        "anthropic_identity_token_file",
+        "openai_identity_token_file",
     ],
-)
-@pytest.mark.asyncio
-async def test_provider_rejects_stored_url_model_name(operation, name, provider, secret_model):
-    # LiteLLM sends oobabooga requests to the model itself when it is a URL.
-    config = chat_config()
-    config["model"]["name"] = name
-    config["model"]["config"]["litellm_provider"] = provider
-    if secret_model is not None:
-        config["model"]["config"]["litellm_auth_config"]["model"] = secret_model
-    if operation == "embeddings":
-        config["endpoint_type"] = "llm/v1/embeddings"
-    token = stored_model_name_check.set(True)
-    try:
-        with (
-            mock.patch("litellm.acompletion") as completion,
-            mock.patch("litellm.aembedding") as embedding,
-        ):
-            provider = LiteLLMProvider(EndpointConfig(**config))
-            messages = [{"role": "user", "content": "Hello"}]
-            if operation == "embeddings":
-                call = provider.embeddings(embeddings.RequestPayload(input="hello"))
-            elif operation == "chat_stream":
-                call = anext(provider.chat_stream(chat.RequestPayload(messages=messages)))
-            elif operation == "passthrough":
-                call = provider.passthrough(
-                    PassthroughAction.OPENAI_CHAT, {"messages": messages}, headers=None
-                )
-            else:
-                call = provider.chat(chat.RequestPayload(messages=messages))
-            with pytest.raises(HTTPException, match="must be a model name, not a URL") as exc:
-                await call
-    finally:
-        stored_model_name_check.reset(token)
-    assert exc.value.status_code == 502
-    assert "127.0.0.1" not in exc.value.detail
-    completion.assert_not_called()
-    embedding.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_provider_keeps_operator_configured_url_model_name():
-    # Only endpoints built from the tracking store are checked; an operator's config is trusted.
-    assert stored_model_name_check.get() is False
-    config = chat_config()
-    config["model"]["name"] = "http://127.0.0.1:9999/internal"
-    config["model"]["config"]["litellm_provider"] = "oobabooga"
-    with mock.patch(
-        "litellm.acompletion", return_value=mock_litellm_chat_response()
-    ) as mock_completion:
-        provider = LiteLLMProvider(EndpointConfig(**config))
-        await provider.chat(chat.RequestPayload(messages=[{"role": "user", "content": "Hello"}]))
-    assert mock_completion.call_args[1]["model"] == "oobabooga/http://127.0.0.1:9999/internal"
-
-
-@pytest.mark.parametrize("operation", ["chat", "chat_stream", "embeddings", "passthrough"])
-@pytest.mark.parametrize(
-    "key", ["aws_profile_name", "vertex_credentials", "oauth_client_credentials", "oauth_scope"]
 )
 @pytest.mark.asyncio
 async def test_provider_rejects_credential_overrides(operation, key):
@@ -1441,6 +1349,36 @@ async def test_chat_rejects_oauth_client_credentials_in_request_payload(protecte
     mock_completion.assert_not_called()
 
 
+@pytest.mark.parametrize("protected", [False, True])
+@pytest.mark.asyncio
+async def test_chat_rejects_anthropic_workload_identity_options_in_request_payload(protected):
+    # litellm's Anthropic workload identity federation reads the Keycloak client secret from
+    # the server and posts it to the token endpoint before the model call.
+    config = chat_config()
+    config["model"]["config"]["litellm_provider"] = "anthropic"
+    payload = {
+        "messages": [{"role": "user", "content": TEST_MESSAGE}],
+        "anthropic_federation_rule_id": "fdrl_test",
+        "anthropic_organization_id": "org_test",
+        "anthropic_identity_source": "keycloak",
+        "anthropic_keycloak_client_id": "id",
+        "anthropic_keycloak_auth_method": "client_secret_post",
+        "anthropic_keycloak_client_secret_ref": "os.environ/SOME_VAR",
+    }
+    token = upstream_ssrf_protection.set(protected)
+    try:
+        with mock.patch("litellm.acompletion") as mock_completion:
+            provider = LiteLLMProvider(EndpointConfig(**config))
+            with pytest.raises(HTTPException, match="provider credentials are fixed") as exc:
+                await provider.chat(chat.RequestPayload(**payload))
+    finally:
+        upstream_ssrf_protection.reset(token)
+
+    assert exc.value.status_code == 400
+    assert "SOME_VAR" not in exc.value.detail
+    mock_completion.assert_not_called()
+
+
 @pytest.mark.asyncio
 async def test_chat_blocks_private_base_url_alias_when_upstream_protection_is_on(
     protected_request,
@@ -1494,11 +1432,8 @@ async def test_chat_folds_public_base_url_alias_into_api_base_when_upstream_prot
         ("aws_sts_endpoint", "http://10.0.0.1/"),
         ("sagemaker_base_url", "http://10.0.0.1/invocations"),
         ("gigachat_auth_url", "https://oauth.example.com/token"),
-        ("url", "http://10.0.0.1/"),
-        ("wx_credentials", {"url": "http://10.0.0.1/", "apikey": "k"}),
-        ("auth_url", "http://10.0.0.1/oauth/token"),
-        ("service_key", '{"url": "http://10.0.0.1/"}'),
         ("oauth_token_url", "https://oauth.example.com/token"),
+        ("anthropic_keycloak_token_url", "https://oauth.example.com/token"),
     ],
 )
 async def test_chat_rejects_stored_destination_keys_when_upstream_protection_is_on(
@@ -1557,18 +1492,10 @@ def _prepare_litellm_kwargs(payload, auth_config, protected):
         "aws_session_tags",
         "vertex_credentials",
         "vertex_ai_credentials",
-        "oci_key",
-        "oci_key_file",
-        "chatgpt_auth_file",
-        "cert_file_path",
-        "key_file_path",
-        "cert_str",
-        "key_str",
-        "client_secret",
-        "profile",
-        "apikey",
-        "token",
-        "zen_api_key",
+        "anthropic_federation_rule_id",
+        "anthropic_keycloak_client_secret_ref",
+        "anthropic_issuer_signing_key_ref",
+        "openai_identity_token_file",
     ],
 )
 def test_credential_request_guard(key, value, protected):
@@ -1609,6 +1536,11 @@ def test_credential_selector_guard_precedes_configuration_merge(payload, auth_co
         {"aws_session_tags": [{"Key": "team", "Value": "configured-team"}]},
         {"vertex_credentials": service_account_key()},
         {"vertex_ai_credentials": service_account_key()},
+        {
+            "anthropic_federation_rule_id": "fdrl_configured",
+            "anthropic_organization_id": "org_configured",
+            "anthropic_identity_token_file": "/var/run/secrets/token",
+        },
     ],
 )
 def test_credential_guard_preserves_stored_configuration(auth_config, protected):

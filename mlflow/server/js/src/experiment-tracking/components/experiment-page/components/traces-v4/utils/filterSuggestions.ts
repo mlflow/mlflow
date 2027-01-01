@@ -23,6 +23,7 @@ interface KeyValueSuggestionSet {
 export interface TraceFilterSuggestions {
   /** Value suggestions for scalar trace fields. */
   values: Readonly<Record<TraceFilterSuggestionField, FilterFieldSelectOption[]>>;
+  numericValues: Record<'assessment' | 'expectation', ReadonlyMap<string, FilterFieldSelectOption[]>>;
   /** Assessment names discovered on the loaded rows. */
   assessmentNames: FilterFieldSelectOption[];
   /** Key suggestions and key-dependent values for tags, metadata, and assessments. */
@@ -91,6 +92,9 @@ export const buildTraceFilterSuggestions = (traces: ModelTraceInfoV3[]): TraceFi
   const assessmentEntries: Array<readonly [string, string]> = [];
   const expectationEntries: Array<readonly [string, string]> = [];
 
+  const numericFeedback: Array<readonly [string, string]> = [];
+  const numericExpectations: Array<readonly [string, string]> = [];
+
   for (const trace of traces) {
     addValue(scalarValues.trace_name, trace.tags?.[TRACE_NAME_TAG]);
     addValue(scalarValues.user, trace.trace_metadata?.[MLFLOW_TRACE_USER_KEY]);
@@ -114,7 +118,12 @@ export const buildTraceFilterSuggestions = (traces: ModelTraceInfoV3[]): TraceFi
         continue;
       }
       const value = getAssessmentValue(assessment);
-      const entries = isExpectationAssessment(assessment) ? expectationEntries : assessmentEntries;
+      const expectation = isExpectationAssessment(assessment);
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        const numericEntries = expectation ? numericExpectations : numericFeedback;
+        numericEntries.push([assessment.assessment_name, String(value)]);
+      }
+      const entries = expectation ? expectationEntries : assessmentEntries;
       // Keep names whose value is missing so they are still offered as keys.
       entries.push([assessment.assessment_name, value === null || value === undefined ? '' : String(value)]);
     }
@@ -124,13 +133,18 @@ export const buildTraceFilterSuggestions = (traces: ModelTraceInfoV3[]): TraceFi
     SUGGESTION_FIELDS.map((field) => [field, toOptions(scalarValues[field])]),
   ) as Record<TraceFilterSuggestionField, FilterFieldSelectOption[]>;
 
+  const assessment = collectKeyedValues(assessmentEntries);
   return {
     values,
-    assessmentNames: collectKeyedValues(assessmentEntries).keys,
+    numericValues: {
+      assessment: collectKeyedValues(numericFeedback).valuesByKey,
+      expectation: collectKeyedValues(numericExpectations).valuesByKey,
+    },
+    assessmentNames: assessment.keys,
     keyedValues: {
       tag: collectKeyedValues(tagEntries),
       metadata: collectKeyedValues(metadataEntries),
-      assessment: collectKeyedValues(assessmentEntries),
+      assessment,
       expectation: collectKeyedValues(expectationEntries),
     },
   };
