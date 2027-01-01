@@ -29,7 +29,7 @@ class EvaluationDatasetSource(DatasetSource):
         from mlflow.tracking._tracking_service.utils import _get_store
 
         store = _get_store()
-        return store.get_evaluation_dataset(self._dataset_id)
+        return store.get_dataset(self._dataset_id)
 
     @staticmethod
     def _can_resolve(raw_source: Any) -> bool:

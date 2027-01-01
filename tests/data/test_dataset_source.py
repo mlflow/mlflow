@@ -89,6 +89,7 @@ def test_get_source_obtains_expected_evaluation_dataset_source(unwrap_dataset_in
 
     assert isinstance(source, EvaluationDatasetSource)
     assert source.to_dict() == {"dataset_id": dataset.dataset_id}
+    assert source.load().dataset_id == dataset.dataset_id
 
 
 def test_get_source_throws_for_invalid_input(tmp_path):
