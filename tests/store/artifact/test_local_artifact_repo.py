@@ -1,6 +1,7 @@
 import functools
 import io
 import json
+import logging
 import os
 import pathlib
 import posixpath
@@ -664,6 +665,36 @@ def test_archived_trace_data_errors(local_artifact_repo):
     trace_pb_path.write_bytes(b"")
     with pytest.raises(MlflowTraceDataCorrupted, match=r"Trace data is corrupted for path="):
         local_artifact_repo.download_archived_trace_data()
+
+
+@pytest.mark.parametrize("debug", [False, True])
+@pytest.mark.parametrize(
+    ("error", "expected_class"),
+    [
+        (None, "MlflowException"),  # traces.pb does not exist
+        (PermissionError("secret detail"), "PermissionError"),
+    ],
+)
+def test_archived_trace_data_download_failure_warning(
+    local_artifact_repo, error, expected_class, debug
+):
+    if error is not None:
+        local_artifact_repo._download_file = mock.Mock(side_effect=error)
+
+    with mock.patch("mlflow.store.artifact.artifact_repo._logger") as mock_logger:
+        mock_logger.isEnabledFor.return_value = debug
+        assert local_artifact_repo.download_archived_trace_data().spans == []
+
+    if error is not None:
+        local_artifact_repo._download_file.assert_called_once()
+    mock_logger.isEnabledFor.assert_called_once_with(logging.DEBUG)
+    mock_logger.warning.assert_called_once()
+    message, *args = mock_logger.warning.call_args.args
+    assert message % tuple(args) == (
+        f"Failed to download archived trace payload for path=traces.pb ({expected_class}); "
+        "returning empty spans."
+    )
+    assert mock_logger.warning.call_args.kwargs == {"exc_info": debug}
 
 
 def test_upload_archived_trace_data_rejects_empty_spans(local_artifact_repo):
