@@ -225,18 +225,48 @@ def test_predict_json_targets(tmp_path, target):
     assert json.loads(res.stdout) == {"choices": [{"text": "Hello"}]}
 
 
+def test_predict_modal_json(tmp_path):
+    payload = {"prompt": "Hello", "max_tokens": 10}
+    input_path = tmp_path / "input.json"
+    input_path.write_text(json.dumps(payload))
+
+    def predict(deployment_name, inputs):
+        assert deployment_name == f_name
+        assert inputs == payload
+        return {"choices": [{"text": "Hello"}]}
+
+    with mock.patch(
+        "mlflow.deployments.cli.interface.get_deploy_client",
+        return_value=mock.Mock(predict=predict),
+    ):
+        res = runner.invoke(
+            cli.commands,
+            [
+                "predict",
+                "--target",
+                "modal",
+                "--name",
+                f_name,
+                "--input-path",
+                str(input_path),
+            ],
+        )
+
+    assert res.exit_code == 0, res.exception
+    assert json.loads(res.stdout) == {"choices": [{"text": "Hello"}]}
+
+
 @pytest.mark.parametrize("supports_endpoint", [False, True])
-@pytest.mark.parametrize("output_to_file", [False, True])
+@pytest.mark.parametrize("output_filename", [None, "output.json", "output.json.gz"])
 @pytest.mark.skipif(
     "MLFLOW_SKINNY" in os.environ,
     reason="Skinny Client does not support DataFrame inputs due to the pandas dependency",
 )
-def test_predict_dataframe_plugin(tmp_path, supports_endpoint, output_to_file):
+def test_predict_dataframe_plugin(tmp_path, supports_endpoint, output_filename):
     import pandas as pd
 
     input_path = tmp_path / "input.json"
     input_path.write_text('{"data": [5000]}')
-    output_path = tmp_path / "output.json"
     predictions = pd.DataFrame({"predictions": [1, 2, 3]})
 
     def predict(deployment_name, inputs):
@@ -249,7 +279,8 @@ def test_predict_dataframe_plugin(tmp_path, supports_endpoint, output_to_file):
         return predict(deployment_name, inputs)
 
     args = ["--target", f_target, "--name", f_name, "--input-path", str(input_path)]
-    if output_to_file:
+    if output_filename:
+        output_path = tmp_path / output_filename
         args.extend(["--output-path", str(output_path)])
     with mock.patch(
         "mlflow.deployments.cli.interface.get_deploy_client",
@@ -258,8 +289,10 @@ def test_predict_dataframe_plugin(tmp_path, supports_endpoint, output_to_file):
         res = runner.invoke(cli.predict, args)
 
     assert res.exit_code == 0, res.exception
-    output = output_path.read_text() if output_to_file else res.stdout
-    assert json.loads(output) == json.loads(predictions.to_json())
+    if output_filename:
+        pd.testing.assert_frame_equal(pd.read_json(output_path), predictions)
+    else:
+        assert json.loads(res.stdout) == json.loads(predictions.to_json())
 
 
 def test_target_help():

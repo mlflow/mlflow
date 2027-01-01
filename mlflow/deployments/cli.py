@@ -320,7 +320,7 @@ def predict(target, name, input_path, output_path, endpoint):
     if (name, endpoint).count(None) != 1:
         raise click.UsageError("Must specify exactly one of --name or --endpoint.")
 
-    if parse_target_uri(target) in {"http", "https", "databricks", "openai"}:
+    if parse_target_uri(target) in {"http", "https", "databricks", "openai", "modal"}:
         with open(input_path) as f:
             inputs = json.load(f)
     else:
@@ -335,12 +335,14 @@ def predict(target, name, input_path, output_path, endpoint):
         result = client.predict(name, inputs, endpoint=endpoint)
     else:
         result = client.predict(name, inputs)
-    result_json = json.dumps(result) if isinstance(result, dict) else result.to_json()
     if output_path is not None:
-        with open(output_path, "w") as f:
-            f.write(result_json)
+        if isinstance(result, dict):
+            with open(output_path, "w") as f:
+                json.dump(result, f)
+        else:
+            result.to_json(output_path)
     else:
-        click.echo(result_json)
+        click.echo(json.dumps(result) if isinstance(result, dict) else result.to_json())
 
 
 @commands.command("explain")
