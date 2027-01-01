@@ -1987,6 +1987,31 @@ _validate_trace_archival_repository_support(sys.argv[1])
             "abfss://data@account.privatelink.dfs.core.windows.net/artifacts/archive",
             "abfss://data@account.dfs.core.windows.net/artifacts",
         ),
+        (
+            "wasbs://data@account.blob.core.windows.net/x/../artifacts/archive",
+            "wasbs://data@account.blob.core.windows.net/artifacts",
+        ),
+        (
+            "abfss://data@account.dfs.core.windows.net/x/%2e%2e/artifacts/archive",
+            "abfss://data@account.dfs.core.windows.net/artifacts",
+        ),
+        # `..` cancels the empty segment, so this is `artifacts/archive`.
+        (
+            "wasbs://data@account.blob.core.windows.net/artifacts//../archive",
+            "wasbs://data@account.blob.core.windows.net/artifacts",
+        ),
+        # `..` at the root of a container leads to the account's other containers.
+        (
+            "wasbs://archive@account.blob.core.windows.net/../data/artifacts/archive",
+            "wasbs://data@account.blob.core.windows.net/artifacts",
+        ),
+        ("ftp://alice:pw@host:2121/x/../art/archive", "ftp://alice:pw@host:2121/art"),
+        ("ftp://bob:pw@host:2121/art/archive", "ftp://alice:pw@host:2121/art"),
+        ("ftp://host:21/art/archive", "ftp://host/art"),
+        ("sftp://user@host/x/../art/archive", "sftp://user@host/art"),
+        ("sftp://archiver@host/art/archive", "sftp://user@host/art"),
+        ("sftp://user@host:22/art/archive", "sftp://user@host/art"),
+        ("hdfs://user@host:8020/x/../art/archive", "hdfs://host:8020/art"),
     ],
 )
 def test_validate_trace_archival_location_outside_artifacts_destination_rejects_overlap(
@@ -2019,6 +2044,16 @@ def test_validate_trace_archival_location_outside_artifacts_destination_rejects_
             "wasbs://data@account.blob.core.windows.net/%61rtifacts/archive",
             "wasbs://data@account.blob.core.windows.net/artifacts",
         ),
+        (
+            "wasbs://data@account.blob.core.windows.net/artifacts/../archive",
+            "wasbs://data@account.blob.core.windows.net/artifacts",
+        ),
+        # S3 can keep `..` as a literal part of the object key.
+        ("s3://bucket/x/../artifacts/archive", "s3://bucket/artifacts"),
+        ("ftp://user@host/art/../archive", "ftp://user@host/art"),
+        ("ftp://user@host:2121/art/archive", "ftp://user@host/art"),
+        ("sftp://user@other/art/archive", "sftp://user@host/art"),
+        ("sftp://user@host/archive", "sftp://user@host/art"),
     ],
 )
 def test_validate_trace_archival_location_outside_artifacts_destination_accepts_disjoint(

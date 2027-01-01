@@ -246,12 +246,32 @@ def _storage_location_key(uri: str) -> tuple[str, tuple[str, ...]]:
     if scheme in ("wasbs", "abfss"):
         # `wasbs://<container>@<account>.blob.<suffix>` and
         # `abfss://<container>@<account>.dfs.<suffix>` address the same storage.
+        path = path.removeprefix("/")
         if scheme == "abfss":
             # `AzureDataLakeArtifactRepository` percent-decodes the path.
-            path = urllib.parse.unquote(path)
+            path = urllib.parse.unquote(path).lstrip("/")
         scheme = "azure"
-        netloc = netloc.removesuffix(":443")
-        netloc = re.sub(r"^([^@]*@[^.]*)\.(?:privatelink\.)?(?:blob|dfs)\.", r"\1.", netloc)
+        container, _, netloc = netloc.removesuffix(":443").rpartition("@")
+        netloc = re.sub(r"^([^.]*)\.(?:privatelink\.)?(?:blob|dfs)\.", r"\1.", netloc)
+        # Requests go to `https://<account>/<container>/<path>` with `..` resolved as in any URL:
+        # it can leave the container, and it cancels an empty segment (`a//../b` is `a/b`).
+        resolved = []
+        for segment in f"{container}/{path}".split("/"):
+            if segment == "..":
+                del resolved[-1:]
+            elif segment != ".":
+                resolved.append(segment)
+        path = "/".join(resolved)
+    elif scheme in ("ftp", "sftp", "hdfs", "viewfs"):
+        # Imported lazily to avoid a module import cycle.
+        from mlflow.store.artifact.host_policy import host_addressed_uri_targets
+
+        # Ignore the user, which does not select different storage, and fill in the default port.
+        ((_, hostname, port),) = host_addressed_uri_targets(uri)
+        netloc = f"{hostname}:{port}"
+        # These are file systems, which resolve `..`. Object stores such as S3 can keep it as a
+        # literal part of the key.
+        path = posixpath.normpath(f"/{path}")
     segments = tuple(segment for segment in path.split("/") if segment not in ("", "."))
     return f"{scheme}://{netloc}", segments
 
