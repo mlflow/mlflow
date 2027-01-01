@@ -21,6 +21,7 @@ from mlflow.entities import (
     Experiment,
     FallbackStrategy,
     GatewayBudgetPolicy,
+    GatewayModelDefinition,
     Issue,
     IssueSeverity,
     IssueStatus,
@@ -73,6 +74,8 @@ from mlflow.exceptions import (
     MlflowTracingException,
 )
 from mlflow.gateway.budget_tracker.in_memory import InMemoryBudgetTracker
+from mlflow.gateway.provider_registry import provider_registry
+from mlflow.gateway.providers.openai import OpenAIProvider
 from mlflow.genai.discovery.job import invoke_issue_detection_job
 from mlflow.genai.discovery.schedule import DetectionCadence, DetectionSchedule, ScheduleModel
 from mlflow.genai.judges import make_judge
@@ -139,6 +142,7 @@ from mlflow.protos.service_pb2 import (
     CalculateTraceFilterCorrelation,
     CreateExperiment,
     CreateGatewayEndpoint,
+    CreateGatewayModelDefinition,
     CreateGatewaySecret,
     CreatePresignedUploadUrl,
     DeleteScorer,
@@ -170,6 +174,7 @@ from mlflow.protos.service_pb2 import (
     TraceLocation,
     TraceTag,
     UpdateGatewayEndpoint,
+    UpdateGatewayModelDefinition,
     UpdateGatewaySecret,
     UpdateRun,
 )
@@ -205,6 +210,7 @@ from mlflow.server.handlers import (
     _create_dataset_handler,
     _create_experiment,
     _create_gateway_endpoint,
+    _create_gateway_model_definition,
     _create_gateway_secret,
     _create_issue,
     _create_model_version,
@@ -286,6 +292,7 @@ from mlflow.server.handlers import (
     _start_trace_v3,
     _transition_stage,
     _update_gateway_endpoint,
+    _update_gateway_model_definition,
     _update_gateway_secret,
     _update_issue,
     _update_model_version,
@@ -4309,6 +4316,20 @@ def test_register_scorer_rejects_judge_destination_inference_params(
     mock_tracking_store.register_scorer.assert_not_called()
 
 
+def test_register_scorer_rejects_url_model(mock_get_request_message, mock_tracking_store):
+    serialized_scorer = json.dumps({
+        "name": "judge",
+        "instructions_judge_pydantic_data": {"model": "oobabooga:/http://127.0.0.1/x"},
+    })
+    mock_get_request_message.return_value = RegisterScorer(
+        experiment_id="123", name="judge", serialized_scorer=serialized_scorer
+    )
+    resp = _register_scorer()
+    assert resp.status_code == 400
+    assert "'model' must be a model name, not a URL" in resp.get_json()["message"]
+    mock_tracking_store.register_scorer.assert_not_called()
+
+
 def test_register_scorer_rejects_ensemble_nested_decorator(
     mock_get_request_message, mock_tracking_store
 ):
@@ -7478,9 +7499,32 @@ def test_invoke_scorer_rejects_stored_third_party_destination_kwargs(mock_tracki
         mock_submit.assert_not_called()
 
 
-def test_invoke_scorer_rejects_stored_judge_destination_inference_params(mock_tracking_store):
+@pytest.mark.parametrize(
+    ("params", "model", "error"),
+    [
+        (
+            {"api_base": "http://localhost:8000/v1"},
+            "openai:/gpt-4o-mini",
+            "inference_params must not contain 'api_base'",
+        ),
+        (
+            {"api_key": '{"url": "http://localhost:8000"}'},
+            "sap:/gpt-4o",
+            "inference_params 'api_key' must not be a JSON object",
+        ),
+        (None, "oobabooga:/http://localhost:8000", "'model' must be a model name, not a URL"),
+    ],
+)
+def test_invoke_scorer_rejects_stored_judge_destination_options(
+    mock_tracking_store, params, model, error
+):
     # A judge registered before this validation existed must not run either.
-    judge = _judge_with_params({"api_base": "http://localhost:8000/v1"})
+    judge = make_judge(
+        name="judge",
+        instructions="Is {{ outputs }} polite?",
+        model=model,
+        inference_params=params,
+    )
     mock_tracking_store.get_scorer.return_value = ScorerVersion(
         experiment_id="exp-123",
         scorer_name="judge",
@@ -7505,7 +7549,7 @@ def test_invoke_scorer_rejects_stored_judge_destination_inference_params(mock_tr
                 },
             )
         assert response.status_code == 400
-        assert "inference_params must not contain 'api_base'" in response.get_json()["message"]
+        assert error in response.get_json()["message"]
         mock_tracking_store.get_scorer.assert_called_once_with("exp-123", "judge", 1)
         mock_validate.assert_not_called()
         mock_submit.assert_not_called()
@@ -9222,6 +9266,32 @@ def test_create_prompt_optimization_job_rejects_unsupported_llm_options(
     json_response = json.loads(response.get_data())
     assert json_response["error_code"] == ErrorCode.Name(INVALID_PARAMETER_VALUE)
     assert "does not support" in json_response["message"]
+    mock_tracking_store.create_run.assert_not_called()
+    mock_submit_job.assert_not_called()
+
+
+def test_create_prompt_optimization_job_rejects_url_reflection_model(mock_tracking_store):
+    with (
+        mock.patch("mlflow.server.jobs.submit_job") as mock_submit_job,
+        app.test_request_context(
+            method="POST",
+            json={
+                "experiment_id": "exp-123",
+                "source_prompt_uri": "prompts:/my-prompt/1",
+                "config": {
+                    "optimizer_type": OPTIMIZER_TYPE_METAPROMPT,
+                    "optimizer_config_json": json.dumps({
+                        "reflection_model": "oobabooga:/http://127.0.0.1/x"
+                    }),
+                },
+            },
+        ),
+    ):
+        response = _create_prompt_optimization_job()
+
+    assert response.status_code == 400
+    message = json.loads(response.get_data())["message"]
+    assert "'reflection_model' must be a model name, not a URL" in message
     mock_tracking_store.create_run.assert_not_called()
     mock_submit_job.assert_not_called()
 
@@ -14451,6 +14521,168 @@ def test_gateway_secret_handlers_skip_api_base_validation_when_unset(
 
     assert response.status_code == 200
     mock_getaddrinfo.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("provider", "model_name"),
+    [
+        ("oobabooga", "http://127.0.0.1:9999/internal"),
+        ("huggingface", "HTTPS://127.0.0.1:9999/internal"),
+        # LiteLLM reads the two halves as one string.
+        ("http:", "/127.0.0.1:9999/internal"),
+    ],
+)
+def test_create_gateway_model_definition_rejects_url(
+    mock_get_request_message, mock_tracking_store, provider, model_name
+):
+    mock_get_request_message.return_value = CreateGatewayModelDefinition(
+        name="m", secret_id="s-123", provider=provider, model_name=model_name
+    )
+    response = _create_gateway_model_definition()
+
+    assert response.status_code == 400
+    message = json.loads(response.get_data())["message"]
+    assert "provider and model_name must be a model name, not a URL" in message
+    assert "'api_base'" in message
+    mock_tracking_store.create_gateway_model_definition.assert_not_called()
+
+
+_NATIVE_GATEWAY_PROVIDERS = [
+    "anthropic",
+    "azure",
+    "bedrock",
+    "amazon-bedrock",
+    "databricks",
+    "databricks-model-serving",
+    "deepseek",
+    "gemini",
+    "groq",
+    "mistral",
+    "ollama",
+    "openai",
+    "openrouter",
+    "portkey",
+    "typesafe",
+    "vertex_ai",
+    "xai",
+]
+
+
+@pytest.mark.parametrize(
+    ("provider", "is_rejected"),
+    [(provider, False) for provider in _NATIVE_GATEWAY_PROVIDERS]
+    + [
+        (provider, True)
+        for provider in [
+            "litellm",
+            "huggingface",
+            "oobabooga",
+            "sap",
+            "sap/gpt-4o",
+            "unknown",
+            "OpenAI",
+            "openai/x",
+            # In the provider registry, but the gateway calls them through LiteLLM.
+            "cohere",
+            "together_ai",
+            "huggingface-text-generation-inference",
+        ]
+    ],
+)
+def test_create_gateway_model_definition_rejects_url_only_for_litellm(
+    mock_get_request_message, mock_tracking_store, provider, is_rejected
+):
+    model_name = "https://example.com/models/m"
+    mock_get_request_message.return_value = CreateGatewayModelDefinition(
+        name="m", secret_id="s-123", provider=provider, model_name=model_name
+    )
+    mock_tracking_store.create_gateway_model_definition.return_value = GatewayModelDefinition(
+        model_definition_id="d-123",
+        name="m",
+        secret_id="s-123",
+        secret_name="key",
+        provider=provider,
+        model_name=model_name,
+        created_at=1,
+        last_updated_at=1,
+    )
+    response = _create_gateway_model_definition()
+
+    assert response.status_code == (400 if is_rejected else 200)
+    assert mock_tracking_store.create_gateway_model_definition.called is not is_rejected
+
+
+def test_create_gateway_model_definition_rejects_url_for_plugin_provider(
+    mock_get_request_message, mock_tracking_store, monkeypatch
+):
+    monkeypatch.setitem(provider_registry._providers, "my-plugin", OpenAIProvider)
+    mock_get_request_message.return_value = CreateGatewayModelDefinition(
+        name="m", secret_id="s-123", provider="my-plugin", model_name="https://example.com/m"
+    )
+    assert _create_gateway_model_definition().status_code == 400
+    mock_tracking_store.create_gateway_model_definition.assert_not_called()
+
+
+def test_create_gateway_model_definition_rejects_url_for_blocked_provider(
+    mock_get_request_message, mock_tracking_store, monkeypatch
+):
+    monkeypatch.setenv("MLFLOW_GATEWAY_ALLOWED_PROVIDERS", "anthropic")
+    mock_get_request_message.return_value = CreateGatewayModelDefinition(
+        name="m", secret_id="s-123", provider="openai", model_name="https://example.com/m"
+    )
+    assert _create_gateway_model_definition().status_code == 400
+    mock_tracking_store.create_gateway_model_definition.assert_not_called()
+
+
+_URL_MODEL_NAME = "http://127.0.0.1:9999/internal"
+
+
+@pytest.mark.parametrize(
+    ("stored_model", "update", "is_rejected"),
+    [
+        (
+            ("openai", "gpt-4o"),
+            {"provider": "oobabooga", "model_name": _URL_MODEL_NAME},
+            True,
+        ),
+        # Only one half changes, and the other half comes from the stored row.
+        (("openai", _URL_MODEL_NAME), {"provider": "huggingface"}, True),
+        (("openai", "/host/path"), {"provider": "http:"}, True),
+        (("huggingface", "llama"), {"model_name": _URL_MODEL_NAME}, True),
+        (("huggingface", _URL_MODEL_NAME), {"provider": "openai"}, False),
+        (("huggingface", _URL_MODEL_NAME), {"model_name": "llama"}, False),
+        (("openai", _URL_MODEL_NAME), {"provider": "groq"}, False),
+        (("openai", "gpt-4o"), {"model_name": _URL_MODEL_NAME}, False),
+        (("huggingface", _URL_MODEL_NAME), {"name": "renamed"}, False),
+    ],
+)
+def test_update_gateway_model_definition_checks_the_resulting_model(
+    mock_get_request_message, mock_tracking_store, stored_model, update, is_rejected
+):
+    stored = GatewayModelDefinition(
+        model_definition_id="d-123",
+        name="m",
+        secret_id="s-123",
+        secret_name="key",
+        provider=stored_model[0],
+        model_name=stored_model[1],
+        created_at=1,
+        last_updated_at=1,
+    )
+    mock_tracking_store.get_gateway_model_definition.return_value = stored
+    mock_tracking_store.update_gateway_model_definition.return_value = stored
+    mock_get_request_message.return_value = UpdateGatewayModelDefinition(
+        model_definition_id="d-123", **update
+    )
+    response = _update_gateway_model_definition()
+
+    if is_rejected:
+        assert response.status_code == 400
+        assert "must be a model name, not a URL" in json.loads(response.get_data())["message"]
+        mock_tracking_store.update_gateway_model_definition.assert_not_called()
+    else:
+        assert response.status_code == 200
+        mock_tracking_store.update_gateway_model_definition.assert_called_once()
 
 
 def test_create_gateway_secret_rejects_api_base_in_secret_value(

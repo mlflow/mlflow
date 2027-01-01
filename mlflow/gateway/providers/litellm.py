@@ -15,6 +15,7 @@ from mlflow.utils.validation import (
     GATEWAY_DESTINATION_KEYS,
     GATEWAY_REGION_KEYS,
     GATEWAY_SNOWFLAKE_ACCOUNT_KEYS,
+    _validate_gateway_model_name,
     _validate_response_schemas,
 )
 
@@ -43,6 +44,8 @@ _LITELLM_CREDENTIAL_KEYS = frozenset({
     "aws_session_tags",
     "vertex_credentials",
     "vertex_ai_credentials",
+    "oci_key_file",
+    "chatgpt_auth_file",
     "oauth_client_credentials",
     "oauth_client_id",
     "oauth_client_secret",
@@ -198,16 +201,32 @@ class LiteLLMProvider(BaseProvider):
         - When upstream protection is on, the stored configuration may choose the upstream
           only through ``api_base`` (``base_url`` is folded in, since litellm prefers it),
           which is resolved and checked. The remaining destination keys are refused because
-          only ``api_base`` is validated on write.
+          only ``api_base`` is validated on write. For SAP AI Core, the URLs in the service
+          key built from the secret are checked too.
         """
         from fastapi import HTTPException
 
         from mlflow.gateway.ssrf import (
             GatewaySSRFProtectionError,
             assert_public_upstream_host,
+            stored_model_check,
             upstream_protection_enabled,
         )
 
+        if stored_model_check.get():
+            # Checked per call, so that a fallback or another traffic-split model still serves.
+            if "model" in (self.litellm_config.litellm_auth_config or {}):
+                raise HTTPException(
+                    status_code=502,
+                    detail="The endpoint's secret sets 'model', which is not supported: the model "
+                    "definition chooses the model.",
+                )
+            try:
+                _validate_gateway_model_name(
+                    self.litellm_config.litellm_provider, self.config.model.name
+                )
+            except MlflowException as e:
+                raise HTTPException(status_code=502, detail=e.message) from None
         if caller_keys := sorted(_CALLER_DESTINATION_KEYS & set(payload)):
             raise HTTPException(
                 status_code=400,
@@ -254,12 +273,24 @@ class LiteLLMProvider(BaseProvider):
                 detail=f"The endpoint's secret sets {', '.join(map(repr, stored_keys))}, which "
                 "is not supported: only 'api_base' may choose the upstream.",
             )
-        if api_base := kwargs.get("api_base"):
+        for url in (kwargs.get("api_base"), *self._sap_service_key_urls(kwargs)):
+            if not url:
+                continue
             try:
-                await assert_public_upstream_host(api_base)
+                await assert_public_upstream_host(url)
             except GatewaySSRFProtectionError as e:
                 raise HTTPException(status_code=502, detail=str(e)) from e
         return kwargs
+
+    def _sap_service_key_urls(self, kwargs: dict[str, Any]) -> list[str | None]:
+        """The token and API URLs in the SAP AI Core service key that
+        ``mlflow.server.gateway_api`` builds from the stored ``auth_url`` and ``api_base``.
+        LiteLLM calls these instead of ``api_base``.
+        """
+        if (self.litellm_config.litellm_provider or "").split("/", 1)[0] != "sap":
+            return []
+        service_key = json.loads(kwargs["api_key"])
+        return [service_key["url"], service_key["serviceurls"]["AI_API_URL"]]
 
     async def _chat(self, payload: chat.RequestPayload) -> chat.ResponsePayload:
         import litellm

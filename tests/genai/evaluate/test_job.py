@@ -268,19 +268,31 @@ def test_invoke_genai_evaluate_job_setup_failure_marks_run_failed():
         )
 
 
-def test_invoke_genai_evaluate_job_checks_scorer_options_before_loading_them():
+@pytest.mark.parametrize(
+    ("options", "error"),
+    [
+        (
+            {
+                "model": "openai:/gpt-4o-mini",
+                "inference_params": {
+                    "enable_json_schema_validation": True,
+                    "response_format": {
+                        "type": "json_schema",
+                        "json_schema": {"name": "s", "schema": {"$ref": "definitions.json"}},
+                    },
+                },
+            },
+            "Invalid JSON schema in 'schema'",
+        ),
+        ({"model": "oobabooga:/http://127.0.0.1/x"}, "'model' must be a model name, not a URL"),
+    ],
+)
+def test_invoke_genai_evaluate_job_checks_scorer_options_before_loading_them(options, error):
     scorer = {
         "name": "judge",
         "instructions_judge_pydantic_data": {
             "instructions": "Is {{ outputs }} polite?",
-            "model": "openai:/gpt-4o-mini",
-            "inference_params": {
-                "enable_json_schema_validation": True,
-                "response_format": {
-                    "type": "json_schema",
-                    "json_schema": {"name": "s", "schema": {"$ref": "definitions.json"}},
-                },
-            },
+            **options,
         },
     }
     mock_client = _mock_client(["trace-1"])
@@ -288,7 +300,7 @@ def test_invoke_genai_evaluate_job_checks_scorer_options_before_loading_them():
         mock.patch("mlflow.genai.evaluation.job.MlflowClient", return_value=mock_client),
         mock.patch("mlflow.genai.evaluation.job.Scorer.model_validate_json") as mock_validate,
         mock.patch("mlflow.genai.evaluate") as mock_evaluate,
-        pytest.raises(MlflowException, match="Invalid JSON schema in 'schema'"),
+        pytest.raises(MlflowException, match=error),
     ):
         invoke_genai_evaluate_job(
             trace_ids=["trace-1"],

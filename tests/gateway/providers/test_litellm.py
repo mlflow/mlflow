@@ -10,7 +10,7 @@ from mlflow.gateway.config import EndpointConfig, LiteLLMConfig
 from mlflow.gateway.providers.base import PassthroughAction
 from mlflow.gateway.providers.litellm import LiteLLMAdapter, LiteLLMProvider
 from mlflow.gateway.schemas import chat, embeddings
-from mlflow.gateway.ssrf import upstream_ssrf_protection
+from mlflow.gateway.ssrf import stored_model_check, upstream_ssrf_protection
 from mlflow.utils.validation import (
     GATEWAY_REGION_KEYS,
     GATEWAY_VERTEX_CREDENTIAL_KEYS,
@@ -1223,6 +1223,11 @@ def chat_config_with_base_url_alias():
         ("gigachat_auth_url", "https://oauth.example.com/token"),
         ("oauth_token_url", "http://127.0.0.1:8080/token"),
         ("anthropic_keycloak_token_url", "https://127.0.0.1:8443/token"),
+        ("token_exchange_endpoint", "http://127.0.0.1:8080/token"),
+        ("url", "http://127.0.0.1:8080"),
+        ("wx_credentials", {"url": "http://127.0.0.1:8080", "api_key": "k"}),
+        ("watsonx_credentials", {"url": "http://127.0.0.1:8080", "api_key": "k"}),
+        ("context_window_fallback_dict", {"m": "big"}),
         ("aws_region_name", "evil.example/invocations?x="),
         ("vertex_location", "evil.example/#"),
         ("vertex_ai_location", "evil.example/#"),
@@ -1274,6 +1279,81 @@ async def test_passthrough_rejects_destination_override_in_request_payload():
 
     assert exc.value.status_code == 400
     mock_completion.assert_not_called()
+
+
+@pytest.fixture
+def stored_endpoint_request():
+    # Simulates a request to an endpoint stored through the tracking server's API.
+    token = stored_model_check.set(True)
+    try:
+        yield
+    finally:
+        stored_model_check.reset(token)
+
+
+@pytest.mark.parametrize("operation", ["chat", "chat_stream", "embeddings", "passthrough"])
+@pytest.mark.parametrize(
+    ("provider_name", "name", "secret", "error"),
+    [
+        ("oobabooga", "http://127.0.0.1:9999/a", {}, "must be a model name, not a URL"),
+        ("huggingface", "HTTPS://127.0.0.1:9999/a", {}, "must be a model name, not a URL"),
+        # LiteLLM reads the two halves as one string.
+        ("http:", "/127.0.0.1:9999/a", {}, "must be a model name, not a URL"),
+        ("openai", "m", {"model": "oobabooga/http://127.0.0.1:9999/a"}, "secret sets 'model'"),
+        ("openai", "m", {"model": "gpt-4o"}, "secret sets 'model'"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_provider_rejects_stored_model_that_replaces_the_upstream(
+    stored_endpoint_request, operation, provider_name, name, secret, error
+):
+    config = chat_config()
+    config["model"]["name"] = name
+    config["model"]["config"]["litellm_provider"] = provider_name
+    config["model"]["config"]["litellm_auth_config"] = {"api_key": "k", **secret}
+    if operation == "embeddings":
+        config["endpoint_type"] = "llm/v1/embeddings"
+    messages = [{"role": "user", "content": TEST_MESSAGE}]
+    with (
+        mock.patch("litellm.acompletion") as mock_completion,
+        mock.patch("litellm.aembedding") as mock_embedding,
+    ):
+        provider = LiteLLMProvider(EndpointConfig(**config))
+        match operation:
+            case "chat":
+                call = provider.chat(chat.RequestPayload(messages=messages))
+            case "chat_stream":
+                call = anext(provider.chat_stream(chat.RequestPayload(messages=messages)))
+            case "embeddings":
+                call = provider.embeddings(embeddings.RequestPayload(input="hello"))
+            case "passthrough":
+                call = provider.passthrough(
+                    PassthroughAction.OPENAI_CHAT, {"messages": messages}, headers=None
+                )
+        with pytest.raises(HTTPException, match=error) as exc:
+            await call
+
+    assert exc.value.status_code == 502
+    assert "127.0.0.1" not in exc.value.detail
+    mock_completion.assert_not_called()
+    mock_embedding.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_provider_keeps_url_model_name_from_operator_config():
+    # A YAML gateway config belongs to the operator, who may point a model at a URL.
+    assert stored_model_check.get() is False
+    config = chat_config()
+    config["model"]["name"] = "http://127.0.0.1:9999/a"
+    config["model"]["config"]["litellm_provider"] = "oobabooga"
+    with mock.patch(
+        "litellm.acompletion", return_value=mock_litellm_chat_response()
+    ) as mock_completion:
+        provider = LiteLLMProvider(EndpointConfig(**config))
+        payload = {"messages": [{"role": "user", "content": TEST_MESSAGE}]}
+        await provider.chat(chat.RequestPayload(**payload))
+
+    assert mock_completion.call_args[1]["model"] == "oobabooga/http://127.0.0.1:9999/a"
 
 
 @pytest.mark.parametrize("operation", ["chat", "chat_stream", "embeddings", "passthrough"])
@@ -1434,6 +1514,11 @@ async def test_chat_folds_public_base_url_alias_into_api_base_when_upstream_prot
         ("gigachat_auth_url", "https://oauth.example.com/token"),
         ("oauth_token_url", "https://oauth.example.com/token"),
         ("anthropic_keycloak_token_url", "https://oauth.example.com/token"),
+        ("token_exchange_endpoint", "https://oauth.example.com/token"),
+        ("url", "http://10.0.0.1/"),
+        ("wx_credentials", {"url": "http://10.0.0.1/", "api_key": "k"}),
+        ("watsonx_credentials", {"url": "http://10.0.0.1/", "api_key": "k"}),
+        ("context_window_fallback_dict", {"m": "big"}),
     ],
 )
 async def test_chat_rejects_stored_destination_keys_when_upstream_protection_is_on(
@@ -1492,6 +1577,8 @@ def _prepare_litellm_kwargs(payload, auth_config, protected):
         "aws_session_tags",
         "vertex_credentials",
         "vertex_ai_credentials",
+        "oci_key_file",
+        "chatgpt_auth_file",
         "anthropic_federation_rule_id",
         "anthropic_keycloak_client_secret_ref",
         "anthropic_issuer_signing_key_ref",

@@ -9,10 +9,12 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from contextlib import contextmanager
 from functools import wraps
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Iterator
 from unittest import mock
@@ -746,6 +748,44 @@ def start_mock_openai_server():
             yield base_url
         finally:
             proc.kill()
+
+
+@contextmanager
+def start_context_window_error_server() -> Iterator[tuple[str, list[str]]]:
+    """Yield the URL of a local OpenAI-compatible server and the list of models it was sent.
+
+    The server answers every request with a context-window error.
+    """
+    models = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            models.append(json.loads(self.rfile.read(int(self.headers["Content-Length"])))["model"])
+            error = {
+                "message": "This model's maximum context length is 10 tokens.",
+                "type": "invalid_request_error",
+                "code": "context_length_exceeded",
+            }
+            data = json.dumps({"error": error}).encode()
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer((LOCALHOST, 0), Handler) as server:
+        thread = threading.Thread(
+            target=server.serve_forever, name="context-window-error-server", daemon=True
+        )
+        thread.start()
+        try:
+            yield f"http://{LOCALHOST}:{server.server_port}/v1", models
+        finally:
+            server.shutdown()
+            thread.join()
 
 
 def _is_hf_hub_healthy() -> bool:
