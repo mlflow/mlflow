@@ -44,8 +44,8 @@ class KerasModelWrapper:
                 f"received type: {type(data)}.",
                 INVALID_PARAMETER_VALUE,
             )
-        # Return numpy array for serving purposes.
-        return keras.ops.convert_to_numpy(model_call(data))
+        # Convert each output to a numpy array for serving, preserving the output structure.
+        return keras.tree.map_structure(keras.ops.convert_to_numpy, model_call(data))
 
 
 def _load_keras_model(path, model_conf, custom_objects=None, **load_model_kwargs):
