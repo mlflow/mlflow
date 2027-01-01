@@ -2851,6 +2851,10 @@ _MESSAGES = {"messages": [{"role": "user", "content": "hello"}]}
 _CONTENTS = {"contents": [{"role": "user", "parts": [{"text": "hello"}]}]}
 
 
+def _completion_with_request_setting(model, messages, enable_json_schema_validation=None, **kwargs):
+    """LiteLLM's signature since 1.82.1, which lets a request turn the global setting off."""
+
+
 def _chat_body(schema):
     json_schema = {"name": "s", "schema": schema}
     return _MESSAGES | {"response_format": {"type": "json_schema", "json_schema": json_schema}}
@@ -2898,6 +2902,7 @@ async def test_litellm_routes_require_local_schema_references(
 ):
     endpoint = _create_endpoint(store, "schema", "hosted_vllm")
     monkeypatch.setattr("litellm.enable_json_schema_validation", litellm_setting)
+    monkeypatch.setattr("litellm.completion", _completion_with_request_setting)
 
     class ProviderCalled(Exception):
         pass
