@@ -508,6 +508,68 @@ async def test_chat_stream_async_autolog():
     _assert_stream_trace("Chat.stream_async")
 
 
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("is_stream", [False, True])
+@pytest.mark.parametrize(
+    ("resource", "request_kwargs", "expected_model"),
+    [
+        # Agent calls have no model in the request, so it comes from the response.
+        (
+            "agents",
+            {"agent_id": "test_agent", "messages": [{"role": "user", "content": "test message"}]},
+            "test_model",
+        ),
+        (
+            "fim",
+            {"model": "requested_model", "prompt": "def add(a, b):", "suffix": "return c"},
+            "requested_model",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_agents_and_fim_autolog(
+    resource, request_kwargs, expected_model, is_stream, is_async, mock_litellm_cost
+):
+    mlflow.mistral.autolog()
+    api = getattr(Mistral(api_key="test_key"), resource)
+    response = (
+        _make_sse_response(DUMMY_STREAM_CHUNKS)
+        if is_stream
+        else _make_httpx_response(DUMMY_CHAT_COMPLETION_RESPONSE)
+    )
+    do_request = "do_request_async" if is_async else "do_request"
+    with patch.object(type(api), do_request, return_value=response) as mock_request:
+        match is_async, is_stream:
+            case True, True:
+                [event async for event in await api.stream_async(**request_kwargs)]
+            case True, False:
+                await api.complete_async(**request_kwargs)
+            case False, True:
+                list(api.stream(**request_kwargs))
+            case False, False:
+                api.complete(**request_kwargs)
+
+    mock_request.assert_called_once()
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "OK"
+    assert len(traces[0].data.spans) == 1
+    span = traces[0].data.spans[0]
+    method = ("stream" if is_stream else "complete") + ("_async" if is_async else "")
+    assert span.name == f"{type(api).__name__}.{method}"
+    assert span.span_type == SpanType.CHAT_MODEL
+    assert span.inputs == request_kwargs
+    assert span.outputs["choices"][0]["message"]["content"] == "test answer"
+    assert span.model_name == expected_model
+    assert traces[0].info.token_usage == {
+        TokenUsageKey.INPUT_TOKENS: 10,
+        TokenUsageKey.OUTPUT_TOKENS: 18,
+        TokenUsageKey.TOTAL_TOKENS: 28,
+    }
+    if not IS_TRACING_SDK_ONLY:
+        assert span.llm_cost == {"input_cost": 10.0, "output_cost": 36.0, "total_cost": 46.0}
+
+
 def test_chat_stream_autolog_tool_calling():
     tool_call = {
         "id": "call_1",

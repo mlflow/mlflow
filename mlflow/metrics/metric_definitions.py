@@ -4,8 +4,6 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-import numpy as np
-
 from mlflow.environment_variables import _MLFLOW_TESTING
 from mlflow.metrics.base import MetricValue, standard_aggregations
 
@@ -45,6 +43,8 @@ def _validate_text_data(data, metric_name, col_specifier):
 
 def _validate_array_like_id_data(data, metric_name, col_specifier):
     """Validates that the data is a list of lists/np.ndarrays of strings/ints and is non-empty"""
+    import numpy as np
+
     if data is None or len(data) == 0:
         return False
 
@@ -433,6 +433,8 @@ def _prepare_row_for_ndcg(predictions, targets):
         y_score : ndarray of shape (1, n_docs) Representing the retrieved docs.
             n_docs is the number of unique docs in union of predictions and targets.
     """
+    import numpy as np
+
     # sklearn does an internal sort of y_score, so to preserve the order of our retrieved
     # docs, we need to modify the relevance value slightly
     eps = 1e-6

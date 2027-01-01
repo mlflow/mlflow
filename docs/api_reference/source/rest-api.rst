@@ -2141,6 +2141,10 @@ Request Structure
 | usage_tracking   | ``BOOL``                                            | Whether to enable usage tracking for this endpoint. Defaults to false. When true, traces will be logged for endpoint        |
 |                  |                                                     | invocations.                                                                                                                |
 +------------------+-----------------------------------------------------+-----------------------------------------------------------------------------------------------------------------------------+
+| exclude_content  | ``BOOL``                                            | Whether to exclude request/response content from traces. Defaults to false. When true, prompts, messages, and model         |
+|                  |                                                     | responses are redacted from traces while usage metadata (token counts, latency, status) is kept. Can only be true when      |
+|                  |                                                     | usage_tracking is true.                                                                                                     |
++------------------+-----------------------------------------------------+-----------------------------------------------------------------------------------------------------------------------------+
 
 .. _mlflowCreateGatewayEndpointResponse:
 
@@ -2263,6 +2267,10 @@ Request Structure
 +------------------+-----------------------------------------------------+-----------------------------------------------------------------------------------------------------------------------------+
 | usage_tracking   | ``BOOL``                                            | Whether to enable usage tracking for this endpoint. When set to true, traces will be logged for endpoint invocations. When  |
 |                  |                                                     | set to false, usage tracking is disabled and experiment_id is cleared.                                                      |
++------------------+-----------------------------------------------------+-----------------------------------------------------------------------------------------------------------------------------+
+| exclude_content  | ``BOOL``                                            | Whether to exclude request/response content from traces. When set to true, prompts, messages, and model responses are       |
+|                  |                                                     | redacted from traces while usage metadata (token counts, latency, status) is kept. Can only be true when usage tracking is  |
+|                  |                                                     | enabled; disabling usage tracking clears it.                                                                                |
 +------------------+-----------------------------------------------------+-----------------------------------------------------------------------------------------------------------------------------+
 
 .. _mlflowUpdateGatewayEndpointResponse:
@@ -8200,16 +8208,21 @@ Feedback
 Feedback provided on the model / agent output(s) contained in the trace
 
 
-+------------+-----------------------------------------+-----------------------------------------------------------------------------------------------------------------------------------------------+
-| Field Name |                  Type                   |                                                                  Description                                                                  |
-+============+=========================================+===============================================================================================================================================+
-| value      | ``google.protobuf.Value``               | Value of the feedback-based assessment. We use google.protobuf.Value to support a flexible schema of feedback values. Supported initial       |
-|            |                                         | types: - Numeric values like integers or floats - Boolean values - Text value (can contain json text the user wishes to store, but it will    |
-|            |                                         | only be searchable as text) - Non-empty list values containing only strings - Other values like structs, non-string lists etc. will be        |
-|            |                                         | rejected for now                                                                                                                              |
-+------------+-----------------------------------------+-----------------------------------------------------------------------------------------------------------------------------------------------+
-| error      | :ref:`mlflowassessmentsassessmenterror` | An error encountered while generating the feedback. Required if value is set to null.                                                         |
-+------------+-----------------------------------------+-----------------------------------------------------------------------------------------------------------------------------------------------+
++------------------+----------------------------------------------------+------------------------------------------------------------------------------------------------------------------------------+
+|    Field Name    |                        Type                        |                                                         Description                                                          |
++==================+====================================================+==============================================================================================================================+
+| value            | ``google.protobuf.Value``                          | Value of the feedback-based assessment. We use google.protobuf.Value to support a flexible schema of feedback values.        |
+|                  |                                                    | Supported initial types: - Numeric values like integers or floats - Boolean values - Text value (can contain json text the   |
+|                  |                                                    | user wishes to store, but it will only be searchable as text) - Non-empty list values containing only strings - Other values |
+|                  |                                                    | like structs, non-string lists etc. will be rejected for now                                                                 |
++------------------+----------------------------------------------------+------------------------------------------------------------------------------------------------------------------------------+
+| error            | :ref:`mlflowassessmentsassessmenterror`            | An error encountered while generating the feedback. Required if value is set to null.                                        |
++------------------+----------------------------------------------------+------------------------------------------------------------------------------------------------------------------------------+
+| serialized_value | :ref:`mlflowassessmentsexpectationserializedvalue` | The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every number as a |
+|                  |                                                    | double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that sets this field must also  |
+|                  |                                                    | set ``value``, so that a reader that does not know this field still gets the value. A reader should prefer this field, and   |
+|                  |                                                    | ignore it when it does not describe the same value as ``value``.                                                             |
++------------------+----------------------------------------------------+------------------------------------------------------------------------------------------------------------------------------+
 
 .. _mlflowFileInfo:
 
@@ -8362,6 +8375,10 @@ Endpoint entity representing an LLM gateway endpoint
 +------------------+------------------------------------------------------+----------------------------------------------------------------------------------------------------------------------------+
 | usage_tracking   | ``BOOL``                                             | Whether usage tracking is enabled for this endpoint. When true, an experiment will be auto-created if not provided, and    |
 |                  |                                                      | traces will be logged for endpoint invocations.                                                                            |
++------------------+------------------------------------------------------+----------------------------------------------------------------------------------------------------------------------------+
+| exclude_content  | ``BOOL``                                             | Whether to exclude request/response content from traces. When true, prompts, messages, and model responses are redacted    |
+|                  |                                                      | from traces while usage metadata (token counts, latency, status) is kept. Calls that guardrails make to other gateway      |
+|                  |                                                      | endpoints (gateway:/ judge models, sanitization action endpoints) are traced under those endpoints' own settings.          |
 +------------------+------------------------------------------------------+----------------------------------------------------------------------------------------------------------------------------+
 
 .. _mlflowGatewayEndpointBinding:

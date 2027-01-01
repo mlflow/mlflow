@@ -1,6 +1,7 @@
 import functools
 import io
 import json
+import logging
 import os
 import pathlib
 import posixpath
@@ -603,6 +604,24 @@ def test_delete_artifacts_with_nonexistent_path_succeeds(local_artifact_repo):
     local_artifact_repo.delete_artifacts("nonexistent")
 
 
+@pytest.mark.parametrize("to_uri", [str, pathlib.Path.as_uri])
+def test_delete_artifacts_keeps_sibling_with_decoded_name(tmp_path, to_uri):
+    target = tmp_path / "a%2Bb"
+    sibling = tmp_path / "a+b"
+    for directory in (target, sibling):
+        directory.mkdir()
+        (directory / "a%20b.txt").write_text("x")
+        (directory / "a b.txt").write_text("x")
+
+    repo = LocalArtifactRepository(to_uri(target))
+    repo.delete_artifacts("a%20b.txt")
+    assert [p.name for p in target.iterdir()] == ["a b.txt"]
+
+    repo.delete_artifacts()
+    assert not target.exists()
+    assert len(list(sibling.iterdir())) == 2
+
+
 def test_download_artifacts_invalid_remote_file_path(local_artifact_repo):
     with pytest.raises(MlflowException, match="Invalid path"):
         local_artifact_repo.download_artifacts("/absolute/path/to/file")
@@ -648,6 +667,36 @@ def test_archived_trace_data_errors(local_artifact_repo):
         local_artifact_repo.download_archived_trace_data()
 
 
+@pytest.mark.parametrize("debug", [False, True])
+@pytest.mark.parametrize(
+    ("error", "expected_class"),
+    [
+        (None, "MlflowException"),  # traces.pb does not exist
+        (PermissionError("secret detail"), "PermissionError"),
+    ],
+)
+def test_archived_trace_data_download_failure_warning(
+    local_artifact_repo, error, expected_class, debug
+):
+    if error is not None:
+        local_artifact_repo._download_file = mock.Mock(side_effect=error)
+
+    with mock.patch("mlflow.store.artifact.artifact_repo._logger") as mock_logger:
+        mock_logger.isEnabledFor.return_value = debug
+        assert local_artifact_repo.download_archived_trace_data().spans == []
+
+    if error is not None:
+        local_artifact_repo._download_file.assert_called_once()
+    mock_logger.isEnabledFor.assert_called_once_with(logging.DEBUG)
+    mock_logger.warning.assert_called_once()
+    message, *args = mock_logger.warning.call_args.args
+    assert message % tuple(args) == (
+        f"Failed to download archived trace payload for path=traces.pb ({expected_class}); "
+        "returning empty spans."
+    )
+    assert mock_logger.warning.call_args.kwargs == {"exc_info": debug}
+
+
 def test_upload_archived_trace_data_rejects_empty_spans(local_artifact_repo):
     with pytest.raises(MlflowException, match="at least one span"):
         local_artifact_repo.upload_archived_trace_data(TraceData(spans=[]))
@@ -683,6 +732,20 @@ def test_upload_archived_trace_data_bytes(local_artifact_repo):
 
     restored = local_artifact_repo.download_archived_trace_data()
     assert restored.to_dict() == trace_data.to_dict()
+
+
+def test_upload_archived_trace_data_file_honors_bytes_override(tmp_path):
+    uploads = []
+
+    class BytesOnlyRepository(LocalArtifactRepository):
+        def upload_archived_trace_data_bytes(self, data):
+            uploads.append(data)
+
+    archive_file = tmp_path / TRACE_ARCHIVAL_FILENAME
+    archive_file.write_bytes(b"protobuf-bytes")
+    BytesOnlyRepository(tmp_path.as_uri())._upload_archived_trace_data_file(archive_file)
+
+    assert uploads == [b"protobuf-bytes"]
 
 
 @pytest.fixture

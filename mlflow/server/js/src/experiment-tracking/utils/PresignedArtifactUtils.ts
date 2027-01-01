@@ -120,6 +120,23 @@ const normalizeCredentialHeaders = (
 ): Record<string, string> =>
   Array.isArray(headers) ? Object.fromEntries(headers.map(({ name, value }) => [name, value])) : (headers ?? {});
 
+const SIGNED_URL_PROTOCOLS = ['http:', 'https:'];
+
+// Signed URLs are navigated to and fetched directly, so only accept web URLs.
+// The status is not a fallback status: a URL with another scheme is refused, not retried.
+const toPresignedDownload = (url: string, headers: Record<string, string>): PresignedArtifactDownload => {
+  let protocol: string | undefined;
+  try {
+    protocol = new URL(url, window.location.href).protocol;
+  } catch {
+    protocol = undefined;
+  }
+  if (!protocol || !SIGNED_URL_PROTOCOLS.includes(protocol)) {
+    throw new ErrorWrapper('The server returned an artifact download URL with an unsupported scheme.', 502);
+  }
+  return { url, headers };
+};
+
 const RUN_ARTIFACT_ROOT_CACHE_TTL_MS = 60_000;
 const RUN_ARTIFACT_ROOT_CACHE_MAX_ENTRIES = 100;
 const runArtifactRootCache = new Map<string, { promise: Promise<string | undefined>; expiresAt: number }>();
@@ -222,7 +239,7 @@ export const resolveArtifactDownload = async (params: PresignedArtifactParams): 
           )
         : await MlflowService.getMlflowArtifactsPresignedDownloadUrl(proxiedArtifactRoute.path);
       if (response.url) {
-        return { presigned: { url: response.url, headers: response.headers ?? {} }, proxyUrl };
+        return { presigned: toPresignedDownload(response.url, response.headers ?? {}), proxyUrl };
       }
     } else if (params.isLoggedModelsMode && params.loggedModelId) {
       if (artifactsPresignedOnly || getModelArtifactPresignedDownloadsSupportedSync()) {
@@ -230,7 +247,7 @@ export const resolveArtifactDownload = async (params: PresignedArtifactParams): 
           loggedModelId: params.loggedModelId,
           path: params.path,
         });
-        if (response.url) return { presigned: { url: response.url, headers: response.headers ?? {} } };
+        if (response.url) return { presigned: toPresignedDownload(response.url, response.headers ?? {}) };
         throw new ErrorWrapper('The server did not return a presigned logged-model artifact URL.', 501);
       }
       if (!getLoggedModelArtifactReadCredentialsSupportedSync()) return {};
@@ -244,10 +261,7 @@ export const resolveArtifactDownload = async (params: PresignedArtifactParams): 
         credentials[0]?.credential_info;
       if (credential?.signed_uri) {
         return {
-          presigned: {
-            url: credential.signed_uri,
-            headers: normalizeCredentialHeaders(credential.headers),
-          },
+          presigned: toPresignedDownload(credential.signed_uri, normalizeCredentialHeaders(credential.headers)),
         };
       }
     } else if (!params.isLoggedModelsMode && params.runUuid) {
@@ -256,7 +270,7 @@ export const resolveArtifactDownload = async (params: PresignedArtifactParams): 
         path: params.path,
       });
       if (response.presigned_url) {
-        return { presigned: { url: response.presigned_url, headers: response.headers ?? {} } };
+        return { presigned: toPresignedDownload(response.presigned_url, response.headers ?? {}) };
       }
     } else if (!artifactsPresignedOnly) {
       return {};
@@ -283,7 +297,7 @@ export const fetchArtifactPreferPresigned = async <T>(
   if (presignedDownload) {
     const route = getProxiedArtifactRoute(params.artifactRootUri, params.path);
     resolution = {
-      presigned: presignedDownload,
+      presigned: toPresignedDownload(presignedDownload.url, presignedDownload.headers),
       proxyUrl:
         presignedDownload.proxyUrl ??
         (route && MlflowService.getMlflowArtifactsProxyUrl(route.path, route.artifactServiceBaseUrl)),

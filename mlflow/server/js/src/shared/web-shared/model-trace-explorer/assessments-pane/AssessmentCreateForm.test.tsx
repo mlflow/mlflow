@@ -54,6 +54,26 @@ describe('AssessmentCreateForm', () => {
     jest.clearAllMocks();
   });
 
+  it('groups recent human feedback before other names and preserves the selected type', async () => {
+    const user = userEvent.setup();
+    render(
+      <TestWrapper
+        assessments={[
+          MOCK_EXPECTATION,
+          { ...MOCK_ASSESSMENT, source: { source_type: 'HUMAN', source_id: 'Avery Chen' } },
+        ]}
+      >
+        <AssessmentCreateForm {...defaultProps} />
+      </TestWrapper>,
+    );
+    await user.click(screen.getByPlaceholderText('Enter a feedback name'));
+    expect(screen.getByText('Recently used')).toBeInTheDocument();
+    expect(screen.getByText('Other')).toBeInTheDocument();
+    expect(screen.getAllByRole('option').map((item) => item.textContent)).toEqual(['Relevance', 'expected_facts']);
+    await user.click(screen.getByRole('option', { name: 'Relevance' }));
+    expect(screen.getByLabelText('Data Type')).toHaveTextContent('String');
+  });
+
   describe('handleChangeSchema - existing schemas', () => {
     it('should update data type when selecting an existing schema', async () => {
       const user = userEvent.setup();

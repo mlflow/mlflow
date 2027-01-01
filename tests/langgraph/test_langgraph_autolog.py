@@ -5,8 +5,11 @@ from typing import TypedDict
 
 import pytest
 from langchain_core.callbacks import CallbackManager
+from langchain_core.language_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnableLambda
 from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.graph import END, START, StateGraph
+from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.types import Command, interrupt
 
 import mlflow
@@ -252,6 +255,97 @@ async def test_langgraph_tracing_with_parent_span(is_async):
     root_span = span_id_to_span[graph_span.parent_id]
     assert root_span.name == "parent"
     assert root_span.span_type == SpanType.UNKNOWN
+
+
+@pytest.mark.asyncio
+async def test_langgraph_run_tracer_inline_async_steps_are_not_nested():
+    mlflow.langchain.autolog(run_tracer_inline=True)
+
+    @mlflow.trace
+    def latest_question(state):
+        return state["messages"][-1].content
+
+    usage = {"input_tokens": 100, "output_tokens": 10, "total_tokens": 110}
+    llm = GenericFakeChatModel(
+        messages=iter([
+            AIMessage("draft", usage_metadata=usage),
+            AIMessage("final", usage_metadata=usage),
+        ])
+    )
+    retrieve = RunnableLambda(latest_question) | RunnableLambda(
+        lambda question: {"messages": [{"role": "user", "content": f"docs about {question}"}]}
+    )
+    generate = (
+        RunnableLambda(lambda state: state["messages"])
+        | llm
+        | RunnableLambda(lambda message: {"messages": [message]})
+    )
+    builder = StateGraph(MessagesState)
+    builder.add_node("retrieve", retrieve)
+    builder.add_node("generate", generate)
+    builder.add_edge(START, "retrieve")
+    builder.add_edge("retrieve", "generate")
+    builder.add_conditional_edges(
+        "generate",
+        lambda state: END if state["messages"][-1].content == "final" else "retrieve",
+        ["retrieve", END],
+    )
+    graph = builder.compile()
+
+    await graph.ainvoke({"messages": [{"role": "user", "content": "tracing"}]})
+
+    traces = get_traces()
+    assert len(traces) == 1
+    spans = traces[0].data.spans
+    span_id_to_span = {span.span_id: span for span in spans}
+    root_span = spans[0]
+    assert root_span.name == "LangGraph"
+
+    node_spans = [span for span in spans if span.name in ("retrieve", "generate")]
+    assert [span.name for span in node_spans] == ["retrieve", "generate", "retrieve", "generate"]
+    assert all(span.parent_id == root_span.span_id for span in node_spans)
+
+    manual_spans = [span for span in spans if span.span_type == SpanType.UNKNOWN]
+    assert len(manual_spans) == 2
+    for span in manual_spans:
+        lc_span = span_id_to_span[span.parent_id]
+        assert lc_span.name == "latest_question"
+        assert span_id_to_span[lc_span.parent_id].name == "retrieve"
+
+    token_usage = json.loads(traces[0].info.trace_metadata[TraceMetadataKey.TOKEN_USAGE])
+    assert token_usage[TokenUsageKey.TOTAL_TOKENS] == 220
+
+
+@pytest.mark.asyncio
+async def test_langgraph_run_tracer_inline_async_calls_in_manual_span_are_not_nested():
+    mlflow.langchain.autolog(run_tracer_inline=True)
+
+    llm = GenericFakeChatModel(messages=iter([AIMessage("first"), AIMessage("second")]))
+    chain = RunnableLambda(lambda messages: messages) | llm
+
+    @mlflow.trace
+    async def helper(messages):
+        await chain.ainvoke(messages)
+        return await chain.ainvoke(messages)
+
+    async def node(state):
+        return {"messages": [await helper(state["messages"])]}
+
+    builder = StateGraph(MessagesState)
+    builder.add_node("node", node)
+    builder.add_edge(START, "node")
+    builder.add_edge("node", END)
+    graph = builder.compile()
+
+    await graph.ainvoke({"messages": [{"role": "user", "content": "hi"}]})
+
+    traces = get_traces()
+    assert len(traces) == 1
+    spans = traces[0].data.spans
+    helper_span = next(span for span in spans if span.name == "helper")
+    sequence_spans = [span for span in spans if span.name == "RunnableSequence"]
+    assert len(sequence_spans) == 2
+    assert all(span.parent_id == helper_span.span_id for span in sequence_spans)
 
 
 @skip_when_testing_trace_sdk

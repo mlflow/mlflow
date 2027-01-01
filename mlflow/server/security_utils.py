@@ -7,6 +7,7 @@ security implementations.
 
 import fnmatch
 import ipaddress
+import posixpath
 import re
 from urllib.parse import urlparse
 
@@ -14,6 +15,7 @@ from mlflow.environment_variables import (
     MLFLOW_SERVER_ALLOWED_HOSTS,
     MLFLOW_SERVER_CORS_ALLOWED_ORIGINS,
 )
+from mlflow.tracing.constant import TRACE_RENDERER_ASSET_PATH
 
 # Security response messages
 INVALID_HOST_MSG = "Invalid Host header - possible DNS rebinding attack detected"
@@ -43,7 +45,16 @@ PRIVATE_172_RANGE_END = 32
 
 _PRIVATE_IPV6_PATTERNS = ("fc00:*", "fd00:*")
 
+_KUBERNETES_SVC_PATTERNS = ("*.svc.cluster.local", "*.svc.cluster.local:*")
+
 _IPV4_PREFIX_GLOB = re.compile(r"(?:[0-9]+\.)+\*(?:\.(?:[0-9]+|\*))*(?::[0-9*]+)?")
+
+# Kubernetes Service/pod DNS under .svc.cluster.local with optional numeric port.
+# .local is RFC 6762 reserved and cannot be registered on public DNS.
+_KUBERNETES_SVC_HOST = re.compile(
+    r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+svc\.cluster\.local(?::[0-9]{1,5})?$",
+    re.IGNORECASE,
+)
 
 # Regex patterns for localhost origins
 LOCALHOST_ORIGIN_PATTERNS = [
@@ -135,13 +146,13 @@ def is_api_endpoint(path: str) -> bool:
     # Imported lazily to keep this shared module's own import graph light.
     from mlflow.server.handlers import _add_static_prefix
 
-    return (
+    return path == _add_static_prefix("/mcp") or (
         path.startswith((
             _add_static_prefix(API_PATH_PREFIX),
             _add_static_prefix(AJAX_API_PATH_PREFIX),
             # gateway_router is mounted at the top level rather than under /api/ or /ajax-api/
             _add_static_prefix(GATEWAY_PATH_PREFIX),
-            # artifact_router serves these unprefixed even under `--static-prefix`
+            # artifact_router also serves these unprefixed under `--static-prefix`
             "/api/2.0/mlflow-artifacts/artifacts",
             "/ajax-api/2.0/mlflow-artifacts/artifacts",
         ))
@@ -162,6 +173,21 @@ def is_health_endpoint(path: str) -> bool:
     return any(path == _add_static_prefix(endpoint) for endpoint in HEALTH_ENDPOINTS)
 
 
+def is_notebook_trace_renderer_asset(path: str) -> bool:
+    """
+    Check if a request path is a notebook trace renderer asset, which is served without
+    ``X-Frame-Options`` so that notebooks can embed it in an iframe.
+
+    ``path`` is the request path as decoded by the server. Only canonical paths qualify: the
+    static file handler resolves dot segments, so a path that changes under normalization (dot
+    or empty segments, a trailing slash) or that still holds ``%`` or a backslash after
+    decoding may point outside the renderer directory and keeps the header.
+    """
+    if "%" in path or "\\" in path or posixpath.normpath(path) != path:
+        return False
+    return path.startswith(f"{TRACE_RENDERER_ASSET_PATH}/")
+
+
 def _is_ipv4_host(host: str) -> bool:
     try:
         ipaddress.IPv4Address(host.partition(":")[0])
@@ -180,6 +206,8 @@ def _is_ipv6_host(host: str) -> bool:
 
 
 def _matches_host_pattern(host: str, pattern: str) -> bool:
+    if pattern in _KUBERNETES_SVC_PATTERNS:
+        return fnmatch.fnmatch(host.lower(), pattern) and bool(_KUBERNETES_SVC_HOST.fullmatch(host))
     if not fnmatch.fnmatch(host, pattern):
         return False
     # An IP-shaped pattern such as the default ``10.*`` or ``192.168.*:5000`` is meant to cover IP
@@ -218,4 +246,9 @@ def get_default_allowed_hosts() -> list[str]:
         else:
             wildcard_hosts.append(f"{host}:*")
 
-    return get_localhost_addresses() + wildcard_hosts + get_private_ip_patterns()
+    return (
+        get_localhost_addresses()
+        + wildcard_hosts
+        + get_private_ip_patterns()
+        + list(_KUBERNETES_SVC_PATTERNS)
+    )

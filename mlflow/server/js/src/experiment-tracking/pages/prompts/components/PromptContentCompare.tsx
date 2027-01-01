@@ -81,7 +81,7 @@ export const PromptContentCompare = ({
         flex: 1,
         padding: theme.spacing.md,
         paddingTop: 0,
-        borderRadius: theme.borders.borderRadiusSm,
+        borderRadius: theme.borders.borderRadiusMd,
         overflow: 'hidden',
         display: 'flex',
         flexDirection: 'column',

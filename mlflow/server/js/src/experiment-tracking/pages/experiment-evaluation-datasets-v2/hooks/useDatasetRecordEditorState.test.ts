@@ -1,5 +1,6 @@
 import { describe, expect, test } from '@jest/globals';
 import { act, renderHook } from '@testing-library/react';
+import { safeDump } from 'js-yaml';
 import { useDatasetRecordEditorState } from './useDatasetRecordEditorState';
 
 describe('useDatasetRecordEditorState', () => {
@@ -17,6 +18,70 @@ describe('useDatasetRecordEditorState', () => {
     expect(result.current.isDirty).toBe(true);
     expect(result.current.parsed).toEqual({ foo: 'baz' });
   });
+
+  test('shares valid YAML edits with JSON and resets both formats on discard', () => {
+    const { result } = renderHook(() => useDatasetRecordEditorState({ recordId: 'r1', initialValue: { foo: 'bar' } }));
+    act(() => result.current.setYamlText('# draft\nfoo: baz'));
+    expect(result.current.yamlDraft).toBe('# draft\nfoo: baz');
+    expect(result.current.parsed).toEqual({ foo: 'baz' });
+    expect(JSON.parse(result.current.text)).toEqual({ foo: 'baz' });
+    expect(result.current.isDirty).toBe(true);
+    act(() => result.current.reset());
+    expect(result.current.yamlDraft).toBeUndefined();
+    expect(result.current.parsed).toEqual({ foo: 'bar' });
+    expect(result.current.isDirty).toBe(false);
+  });
+
+  test.each([
+    ['10:30', '10:30'],
+    ['01234', '01234'],
+    ['0x1F', '0x1F'],
+    ['1_000', '1_000'],
+    ['-1.25e2', -125],
+    ['1.e-7', 1e-7],
+    ['3', 3],
+    ['false', false],
+    ['null', null],
+  ])('preserves the JSON type of the YAML scalar %s', (source, expected) => {
+    const { result } = renderHook(() => useDatasetRecordEditorState({ initialValue: {} }));
+    act(() => result.current.setYamlText(`value: ${source}`));
+    expect(result.current.parsed).toEqual({ value: expected });
+  });
+
+  test('round-trips numbers emitted by the YAML editor after an unrelated edit', () => {
+    const initialValue = { question: 'What is MLflow?', threshold: 1e-7, epsilon: 5e-324 };
+    const { result } = renderHook(() => useDatasetRecordEditorState({ initialValue }));
+    const yamlDraft = safeDump(initialValue).replace('What is MLflow?', 'What is MLflow? Explain.');
+    act(() => result.current.setYamlText(yamlDraft));
+    expect(result.current.parsed).toEqual({ ...initialValue, question: 'What is MLflow? Explain.' });
+  });
+
+  test.each(['answer\n\n', 'first line\nsecond line '])(
+    'preserves trailing whitespace in a YAML block scalar after an unrelated edit',
+    (response) => {
+      const initialValue = { question: 'original question', response };
+      const { result } = renderHook(() => useDatasetRecordEditorState({ initialValue }));
+      const yamlDraft = safeDump(initialValue, { noRefs: true }).replace('original question', 'updated question');
+      act(() => result.current.setYamlText(yamlDraft));
+      expect(result.current.parsed).toEqual({ question: 'updated question', response });
+    },
+  );
+
+  test.each(['foo: [', '- item', 'foo: &loop {self: *loop}', 'foo: 1e999'])(
+    'keeps the invalid YAML draft %s and prevents save',
+    (source) => {
+      const { result } = renderHook(() =>
+        useDatasetRecordEditorState({ recordId: 'r1', initialValue: { foo: 'bar' } }),
+      );
+      act(() => result.current.setYamlText(source));
+      expect(result.current.yamlDraft).toBe(source);
+      expect(result.current.isDirty).toBe(true);
+      expect(result.current.isValid).toBe(false);
+      expect(result.current.parsed).toBeUndefined();
+      act(() => result.current.setYamlText('foo: fixed'));
+      expect(result.current.parsed).toEqual({ foo: 'fixed' });
+    },
+  );
 
   test('invalid JSON marks the state invalid and clears parsed', () => {
     const { result } = renderHook(() => useDatasetRecordEditorState({ recordId: 'r1', initialValue: { foo: 'bar' } }));

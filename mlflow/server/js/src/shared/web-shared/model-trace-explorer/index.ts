@@ -44,6 +44,7 @@ export {
   SPAN_ATTRIBUTE_MODEL_KEY,
   SPAN_ATTRIBUTE_COST_KEY,
   INTERNAL_ASSESSMENT_ISSUE_DISCOVERY_JUDGE,
+  isInternalAssessmentName,
 } from './constants';
 export {
   shouldEnableTracesTabLabelingSchemas,
@@ -60,7 +61,12 @@ export * from './ModelTrace.types';
 export * from './TraceMetrics.types';
 export * from './oss-notebook-renderer/mlflow-fetch-utils';
 
-export { getAssessmentValue, isFeedbackAssessment, isExpectationAssessment } from './assessments-pane/utils';
+export {
+  getAssessmentValue,
+  getSerializedExpectationValue,
+  isFeedbackAssessment,
+  isExpectationAssessment,
+} from './assessments-pane/utils';
 export { TracesServiceV3, TracesServiceV4, getExperimentTraceV3 } from './api';
 export { shouldUseTracesV4API } from './FeatureUtils';
 export { useUnifiedTraceTagsModal } from './hooks/useUnifiedTraceTagsModal';
@@ -94,6 +100,7 @@ export {
   type DrawerComponentType,
 } from './ModelTraceExplorerContext';
 export type { ModelTraceExplorerDisplayMode } from './v2/ModelTraceExplorerContext';
+export type { SelectedSpanRequest } from './v2/ModelTraceExplorerViewStateContext';
 export { ModelTraceExplorerDrawer, type ModelTraceExplorerDrawerProps } from './ModelTraceExplorerDrawerEntrypoint';
 export { formatCostUSD, formatEstimatedCostUSD, ESTIMATED_COST_PREFIX } from './CostUtils';
 export { EstimatedCostValue, estimatedCostMessages, type EstimatedCostValueProps } from './EstimatedCostValue';

@@ -77,6 +77,28 @@ def test_enum_from_proto_rejects_invalid(enum_cls, bad_proto):
             users=[],
             schema_ids=[],
         ),
+        ReviewQueue(
+            queue_id="rq-4",
+            experiment_id="7",
+            name="counted-empty",
+            queue_type=ReviewQueueType.CUSTOM,
+            created_by=None,
+            creation_time_ms=10,
+            last_update_time_ms=10,
+            total_item_count=0,
+            pending_item_count=0,
+        ),
+        ReviewQueue(
+            queue_id="rq-5",
+            experiment_id="7",
+            name="counted",
+            queue_type=ReviewQueueType.CUSTOM,
+            created_by="kris",
+            creation_time_ms=10,
+            last_update_time_ms=20,
+            total_item_count=5,
+            pending_item_count=2,
+        ),
     ],
 )
 def test_review_queue_proto_round_trip(queue):
@@ -96,6 +118,30 @@ def test_review_queue_created_by_none_absent_on_wire():
         schema_ids=[],
     )
     assert queue.to_proto().HasField("created_by") is False
+
+
+@pytest.mark.parametrize(
+    ("counts", "on_wire"),
+    [((None, None), False), ((0, 0), True), ((5, 2), True)],
+)
+def test_review_queue_item_counts_on_wire(counts, on_wire):
+    total, pending = counts
+    queue = ReviewQueue(
+        queue_id="rq-1",
+        experiment_id="1",
+        name="q",
+        queue_type=ReviewQueueType.CUSTOM,
+        created_by=None,
+        creation_time_ms=10,
+        last_update_time_ms=10,
+        total_item_count=total,
+        pending_item_count=pending,
+    )
+    proto = queue.to_proto()
+    assert proto.HasField("total_item_count") is on_wire
+    assert proto.HasField("pending_item_count") is on_wire
+    parsed = ReviewQueue.from_proto(pb.ReviewQueue.FromString(proto.SerializeToString()))
+    assert (parsed.total_item_count, parsed.pending_item_count) == counts
 
 
 @pytest.mark.parametrize(

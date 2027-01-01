@@ -4,7 +4,6 @@ This module backs the `POST /ajax-api/3.0/mlflow/genai/evaluate/invoke` endpoint
 used by the "Run evaluation" modal's "Run judges" button.
 """
 
-import json
 import logging
 import os
 
@@ -21,6 +20,7 @@ from mlflow.genai.scorers.base import (
     Scorer,
     _job_executor_scorer_context,
 )
+from mlflow.genai.scorers.scorer_utils import _parse_serialized_scorer
 from mlflow.server.jobs import job
 from mlflow.store.tracking import MAX_TRACE_LINKS_PER_REQUEST
 from mlflow.utils.validation import _validate_scorer_destination_options
@@ -53,13 +53,34 @@ def invoke_genai_evaluate_job(
     client = MlflowClient()
 
     try:
-        for i in range(0, len(trace_ids), MAX_TRACE_LINKS_PER_REQUEST):
-            client.link_traces_to_run(trace_ids[i : i + MAX_TRACE_LINKS_PER_REQUEST], run_id)
-        traces = client._tracing_client.batch_get_traces(trace_ids)
-        # Jobs queued before the submit handler ran the current checks are re-enqueued as
-        # stored, so the payloads are checked again before they are deserialized.
+        # The submitting handler checks this too, but the job can have been queued by an earlier
+        # version or run with different LiteLLM settings.
         for serialized_scorer in serialized_scorers:
-            _validate_scorer_destination_options(json.loads(serialized_scorer), show_value=False)
+            _validate_scorer_destination_options(
+                _parse_serialized_scorer(serialized_scorer), show_value=False
+            )
+        if experiment_id is None:
+            experiment_id = client.get_run(run_id).info.experiment_id
+        # The submitting handler only rejects traces that already exist in another experiment, so
+        # a trace created with a requested ID after submission is dropped here like a missing one.
+        # Decide from metadata alone so out-of-experiment span data is never loaded, and so
+        # in-experiment traces whose spans are not ready yet are still linked to the run.
+        tracing_client = client._tracing_client
+        experiment_trace_ids = {
+            info.trace_id
+            for info in tracing_client.store.batch_get_trace_infos(
+                trace_ids, experiment_ids=[experiment_id]
+            )
+            if str(info.experiment_id) == str(experiment_id)
+        }
+        linked_trace_ids = [trace_id for trace_id in trace_ids if trace_id in experiment_trace_ids]
+        for i in range(0, len(linked_trace_ids), MAX_TRACE_LINKS_PER_REQUEST):
+            client.link_traces_to_run(linked_trace_ids[i : i + MAX_TRACE_LINKS_PER_REQUEST], run_id)
+        traces = (
+            tracing_client.batch_get_traces(linked_trace_ids, experiment_ids=[experiment_id])
+            if linked_trace_ids
+            else []
+        )
         # Reconstructing a custom scorer executes its code, which is permitted only in the
         # executor (never in the tracking server process).
         with _job_executor_scorer_context():

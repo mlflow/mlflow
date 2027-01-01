@@ -4,7 +4,11 @@ import pytest
 
 import mlflow
 from mlflow.exceptions import MlflowException
-from mlflow.tracing.utils.processor import validate_span_processors
+from mlflow.tracing.utils import processor as processor_module
+from mlflow.tracing.utils.processor import (
+    register_internal_span_processor,
+    validate_span_processors,
+)
 
 from tests.tracing.helper import get_traces
 
@@ -103,6 +107,35 @@ def test_apply_span_processors_exception_handling():
     mock_logger.warning.assert_called_once()
     message = mock_logger.warning.call_args[0][0]
     assert message.startswith("Span processor failing_processor failed")
+
+
+def test_internal_span_processor_runs_before_user_processors_and_survives_reset(monkeypatch):
+    monkeypatch.setattr(processor_module, "_internal_span_processors", [])
+    calls = []
+
+    def internal_processor(span):
+        calls.append(("internal", span.outputs))
+        span.set_outputs("internal_output")
+
+    def user_processor(span):
+        calls.append(("user", span.outputs))
+        span.set_outputs("user_output")
+
+    register_internal_span_processor(internal_processor)
+    register_internal_span_processor(internal_processor)
+    user_processors = [user_processor]
+    mlflow.tracing.configure(span_processors=user_processors)
+
+    predict("test")
+
+    assert calls == [("internal", "Answer: test"), ("user", "internal_output")]
+    assert get_traces()[0].data.spans[0].outputs == "user_output"
+    assert user_processors == [user_processor]
+
+    mlflow.tracing.reset()
+    calls.clear()
+    predict("test")
+    assert calls == [("internal", "Answer: test")]
 
 
 def test_validate_span_processors_empty_input():

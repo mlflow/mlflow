@@ -53,6 +53,18 @@ describe('useEvalRunComparisonFilterFields', () => {
     expect(result.current.find(({ id }) => id === 'assessment')?.operators).toEqual([
       FilterOp.EQUALS,
       FilterOp.NOT_EQUALS,
+      FilterOp.GREATER_THAN,
+      FilterOp.LESS_THAN,
+      FilterOp.GREATER_THAN_OR_EQUALS,
+      FilterOp.LESS_THAN_OR_EQUALS,
+    ]);
+    expect(result.current.find(({ id }) => id === 'expectation')?.operators).toEqual([
+      FilterOp.EQUALS,
+      FilterOp.NOT_EQUALS,
+      FilterOp.GREATER_THAN,
+      FilterOp.LESS_THAN,
+      FilterOp.GREATER_THAN_OR_EQUALS,
+      FilterOp.LESS_THAN_OR_EQUALS,
     ]);
     expect(result.current.find(({ id }) => id === 'input')?.options).toEqual([
       { value: 'full input', label: 'full input' },

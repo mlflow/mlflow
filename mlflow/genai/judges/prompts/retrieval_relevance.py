@@ -17,7 +17,7 @@ Consider the following question and document. You must determine whether the doc
 
 Please indicate whether the document contains information that is relevant to the question using only the following json format. Do not use any markdown formatting or output additional lines.
 {
-  "rationale": "Reason for the assessment. If the document does not provide any information that is relevant to the question then state which parts are not relevant. Start each rationale with `Let's think step by step`",
+  "rationale": "Reason for the assessment. If the document does not provide any information that is relevant to the question then state which parts are not relevant.",
   "result": "yes|no"
 }
 `result` must only be `yes` or `no`."""  # noqa: E501

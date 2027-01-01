@@ -5,7 +5,8 @@ import {
   ERROR_KEY,
   getAssessmentAggregateOverallFraction,
 } from '@databricks/web-shared/genai-traces-table/utils/AggregationUtils';
-import type { ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
+import type { Assessment, ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
+import { MLFLOW_ASSESSMENT_EXCLUDED_FROM_METRICS } from '@databricks/web-shared/model-trace-explorer/constants';
 import { getEvalRunComparisonAssessmentAggregates } from './evalRunComparisonAggregates';
 
 export interface EvalComparisonRunWithTraces {
@@ -53,6 +54,21 @@ export interface EvalRunComparisonSnapshot {
 export const normalizeComparisonRunUuids = (baselineRunUuid: string, compareRunUuids: string[]): string[] => [
   ...new Set([baselineRunUuid, ...compareRunUuids].filter(Boolean)),
 ];
+
+/**
+ * Drops the feedback that `mlflow.genai.evaluate` left out of the run's metrics, so the comparison agrees with
+ * them. An override of such feedback is dropped too, although it doesn't always carry the original's metadata.
+ */
+export const omitFeedbackExcludedFromMetrics = (trace: ModelTraceInfoV3): ModelTraceInfoV3 => {
+  const assessmentsById = new Map(trace.assessments?.map((assessment) => [assessment.assessment_id, assessment]));
+  const isExcluded = (assessment: Assessment | undefined): boolean =>
+    assessment !== undefined &&
+    (assessment.metadata?.[MLFLOW_ASSESSMENT_EXCLUDED_FROM_METRICS] !== undefined ||
+      (Boolean(assessment.overrides) && isExcluded(assessmentsById.get(assessment.overrides ?? ''))));
+  return trace.assessments?.some(isExcluded)
+    ? { ...trace, assessments: trace.assessments.filter((assessment) => !isExcluded(assessment)) }
+    : trace;
+};
 
 export const buildEvalRunComparisonSnapshot = (
   intl: IntlShape,

@@ -1,8 +1,12 @@
 import json
+import os
+from pathlib import Path
 from unittest import mock
 
 import pytest
 
+from mlflow import MlflowClient
+from mlflow.exceptions import MlflowException
 from mlflow.protos.unity_catalog_messages_pb2 import (
     AwsCredentials,
     CreateRegisteredModel,
@@ -21,6 +25,7 @@ from mlflow.protos.unity_catalog_messages_pb2 import (
 from mlflow.store._unity_catalog.registry.uc_oss_rest_store import UnityCatalogOssStore
 from mlflow.store.artifact.local_artifact_repo import LocalArtifactRepository
 from mlflow.store.artifact.optimized_s3_artifact_repo import OptimizedS3ArtifactRepository
+from mlflow.utils.file_utils import local_file_uri_to_path
 from mlflow.utils.proto_json_utils import message_to_json
 from mlflow.utils.rest_utils import _UNPROCESSED_REQUEST_RESPONSE_CODES
 
@@ -284,3 +289,103 @@ def test_get_artifact_repo_s3(store, creds):
     ):
         result = store._get_artifact_repo(model_version_response)
         assert isinstance(result, OptimizedS3ArtifactRepository)
+
+
+def test_local_model_dir_preserves_file_uri_source(tmp_path, store):
+    model_dir = tmp_path / "my model"
+    model_dir.mkdir()
+    model_dir.joinpath("MLmodel").touch()
+    with store._local_model_dir(source=model_dir.as_uri(), local_model_path=None) as local_dir:
+        assert os.path.samefile(local_dir, model_dir)
+    assert model_dir.joinpath("MLmodel").exists()
+
+
+def test_local_model_dir_preserves_logged_model_artifacts(tmp_path, store):
+    tmp_path.joinpath("MLmodel").touch()
+    client = MlflowClient()
+    model = client.create_logged_model(experiment_id="0")
+    client.log_model_artifacts(model.model_id, str(tmp_path))
+    artifact_dir = Path(local_file_uri_to_path(model.artifact_location))
+    with store._local_model_dir(source=model.model_uri, local_model_path=None) as local_dir:
+        assert Path(local_dir, "MLmodel").exists()
+        assert not os.path.samefile(local_dir, artifact_dir)
+    assert not os.path.exists(local_dir)
+    assert artifact_dir.joinpath("MLmodel").exists()
+
+
+def test_local_model_dir_removes_entire_copy_of_nested_source(tmp_path, store):
+    model_dir = tmp_path / "source" / "inner" / "model"
+    model_dir.mkdir(parents=True)
+    model_dir.joinpath("MLmodel").touch()
+    copy_dir = tmp_path / "copy"
+    copy_dir.mkdir()
+    client = MlflowClient()
+    client.create_registered_model("m")
+    client.create_model_version("m", source=str(tmp_path / "source"))
+    with mock.patch(
+        "mlflow.store._unity_catalog.registry.uc_oss_rest_store.create_tmp_dir",
+        return_value=str(copy_dir),
+    ) as mock_create_tmp_dir:
+        with store._local_model_dir(
+            source="models:/m/1/inner/model", local_model_path=None
+        ) as local_dir:
+            assert Path(local_dir) == copy_dir / "inner" / "model"
+            assert Path(local_dir, "MLmodel").exists()
+    mock_create_tmp_dir.assert_called_once_with()
+    assert not copy_dir.exists()
+    assert model_dir.joinpath("MLmodel").exists()
+
+
+def test_local_model_dir_removes_partial_copy_when_download_fails(store):
+    dst_paths = []
+
+    def fail_partway(artifact_uri, dst_path, tracking_uri):
+        dst_paths.append(Path(dst_path))
+        Path(dst_path, "MLmodel").touch()
+        raise OSError("disk error")
+
+    with mock.patch("mlflow.artifacts.download_artifacts", side_effect=fail_partway):
+        with pytest.raises(MlflowException, match="disk error"):
+            with store._local_model_dir(source="models:/m-123", local_model_path=None):
+                pass
+    assert len(dst_paths) == 1
+    assert not dst_paths[0].exists()
+
+
+def test_create_model_version_fails_when_logged_model_has_no_artifacts(tmp_path, store):
+    model = MlflowClient().create_logged_model(experiment_id="0")
+    copy_dir = tmp_path / "copy"
+    copy_dir.mkdir()
+    with (
+        mock.patch(
+            "mlflow.store._unity_catalog.registry.uc_oss_rest_store.create_tmp_dir",
+            return_value=str(copy_dir),
+        ) as mock_create_tmp_dir,
+        mock.patch.object(store, "_call_endpoint") as mock_call_endpoint,
+        pytest.raises(MlflowException, match="No artifacts found"),
+    ):
+        store.create_model_version(name="catalog_1.schema_1.model_1", source=model.model_uri)
+    mock_create_tmp_dir.assert_called_once_with()
+    mock_call_endpoint.assert_not_called()
+    assert not copy_dir.exists()
+
+
+def test_local_model_dir_removes_remote_download_without_decoding_source(tmp_path, store):
+    download_dir = tmp_path / "download"
+    download_dir.mkdir()
+    with (
+        mock.patch(
+            "mlflow.artifacts.download_artifacts", return_value=str(download_dir)
+        ) as mock_download_artifacts,
+        # On Windows, `url2pathname` raises for URIs such as `s3://...`
+        mock.patch(
+            "urllib.request.url2pathname", side_effect=OSError("Bad URL")
+        ) as mock_url2pathname,
+    ):
+        with store._local_model_dir(source="s3://bucket/model", local_model_path=None):
+            assert download_dir.exists()
+    mock_download_artifacts.assert_called_once_with(
+        artifact_uri="s3://bucket/model", dst_path=None, tracking_uri=store.tracking_uri
+    )
+    mock_url2pathname.assert_not_called()
+    assert not download_dir.exists()

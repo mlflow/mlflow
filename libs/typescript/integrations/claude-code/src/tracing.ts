@@ -25,6 +25,7 @@ import {
   extractTextContent,
   findFinalAssistantResponse,
   findLastUserMessageIndex,
+  getMidTurnUserMessages,
   getNextTimestampNs,
   parseTimestampToNs,
   readTranscript,
@@ -544,7 +545,10 @@ export async function processTranscript(transcriptPath: string, sessionId?: stri
 
     const lastUserEntry = transcript[lastUserIdx];
     const lastUserPrompt = lastUserEntry.message?.content ?? '';
-    const userPromptText = extractTextContent(lastUserPrompt);
+    const userPromptText = [
+      extractTextContent(lastUserPrompt),
+      ...getMidTurnUserMessages(transcript, lastUserIdx + 1),
+    ].join('\n\n');
 
     if (!sessionId) {
       sessionId = `claude-${new Date().toISOString().replace(/[:.]/g, '').slice(0, 15)}`;

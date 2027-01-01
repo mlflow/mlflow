@@ -41,13 +41,9 @@ upstream_ssrf_protection: ContextVar[bool] = ContextVar(
 )
 
 
-# Request-scoped like ``upstream_ssrf_protection``: set by mlflow.server.gateway_api for endpoints
-# built from the tracking store. Their model names come through the API, and rows stored before
-# model names were checked on write can still hold a URL. A standalone gateway's config file is
-# operator-owned, so it never sets this.
-stored_model_name_check: ContextVar[bool] = ContextVar(
-    "gateway_stored_model_name_check", default=False
-)
+# Request-scoped: set by mlflow.server.gateway_api for endpoints stored through the API, whose rows
+# can predate the checks on write. YAML configs belong to the gateway operator and are not checked.
+stored_model_check: ContextVar[bool] = ContextVar("gateway_stored_model_check", default=False)
 
 
 def upstream_protection_enabled() -> bool:

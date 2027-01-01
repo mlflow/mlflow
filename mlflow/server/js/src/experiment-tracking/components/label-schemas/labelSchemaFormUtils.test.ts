@@ -211,6 +211,15 @@ describe('validateLabelSchemaForm', () => {
     expect(errors.numericMinValue).toMatch(/must be a number/);
   });
 
+  it('accepts a categorical schema with 60 options', () => {
+    const errors = validateLabelSchemaForm({
+      ...baseValidForm,
+      inputKind: 'categorical',
+      categoricalOptions: Array.from({ length: 60 }, (_, i) => `o${i}`),
+    });
+    expect(errors).toEqual({});
+  });
+
   it('accepts a text schema with a blank max length', () => {
     const errors = validateLabelSchemaForm({ ...baseValidForm, inputKind: 'text', textMaxLength: '' });
     expect(errors).toEqual({});
@@ -243,14 +252,14 @@ describe('validateLabelSchemaForm', () => {
       match: /at most 64/,
     },
     {
-      label: 'categorical options > 10',
+      label: 'categorical options > 60',
       form: {
         ...baseValidForm,
         inputKind: 'categorical' as const,
-        categoricalOptions: Array.from({ length: 11 }, (_, i) => `o${i}`),
+        categoricalOptions: Array.from({ length: 61 }, (_, i) => `o${i}`),
       },
       field: 'categoricalOptions' as const,
-      match: /at most 10/i,
+      match: /at most 60/i,
     },
     {
       label: 'categorical option > 64 chars',

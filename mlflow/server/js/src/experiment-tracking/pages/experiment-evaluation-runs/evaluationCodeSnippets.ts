@@ -1,4 +1,18 @@
-export const getDatasetCodeSnippet = (experimentId: string, scorersDocLink?: string) => `import mlflow
+import type { TrackingSnippetConnection } from '../../../common/utils/trackingSnippetConnection';
+
+export const getDatasetCodeSnippet = (
+  experimentId: string,
+  scorersDocLink?: string,
+  { trackingUri, trackingAuth, workspace }: TrackingSnippetConnection = {},
+) => {
+  const setup = [
+    ...(trackingAuth ? [`os.environ["MLFLOW_TRACKING_AUTH"] = ${JSON.stringify(trackingAuth)}`] : []),
+    ...(trackingUri ? [`mlflow.set_tracking_uri(${JSON.stringify(trackingUri)})`] : []),
+    ...(workspace ? [`mlflow.set_workspace(${JSON.stringify(workspace)})`] : []),
+    `mlflow.set_experiment(experiment_id=${JSON.stringify(experimentId)})`,
+  ].join('\n');
+
+  return `import mlflow
 import os
 from mlflow.genai import evaluate
 from mlflow.genai.scorers import (
@@ -8,7 +22,7 @@ from mlflow.genai.scorers import (
 )
 
 os.environ["OPENAI_API_KEY"] = "your-api-key-here"  # Replace with your API key
-mlflow.set_experiment(experiment_id="${experimentId}")
+${setup}
 
 # Step 1: Define evaluation dataset
 eval_dataset = [{
@@ -38,6 +52,7 @@ evaluate(
 )
 
 # Results will appear back in this UI`;
+};
 
 export const getTraceCodeSnippet = (experimentId: string) => `import mlflow
 import os

@@ -22,7 +22,6 @@ from typing import Any
 from urllib.parse import urlparse
 
 import yaml
-from packaging.version import Version
 
 import mlflow
 from mlflow import environment_variables, pyfunc
@@ -92,16 +91,11 @@ def get_default_pip_requirements(is_spark_connect_model=False):
         Calls to :func:`save_model()` and :func:`log_model()` produce a pip environment
         that, at minimum, contains these requirements.
     """
-    import pyspark
-
     # Strip the suffix from `dev` versions of PySpark, which are not
     # available for installation from Anaconda or PyPI
     pyspark_req_str = "pyspark[connect]" if is_spark_connect_model else "pyspark"
     pyspark_req = re.sub(r"(\.?)dev.*$", "", _get_pinned_requirement(pyspark_req_str))
     reqs = [pyspark_req]
-    if Version(pyspark.__version__) < Version("3.4"):
-        # Versions of PySpark < 3.4 are incompatible with pandas >= 2
-        reqs.append("pandas<2")
 
     if is_spark_connect_model:
         reqs.extend([
@@ -1228,14 +1222,12 @@ def autolog(disable=False, silent=False):
             datasource autologging. If ``False``, show all events and warnings during Spark
             datasource autologging.
     """
-    from pyspark import __version__ as pyspark_version
     from pyspark.sql import SparkSession
 
     from mlflow.spark.autologging import (
         _listen_for_spark_activity,
         _stop_listen_for_spark_activity,
     )
-    from mlflow.utils import databricks_utils
     from mlflow.utils._spark_utils import _get_active_spark_session
 
     if (
@@ -1257,10 +1249,7 @@ def autolog(disable=False, silent=False):
     # However, this causes an issue in spark autologging as our event listener thread may be
     # terminated before receiving the datasource event.
     # Hence, we have to disable it and decouple the thread management between Python and JVM.
-    if (
-        Version(pyspark_version) >= Version("3.2.0")
-        and os.environ.get("PYSPARK_PIN_THREAD", "").lower() != "false"
-    ):
+    if os.environ.get("PYSPARK_PIN_THREAD", "").lower() != "false":
         _logger.warning(
             "With Pyspark >= 3.2, PYSPARK_PIN_THREAD environment variable must be set to false "
             "for Spark datasource autologging to work."

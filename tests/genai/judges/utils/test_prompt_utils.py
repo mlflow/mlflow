@@ -1,8 +1,11 @@
+import json
+
+import pydantic
 import pytest
 
 from mlflow.genai.judges.base import Judge
 from mlflow.genai.judges.utils import prompt_utils
-from mlflow.genai.judges.utils.prompt_utils import add_output_format_instructions
+from mlflow.genai.judges.utils.prompt_utils import add_output_format_instructions, format_type
 from mlflow.genai.prompts.utils import format_prompt
 
 
@@ -31,6 +34,36 @@ def test_add_output_format_instructions():
     )
     assert formatted.index(complex_prompt) < formatted.index("- result")
     assert formatted.index(complex_prompt) < formatted.index("- rationale")
+
+
+class _Node(pydantic.BaseModel):
+    name: str
+    children: list["_Node"] = []
+
+
+def test_format_type_keeps_defs_for_recursive_pydantic_model():
+    text = format_type(_Node)
+    schema = json.loads(text[text.index("{") :])
+    assert schema["properties"]["result"] == {"$ref": "#/$defs/_Node"}
+    assert schema["$defs"]["_Node"]["properties"]["children"]["items"] == {"$ref": "#/$defs/_Node"}
+
+
+class _Inner(pydantic.BaseModel):
+    score: int
+
+
+class _Outer(pydantic.BaseModel):
+    inner: _Inner
+    label: str
+
+
+def test_format_type_keeps_defs_for_nested_pydantic_model():
+    text = format_type(_Outer)
+    assert "result property" in text
+    schema = json.loads(text[text.index("{") :])
+    assert schema["properties"]["result"] == {"$ref": "#/$defs/_Outer"}
+    assert schema["$defs"]["_Inner"]["properties"]["score"] == {"title": "Score", "type": "integer"}
+    assert schema["$defs"]["_Outer"]["additionalProperties"] is False
 
 
 @pytest.mark.parametrize(

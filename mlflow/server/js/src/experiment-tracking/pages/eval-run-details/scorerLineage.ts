@@ -1,34 +1,14 @@
 import type { ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
 
-// Written by the MLflow SDK on feedback from a registered scorer (AssessmentMetadataKey in
-// mlflow/tracing/constant.py); keep these keys in sync with it.
-const SCORER_NAME_METADATA_KEY = 'mlflow.assessment.scorerName';
-const SCORER_VERSION_METADATA_KEY = 'mlflow.assessment.scorerVersion';
+import {
+  parseRegisteredScorerReference,
+  type RegisteredScorerReference,
+} from '@databricks/web-shared/model-trace-explorer/assessmentScorerMetadata';
+
+export type { RegisteredScorerReference };
+
 // Written by `mlflow.genai.evaluate` on every scorer's feedback, registered or not.
 const SCORER_DIGEST_METADATA_KEY = 'mlflow.assessment.scorerDigest';
-
-export interface RegisteredScorerReference {
-  scorerName: string;
-  scorerVersion?: number;
-}
-
-const parseScorerVersion = (value: string | undefined): number | undefined => {
-  if (value === undefined || !/^[1-9]\d*$/.test(value)) {
-    return undefined;
-  }
-  const version = Number(value);
-  return Number.isSafeInteger(version) ? version : undefined;
-};
-
-export const parseRegisteredScorerReference = (
-  metadata: Record<string, string> | undefined,
-): RegisteredScorerReference | undefined => {
-  const scorerName = metadata?.[SCORER_NAME_METADATA_KEY];
-  if (typeof scorerName !== 'string' || !scorerName) {
-    return undefined;
-  }
-  return { scorerName, scorerVersion: parseScorerVersion(metadata?.[SCORER_VERSION_METADATA_KEY]) };
-};
 
 /**
  * The registered scorer that produced every assessment named `assessmentName` on these traces. Undefined when
@@ -49,7 +29,9 @@ export const getConsistentScorerReference = (
   }
   return references.every(
     (reference) =>
-      reference?.scorerName === firstReference.scorerName && reference.scorerVersion === firstReference.scorerVersion,
+      reference?.scorerName === firstReference.scorerName &&
+      reference.scorerVersion === firstReference.scorerVersion &&
+      reference.experimentId === firstReference.experimentId,
   )
     ? firstReference
     : undefined;

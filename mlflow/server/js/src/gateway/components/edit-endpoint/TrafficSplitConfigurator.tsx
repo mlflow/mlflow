@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { Button, Typography, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage } from 'react-intl';
+import { v4 as uuidv4 } from 'uuid';
 import type { TrafficSplitModel } from '../../hooks/useEditEndpointForm';
 import { TrafficSplitModelItem } from './TrafficSplitModelItem';
 
@@ -16,11 +17,11 @@ export const TrafficSplitConfigurator = ({
   componentId = 'mlflow.gateway.traffic-split',
 }: TrafficSplitConfiguratorProps) => {
   const { theme } = useDesignSystemTheme();
-
   const handleAddModel = useCallback(() => {
     onChange([
       ...value,
       {
+        clientId: uuidv4(),
         modelDefinitionName: '',
         provider: '',
         modelName: '',
@@ -69,7 +70,7 @@ export const TrafficSplitConfigurator = ({
     <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md }}>
       {value.map((model, index) => (
         <TrafficSplitModelItem
-          key={index}
+          key={model.clientId}
           model={model}
           index={index}
           onModelChange={handleModelChange}
@@ -84,7 +85,7 @@ export const TrafficSplitConfigurator = ({
           <Button componentId={`${componentId}.add`} onClick={handleAddModel} css={{ alignSelf: 'flex-start' }}>
             <FormattedMessage defaultMessage="Add model" description="Button to add model for traffic split" />
           </Button>
-          <Typography.Text color="secondary" css={{ fontSize: theme.typography.fontSizeSm }}>
+          <Typography.Text color="secondary">
             <FormattedMessage
               defaultMessage="Use multiple models for load balancing by splitting traffic with weights"
               description="Gateway > Endpoint details > Description for adding more primary models"

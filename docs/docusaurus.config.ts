@@ -1124,8 +1124,8 @@ const config: Config = {
             from: ['/model/signatures'],
           },
           {
-            to: '/ml/plugins',
-            from: ['/plugins'],
+            to: '/self-hosting/plugins',
+            from: ['/plugins', '/ml/plugins'],
           },
           {
             to: '/ml/projects',

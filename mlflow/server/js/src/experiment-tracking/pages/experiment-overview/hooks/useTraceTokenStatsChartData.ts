@@ -43,7 +43,7 @@ export interface UseTraceTokenStatsChartDataResult {
 export function useTraceTokenStatsChartData({
   enabled = true,
 }: { enabled?: boolean } = {}): UseTraceTokenStatsChartDataResult {
-  const { experimentIds, startTimeMs, endTimeMs, timeIntervalSeconds, timeBuckets, filters } =
+  const { experimentIds, startTimeMs, timeSeriesStartTimeMs, endTimeMs, timeIntervalSeconds, timeBuckets, filters } =
     useOverviewChartContext();
   // Fetch token stats with p50, p90, p99 aggregations grouped by time
   const {
@@ -52,7 +52,7 @@ export function useTraceTokenStatsChartData({
     error: timeSeriesError,
   } = useTraceMetricsQuery({
     experimentIds,
-    startTimeMs,
+    startTimeMs: timeSeriesStartTimeMs,
     endTimeMs,
     viewType: MetricViewType.TRACES,
     metricName: TraceMetricKey.TOTAL_TOKENS,

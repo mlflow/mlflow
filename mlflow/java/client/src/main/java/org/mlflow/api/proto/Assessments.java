@@ -4139,6 +4139,42 @@ public final class Assessments {
      * <code>optional .mlflow.assessments.AssessmentError error = 3;</code>
      */
     org.mlflow.api.proto.Assessments.AssessmentErrorOrBuilder getErrorOrBuilder();
+
+    /**
+     * <pre>
+     * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
+     * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
+     * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
+     * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+     * </pre>
+     *
+     * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
+     * @return Whether the serializedValue field is set.
+     */
+    boolean hasSerializedValue();
+    /**
+     * <pre>
+     * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
+     * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
+     * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
+     * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+     * </pre>
+     *
+     * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
+     * @return The serializedValue.
+     */
+    org.mlflow.api.proto.Assessments.Expectation.SerializedValue getSerializedValue();
+    /**
+     * <pre>
+     * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
+     * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
+     * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
+     * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+     * </pre>
+     *
+     * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
+     */
+    org.mlflow.api.proto.Assessments.Expectation.SerializedValueOrBuilder getSerializedValueOrBuilder();
   }
   /**
    * <pre>
@@ -4214,6 +4250,19 @@ public final class Assessments {
                 error_ = subBuilder.buildPartial();
               }
               bitField0_ |= 0x00000002;
+              break;
+            }
+            case 34: {
+              org.mlflow.api.proto.Assessments.Expectation.SerializedValue.Builder subBuilder = null;
+              if (((bitField0_ & 0x00000004) != 0)) {
+                subBuilder = serializedValue_.toBuilder();
+              }
+              serializedValue_ = input.readMessage(org.mlflow.api.proto.Assessments.Expectation.SerializedValue.PARSER, extensionRegistry);
+              if (subBuilder != null) {
+                subBuilder.mergeFrom(serializedValue_);
+                serializedValue_ = subBuilder.buildPartial();
+              }
+              bitField0_ |= 0x00000004;
               break;
             }
             default: {
@@ -4346,6 +4395,53 @@ public final class Assessments {
       return error_ == null ? org.mlflow.api.proto.Assessments.AssessmentError.getDefaultInstance() : error_;
     }
 
+    public static final int SERIALIZED_VALUE_FIELD_NUMBER = 4;
+    private org.mlflow.api.proto.Assessments.Expectation.SerializedValue serializedValue_;
+    /**
+     * <pre>
+     * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
+     * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
+     * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
+     * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+     * </pre>
+     *
+     * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
+     * @return Whether the serializedValue field is set.
+     */
+    @java.lang.Override
+    public boolean hasSerializedValue() {
+      return ((bitField0_ & 0x00000004) != 0);
+    }
+    /**
+     * <pre>
+     * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
+     * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
+     * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
+     * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+     * </pre>
+     *
+     * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
+     * @return The serializedValue.
+     */
+    @java.lang.Override
+    public org.mlflow.api.proto.Assessments.Expectation.SerializedValue getSerializedValue() {
+      return serializedValue_ == null ? org.mlflow.api.proto.Assessments.Expectation.SerializedValue.getDefaultInstance() : serializedValue_;
+    }
+    /**
+     * <pre>
+     * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
+     * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
+     * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
+     * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+     * </pre>
+     *
+     * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
+     */
+    @java.lang.Override
+    public org.mlflow.api.proto.Assessments.Expectation.SerializedValueOrBuilder getSerializedValueOrBuilder() {
+      return serializedValue_ == null ? org.mlflow.api.proto.Assessments.Expectation.SerializedValue.getDefaultInstance() : serializedValue_;
+    }
+
     private byte memoizedIsInitialized = -1;
     @java.lang.Override
     public final boolean isInitialized() {
@@ -4366,6 +4462,9 @@ public final class Assessments {
       if (((bitField0_ & 0x00000002) != 0)) {
         output.writeMessage(3, getError());
       }
+      if (((bitField0_ & 0x00000004) != 0)) {
+        output.writeMessage(4, getSerializedValue());
+      }
       unknownFields.writeTo(output);
     }
 
@@ -4382,6 +4481,10 @@ public final class Assessments {
       if (((bitField0_ & 0x00000002) != 0)) {
         size += com.google.protobuf.CodedOutputStream
           .computeMessageSize(3, getError());
+      }
+      if (((bitField0_ & 0x00000004) != 0)) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeMessageSize(4, getSerializedValue());
       }
       size += unknownFields.getSerializedSize();
       memoizedSize = size;
@@ -4408,6 +4511,11 @@ public final class Assessments {
         if (!getError()
             .equals(other.getError())) return false;
       }
+      if (hasSerializedValue() != other.hasSerializedValue()) return false;
+      if (hasSerializedValue()) {
+        if (!getSerializedValue()
+            .equals(other.getSerializedValue())) return false;
+      }
       if (!unknownFields.equals(other.unknownFields)) return false;
       return true;
     }
@@ -4426,6 +4534,10 @@ public final class Assessments {
       if (hasError()) {
         hash = (37 * hash) + ERROR_FIELD_NUMBER;
         hash = (53 * hash) + getError().hashCode();
+      }
+      if (hasSerializedValue()) {
+        hash = (37 * hash) + SERIALIZED_VALUE_FIELD_NUMBER;
+        hash = (53 * hash) + getSerializedValue().hashCode();
       }
       hash = (29 * hash) + unknownFields.hashCode();
       memoizedHashCode = hash;
@@ -4561,6 +4673,7 @@ public final class Assessments {
                 .alwaysUseFieldBuilders) {
           getValueFieldBuilder();
           getErrorFieldBuilder();
+          getSerializedValueFieldBuilder();
         }
       }
       @java.lang.Override
@@ -4578,6 +4691,12 @@ public final class Assessments {
           errorBuilder_.clear();
         }
         bitField0_ = (bitField0_ & ~0x00000002);
+        if (serializedValueBuilder_ == null) {
+          serializedValue_ = null;
+        } else {
+          serializedValueBuilder_.clear();
+        }
+        bitField0_ = (bitField0_ & ~0x00000004);
         return this;
       }
 
@@ -4621,6 +4740,14 @@ public final class Assessments {
             result.error_ = errorBuilder_.build();
           }
           to_bitField0_ |= 0x00000002;
+        }
+        if (((from_bitField0_ & 0x00000004) != 0)) {
+          if (serializedValueBuilder_ == null) {
+            result.serializedValue_ = serializedValue_;
+          } else {
+            result.serializedValue_ = serializedValueBuilder_.build();
+          }
+          to_bitField0_ |= 0x00000004;
         }
         result.bitField0_ = to_bitField0_;
         onBuilt();
@@ -4676,6 +4803,9 @@ public final class Assessments {
         }
         if (other.hasError()) {
           mergeError(other.getError());
+        }
+        if (other.hasSerializedValue()) {
+          mergeSerializedValue(other.getSerializedValue());
         }
         this.mergeUnknownFields(other.unknownFields);
         onChanged();
@@ -5080,6 +5210,189 @@ public final class Assessments {
           error_ = null;
         }
         return errorBuilder_;
+      }
+
+      private org.mlflow.api.proto.Assessments.Expectation.SerializedValue serializedValue_;
+      private com.google.protobuf.SingleFieldBuilderV3<
+          org.mlflow.api.proto.Assessments.Expectation.SerializedValue, org.mlflow.api.proto.Assessments.Expectation.SerializedValue.Builder, org.mlflow.api.proto.Assessments.Expectation.SerializedValueOrBuilder> serializedValueBuilder_;
+      /**
+       * <pre>
+       * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
+       * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
+       * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
+       * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+       * </pre>
+       *
+       * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
+       * @return Whether the serializedValue field is set.
+       */
+      public boolean hasSerializedValue() {
+        return ((bitField0_ & 0x00000004) != 0);
+      }
+      /**
+       * <pre>
+       * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
+       * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
+       * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
+       * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+       * </pre>
+       *
+       * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
+       * @return The serializedValue.
+       */
+      public org.mlflow.api.proto.Assessments.Expectation.SerializedValue getSerializedValue() {
+        if (serializedValueBuilder_ == null) {
+          return serializedValue_ == null ? org.mlflow.api.proto.Assessments.Expectation.SerializedValue.getDefaultInstance() : serializedValue_;
+        } else {
+          return serializedValueBuilder_.getMessage();
+        }
+      }
+      /**
+       * <pre>
+       * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
+       * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
+       * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
+       * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+       * </pre>
+       *
+       * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
+       */
+      public Builder setSerializedValue(org.mlflow.api.proto.Assessments.Expectation.SerializedValue value) {
+        if (serializedValueBuilder_ == null) {
+          if (value == null) {
+            throw new NullPointerException();
+          }
+          serializedValue_ = value;
+          onChanged();
+        } else {
+          serializedValueBuilder_.setMessage(value);
+        }
+        bitField0_ |= 0x00000004;
+        return this;
+      }
+      /**
+       * <pre>
+       * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
+       * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
+       * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
+       * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+       * </pre>
+       *
+       * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
+       */
+      public Builder setSerializedValue(
+          org.mlflow.api.proto.Assessments.Expectation.SerializedValue.Builder builderForValue) {
+        if (serializedValueBuilder_ == null) {
+          serializedValue_ = builderForValue.build();
+          onChanged();
+        } else {
+          serializedValueBuilder_.setMessage(builderForValue.build());
+        }
+        bitField0_ |= 0x00000004;
+        return this;
+      }
+      /**
+       * <pre>
+       * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
+       * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
+       * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
+       * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+       * </pre>
+       *
+       * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
+       */
+      public Builder mergeSerializedValue(org.mlflow.api.proto.Assessments.Expectation.SerializedValue value) {
+        if (serializedValueBuilder_ == null) {
+          if (((bitField0_ & 0x00000004) != 0) &&
+              serializedValue_ != null &&
+              serializedValue_ != org.mlflow.api.proto.Assessments.Expectation.SerializedValue.getDefaultInstance()) {
+            serializedValue_ =
+              org.mlflow.api.proto.Assessments.Expectation.SerializedValue.newBuilder(serializedValue_).mergeFrom(value).buildPartial();
+          } else {
+            serializedValue_ = value;
+          }
+          onChanged();
+        } else {
+          serializedValueBuilder_.mergeFrom(value);
+        }
+        bitField0_ |= 0x00000004;
+        return this;
+      }
+      /**
+       * <pre>
+       * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
+       * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
+       * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
+       * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+       * </pre>
+       *
+       * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
+       */
+      public Builder clearSerializedValue() {
+        if (serializedValueBuilder_ == null) {
+          serializedValue_ = null;
+          onChanged();
+        } else {
+          serializedValueBuilder_.clear();
+        }
+        bitField0_ = (bitField0_ & ~0x00000004);
+        return this;
+      }
+      /**
+       * <pre>
+       * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
+       * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
+       * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
+       * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+       * </pre>
+       *
+       * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
+       */
+      public org.mlflow.api.proto.Assessments.Expectation.SerializedValue.Builder getSerializedValueBuilder() {
+        bitField0_ |= 0x00000004;
+        onChanged();
+        return getSerializedValueFieldBuilder().getBuilder();
+      }
+      /**
+       * <pre>
+       * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
+       * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
+       * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
+       * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+       * </pre>
+       *
+       * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
+       */
+      public org.mlflow.api.proto.Assessments.Expectation.SerializedValueOrBuilder getSerializedValueOrBuilder() {
+        if (serializedValueBuilder_ != null) {
+          return serializedValueBuilder_.getMessageOrBuilder();
+        } else {
+          return serializedValue_ == null ?
+              org.mlflow.api.proto.Assessments.Expectation.SerializedValue.getDefaultInstance() : serializedValue_;
+        }
+      }
+      /**
+       * <pre>
+       * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
+       * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
+       * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
+       * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+       * </pre>
+       *
+       * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
+       */
+      private com.google.protobuf.SingleFieldBuilderV3<
+          org.mlflow.api.proto.Assessments.Expectation.SerializedValue, org.mlflow.api.proto.Assessments.Expectation.SerializedValue.Builder, org.mlflow.api.proto.Assessments.Expectation.SerializedValueOrBuilder> 
+          getSerializedValueFieldBuilder() {
+        if (serializedValueBuilder_ == null) {
+          serializedValueBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
+              org.mlflow.api.proto.Assessments.Expectation.SerializedValue, org.mlflow.api.proto.Assessments.Expectation.SerializedValue.Builder, org.mlflow.api.proto.Assessments.Expectation.SerializedValueOrBuilder>(
+                  getSerializedValue(),
+                  getParentForChildren(),
+                  isClean());
+          serializedValue_ = null;
+        }
+        return serializedValueBuilder_;
       }
       @java.lang.Override
       public final Builder setUnknownFields(
@@ -10275,28 +10588,30 @@ public final class Assessments {
       "ogle.protobuf.Value\022I\n\020serialized_value\030" +
       "\003 \001(\0132/.mlflow.assessments.Expectation.S" +
       "erializedValue\032>\n\017SerializedValue\022\034\n\024ser" +
-      "ialization_format\030\001 \001(\t\022\r\n\005value\030\002 \001(\t\"e" +
-      "\n\010Feedback\022%\n\005value\030\002 \001(\0132\026.google.proto" +
-      "buf.Value\0222\n\005error\030\003 \001(\0132#.mlflow.assess" +
-      "ments.AssessmentError\"*\n\016IssueReference\022" +
-      "\030\n\nissue_name\030\001 \001(\tB\004\370\206\031\001\"\216\005\n\nAssessment" +
-      "\022\025\n\rassessment_id\030\001 \001(\t\022\035\n\017assessment_na" +
-      "me\030\002 \001(\tB\004\370\206\031\001\022\020\n\010trace_id\030\003 \001(\t\022\017\n\007span" +
-      "_id\030\004 \001(\t\0224\n\006source\030\005 \001(\0132$.mlflow.asses" +
-      "sments.AssessmentSource\022/\n\013create_time\030\006" +
-      " \001(\0132\032.google.protobuf.Timestamp\0224\n\020last" +
-      "_update_time\030\007 \001(\0132\032.google.protobuf.Tim" +
-      "estamp\0220\n\010feedback\030\t \001(\0132\034.mlflow.assess" +
-      "ments.FeedbackH\000\0226\n\013expectation\030\n \001(\0132\037." +
-      "mlflow.assessments.ExpectationH\000\0223\n\005issu" +
-      "e\030\020 \001(\0132\".mlflow.assessments.IssueRefere" +
-      "nceH\000\022\021\n\trationale\030\013 \001(\t\0226\n\005error\030\014 \001(\0132" +
-      "#.mlflow.assessments.AssessmentErrorB\002\030\001" +
-      "\022>\n\010metadata\030\r \003(\0132,.mlflow.assessments." +
-      "Assessment.MetadataEntry\022\021\n\toverrides\030\016 " +
-      "\001(\t\022\023\n\005valid\030\017 \001(\010:\004true\032/\n\rMetadataEntr" +
-      "y\022\013\n\003key\030\001 \001(\t\022\r\n\005value\030\002 \001(\t:\0028\001B\007\n\005val" +
-      "ueB\031\n\024org.mlflow.api.proto\220\001\001"
+      "ialization_format\030\001 \001(\t\022\r\n\005value\030\002 \001(\t\"\260" +
+      "\001\n\010Feedback\022%\n\005value\030\002 \001(\0132\026.google.prot" +
+      "obuf.Value\0222\n\005error\030\003 \001(\0132#.mlflow.asses" +
+      "sments.AssessmentError\022I\n\020serialized_val" +
+      "ue\030\004 \001(\0132/.mlflow.assessments.Expectatio" +
+      "n.SerializedValue\"*\n\016IssueReference\022\030\n\ni" +
+      "ssue_name\030\001 \001(\tB\004\370\206\031\001\"\216\005\n\nAssessment\022\025\n\r" +
+      "assessment_id\030\001 \001(\t\022\035\n\017assessment_name\030\002" +
+      " \001(\tB\004\370\206\031\001\022\020\n\010trace_id\030\003 \001(\t\022\017\n\007span_id\030" +
+      "\004 \001(\t\0224\n\006source\030\005 \001(\0132$.mlflow.assessmen" +
+      "ts.AssessmentSource\022/\n\013create_time\030\006 \001(\013" +
+      "2\032.google.protobuf.Timestamp\0224\n\020last_upd" +
+      "ate_time\030\007 \001(\0132\032.google.protobuf.Timesta" +
+      "mp\0220\n\010feedback\030\t \001(\0132\034.mlflow.assessment" +
+      "s.FeedbackH\000\0226\n\013expectation\030\n \001(\0132\037.mlfl" +
+      "ow.assessments.ExpectationH\000\0223\n\005issue\030\020 " +
+      "\001(\0132\".mlflow.assessments.IssueReferenceH" +
+      "\000\022\021\n\trationale\030\013 \001(\t\0226\n\005error\030\014 \001(\0132#.ml" +
+      "flow.assessments.AssessmentErrorB\002\030\001\022>\n\010" +
+      "metadata\030\r \003(\0132,.mlflow.assessments.Asse" +
+      "ssment.MetadataEntry\022\021\n\toverrides\030\016 \001(\t\022" +
+      "\023\n\005valid\030\017 \001(\010:\004true\032/\n\rMetadataEntry\022\013\n" +
+      "\003key\030\001 \001(\t\022\r\n\005value\030\002 \001(\t:\0028\001B\007\n\005valueB\031" +
+      "\n\024org.mlflow.api.proto\220\001\001"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,
@@ -10334,7 +10649,7 @@ public final class Assessments {
     internal_static_mlflow_assessments_Feedback_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_assessments_Feedback_descriptor,
-        new java.lang.String[] { "Value", "Error", });
+        new java.lang.String[] { "Value", "Error", "SerializedValue", });
     internal_static_mlflow_assessments_IssueReference_descriptor =
       getDescriptor().getMessageTypes().get(4);
     internal_static_mlflow_assessments_IssueReference_fieldAccessorTable = new

@@ -1,6 +1,7 @@
 from enum import Enum
 
 MLFLOW_GATEWAY_CALLER_HEADER = "X-MLflow-Gateway-Caller"
+MLFLOW_GATEWAY_GUARDRAIL_DEPTH_HEADER = "X-MLflow-Guardrail-Depth"
 MLFLOW_GATEWAY_AUTH_HEADER = "X-MLflow-Authorization"
 MLFLOW_GATEWAY_DURATION_HEADER = "X-MLflow-Gateway-Duration-Ms"
 MLFLOW_GATEWAY_OVERHEAD_HEADER = "X-MLflow-Gateway-Overhead-Duration-Ms"
@@ -70,3 +71,16 @@ MLFLOW_AI_GATEWAY_MOSAICML_CHAT_SUPPORTED_MODEL_PREFIXES = ["llama2"]
 GATEWAY_DISABLED_MESSAGE = (
     "The AI Gateway feature is disabled. Set MLFLOW_ENABLE_AI_GATEWAY=true to enable it."
 )
+
+
+class GatewaySpanAttributeKey:
+    """Attributes the gateway sets on its own spans, besides MLflow's ``mlflow.*`` ones."""
+
+    ENDPOINT_ID = "endpoint_id"
+    ENDPOINT_NAME = "endpoint_name"
+    SERVER_URL = "server_url"
+    ACTION = "action"
+    METHOD = "method"
+    STREAMING = "streaming"
+    # The caller's path and query string, so it can carry request content
+    PROXY_PATH = "proxy_path"

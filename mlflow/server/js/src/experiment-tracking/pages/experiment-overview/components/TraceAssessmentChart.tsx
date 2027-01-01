@@ -36,13 +36,12 @@ import { useMonitoringFilters } from '../../../hooks/useMonitoringFilters';
 import { useNavigate } from '../../../../common/utils/RoutingUtils';
 
 const ChartPanel: React.FC<{ label: React.ReactNode; children: React.ReactElement }> = ({ label, children }) => {
-  const { theme } = useDesignSystemTheme();
   return (
     <div css={{ flex: 1 }}>
       <Typography.Text color="secondary" size="sm">
         {label}
       </Typography.Text>
-      <div css={{ height: DEFAULT_CHART_CONTENT_HEIGHT, marginTop: theme.spacing.sm }}>
+      <div css={{ height: DEFAULT_CHART_CONTENT_HEIGHT, marginTop: 'var(--db-space-2)' }}>
         <ResponsiveContainer width="100%" height="100%">
           {children}
         </ResponsiveContainer>
@@ -180,7 +179,7 @@ export const TraceAssessmentChart: React.FC<TraceAssessmentChartProps> = ({
         }
       />
 
-      <div css={{ display: 'flex', gap: theme.spacing.lg, marginTop: theme.spacing.sm }}>
+      <div css={{ display: 'flex', gap: 'var(--db-space-6)', marginTop: 'var(--db-space-2)' }}>
         <ChartPanel
           label={
             <FormattedMessage

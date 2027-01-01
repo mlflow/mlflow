@@ -35,7 +35,7 @@ from mlflow.models.signature import (
     _is_context_in_predict_function_signature,
     _TypeHints,
 )
-from mlflow.models.utils import _load_model_code_path
+from mlflow.models.utils import _get_saved_file_basename, _load_model_code_path
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
 from mlflow.pyfunc.utils import pyfunc
 from mlflow.pyfunc.utils.data_validation import (
@@ -1397,7 +1397,7 @@ def _load_context_model_and_signature(model_path: str, model_config: dict[str, A
         # Pip requirement inference skips the PyFunc load check, so check model code here too.
         _check_model_code_loading_allowed("a model from code")
         conf_model_code_path = pyfunc_config.get(MODEL_CODE_PATH)
-        model_code_path = os.path.join(model_path, os.path.basename(conf_model_code_path))
+        model_code_path = os.path.join(model_path, _get_saved_file_basename(conf_model_code_path))
         python_model = _load_model_code_path(model_code_path, model_config)
 
         if callable(python_model):

@@ -74,6 +74,7 @@ def describe_pr(pr: dict[str, Any]) -> dict[str, Any]:
         "title": pr["title"],
         "body": pr["body"] or "",
         "state": pr["state"],
+        "mergeable": pr["mergeable"],
         "draft": pr["draft"],
         "author": {
             "login": user.get("login", ""),

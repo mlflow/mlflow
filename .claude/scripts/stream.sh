@@ -43,7 +43,10 @@ tee "${1:-/dev/null}" \
     elif .type == "system" and .subtype == "init" then
       "🚀 init: \(.model) (v\(.claude_code_version), session \(.session_id[0:8]))"
     elif .type == "result" then
-      "✅ Done (\((.duration_ms / 100 | round) / 10)s, \(.num_turns) turns, \(.usage.input_tokens + .usage.output_tokens) tokens, $\(.total_cost_usd * 100 | round / 100))"
+      # Claude emits a result at the end of each turn. A background task can trigger another turn.
+      (if .result_index != null then " #\(.result_index + 1)" else "" end) as $index
+      | "📊 Result\($index) (\(.subtype), \((.duration_ms / 100 | round) / 10)s, \(.num_turns) turns, "
+        + "\(.usage.input_tokens + .usage.output_tokens) tokens, $\(.total_cost_usd * 10000 | round / 10000) total)"
     else
       empty
     end' \

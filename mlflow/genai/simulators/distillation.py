@@ -92,7 +92,7 @@ def generate_test_cases(
     conversation data rather than manually writing goals and personas.
 
     .. note::
-        This task benefits from a powerful model. We recommend using ``openai:/gpt-5``
+        This task benefits from a powerful model. We recommend using ``openai:/gpt-6.2-sol``
         or a model of similar capability for best results.
 
     Args:

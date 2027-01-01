@@ -24,7 +24,7 @@ import {
   HoverCard,
 } from '@databricks/design-system';
 import type { CellContext, ColumnDef, HeaderContext } from '@tanstack/react-table';
-import { DatasetSourceTypes, DEFAULT_INLINE_DATASET_NAME, RunEntity } from '../../types';
+import { DatasetSourceTypes, RunEntity } from '../../types';
 import { Link, useNavigate } from '@mlflow/mlflow/src/common/utils/RoutingUtils';
 import { useGetLoggedModelQuery } from '../../hooks/logged-models/useGetLoggedModelQuery';
 import Routes from '../../routes';
@@ -32,13 +32,19 @@ import { useSaveExperimentRunColor } from '../../components/experiment-page/hook
 import { useGetExperimentRunColor } from '../../components/experiment-page/hooks/useExperimentRunColor';
 import { RunColorPill } from '../../components/experiment-page/components/RunColorPill';
 import { TimeAgo } from '@databricks/web-shared/browse';
-import { parseEvalRunsTableKeyedColumnKey } from './ExperimentEvaluationRunsTable.utils';
+import {
+  EVAL_RUN_TYPE_LABELS,
+  UNNAMED_EVAL_RUN_DATASET_MESSAGE,
+  isEvalRunTest,
+  isUnnamedEvalRunDataset,
+  parseEvalRunsTableKeyedColumnKey,
+} from './ExperimentEvaluationRunsTable.utils';
 import { Fragment, useMemo } from 'react';
 import { FormattedMessage } from 'react-intl';
 import type { RunEntityOrGroupData } from './ExperimentEvaluationRunsPage.utils';
 import type { DatasetWithRunType } from '../../components/experiment-page/components/runs/ExperimentViewDatasetDrawer';
 import { isEvalRunsTableMeta } from './ExperimentEvaluationRunsTable.types';
-import { getEvaluationDatasetId } from '../eval-run-details/datasetLineage';
+import { getDisplayedEvalRunDatasetInput, getEvaluationDatasetId } from '../eval-run-details/datasetLineage';
 import { EvalRunsTableKeyedColumnPrefix } from './ExperimentEvaluationRunsTable.constants';
 import { formatEvalRunsNumericValue } from './ExperimentEvaluationRunsNumberFormat';
 import { pinBaselineRows, toggleEvalRunRowSelection } from './evalRunsRowSelection';
@@ -46,10 +52,10 @@ import { getEvalRunsGroupMetricMean } from './EvalRunsGroup.utils';
 import { useExperimentEvaluationRunsRowVisibility } from './hooks/useExperimentEvaluationRunsRowVisibility';
 import { RunPageTabName } from '../../constants';
 import { shouldEnableImprovedEvalRunsComparison } from '../../../common/utils/FeatureUtils';
-import { MLFLOW_RUN_TYPE_TAG, MLFLOW_RUN_TYPE_VALUE_TEST } from '../../constants';
 import { DatasetLink } from '../experiment-evaluation-datasets/DatasetLink';
 import { RunStatusIcon } from '../../components/RunStatusIcon';
 import { useIntl } from '@databricks/i18n';
+import { EvalRunMetricQualityValue } from './EvalRunQualityCell';
 
 export const CheckboxCell: ColumnDef<RunEntityOrGroupData>['cell'] = ({ row, table }) => {
   const { meta } = table.options;
@@ -383,7 +389,8 @@ export const DatasetCell: ColumnDef<RunEntityOrGroupData>['cell'] = ({
 
   const run = row.original;
   const datasets = run.inputs?.datasetInputs ?? [];
-  const displayedDataset = datasets[0]?.dataset ?? null;
+  const displayedDatasetInput = enableNewEvalRunsUi ? getDisplayedEvalRunDatasetInput(datasets) : datasets[0];
+  const displayedDataset = displayedDatasetInput?.dataset ?? null;
 
   if (!displayedDataset) {
     return <div>-</div>;
@@ -392,13 +399,9 @@ export const DatasetCell: ColumnDef<RunEntityOrGroupData>['cell'] = ({
   // Data passed in at eval time (inline df/list → CodeDatasetSource, or a local file → 'local') is
   // logged with MLflow's generic default name, so there's nothing meaningful to show. Treat any such
   // dataset as "unnamed" and surface its source type instead; named datasets show their real name.
-  const isUnnamedDataset =
-    enableNewEvalRunsUi && (!displayedDataset.name || displayedDataset.name === DEFAULT_INLINE_DATASET_NAME);
+  const isUnnamedDataset = enableNewEvalRunsUi && isUnnamedEvalRunDataset(displayedDataset.name);
   const datasetLabel = isUnnamedDataset ? (
-    <FormattedMessage
-      defaultMessage="Unnamed dataset"
-      description="Eval runs table > dataset column > label for a dataset logged without a meaningful name (e.g. inline code/local data)"
-    />
+    <FormattedMessage {...UNNAMED_EVAL_RUN_DATASET_MESSAGE} />
   ) : (
     displayedDataset.name
   );
@@ -409,7 +412,7 @@ export const DatasetCell: ColumnDef<RunEntityOrGroupData>['cell'] = ({
       // The drawer renders the dataset context tag without a flag guard, so pass the real tags only
       // under the new UI; the legacy path keeps passing the dataset alone.
       datasetWithTags: (enableNewEvalRunsUi
-        ? { dataset: displayedDataset, tags: datasets[0]?.tags ?? [] }
+        ? { dataset: displayedDataset, tags: displayedDatasetInput?.tags ?? [] }
         : { dataset: displayedDataset }) as DatasetWithRunType['datasetWithTags'],
       runData: {
         experimentId: run.info?.experimentId,
@@ -501,8 +504,8 @@ export const DatasetVersionCell: ColumnDef<RunEntityOrGroupData>['cell'] = ({ ro
     return <div>-</div>;
   }
 
-  // Version == the input dataset's digest; eval runs have at most one dataset input.
-  const digest = row.original.inputs?.datasetInputs?.[0]?.dataset?.digest;
+  // Match the stored input displayed in the Dataset column.
+  const digest = getDisplayedEvalRunDatasetInput(row.original.inputs?.datasetInputs)?.dataset?.digest;
   if (!digest) {
     return <div>-</div>;
   }
@@ -612,6 +615,14 @@ export const KeyedValueCell: ColumnDef<RunEntityOrGroupData>['cell'] = ({
         </span>
       </Tooltip>
     );
+  }
+
+  const qualityRule =
+    !('subRuns' in row.original) && metricKey !== undefined && isEvalRunsTableMeta(tableMeta)
+      ? tableMeta.getQualityCriteria?.(row.original)?.rules.find((rule) => rule.metricKey === metricKey)
+      : undefined;
+  if (qualityRule) {
+    return <EvalRunMetricQualityValue rule={qualityRule} value={typeof value === 'number' ? value : undefined} />;
   }
 
   const displayValue = metricKey !== undefined && typeof value === 'number' ? formatEvalRunsNumericValue(value) : value;
@@ -768,30 +779,16 @@ export const TypeCell: ColumnDef<RunEntityOrGroupData>['cell'] = ({ row }) => {
   if ('subRuns' in row.original) {
     return <div>-</div>;
   }
-  const tags = row.original.data?.tags ?? [];
-  const runType = tags.find((tag) => tag.key === MLFLOW_RUN_TYPE_TAG)?.value;
   const pillCss = { display: 'inline-flex', alignItems: 'center', gap: 4, margin: 0 } as const;
-
-  switch (runType) {
-    case MLFLOW_RUN_TYPE_VALUE_TEST:
-      return (
-        <Tag componentId="mlflow.eval-runs.type-cell.test" color="purple" css={pillCss}>
-          <BeakerIcon />
-          <FormattedMessage
-            defaultMessage="Test"
-            description="Type pill text for a regression-test run in the evaluation runs table"
-          />
-        </Tag>
-      );
-    default:
-      return (
-        <Tag componentId="mlflow.eval-runs.type-cell.eval" color="turquoise" css={pillCss}>
-          <ChartLineIcon />
-          <FormattedMessage
-            defaultMessage="Eval"
-            description="Type pill text for a regular evaluation run in the evaluation runs table"
-          />
-        </Tag>
-      );
-  }
+  return isEvalRunTest(row.original) ? (
+    <Tag componentId="mlflow.eval-runs.type-cell.test" color="purple" css={pillCss}>
+      <BeakerIcon />
+      <FormattedMessage {...EVAL_RUN_TYPE_LABELS.test} />
+    </Tag>
+  ) : (
+    <Tag componentId="mlflow.eval-runs.type-cell.eval" color="turquoise" css={pillCss}>
+      <ChartLineIcon />
+      <FormattedMessage {...EVAL_RUN_TYPE_LABELS.eval} />
+    </Tag>
+  );
 };

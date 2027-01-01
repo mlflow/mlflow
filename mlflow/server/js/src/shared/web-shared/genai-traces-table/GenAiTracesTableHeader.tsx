@@ -25,6 +25,7 @@ import {
   SESSION_COLUMN_ID,
   USER_COLUMN_ID,
   TRACE_NAME_COLUMN_ID,
+  COST_COLUMN_ID,
   TOKENS_COLUMN_ID,
   EXECUTION_DURATION_COLUMN_ID,
   REQUEST_TIME_COLUMN_ID,
@@ -91,6 +92,13 @@ const COLUMN_TOOLTIPS = {
     description: defineMessage({
       defaultMessage: 'Aggregated input/output/total token usage across all spans in the trace',
       description: 'Tooltip description for the Tokens column in the traces table',
+    }),
+    docsUrl: getDocsLink('/genai/tracing/token-usage-cost'),
+  },
+  [COST_COLUMN_ID]: {
+    description: defineMessage({
+      defaultMessage: 'Recorded LLM cost in USD, summed across traces for session rows',
+      description: 'Tooltip description for the Cost column in the traces table',
     }),
     docsUrl: getDocsLink('/genai/tracing/token-usage-cost'),
   },

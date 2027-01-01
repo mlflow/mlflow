@@ -3,8 +3,8 @@ import { Button, Empty, Spinner, BeakerIcon, CloseIcon, useDesignSystemTheme } f
 import { FormattedMessage } from 'react-intl';
 import { useNavigate } from '../../common/utils/RoutingUtils';
 import Utils from '../../common/utils/Utils';
-import { fetchAPI, getAjaxUrl } from '../../common/utils/FetchUtils';
 import { WorkflowType, useWorkflowType } from '../../common/contexts/WorkflowTypeContext';
+import { launchDemo } from './launchDemo';
 
 const DEMO_BANNER_DISMISSED_KEY = 'mlflow.demo.banner.dismissed';
 
@@ -19,11 +19,9 @@ export const DemoBanner = () => {
   const handleLaunchDemo = useCallback(async () => {
     setIsLoading(true);
     try {
-      const data = await fetchAPI(getAjaxUrl('ajax-api/3.0/mlflow/demo/generate'), {
-        method: 'POST',
-      });
+      const url = await launchDemo();
       setWorkflowType(WorkflowType.GENAI);
-      navigate(data.navigation_url || '/experiments');
+      navigate(url);
     } catch (error) {
       Utils.logErrorAndNotifyUser(error);
     } finally {

@@ -1,5 +1,7 @@
 import hashlib
 import json
+import os
+import sys
 import urllib.parse
 import uuid
 from dataclasses import asdict
@@ -19,6 +21,7 @@ from mlflow.entities import (
     Experiment,
     FallbackStrategy,
     GatewayBudgetPolicy,
+    GatewayModelDefinition,
     Issue,
     IssueSeverity,
     IssueStatus,
@@ -71,6 +74,8 @@ from mlflow.exceptions import (
     MlflowTracingException,
 )
 from mlflow.gateway.budget_tracker.in_memory import InMemoryBudgetTracker
+from mlflow.gateway.provider_registry import provider_registry
+from mlflow.gateway.providers.openai import OpenAIProvider
 from mlflow.genai.discovery.job import invoke_issue_detection_job
 from mlflow.genai.discovery.schedule import DetectionCadence, DetectionSchedule, ScheduleModel
 from mlflow.genai.judges import make_judge
@@ -151,6 +156,8 @@ from mlflow.protos.service_pb2 import (
     LinkPromptsToTrace,
     ListScorers,
     ListScorerVersions,
+    LogMetric,
+    LogParam,
     QueryTraceMetrics,
     RegisterScorer,
     SearchExperiments,
@@ -159,14 +166,17 @@ from mlflow.protos.service_pb2 import (
     SearchTraces,
     SearchTracesV3,
     SetExperimentTag,
+    SetTag,
     SetTraceTag,
     SetTraceTagV3,
     StartTrace,
     StartTraceV3,
     TraceLocation,
     TraceTag,
+    UpdateGatewayEndpoint,
     UpdateGatewayModelDefinition,
     UpdateGatewaySecret,
+    UpdateRun,
 )
 from mlflow.protos.service_pb2 import (
     FallbackStrategy as ProtoFallbackStrategy,
@@ -199,6 +209,7 @@ from mlflow.server.handlers import (
     _create_artifact_file_response,
     _create_dataset_handler,
     _create_experiment,
+    _create_gateway_endpoint,
     _create_gateway_model_definition,
     _create_gateway_secret,
     _create_issue,
@@ -232,6 +243,7 @@ from mlflow.server.handlers import (
     _get_dataset_handler,
     _get_dataset_records_handler,
     _get_gateway_endpoint,
+    _get_graphql_auth_middleware,
     _get_issue,
     _get_latest_versions,
     _get_model_version,
@@ -279,6 +291,7 @@ from mlflow.server.handlers import (
     _set_trace_tag_v3,
     _start_trace_v3,
     _transition_stage,
+    _update_gateway_endpoint,
     _update_gateway_model_definition,
     _update_gateway_secret,
     _update_issue,
@@ -300,6 +313,7 @@ from mlflow.server.handlers import (
     get_ui_telemetry_handler,
     initialize_workspace_store,
     post_ui_telemetry_handler,
+    search_runs_impl,
     upload_artifact_handler,
 )
 from mlflow.store._unity_catalog.registry.rest_store import UcModelRegistryStore
@@ -320,6 +334,7 @@ from mlflow.store.model_registry.rest_store import RestStore as ModelRegistryRes
 from mlflow.store.model_registry.sqlalchemy_store import SqlAlchemyStore as RegistryStore
 from mlflow.store.tracking import MAX_RESULTS_QUERY_TRACE_METRICS, SEARCH_MAX_RESULTS_THRESHOLD
 from mlflow.store.tracking.databricks_rest_store import DatabricksTracingRestStore
+from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.telemetry.schemas import Record, Status
 from mlflow.tracing.analysis import TraceFilterCorrelationResult
 from mlflow.tracing.constant import SpansLocation, TraceTagKey
@@ -945,6 +960,30 @@ def test_get_request_message_accepts_a_single_json_name_spelling():
     assert dict(msg.auth_config) == {"api_base": "x"}
 
 
+@pytest.mark.parametrize(
+    ("request_message", "body"),
+    [
+        (SetTag(), {"run_uuid": "a", "key": "k", "value": "\ud800", "run_id": "b"}),
+        (LogParam(), {"run_uuid": "a", "key": "k", "value": "\ud800", "run_id": "b"}),
+        (
+            LogMetric(),
+            {"run_uuid": "a", "key": "k", "value": 1.0, "dataset_digest": "\ud800", "run_id": "b"},
+        ),
+        (UpdateRun(), {"run_uuid": "a", "run_name": "\ud800", "run_id": "b"}),
+    ],
+)
+def test_get_request_message_rejects_partially_parsed_messages(request_message, body):
+    request = mock.MagicMock()
+    request.method = "POST"
+    request.content_type = "application/json"
+    request.get_json = mock.MagicMock()
+    request.get_json.return_value = body
+    with pytest.raises(MlflowException, match="Invalid request") as exc:
+        _get_request_message(request_message, flask_request=request)
+    assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
+    request.get_json.assert_called_once_with(force=True, silent=True)
+
+
 def test_can_parse_post_json_with_content_type_params():
     request = mock.MagicMock()
     request.method = "POST"
@@ -1103,6 +1142,44 @@ def test_search_runs_default_view_type(mock_get_request_message, mock_tracking_s
     assert kwargs["run_view_type"] == ViewType.ACTIVE_ONLY
 
 
+@pytest.fixture
+def auth_import_attempts(monkeypatch):
+    # Importing the auth module per request is not thread-safe when the import fails (no Flask-WTF):
+    # concurrent requests can see the partially initialized module.
+    import_attempts = []
+
+    class ImportRecorder:
+        @staticmethod
+        def find_spec(name, path=None, target=None):
+            if name == "mlflow.server.auth":
+                import_attempts.append(name)
+                raise ImportError(name)
+
+    monkeypatch.delitem(sys.modules, "mlflow.server.auth", raising=False)
+    monkeypatch.delattr(mlflow.server, "auth", raising=False)
+    monkeypatch.setattr(sys, "meta_path", [ImportRecorder, *sys.meta_path])
+    return import_attempts
+
+
+def test_search_runs_does_not_import_auth_module_when_auth_disabled(
+    mock_tracking_store, auth_import_attempts
+):
+    mock_tracking_store.search_runs.return_value = PagedList([], None)
+
+    search_runs_impl(SearchRuns(experiment_ids=["0"]))
+
+    assert auth_import_attempts == []
+    mock_tracking_store.search_runs.assert_called_once()
+    assert mock_tracking_store.search_runs.call_args.kwargs["experiment_ids"] == ["0"]
+
+
+def test_graphql_auth_middleware_does_not_import_auth_module_when_auth_disabled(
+    auth_import_attempts,
+):
+    assert _get_graphql_auth_middleware() == []
+    assert auth_import_attempts == []
+
+
 def test_search_runs_empty_page_token(mock_get_request_message, mock_tracking_store):
     """
     Test that empty page_token from protobuf is converted to None before calling store
@@ -1158,6 +1235,37 @@ def test_mlflow_server_with_installed_plugin(tmp_path, monkeypatch):
     plugin_file_store = mlflow.server.handlers._get_tracking_store()
     assert isinstance(plugin_file_store, PluginFileStore)
     assert plugin_file_store.is_plugin
+
+
+def test_get_job_store_with_installed_plugin(db_uri, monkeypatch):
+    from mlflow_test_plugin.job_store import PluginJobStore
+
+    monkeypatch.setenv(
+        BACKEND_STORE_URI_ENV_VAR, f"file-plugin:{db_uri.removeprefix('sqlite:///')}"
+    )
+    monkeypatch.setattr(mlflow.server.handlers, "_job_store", None)
+    plugin_job_store = mlflow.server.handlers._get_job_store()
+    assert isinstance(plugin_job_store, PluginJobStore)
+    assert plugin_job_store.is_plugin
+
+
+def test_get_job_store_does_not_cache_a_store_without_workspace_support(db_uri, monkeypatch):
+    monkeypatch.setenv("MLFLOW_ENABLE_WORKSPACES", "true")
+    monkeypatch.setenv(
+        BACKEND_STORE_URI_ENV_VAR, f"file-plugin:{db_uri.removeprefix('sqlite:///')}"
+    )
+    monkeypatch.setattr(mlflow.server.handlers, "_job_store", None)
+    for _ in range(2):
+        with pytest.raises(MlflowException, match="does not support workspace-aware operations"):
+            mlflow.server.handlers._get_job_store()
+    assert mlflow.server.handlers._job_store is None
+
+
+def test_get_job_store_rejects_uri_without_job_store(tmp_path, monkeypatch):
+    monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, tmp_path.as_uri())
+    monkeypatch.setattr(mlflow.server.handlers, "_job_store", None)
+    with pytest.raises(MlflowException, match="Job store requires a backend store URI"):
+        mlflow.server.handlers._get_job_store()
 
 
 def jsonify(obj):
@@ -1536,6 +1644,67 @@ def test_create_model_version_accepts_missing_registered_model_lineage(
     )
 
     assert _create_model_version().status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("request_lineage", "model_source_run_id", "status_code"),
+    [
+        ({"run_id": "source-run"}, "source-run", 200),
+        ({}, "source-run", 200),
+        ({"run_id": ""}, "source-run", 200),
+        ({}, None, 200),
+        ({"run_id": "other-run"}, "source-run", 400),
+        ({"run_id": "other-run"}, None, 400),
+    ],
+)
+def test_create_model_version_binds_run_id_to_logged_model_source_run(
+    mock_get_request_message,
+    mock_model_registry_store,
+    mock_tracking_store,
+    request_lineage,
+    model_source_run_id,
+    status_code,
+):
+    model_id = f"m-{uuid.uuid4().hex}"
+    mock_get_request_message.return_value = CreateModelVersion(
+        name="model", source=f"models:/{model_id}", model_id=model_id, **request_lineage
+    )
+    mock_tracking_store.get_logged_model.return_value.source_run_id = model_source_run_id
+    mock_model_registry_store.create_model_version.return_value = ModelVersion(
+        name="model", version="1", creation_timestamp=123
+    )
+
+    response = _create_model_version()
+
+    assert response.status_code == status_code
+    if status_code == 400:
+        assert "run_id request parameter must identify" in response.get_json()["message"]
+        mock_tracking_store.get_logged_model.assert_called_once_with(model_id)
+        mock_model_registry_store.create_model_version.assert_not_called()
+    else:
+        mock_model_registry_store.create_model_version.assert_called_once()
+
+
+def test_create_model_version_binds_run_id_for_proxied_logged_model_source(
+    mock_get_request_message, mock_model_registry_store, mock_tracking_store
+):
+    model_id = f"m-{uuid.uuid4().hex}"
+    root = f"mlflow-artifacts:/1/models/{model_id}/artifacts"
+    mock_get_request_message.return_value = CreateModelVersion(
+        name="model", source=f"{root}/model", model_id=model_id, run_id="other-run"
+    )
+    mock_tracking_store.get_logged_model.return_value.artifact_location = root
+    mock_tracking_store.get_logged_model.return_value.source_run_id = "source-run"
+    mock_model_registry_store.create_model_version.return_value = ModelVersion(
+        name="model", version="1", creation_timestamp=123
+    )
+
+    response = _create_model_version()
+
+    assert response.status_code == 400
+    assert "run_id request parameter must identify" in response.get_json()["message"]
+    mock_tracking_store.get_logged_model.assert_called_with(model_id)
+    mock_model_registry_store.create_model_version.assert_not_called()
 
 
 @pytest.mark.parametrize("source", ["models:/source-prompt/7", "models:/source-prompt@champion"])
@@ -3495,6 +3664,64 @@ def test_get_trace_artifact_repo(location, expected_class, expected_uri, monkeyp
     assert repo.artifact_uri == expected_uri
 
 
+@pytest.mark.parametrize(
+    ("workspace", "location", "expected_uri"),
+    [
+        # A workspace whose default_artifact_root is proxied stores unprefixed locations.
+        (
+            "team-b",
+            "mlflow-artifacts:/2/traces/123/artifacts",
+            "s3://bucket/workspaces/team-b/2/traces/123/artifacts",
+        ),
+        # Locations inherited from the server's root already carry the prefix.
+        (
+            "team-a",
+            "mlflow-artifacts:/workspaces/team-a/1/traces/123/artifacts",
+            "s3://bucket/workspaces/team-a/1/traces/123/artifacts",
+        ),
+        # The default workspace keeps the legacy unprefixed layout.
+        (
+            DEFAULT_WORKSPACE_NAME,
+            "mlflow-artifacts:/0/traces/123/artifacts",
+            "s3://bucket/0/traces/123/artifacts",
+        ),
+    ],
+)
+def test_get_trace_artifact_repo_scopes_proxied_location_to_workspace(
+    workspace, location, expected_uri, monkeypatch
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+    monkeypatch.setenv(SERVE_ARTIFACTS_ENV_VAR, "true")
+    monkeypatch.setenv(ARTIFACTS_DESTINATION_ENV_VAR, "s3://bucket")
+    trace_info = TraceInfo(
+        trace_id="123",
+        trace_location=EntityTraceLocation.from_experiment_id("0"),
+        request_time=0,
+        execution_duration=1,
+        state=TraceState.OK,
+        tags={MLFLOW_ARTIFACT_LOCATION: location},
+    )
+    with WorkspaceContext(workspace):
+        repo = _get_trace_artifact_repo(trace_info)
+    assert repo.artifact_uri == expected_uri
+
+
+def test_get_trace_artifact_repo_rejects_other_workspace_location(monkeypatch):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+    monkeypatch.setenv(SERVE_ARTIFACTS_ENV_VAR, "true")
+    monkeypatch.setenv(ARTIFACTS_DESTINATION_ENV_VAR, "s3://bucket")
+    trace_info = TraceInfo(
+        trace_id="123",
+        trace_location=EntityTraceLocation.from_experiment_id("0"),
+        request_time=0,
+        execution_duration=1,
+        state=TraceState.OK,
+        tags={MLFLOW_ARTIFACT_LOCATION: "mlflow-artifacts:/workspaces/team-b/1/traces/123"},
+    )
+    with WorkspaceContext("team-a"), pytest.raises(MlflowException, match="targets workspace"):
+        _get_trace_artifact_repo(trace_info)
+
+
 ### Prompt Registry Tests ###
 def test_create_prompt_as_registered_model(mock_get_request_message, mock_model_registry_store):
     tags = [RegisteredModelTag(key=IS_PROMPT_TAG_KEY, value="true")]
@@ -3636,6 +3863,36 @@ def test_delete_dataset_tag(mock_tracking_store):
     mock_tracking_store.delete_dataset_tag.assert_called_once_with(
         dataset_id=dataset_id,
         key=key,
+    )
+
+
+@pytest.mark.parametrize("prefix", ["/api", "/ajax-api"])
+@pytest.mark.parametrize("key", ["a/b?#%", "/leading", "//leading", "%2F", "資料/品質", ""])
+def test_delete_dataset_tag_from_body(mock_tracking_store, prefix, key):
+    dataset_id = "d-1234567890abcdef1234567890abcdef"
+    with app.test_client() as client:
+        response = client.delete(
+            f"{prefix}/3.0/mlflow/datasets/{dataset_id}/tags", json={"key": key}
+        )
+    assert response.status_code == 200
+    mock_tracking_store.delete_dataset_tag.assert_called_once_with(dataset_id=dataset_id, key=key)
+
+
+@pytest.mark.parametrize("body", [{}, {"key": None}, {"key": 42}, {"key": []}])
+def test_delete_dataset_tag_from_body_invalid_key(mock_tracking_store, body):
+    with app.test_client() as client:
+        response = client.delete("/api/3.0/mlflow/datasets/d-test/tags", json=body)
+    assert response.status_code == 400
+    assert response.get_json()["error_code"] == "INVALID_PARAMETER_VALUE"
+    mock_tracking_store.delete_dataset_tag.assert_not_called()
+
+
+def test_delete_dataset_tag_legacy_route(mock_tracking_store):
+    with app.test_client() as client:
+        response = client.delete("/api/3.0/mlflow/datasets/d-test/tags/legacy")
+    assert response.status_code == 200
+    mock_tracking_store.delete_dataset_tag.assert_called_once_with(
+        dataset_id="d-test", key="legacy"
     )
 
 
@@ -4056,6 +4313,20 @@ def test_register_scorer_rejects_judge_destination_inference_params(
         "instructions_judge_pydantic_data.inference_params must not contain 'api_base'"
         in resp.get_json()["message"]
     )
+    mock_tracking_store.register_scorer.assert_not_called()
+
+
+def test_register_scorer_rejects_url_model(mock_get_request_message, mock_tracking_store):
+    serialized_scorer = json.dumps({
+        "name": "judge",
+        "instructions_judge_pydantic_data": {"model": "oobabooga:/http://127.0.0.1/x"},
+    })
+    mock_get_request_message.return_value = RegisterScorer(
+        experiment_id="123", name="judge", serialized_scorer=serialized_scorer
+    )
+    resp = _register_scorer()
+    assert resp.status_code == 400
+    assert "'model' must be a model name, not a URL" in resp.get_json()["message"]
     mock_tracking_store.register_scorer.assert_not_called()
 
 
@@ -6279,6 +6550,45 @@ def test_create_gateway_endpoint_accepts_specified_linkage_type(
     mock_tracking_store.create_gateway_endpoint.assert_called_once()
 
 
+@pytest.mark.parametrize("exclude_content", [None, True, False])
+def test_gateway_endpoint_handlers_pass_exclude_content_only_when_set(
+    mock_get_request_message, mock_tracking_store, exclude_content
+):
+    # Stores whose create/update methods predate the parameter (e.g. plugins) keep working
+    # for requests that don't use it. Update still forwards an explicit False, which turns
+    # redaction off.
+    mock_endpoint = mock.MagicMock()
+    mock_endpoint.to_proto.return_value = GatewayEndpoint(endpoint_id="ep-123")
+    mock_tracking_store.create_gateway_endpoint.return_value = mock_endpoint
+    mock_tracking_store.update_gateway_endpoint.return_value = mock_endpoint
+
+    create_msg = CreateGatewayEndpoint(name="valid-name")
+    config = create_msg.model_configs.add()
+    config.model_definition_id = "d-123"
+    config.linkage_type = ProtoGatewayModelLinkageType.PRIMARY
+    update_msg = UpdateGatewayEndpoint(endpoint_id="ep-123")
+    if exclude_content is not None:
+        create_msg.exclude_content = exclude_content
+        update_msg.exclude_content = exclude_content
+
+    mock_get_request_message.return_value = create_msg
+    assert _create_gateway_endpoint().status_code == 200
+    mock_get_request_message.return_value = update_msg
+    assert _update_gateway_endpoint().status_code == 200
+
+    create_kwargs = mock_tracking_store.create_gateway_endpoint.call_args.kwargs
+    if exclude_content:
+        assert create_kwargs["exclude_content"] is True
+    else:
+        assert "exclude_content" not in create_kwargs
+
+    update_kwargs = mock_tracking_store.update_gateway_endpoint.call_args.kwargs
+    if exclude_content is None:
+        assert "exclude_content" not in update_kwargs
+    else:
+        assert update_kwargs["exclude_content"] is exclude_content
+
+
 def test_update_gateway_endpoint_rejects_unspecified_linkage_type(
     mock_get_request_message, mock_tracking_store
 ):
@@ -7032,6 +7342,32 @@ def test_invoke_scorer_rejects_judge_destination_inference_params(make_scorer, f
         mock_submit.assert_not_called()
 
 
+def test_invoke_scorer_requires_local_schema_references():
+    scorer = _judge_with_params({
+        "enable_json_schema_validation": True,
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {"name": "s", "schema": {"$ref": "definitions.json"}},
+        },
+    })
+
+    with (
+        mock.patch("mlflow.server.jobs.submit_job") as mock_submit,
+        app.test_client() as c,
+    ):
+        response = c.post(
+            "/ajax-api/3.0/mlflow/scorer/invoke",
+            json={
+                "experiment_id": "exp-123",
+                "serialized_scorer": json.dumps(scorer.model_dump()),
+                "trace_ids": ["trace1"],
+            },
+        )
+    assert response.status_code == 400
+    assert "Invalid JSON schema in 'schema'" in response.get_json()["message"]
+    mock_submit.assert_not_called()
+
+
 def test_invoke_scorer_rejects_judge_non_region_inference_params():
     # Providers such as SageMaker build the request host from `aws_region_name`.
     judge = make_judge(
@@ -7163,9 +7499,32 @@ def test_invoke_scorer_rejects_stored_third_party_destination_kwargs(mock_tracki
         mock_submit.assert_not_called()
 
 
-def test_invoke_scorer_rejects_stored_judge_destination_inference_params(mock_tracking_store):
+@pytest.mark.parametrize(
+    ("params", "model", "error"),
+    [
+        (
+            {"api_base": "http://localhost:8000/v1"},
+            "openai:/gpt-4o-mini",
+            "inference_params must not contain 'api_base'",
+        ),
+        (
+            {"api_key": '{"url": "http://localhost:8000"}'},
+            "sap:/gpt-4o",
+            "inference_params 'api_key' must not be a JSON object",
+        ),
+        (None, "oobabooga:/http://localhost:8000", "'model' must be a model name, not a URL"),
+    ],
+)
+def test_invoke_scorer_rejects_stored_judge_destination_options(
+    mock_tracking_store, params, model, error
+):
     # A judge registered before this validation existed must not run either.
-    judge = _judge_with_params({"api_base": "http://localhost:8000/v1"})
+    judge = make_judge(
+        name="judge",
+        instructions="Is {{ outputs }} polite?",
+        model=model,
+        inference_params=params,
+    )
     mock_tracking_store.get_scorer.return_value = ScorerVersion(
         experiment_id="exp-123",
         scorer_name="judge",
@@ -7190,7 +7549,7 @@ def test_invoke_scorer_rejects_stored_judge_destination_inference_params(mock_tr
                 },
             )
         assert response.status_code == 400
-        assert "inference_params must not contain 'api_base'" in response.get_json()["message"]
+        assert error in response.get_json()["message"]
         mock_tracking_store.get_scorer.assert_called_once_with("exp-123", "judge", 1)
         mock_validate.assert_not_called()
         mock_submit.assert_not_called()
@@ -8175,6 +8534,63 @@ def test_skill_content_cannot_be_mutated_through_flask_artifact_handlers(
     get_repo.assert_not_called()
 
 
+@pytest.mark.parametrize("enable_workspaces", [False, True])
+@pytest.mark.parametrize("path", [".", "%2E", "./", "./."])
+def test_delete_artifact_mlflow_artifacts_rejects_artifact_root(
+    enable_serve_artifacts, monkeypatch, enable_workspaces, path
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, str(enable_workspaces).lower())
+    with (
+        app.test_request_context(method="DELETE"),
+        WorkspaceContext(DEFAULT_WORKSPACE_NAME),
+        mock.patch("mlflow.server.handlers._get_artifact_repo_mlflow_artifacts") as get_repo,
+    ):
+        response = _delete_artifact_mlflow_artifacts(path)
+    assert response.status_code == 400
+    assert (
+        json.loads(response.get_data())["message"]
+        == "Cannot delete the artifact root or a workspace root."
+    )
+    get_repo.assert_not_called()
+
+
+@pytest.mark.parametrize("path", ["workspaces", "./workspaces/", "Workspaces", "workspaces/team-a"])
+def test_delete_artifact_mlflow_artifacts_rejects_workspaces_dir_without_workspaces(
+    enable_serve_artifacts, monkeypatch, path
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "false")
+    with (
+        app.test_request_context(method="DELETE"),
+        mock.patch("mlflow.server.handlers._get_artifact_repo_mlflow_artifacts") as get_repo,
+    ):
+        response = _delete_artifact_mlflow_artifacts(path)
+    assert response.status_code == 400
+    assert (
+        json.loads(response.get_data())["message"]
+        == "Cannot delete the artifact root or a workspace root."
+    )
+    get_repo.assert_not_called()
+
+
+@pytest.mark.parametrize("path", [".", "./", "workspaces/team-a", "./workspaces/team-a/."])
+def test_delete_artifact_mlflow_artifacts_rejects_workspace_root(
+    enable_serve_artifacts, monkeypatch, path
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+    with (
+        app.test_request_context(method="DELETE"),
+        WorkspaceContext("team-a"),
+        mock.patch("mlflow.server.handlers._get_artifact_repo_mlflow_artifacts") as get_repo,
+    ):
+        response = _delete_artifact_mlflow_artifacts(path)
+    assert response.status_code == 400
+    assert (
+        json.loads(response.get_data())["message"]
+        == "Cannot delete the artifact root or a workspace root."
+    )
+    get_repo.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "handler",
     [
@@ -8611,6 +9027,146 @@ def test_create_prompt_optimization_job_zero_shot(mock_tracking_store):
     assert param_dict["scorer_names"] == "[]"  # Empty list
 
 
+@pytest.fixture
+def optimization_store(tmp_path, db_uri, monkeypatch):
+    store = SqlAlchemyStore(db_uri, str(tmp_path / "artifacts"))
+    mlflow.set_tracking_uri(db_uri)
+    monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, db_uri)
+    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
+    monkeypatch.setattr(mlflow.server.handlers, "_job_store", None)
+    with mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store):
+        yield store
+
+
+def _submit_optimization_job(store, dataset_id=None):
+    """Submit a prompt optimization job and return the response with the run it created."""
+    experiment_id = store.create_experiment("optimization")
+    config = {"optimizer_type": "OPTIMIZER_TYPE_METAPROMPT"}
+    if dataset_id:
+        config["dataset_id"] = dataset_id
+    with app.test_client() as client:
+        response = client.post(
+            "/ajax-api/3.0/mlflow/prompt-optimization/jobs",
+            json={
+                "experiment_id": experiment_id,
+                "source_prompt_uri": "prompts:/my-prompt/1",
+                "config": config,
+            },
+        )
+    [run] = store.search_runs([experiment_id], "", ViewType.ALL)
+    return response, run
+
+
+def test_create_prompt_optimization_job_fails_run_when_dataset_is_missing(optimization_store):
+    response, run = _submit_optimization_job(optimization_store, dataset_id="d-missing")
+    assert response.status_code == 404
+    assert "d-missing" in response.get_json()["message"]
+    assert run.info.status == RunStatus.to_string(RunStatus.FAILED)
+    assert run.info.end_time is not None
+
+
+def test_create_prompt_optimization_job_fails_run_when_job_is_not_submitted(
+    optimization_store, monkeypatch
+):
+    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "false")
+    response, run = _submit_optimization_job(optimization_store)
+    assert response.status_code == 500
+    assert "MLFLOW_SERVER_ENABLE_JOB_EXECUTION" in response.get_json()["message"]
+    assert run.info.status == RunStatus.to_string(RunStatus.FAILED)
+    assert run.info.end_time is not None
+
+
+def test_create_prompt_optimization_job_keeps_original_error_when_run_update_fails(
+    optimization_store,
+):
+    with (
+        mock.patch("mlflow.server.jobs.submit_job", side_effect=MlflowException("submit failed")),
+        mock.patch.object(
+            optimization_store, "update_run_info", side_effect=MlflowException("update failed")
+        ) as mock_update,
+    ):
+        response, _ = _submit_optimization_job(optimization_store)
+    mock_update.assert_called_once()
+    assert response.status_code == 500
+    assert response.get_json()["message"] == "submit failed"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="MLflow job execution is not supported on Windows")
+def test_create_prompt_optimization_job_fails_run_without_job_store(
+    optimization_store, tmp_path, monkeypatch
+):
+    monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, tmp_path.joinpath("files").as_uri())
+    response, run = _submit_optimization_job(optimization_store)
+    assert response.status_code == 500
+    assert "requires a database backend store URI" in response.get_json()["message"]
+    assert run.info.status == RunStatus.to_string(RunStatus.FAILED)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="MLflow job execution is not supported on Windows")
+@pytest.mark.parametrize(
+    ("worker_finishes_first", "clock_steps_back"), [(True, False), (False, False), (True, True)]
+)
+def test_create_prompt_optimization_job_leaves_run_to_saved_job_when_enqueue_fails(
+    optimization_store, worker_finishes_first, clock_steps_back, monkeypatch
+):
+    if clock_steps_back:
+        # The job then has an earlier creation time than its run's start time.
+        monkeypatch.setattr("mlflow.store.jobs.sqlalchemy_store.get_current_time_millis", lambda: 1)
+    job_store = mlflow.server.handlers._get_job_store()
+
+    def submit_task(job_id, workspace, job_name, params, *args):
+        if worker_finishes_first:
+            job_store.start_job(job_id)
+            optimization_store.update_run_info(params["run_id"], RunStatus.FINISHED, 123, None)
+            job_store.finish_job(job_id, "{}")
+        raise MlflowException("queue timed out")
+
+    with mock.patch("mlflow.server.jobs.utils._get_or_init_huey_instance") as mock_huey:
+        mock_huey.return_value.submit_task.side_effect = submit_task
+        response, run = _submit_optimization_job(optimization_store)
+
+    mock_huey.return_value.submit_task.assert_called_once()
+    assert response.status_code == 500
+    assert response.get_json()["message"] == "queue timed out"
+    [job] = job_store.list_jobs()
+    assert (job.creation_time < run.info.start_time) == clock_steps_back
+    if worker_finishes_first:
+        assert job.status == JobStatus.SUCCEEDED
+        assert run.info.status == RunStatus.to_string(RunStatus.FINISHED)
+        assert run.info.end_time == 123
+    else:
+        assert job.status == JobStatus.PENDING
+        assert run.info.status == RunStatus.to_string(RunStatus.RUNNING)
+        assert run.info.end_time is None
+
+
+def test_create_prompt_optimization_job_leaves_run_when_job_lookup_fails(optimization_store):
+    job_store = mlflow.server.handlers._get_job_store()
+    with (
+        mock.patch("mlflow.server.jobs.submit_job", side_effect=MlflowException("submit failed")),
+        mock.patch.object(
+            job_store, "list_jobs", side_effect=MlflowException("lookup failed")
+        ) as mock_list,
+    ):
+        response, run = _submit_optimization_job(optimization_store)
+    mock_list.assert_called_once()
+    assert response.get_json()["message"] == "submit failed"
+    assert run.info.status == RunStatus.to_string(RunStatus.RUNNING)
+
+
+def test_create_prompt_optimization_job_leaves_run_running_when_job_is_submitted(
+    optimization_store,
+):
+    job = mock.MagicMock(job_id="job-1", creation_time=1234567890)
+    with mock.patch("mlflow.server.jobs.submit_job", return_value=job) as mock_submit:
+        response, run = _submit_optimization_job(optimization_store)
+    mock_submit.assert_called_once()
+    assert response.status_code == 200
+    assert response.get_json()["job"]["run_id"] == run.info.run_id
+    assert run.info.status == RunStatus.to_string(RunStatus.RUNNING)
+    assert run.info.end_time is None
+
+
 def test_create_prompt_optimization_job_missing_prompt_uri(mock_tracking_store):
     with app.test_request_context(
         method="POST",
@@ -8671,74 +9227,71 @@ def test_create_prompt_optimization_job_invalid_optimizer_config_json(mock_track
         assert "Invalid JSON in optimizer_config_json" in json_response["message"]
 
 
-def test_create_prompt_optimization_job_rejects_url_reflection_model(mock_tracking_store):
+@pytest.mark.parametrize(
+    ("optimizer_type", "optimizer_config"),
+    [
+        (
+            OPTIMIZER_TYPE_METAPROMPT,
+            {"reflection_model": "openai:/gpt-4o", "lm_kwargs": {"api_base": "http://h:1/v1"}},
+        ),
+        (
+            OPTIMIZER_TYPE_GEPA,
+            {
+                "reflection_model": "openai:/gpt-4o",
+                "gepa_kwargs": {"reflection_lm_kwargs": {"base_url": "http://h:1/v1"}},
+            },
+        ),
+    ],
+)
+def test_create_prompt_optimization_job_rejects_unsupported_llm_options(
+    mock_tracking_store, optimizer_type, optimizer_config
+):
     with (
+        mock.patch("mlflow.server.jobs.submit_job") as mock_submit_job,
         app.test_request_context(
             method="POST",
             json={
                 "experiment_id": "exp-123",
                 "source_prompt_uri": "prompts:/my-prompt/1",
                 "config": {
-                    "optimizer_type": 1,
-                    "dataset_id": "dataset-123",
-                    "scorers": ["Correctness"],
-                    "optimizer_config_json": json.dumps({
-                        "reflection_model": "oobabooga:/https://host/path"
-                    }),
+                    "optimizer_type": optimizer_type,
+                    "optimizer_config_json": json.dumps(optimizer_config),
                 },
             },
         ),
-        mock.patch("mlflow.server.jobs.submit_job") as mock_submit_job,
     ):
         response = _create_prompt_optimization_job()
 
     assert response.status_code == 400
     json_response = json.loads(response.get_data())
     assert json_response["error_code"] == ErrorCode.Name(INVALID_PARAMETER_VALUE)
-    assert "'reflection_model' must be a model name, not a URL" in json_response["message"]
-    assert "gateway:/<name>" in json_response["message"]
+    assert "does not support" in json_response["message"]
     mock_tracking_store.create_run.assert_not_called()
     mock_submit_job.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    ("optimizer_config", "match"),
-    [
-        (
-            {"gepa_kwargs": {"mlflow_tracking_uri": "http://h/"}},
-            "optimizer_config.gepa_kwargs must not contain 'mlflow_tracking_uri'",
-        ),
-        (
-            {"gepa_kwargs": {"reflection_lm_kwargs": {"api_base": "http://h/"}}},
-            "optimizer_config.gepa_kwargs must not contain 'api_base'",
-        ),
-    ],
-)
-def test_create_prompt_optimization_job_rejects_destination_options(
-    mock_tracking_store, optimizer_config, match
-):
+def test_create_prompt_optimization_job_rejects_url_reflection_model(mock_tracking_store):
     with (
+        mock.patch("mlflow.server.jobs.submit_job") as mock_submit_job,
         app.test_request_context(
             method="POST",
             json={
                 "experiment_id": "exp-123",
                 "source_prompt_uri": "prompts:/my-prompt/1",
                 "config": {
-                    "optimizer_type": 1,
-                    "dataset_id": "dataset-123",
-                    "scorers": ["Correctness"],
-                    "optimizer_config_json": json.dumps(
-                        {"reflection_model": "openai:/gpt-4o"} | optimizer_config
-                    ),
+                    "optimizer_type": OPTIMIZER_TYPE_METAPROMPT,
+                    "optimizer_config_json": json.dumps({
+                        "reflection_model": "oobabooga:/http://127.0.0.1/x"
+                    }),
                 },
             },
         ),
-        mock.patch("mlflow.server.jobs.submit_job") as mock_submit_job,
     ):
         response = _create_prompt_optimization_job()
 
     assert response.status_code == 400
-    assert match in json.loads(response.get_data())["message"]
+    message = json.loads(response.get_data())["message"]
+    assert "'reflection_model' must be a model name, not a URL" in message
     mock_tracking_store.create_run.assert_not_called()
     mock_submit_job.assert_not_called()
 
@@ -9383,6 +9936,54 @@ def test_get_workspace_scoped_repo_path_if_enabled_prefix_ignores_case(
         )
 
 
+@pytest.mark.parametrize("workspace", [DEFAULT_WORKSPACE_NAME, "team-a"])
+@pytest.mark.parametrize(
+    "path",
+    ["./workspaces/team-b/data.txt", ".//workspaces/team-b/data.txt", "workspaces/./team-b/x"],
+)
+def test_get_workspace_scoped_repo_path_if_enabled_resolves_dot_segments(
+    monkeypatch, workspace, path
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+
+    with WorkspaceContext(workspace):
+        with pytest.raises(MlflowException, match="targets workspace 'team-b'"):
+            _get_workspace_scoped_repo_path_if_enabled(path)
+        assert (
+            _get_workspace_scoped_repo_path_if_enabled(f"./workspaces/{workspace}/data.txt")
+            == f"workspaces/{workspace}/data.txt"
+        )
+
+
+@pytest.mark.parametrize(
+    ("workspace", "path", "expected"),
+    [
+        ("team-a", "reports/./out.txt", "workspaces/team-a/reports/./out.txt"),
+        ("team-a", "workspaces/team-a/reports/./out.txt", "workspaces/team-a/reports/./out.txt"),
+        ("team-a", "./workspaces/./team-a/./out.txt", "workspaces/team-a/./out.txt"),
+        ("default", "./workspaces/./default/./out.txt", "workspaces/default/./out.txt"),
+    ],
+)
+def test_get_workspace_scoped_repo_path_if_enabled_keeps_dot_segments_after_prefix(
+    monkeypatch, workspace, path, expected
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+
+    with WorkspaceContext(workspace):
+        assert _get_workspace_scoped_repo_path_if_enabled(path) == expected
+
+
+@pytest.mark.parametrize("path", ["workspaces", "./workspaces", "WORKSPACES/"])
+def test_get_workspace_scoped_repo_path_if_enabled_default_rejects_workspaces_root(
+    monkeypatch, path
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+
+    with WorkspaceContext(DEFAULT_WORKSPACE_NAME):
+        with pytest.raises(MlflowException, match="must include a workspace name"):
+            _get_workspace_scoped_repo_path_if_enabled(path)
+
+
 def test_get_workspace_scoped_repo_path_if_enabled_requires_active_workspace(monkeypatch):
     monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
 
@@ -9461,6 +10062,25 @@ def test_get_artifact_handler_serves_foreign_host_when_scheme_allowed(monkeypatc
     mock_get_repo.assert_called_once_with("ftp://internal-host:21/pub/run1/artifacts")
 
 
+@pytest.mark.parametrize(
+    ("handler", "method"),
+    [(_download_artifact, "GET"), (_upload_artifact, "PUT")],
+)
+def test_proxied_artifact_handlers_return_404_under_no_serve_artifacts(
+    monkeypatch, handler, method
+):
+    monkeypatch.setenv(SERVE_ARTIFACTS_ENV_VAR, "false")
+
+    with app.test_request_context(method=method):
+        response = handler("model.pkl")
+
+    assert response.status_code == 404
+    assert response.mimetype == "application/json"
+    body = json.loads(response.get_data(as_text=True))
+    assert body["error_code"] == "ENDPOINT_NOT_FOUND"
+    assert "--serve-artifacts" in body["message"]
+
+
 def test_get_artifact_handler_http_root_under_no_serve_artifacts_is_refused(monkeypatch):
     monkeypatch.delenv(SERVE_ARTIFACTS_ENV_VAR, raising=False)
     mock_run = mock.MagicMock()
@@ -9515,6 +10135,22 @@ def test_upload_artifact_handler_refuses_run_artifact_root_on_foreign_host():
 
     assert response.status_code == 400
     mock_get_repo.assert_not_called()
+
+
+def test_get_model_version_artifact_handler_serves_location_checked_by_auth():
+    with (
+        mock.patch("mlflow.server.handlers._get_model_registry_store") as mock_store,
+        mock.patch("mlflow.server.handlers.get_artifact_repository") as mock_get_repo,
+        mock.patch("mlflow.server.handlers._send_artifact", return_value="sent"),
+    ):
+        with app.test_request_context(
+            method="GET", query_string={"name": "MyModel", "version": "1", "path": "model.pkl"}
+        ):
+            g.authorized_model_version_uri = "s3://bucket/checked"
+            assert get_model_version_artifact_handler() == "sent"
+
+    mock_store.return_value.get_model_version_download_uri.assert_not_called()
+    assert mock_get_repo.call_args.args[0] == "s3://bucket/checked"
 
 
 def test_get_model_version_artifact_handler_refuses_source_on_foreign_host():
@@ -13786,6 +14422,7 @@ def test_update_gateway_secret_accepts_public_api_base(
 ):
     auth_config = {"auth_mode": "api_key", "api_base": "https://my-resource.openai.azure.com"}
     mock_get_request_message.return_value = _update_gateway_secret_request(auth_config)
+    mock_tracking_store.get_secret_info.return_value = _gateway_secret_info(auth_config)
     mock_tracking_store.update_gateway_secret.return_value = _gateway_secret_info(auth_config)
 
     with mock.patch(
@@ -13797,6 +14434,95 @@ def test_update_gateway_secret_accepts_public_api_base(
     assert response.status_code == 200
     _, kwargs = mock_tracking_store.update_gateway_secret.call_args
     assert kwargs["auth_config"] == auth_config
+
+
+@pytest.mark.parametrize(
+    ("stored_auth_config", "new_auth_config"),
+    [
+        (None, {"api_base": "https://api.example.com/v1"}),
+        ({"api_base": "https://api.example.com/v1"}, {"api_base": "https://other.example.com/v1"}),
+        ({"api_base": "https://api.example.com/v1"}, {"api_base": "https://api.example.com/v1/x"}),
+        (
+            {"auth_url": "https://auth.example.com/oauth/token"},
+            {"auth_url": "https://other.example.com/oauth/token"},
+        ),
+    ],
+)
+def test_update_gateway_secret_requires_secret_value_to_change_destination(
+    mock_get_request_message, mock_tracking_store, stored_auth_config, new_auth_config
+):
+    mock_get_request_message.return_value = _update_gateway_secret_request(new_auth_config)
+    mock_tracking_store.get_secret_info.return_value = _gateway_secret_info(stored_auth_config)
+
+    with mock.patch(
+        "mlflow.utils.validation.socket.getaddrinfo",
+        return_value=[(None, None, None, None, ("8.8.8.8", 0))],
+    ) as mock_getaddrinfo:
+        response = _update_gateway_secret()
+
+    assert response.status_code == 400
+    body = json.loads(response.get_data())
+    assert body["error_code"] == "INVALID_PARAMETER_VALUE"
+    assert "requires secret_value" in body["message"]
+    mock_getaddrinfo.assert_called()
+    mock_tracking_store.get_secret_info.assert_called_once_with(secret_id="s-123")
+    mock_tracking_store.update_gateway_secret.assert_not_called()
+
+
+def test_update_gateway_secret_accepts_destination_change_with_secret_value(
+    mock_get_request_message, mock_tracking_store
+):
+    auth_config = {"api_base": "https://other.example.com/v1"}
+    mock_get_request_message.return_value = UpdateGatewaySecret(
+        secret_id="s-123", auth_config=auth_config, secret_value={"api_key": "sk-new"}
+    )
+    mock_tracking_store.update_gateway_secret.return_value = _gateway_secret_info(auth_config)
+
+    with mock.patch(
+        "mlflow.utils.validation.socket.getaddrinfo",
+        return_value=[(None, None, None, None, ("8.8.8.8", 0))],
+    ) as mock_getaddrinfo:
+        response = _update_gateway_secret()
+
+    assert response.status_code == 200
+    mock_getaddrinfo.assert_called()
+    mock_tracking_store.get_secret_info.assert_not_called()
+    _, kwargs = mock_tracking_store.update_gateway_secret.call_args
+    assert kwargs["auth_config"] == auth_config
+    assert kwargs["secret_value"] == {"api_key": "sk-new"}
+
+
+@pytest.mark.parametrize(
+    ("new_auth_config", "reads_stored_secret"),
+    [
+        # Resending the stored destination, as the UI does on every save
+        ({"api_base": "https://api.example.com/v1", "api_version": "2024-06-01"}, True),
+        # Clearing it falls back to the provider's default host
+        ({"auth_mode": "api_key"}, False),
+    ],
+)
+def test_update_gateway_secret_accepts_unchanged_or_cleared_destination(
+    mock_get_request_message, mock_tracking_store, new_auth_config, reads_stored_secret
+):
+    mock_get_request_message.return_value = _update_gateway_secret_request(new_auth_config)
+    mock_tracking_store.get_secret_info.return_value = _gateway_secret_info({
+        "api_base": "https://api.example.com/v1",
+        "api_version": "2024-02-01",
+    })
+    mock_tracking_store.update_gateway_secret.return_value = _gateway_secret_info(new_auth_config)
+
+    with mock.patch(
+        "mlflow.utils.validation.socket.getaddrinfo",
+        return_value=[(None, None, None, None, ("8.8.8.8", 0))],
+    ) as mock_getaddrinfo:
+        response = _update_gateway_secret()
+
+    assert response.status_code == 200
+    assert mock_getaddrinfo.called is reads_stored_secret
+    assert mock_tracking_store.get_secret_info.called is reads_stored_secret
+    _, kwargs = mock_tracking_store.update_gateway_secret.call_args
+    assert kwargs["auth_config"] == new_auth_config
+    assert kwargs["secret_value"] is None
 
 
 def test_gateway_secret_handlers_skip_api_base_validation_when_unset(
@@ -13814,37 +14540,165 @@ def test_gateway_secret_handlers_skip_api_base_validation_when_unset(
 
 
 @pytest.mark.parametrize(
-    ("handler", "request_message"),
+    ("provider", "model_name"),
     [
-        (
-            _create_gateway_model_definition,
-            CreateGatewayModelDefinition(
-                name="m",
-                secret_id="s-123",
-                provider="oobabooga",
-                model_name="http://127.0.0.1:9999/internal",
-            ),
-        ),
-        (
-            _update_gateway_model_definition,
-            UpdateGatewayModelDefinition(
-                model_definition_id="d-123", model_name="https://169.254.169.254/latest"
-            ),
-        ),
+        ("oobabooga", "http://127.0.0.1:9999/internal"),
+        ("huggingface", "HTTPS://127.0.0.1:9999/internal"),
+        # LiteLLM reads the two halves as one string.
+        ("http:", "/127.0.0.1:9999/internal"),
     ],
 )
-def test_gateway_model_definition_handlers_reject_url_model_name(
-    mock_get_request_message, mock_tracking_store, handler, request_message
+def test_create_gateway_model_definition_rejects_url(
+    mock_get_request_message, mock_tracking_store, provider, model_name
 ):
-    mock_get_request_message.return_value = request_message
-    response = handler()
+    mock_get_request_message.return_value = CreateGatewayModelDefinition(
+        name="m", secret_id="s-123", provider=provider, model_name=model_name
+    )
+    response = _create_gateway_model_definition()
 
     assert response.status_code == 400
     message = json.loads(response.get_data())["message"]
-    assert "model_name must be a model name, not a URL" in message
-    assert "'api_base' of a gateway secret" in message
+    assert "provider and model_name must be a model name, not a URL" in message
+    assert "'api_base'" in message
     mock_tracking_store.create_gateway_model_definition.assert_not_called()
-    mock_tracking_store.update_gateway_model_definition.assert_not_called()
+
+
+_NATIVE_GATEWAY_PROVIDERS = [
+    "anthropic",
+    "azure",
+    "bedrock",
+    "amazon-bedrock",
+    "databricks",
+    "databricks-model-serving",
+    "deepseek",
+    "gemini",
+    "groq",
+    "mistral",
+    "ollama",
+    "openai",
+    "openrouter",
+    "portkey",
+    "typesafe",
+    "vertex_ai",
+    "xai",
+]
+
+
+@pytest.mark.parametrize(
+    ("provider", "is_rejected"),
+    [(provider, False) for provider in _NATIVE_GATEWAY_PROVIDERS]
+    + [
+        (provider, True)
+        for provider in [
+            "litellm",
+            "huggingface",
+            "oobabooga",
+            "sap",
+            "sap/gpt-4o",
+            "unknown",
+            "OpenAI",
+            "openai/x",
+            # In the provider registry, but the gateway calls them through LiteLLM.
+            "cohere",
+            "together_ai",
+            "huggingface-text-generation-inference",
+        ]
+    ],
+)
+def test_create_gateway_model_definition_rejects_url_only_for_litellm(
+    mock_get_request_message, mock_tracking_store, provider, is_rejected
+):
+    model_name = "https://example.com/models/m"
+    mock_get_request_message.return_value = CreateGatewayModelDefinition(
+        name="m", secret_id="s-123", provider=provider, model_name=model_name
+    )
+    mock_tracking_store.create_gateway_model_definition.return_value = GatewayModelDefinition(
+        model_definition_id="d-123",
+        name="m",
+        secret_id="s-123",
+        secret_name="key",
+        provider=provider,
+        model_name=model_name,
+        created_at=1,
+        last_updated_at=1,
+    )
+    response = _create_gateway_model_definition()
+
+    assert response.status_code == (400 if is_rejected else 200)
+    assert mock_tracking_store.create_gateway_model_definition.called is not is_rejected
+
+
+def test_create_gateway_model_definition_rejects_url_for_plugin_provider(
+    mock_get_request_message, mock_tracking_store, monkeypatch
+):
+    monkeypatch.setitem(provider_registry._providers, "my-plugin", OpenAIProvider)
+    mock_get_request_message.return_value = CreateGatewayModelDefinition(
+        name="m", secret_id="s-123", provider="my-plugin", model_name="https://example.com/m"
+    )
+    assert _create_gateway_model_definition().status_code == 400
+    mock_tracking_store.create_gateway_model_definition.assert_not_called()
+
+
+def test_create_gateway_model_definition_rejects_url_for_blocked_provider(
+    mock_get_request_message, mock_tracking_store, monkeypatch
+):
+    monkeypatch.setenv("MLFLOW_GATEWAY_ALLOWED_PROVIDERS", "anthropic")
+    mock_get_request_message.return_value = CreateGatewayModelDefinition(
+        name="m", secret_id="s-123", provider="openai", model_name="https://example.com/m"
+    )
+    assert _create_gateway_model_definition().status_code == 400
+    mock_tracking_store.create_gateway_model_definition.assert_not_called()
+
+
+_URL_MODEL_NAME = "http://127.0.0.1:9999/internal"
+
+
+@pytest.mark.parametrize(
+    ("stored_model", "update", "is_rejected"),
+    [
+        (
+            ("openai", "gpt-4o"),
+            {"provider": "oobabooga", "model_name": _URL_MODEL_NAME},
+            True,
+        ),
+        # Only one half changes, and the other half comes from the stored row.
+        (("openai", _URL_MODEL_NAME), {"provider": "huggingface"}, True),
+        (("openai", "/host/path"), {"provider": "http:"}, True),
+        (("huggingface", "llama"), {"model_name": _URL_MODEL_NAME}, True),
+        (("huggingface", _URL_MODEL_NAME), {"provider": "openai"}, False),
+        (("huggingface", _URL_MODEL_NAME), {"model_name": "llama"}, False),
+        (("openai", _URL_MODEL_NAME), {"provider": "groq"}, False),
+        (("openai", "gpt-4o"), {"model_name": _URL_MODEL_NAME}, False),
+        (("huggingface", _URL_MODEL_NAME), {"name": "renamed"}, False),
+    ],
+)
+def test_update_gateway_model_definition_checks_the_resulting_model(
+    mock_get_request_message, mock_tracking_store, stored_model, update, is_rejected
+):
+    stored = GatewayModelDefinition(
+        model_definition_id="d-123",
+        name="m",
+        secret_id="s-123",
+        secret_name="key",
+        provider=stored_model[0],
+        model_name=stored_model[1],
+        created_at=1,
+        last_updated_at=1,
+    )
+    mock_tracking_store.get_gateway_model_definition.return_value = stored
+    mock_tracking_store.update_gateway_model_definition.return_value = stored
+    mock_get_request_message.return_value = UpdateGatewayModelDefinition(
+        model_definition_id="d-123", **update
+    )
+    response = _update_gateway_model_definition()
+
+    if is_rejected:
+        assert response.status_code == 400
+        assert "must be a model name, not a URL" in json.loads(response.get_data())["message"]
+        mock_tracking_store.update_gateway_model_definition.assert_not_called()
+    else:
+        assert response.status_code == 200
+        mock_tracking_store.update_gateway_model_definition.assert_called_once()
 
 
 def test_create_gateway_secret_rejects_api_base_in_secret_value(

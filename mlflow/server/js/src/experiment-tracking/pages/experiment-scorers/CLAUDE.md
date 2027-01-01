@@ -12,12 +12,13 @@ ExperimentScorersPage
   │
   └─► ExperimentScorersContentContainer
         │  Data: useGetScheduledScorers() → ScheduledScorer[]
+        │        useTraceMetricsQuery() → recent feedback counts by scorer name
         │
         ├─► ScorerEmptyStateRenderer [scorer] (if no scorers)
         │
         ├─► ScorerCardContainer[] [scorer → form init]
         │     │
-        │     ├─► ScorerCardRenderer [scorer + form] ⚠️ see note below
+        │     ├─► ScorerCardRenderer [scorer + form + feedback count] ⚠️ see note below
         │     │     └─► LLMScorerFormRenderer [form]
         │     │         or CustomCodeScorerFormRenderer [form]
         │     │

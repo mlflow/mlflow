@@ -110,6 +110,8 @@ module.exports = async ({ github, context, core }) => {
           path !== ".github/workflows/protect.yml" &&
           // Exclude dynamic workflows (GitHub-managed, e.g., Copilot code review)
           event !== "dynamic" &&
+          // A dispatch can use the PR branch to test a workflow against a different PR.
+          event !== "workflow_dispatch" &&
           !IGNORED_WORKFLOWS.has(path)
       );
       if (workflowRuns.length > 0) break;

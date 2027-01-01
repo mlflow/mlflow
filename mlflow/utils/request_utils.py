@@ -115,7 +115,21 @@ def augmented_raise_for_status(response):
             raise e
 
 
-def download_chunk(*, range_start, range_end, headers, download_path, http_uri, verify=None):
+def download_chunk(
+    *,
+    range_start,
+    range_end,
+    headers,
+    download_path,
+    http_uri,
+    verify=None,
+    allow_ignored_range=False,
+):
+    """
+    Raises ``IOError`` if the response body length does not match the requested range, unless
+    ``allow_ignored_range`` is True and the body is longer than requested (e.g., GCS
+    decompressive transcoding ignores ``Range`` and returns the whole object).
+    """
     combined_headers = {**headers, "Range": f"bytes={range_start}-{range_end}"}
 
     request_kwargs = {}
@@ -140,12 +154,21 @@ def download_chunk(*, range_start, range_end, headers, download_path, http_uri, 
                         actual_length, expected_length - actual_length
                     )
                 )
+        augmented_raise_for_status(response)
+        content = response.content
+        requested_length = range_end - range_start + 1
+        if len(content) != requested_length and not (
+            allow_ignored_range and len(content) > requested_length
+        ):
+            raise IOError(
+                f"Received {len(content)} bytes for range bytes={range_start}-{range_end}, "
+                f"expected {requested_length} bytes"
+            )
         # File will have been created upstream. Use r+b to ensure chunks
         # don't overwrite the entire file.
-        augmented_raise_for_status(response)
         with open(download_path, "r+b") as f:
             f.seek(range_start)
-            f.write(response.content)
+            f.write(content)
 
 
 class _StatusForcelistOnlyRetry(Retry):

@@ -12,6 +12,8 @@ MLflow is fully open-source. Thousands of users and organizations run their own 
 
 Everything runs self-hosted: [LLM tracing and observability](/genai/tracing), [evaluation with LLM judges](/genai/eval-monitor), [prompt management](/genai/prompt-registry), the [AI Gateway](/genai/governance/ai-gateway), and classic [experiment tracking](/ml/tracking) and [model registry](/ml/model-registry). For an introduction to self-hosting options — from a one-command local server to Docker, Kubernetes, and cloud deployments — see [Self-Hosting MLflow](https://mlflow.org/self-hosting) on mlflow.org.
 
+Coming from another LLM observability tool? See how self-hosted MLflow compares with [Langfuse](https://mlflow.org/langfuse-alternative), [LangSmith](https://mlflow.org/langsmith-alternative), and [Arize Phoenix](https://mlflow.org/arize-phoenix-alternative).
+
 :::warning[Default Storage Backend Change]
 
 As of MLflow 3.7.0, the default tracking backend has changed from file-based storage (`./mlruns`) to SQLite database (`sqlite:///mlflow.db`) for better performance and reliability.

@@ -10,6 +10,8 @@ module.exports = function (app) {
   const proxyTarget = process.env.MLFLOW_PROXY || 'http://localhost:5000/';
   // eslint-disable-next-line no-undef
   const proxyStaticTarget = process.env.MLFLOW_STATIC_PROXY || proxyTarget;
+  // Keep the endpoint URL copied from the dev UI usable by external MCP clients.
+  app.use(createProxyMiddleware((pathname) => pathname === '/mcp', { target: proxyTarget, changeOrigin: true }));
   app.use(
     createProxyMiddleware('/ajax-api', {
       target: proxyTarget,

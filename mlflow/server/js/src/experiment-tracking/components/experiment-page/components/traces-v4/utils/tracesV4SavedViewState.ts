@@ -42,6 +42,7 @@ const SINGLE_VALUE_KEYS = [
   'startTime',
   'endTime',
   'groupBy',
+  'sessionLevel',
 ] as const;
 const MULTI_VALUE_KEYS = ['tag'] as const;
 

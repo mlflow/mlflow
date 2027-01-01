@@ -344,6 +344,14 @@ class AbstractStore:
             A single URI location that allows reads for downloading.
         """
 
+    def _get_model_version_and_location(self, name, version):
+        """
+        Get a model version and where its artifacts are, both from the same record. By default this
+        is the version's source, because a second lookup by name could find another version.
+        """
+        mv = self.get_model_version(name, version)
+        return mv, mv.source
+
     @abstractmethod
     def search_model_versions(
         self, filter_string=None, max_results=None, order_by=None, page_token=None

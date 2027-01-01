@@ -120,6 +120,25 @@ batches, the serving system checks that the first dimension of each input is the
 and a request whose dimensions don't match fails. Set `batchable: true` only when each row is
 processed independently of the other rows. MLflow doesn't verify this.
 
+`mlflow.onnx.save_model` also records `inference.triton` when Triton's onnxruntime backend can run
+the saved file natively: every operator is one that onnxruntime implements or a function defined
+in the model, and every input and output is a tensor with a variable first dimension.
+
+```yaml
+inference:
+  triton:
+    format_version: 1
+    backend: onnxruntime
+    path: model.onnx
+    requires:
+      onnx_ir_version: 8
+      onnx_opset: 17
+```
+
+`requires` records the ONNX IR version and the opsets the file uses (`onnx_ml_opset` appears when
+the model imports `ai.onnx.ml`). The serving system may use this file instead of the Python model,
+but only for a batchable model and only when its onnxruntime supports those versions.
+
 `inference` is different from `model_config`, which holds settings that the model reads at runtime
 and that can be overridden when the model is loaded. It is also separate from `metadata`, which is
 free-form user data that MLflow doesn't interpret.
@@ -1775,7 +1794,7 @@ pyfunc_udf = mlflow.pyfunc.spark_udf(spark, model_uri, prebuilt_env_uri=model_en
 In addition to the built-in deployment tools, MLflow provides a pluggable <APILink fn="mlflow.deployments" />
 and <APILink fn="mlflow.server.cli" hash="mlflow-deployments">mlflow deployments CLI</APILink> for deploying models to custom targets and environments.
 To deploy to a custom target, you must first install an appropriate third-party Python plugin. See the list of
-known community-maintained plugins [here](/ml/plugins).
+known community-maintained plugins [here](/self-hosting/plugins).
 
 ### Commands
 

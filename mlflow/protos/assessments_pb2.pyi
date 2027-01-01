@@ -184,6 +184,7 @@ class Feedback(_message.Message):
 
     VALUE_FIELD_NUMBER: _builtins.int
     ERROR_FIELD_NUMBER: _builtins.int
+    SERIALIZED_VALUE_FIELD_NUMBER: _builtins.int
     @_builtins.property
     def value(self) -> _struct_pb2.Value:
         """Value of the feedback-based assessment.
@@ -200,15 +201,24 @@ class Feedback(_message.Message):
     def error(self) -> Global___AssessmentError:
         """An error encountered while generating the feedback. Required if value is set to null."""
 
+    @_builtins.property
+    def serialized_value(self) -> Global___Expectation.SerializedValue:
+        """The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
+        number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
+        sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
+        reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+        """
+
     def __init__(
         self,
         *,
         value: _struct_pb2.Value | None = ...,
         error: Global___AssessmentError | None = ...,
+        serialized_value: Global___Expectation.SerializedValue | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _typing.Literal["error", b"error", "value", b"value"]  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["error", b"error", "serialized_value", b"serialized_value", "value", b"value"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["error", b"error", "value", b"value"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["error", b"error", "serialized_value", b"serialized_value", "value", b"value"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 

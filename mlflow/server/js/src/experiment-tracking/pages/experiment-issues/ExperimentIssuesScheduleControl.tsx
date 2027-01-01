@@ -9,12 +9,14 @@ import {
   PlusIcon,
   SimpleSelect,
   SimpleSelectOption,
+  Tag,
   Tooltip,
   Typography,
   useDesignSystemTheme,
 } from '@databricks/design-system';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useIntl } from 'react-intl';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { FormattedMessage, useIntl } from 'react-intl';
+import { getTimeAgoStrings } from '@databricks/web-shared/browse';
 import { Link, matchPath, useLocation } from '../../../common/utils/RoutingUtils';
 import { generateRandomName } from '../../../common/utils/NameUtils';
 import Routes, { RoutePaths } from '../../routes';
@@ -163,7 +165,7 @@ const TraceFilterRow = ({ index, filter, disabled, onChange, onRemove }: TraceFi
   const contentProps = { style: { zIndex: theme.options.zIndexBase + 40 } };
 
   return (
-    <div css={{ display: 'flex', gap: theme.spacing.sm, alignItems: 'flex-end' }}>
+    <div css={{ display: 'flex', gap: 'var(--db-space-2)', alignItems: 'flex-end' }}>
       <div css={{ display: 'flex', flexDirection: 'column' }}>
         <FormUI.Label htmlFor={fieldId}>{fieldLabel}</FormUI.Label>
         <SimpleSelect
@@ -250,8 +252,16 @@ const TraceFilterRow = ({ index, filter, disabled, onChange, onRemove }: TraceFi
   );
 };
 
+export interface LastDetectionRun {
+  startedAt?: number;
+  traceCount?: number;
+  isUnknown?: boolean;
+}
+
 export interface ExperimentIssuesScheduleControlProps {
   experimentId: string;
+  lastRun?: LastDetectionRun;
+  renderNextSteps?: (onOpenSchedule?: () => void) => ReactNode;
 }
 
 const emptyFilterRow = (): ScheduleTraceFilter => ({
@@ -329,7 +339,11 @@ const toSelection = (model: IssueDetectionScheduleModel | undefined): IssueDetec
  * and/or tags. The trigger opens a modal so the cadence and the trace filters are chosen and saved
  * together; "Off" pauses the schedule. Manual detection is unaffected.
  */
-export const ExperimentIssuesScheduleControl = ({ experimentId }: ExperimentIssuesScheduleControlProps) => {
+export const ExperimentIssuesScheduleControl = ({
+  experimentId,
+  lastRun,
+  renderNextSteps,
+}: ExperimentIssuesScheduleControlProps) => {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   // Whether the footer's "View run history" link would lead where the user already is. Read off
@@ -446,12 +460,54 @@ export const ExperimentIssuesScheduleControl = ({ experimentId }: ExperimentIssu
   // While saving, the button's spinner stands in for the checkmark.
   const triggerContent =
     isScheduled && !isUpdating ? (
-      <span css={{ display: 'inline-flex', alignItems: 'center', gap: theme.spacing.xs }}>
+      <span css={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--db-space-1)' }}>
         <CheckCircleIcon color="success" data-testid="schedule-on-icon" />
         {triggerLabel}
       </span>
     ) : (
       triggerLabel
+    );
+
+  const lastRunTime = new Date(Number(lastRun?.startedAt));
+  const lastRunAge =
+    lastRun && Number.isFinite(lastRunTime.getTime()) ? getTimeAgoStrings({ date: lastRunTime, intl }) : undefined;
+  const lastRunLabel = lastRunAge
+    ? intl.formatMessage(
+        { defaultMessage: 'Last run {age}', description: 'Issues header > Time since the latest detection started' },
+        { age: lastRunAge.displayText },
+      )
+    : lastRun?.isUnknown
+      ? intl.formatMessage({
+          defaultMessage: 'Last run',
+          description: 'Issues header > Latest detection time unavailable',
+        })
+      : intl.formatMessage({
+          defaultMessage: 'No runs yet',
+          description: 'Issues header > No previous detection runs',
+        });
+  const notScheduledLabel = intl.formatMessage({
+    defaultMessage: 'Not scheduled',
+    description: 'Issues header > Detection schedule is off',
+  });
+  const headerTriggerLabel = isLoading
+    ? lastRunLabel
+    : intl.formatMessage(
+        {
+          defaultMessage: '{lastRun} · {cadence}',
+          description: 'Issues header > Latest detection run and the configured schedule cadence',
+        },
+        { lastRun: lastRunLabel, cadence: isScheduled ? optionLabels[setting] : notScheduledLabel },
+      );
+  const headerTriggerContent =
+    isScheduled || isLoading ? (
+      headerTriggerLabel
+    ) : (
+      <span css={{ display: 'inline-flex', alignItems: 'center', gap: theme.spacing.xs, whiteSpace: 'nowrap' }}>
+        {lastRunLabel}
+        <Tag componentId={`${COMPONENT_ID}.trigger.not-scheduled`} color="lemon">
+          {notScheduledLabel}
+        </Tag>
+      </span>
     );
 
   // Seed the modal from the current schedule + filters so it opens showing what is active. With no
@@ -741,15 +797,18 @@ export const ExperimentIssuesScheduleControl = ({ experimentId }: ExperimentIssu
         'Experiment issues tab > Tooltip explaining the scheduled-detection control is disabled because its schedule could not be read',
     });
     return (
-      <Tooltip componentId={`${COMPONENT_ID}.trigger.load-failed-tooltip`} content={readFailed}>
-        <Button componentId={`${COMPONENT_ID}.trigger.retry-load`} icon={<ClockIcon />} onClick={reload}>
-          {intl.formatMessage({
-            defaultMessage: 'Retry schedule',
-            description:
-              'Experiment issues tab > Button that retries reading the detection schedule after a failed read',
-          })}
-        </Button>
-      </Tooltip>
+      <>
+        <Tooltip componentId={`${COMPONENT_ID}.trigger.load-failed-tooltip`} content={readFailed}>
+          <Button componentId={`${COMPONENT_ID}.trigger.retry-load`} icon={<ClockIcon />} onClick={reload}>
+            {intl.formatMessage({
+              defaultMessage: 'Retry schedule',
+              description:
+                'Experiment issues tab > Button that retries reading the detection schedule after a failed read',
+            })}
+          </Button>
+        </Tooltip>
+        {renderNextSteps?.()}
+      </>
     );
   }
 
@@ -765,11 +824,19 @@ export const ExperimentIssuesScheduleControl = ({ experimentId }: ExperimentIssu
         'Experiment issues tab > Tooltip explaining the scheduled-detection control is disabled because the server cannot run a schedule',
     });
     return (
-      <Tooltip componentId={`${COMPONENT_ID}.trigger.disabled-tooltip`} content={disabledReason}>
-        <Button componentId={`${COMPONENT_ID}.trigger`} icon={triggerIcon} disabled>
-          {triggerContent}
-        </Button>
-      </Tooltip>
+      <>
+        <Tooltip componentId={`${COMPONENT_ID}.trigger.disabled-tooltip`} content={disabledReason}>
+          <Button
+            componentId={`${COMPONENT_ID}.trigger`}
+            icon={lastRun ? undefined : triggerIcon}
+            aria-label={lastRun ? headerTriggerLabel : undefined}
+            disabled
+          >
+            {lastRun ? headerTriggerContent : triggerContent}
+          </Button>
+        </Tooltip>
+        {renderNextSteps?.()}
+      </>
     );
   }
 
@@ -818,18 +885,58 @@ export const ExperimentIssuesScheduleControl = ({ experimentId }: ExperimentIssu
   const selectedProviderName =
     ISSUE_DETECTION_PROVIDERS.find((provider) => provider.id === selection?.provider)?.name ?? selection?.provider;
 
+  const trigger = (
+    <Button
+      componentId={`${COMPONENT_ID}.trigger`}
+      type={lastRun ? 'tertiary' : undefined}
+      aria-label={lastRun ? headerTriggerLabel : undefined}
+      icon={lastRun ? undefined : triggerIcon}
+      loading={isUpdating}
+      // Disabled while the schedule is loading, so the modal never opens against unknown state.
+      disabled={isLoading || isUpdating}
+      onClick={openModal}
+    >
+      {lastRun ? headerTriggerContent : triggerContent}
+    </Button>
+  );
+
   return (
     <>
-      <Button
-        componentId={`${COMPONENT_ID}.trigger`}
-        icon={triggerIcon}
-        loading={isUpdating}
-        // Disabled while the schedule is loading, so the modal never opens against unknown state.
-        disabled={isLoading || isUpdating}
-        onClick={openModal}
-      >
-        {triggerContent}
-      </Button>
+      {lastRun && (!isScheduled || nextRunLabel || lastRun.traceCount !== undefined || lastRunAge?.tooltipTitle) ? (
+        <Tooltip
+          componentId={`${COMPONENT_ID}.trigger.last-run-tooltip`}
+          content={
+            <>
+              <div>
+                {isScheduled ? (
+                  nextRunLabel
+                ) : (
+                  <FormattedMessage
+                    defaultMessage="Scheduled runs are off."
+                    description="Issues header > Detection schedule status"
+                  />
+                )}
+              </div>
+              {lastRun.traceCount !== undefined ? (
+                <div>
+                  <FormattedMessage
+                    defaultMessage="The last run checked {count, plural, one {# trace} other {# traces}}."
+                    description="Issues header > Number of traces checked by the latest detection"
+                    values={{ count: lastRun.traceCount }}
+                  />
+                </div>
+              ) : (
+                lastRunAge?.tooltipTitle && <div>{lastRunAge.tooltipTitle}</div>
+              )}
+            </>
+          }
+        >
+          {trigger}
+        </Tooltip>
+      ) : (
+        trigger
+      )}
+      {renderNextSteps?.(isLoading || isUpdating || setting !== 'off' ? undefined : openModal)}
       <Modal
         componentId={`${COMPONENT_ID}.modal`}
         visible={open}
@@ -920,7 +1027,7 @@ export const ExperimentIssuesScheduleControl = ({ experimentId }: ExperimentIssu
         // renders over its own dropdown. Everything this dialog opens for itself is placed at
         // `+ 40` or beyond, so it still stacks over the modal from here.
       >
-        <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md }}>
+        <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-4)' }}>
           {view === 'main' && (
             <>
               {/* Above the controls, because it is the one line here that describes the schedule
@@ -941,11 +1048,11 @@ export const ExperimentIssuesScheduleControl = ({ experimentId }: ExperimentIssu
                 css={{
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: theme.spacing.md,
+                  gap: 'var(--db-space-4)',
                   width: 'fit-content',
                 }}
               >
-                <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}>
+                <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-1)' }}>
                   <Typography.Text color="secondary">{cadenceRowLabel}</Typography.Text>
                   {/* One row: the cadence, the weekday a weekly one falls on, and the time of day.
                     Wraps rather than overflowing, since a long translation of "on" or "at" can
@@ -1101,7 +1208,7 @@ export const ExperimentIssuesScheduleControl = ({ experimentId }: ExperimentIssu
                   </Typography.Hint>
                 )}
               </div>
-              <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
+              <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-2)' }}>
                 <Typography.Text color="secondary">{filterSectionLabel}</Typography.Text>
                 {filters.map((filter, index) => (
                   <TraceFilterRow

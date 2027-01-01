@@ -65,7 +65,7 @@ export interface MessageContent {
 // ============================================================================
 
 export interface TranscriptEntry {
-  type: 'user' | 'assistant' | 'progress' | 'queue-operation';
+  type: 'user' | 'assistant' | 'progress' | 'queue-operation' | 'attachment';
   message?: MessageContent;
   timestamp?: string | number;
   version?: string;
@@ -78,6 +78,15 @@ export interface TranscriptEntry {
   content?: string;
   agentId?: string;
   isCompactSummary?: boolean;
+  attachment?: AttachmentInfo;
+}
+
+export interface AttachmentInfo {
+  type: string;
+  prompt?: string | ContentBlock[];
+  commandMode?: string;
+  isMeta?: boolean;
+  origin?: { kind: string };
 }
 
 export interface ToolUseResultInfo {

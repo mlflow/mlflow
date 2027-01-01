@@ -2,7 +2,7 @@ import { useEffect, useState, useMemo } from 'react';
 import invariant from 'invariant';
 import { useNavigate, useParams } from '../../../common/utils/RoutingUtils';
 import Routes from '../../routes';
-import { Alert, Tabs, Typography, useDesignSystemTheme } from '@databricks/design-system';
+import { Alert, Tabs, Typography } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { shouldEnableIssueDetection } from '../../../common/utils/FeatureUtils';
 import { DetectIssuesButton } from '../../../shared/web-shared/genai-traces-table/components/DetectIssuesButton';
@@ -19,6 +19,7 @@ import {
 import { MonitoringConfigProvider, useMonitoringConfig } from '../../hooks/useMonitoringConfig';
 import { useGetExperimentQuery } from '../../hooks/useExperimentQuery';
 import { LazyTraceRequestsChart } from './components/LazyTraceRequestsChart';
+import { LazyTraceTagValuesChart } from './components/LazyTraceTagValuesChart';
 import { LazyTraceLatencyChart } from './components/LazyTraceLatencyChart';
 import { LazyTraceErrorsChart } from './components/LazyTraceErrorsChart';
 import { LazyTraceTokenUsageChart } from './components/LazyTraceTokenUsageChart';
@@ -35,7 +36,7 @@ import { TabContentContainer, ChartGrid } from './components/OverviewLayoutCompo
 import { TimeUnitSelector } from './components/TimeUnitSelector';
 import type { TimeUnit } from './utils/timeUtils';
 import { TIME_UNIT_SECONDS, calculateDefaultTimeUnit, isTimeUnitValid } from './utils/timeUtils';
-import { generateTimeBuckets } from './utils/chartUtils';
+import { generateTimeBuckets, getChartQueryStartTimeMs } from './utils/chartUtils';
 import { OverviewChartProvider } from './OverviewChartContext';
 import { useOverviewTab, OverviewTab } from './hooks/useOverviewTab';
 import { MetricsFilter } from '../../../common/components/MetricsFilter';
@@ -54,7 +55,6 @@ const ExperimentGenAIOverviewPageImpl = () => {
   const intl = useIntl();
   const { experimentId } = useParams();
   const navigate = useNavigate();
-  const { theme } = useDesignSystemTheme();
   const [activeTab, setActiveTab] = useOverviewTab();
   const [selectedTimeUnit, setSelectedTimeUnit] = useState<TimeUnit | null>(null);
   const isFileStore = useIsFileStore();
@@ -142,10 +142,17 @@ const ExperimentGenAIOverviewPageImpl = () => {
   // Use the effective time unit for time interval
   const timeIntervalSeconds = TIME_UNIT_SECONDS[effectiveTimeUnit];
 
+  // Start of the oldest bucket for time-series queries. Custom ranges have an explicit start, so only
+  // relative ranges are aligned. Whole-range totals keep `startTimeMs`.
+  const chartStartTimeMs =
+    monitoringFilters.startTimeLabel === 'CUSTOM'
+      ? startTimeMs
+      : getChartQueryStartTimeMs(startTimeMs, timeIntervalSeconds);
+
   // Generate all time buckets once for all charts
   const timeBuckets = useMemo(
-    () => generateTimeBuckets(startTimeMs, endTimeMs, timeIntervalSeconds),
-    [startTimeMs, endTimeMs, timeIntervalSeconds],
+    () => generateTimeBuckets(chartStartTimeMs, endTimeMs, timeIntervalSeconds),
+    [chartStartTimeMs, endTimeMs, timeIntervalSeconds],
   );
 
   // User-driven filter rows captured by MetricsFilter. The MetricsFilter UI is only rendered on
@@ -220,7 +227,7 @@ const ExperimentGenAIOverviewPageImpl = () => {
         <Alert
           componentId="mlflow.experiment.overview.filestore-warning"
           type="warning"
-          css={{ marginBottom: theme.spacing.sm }}
+          css={{ marginBottom: 'var(--db-space-2)' }}
           message={
             <FormattedMessage
               defaultMessage="The Overview tab requires a SQL-based tracking store for full functionality, file-based backend is not supported."
@@ -262,10 +269,10 @@ const ExperimentGenAIOverviewPageImpl = () => {
           css={{
             display: 'flex',
             alignItems: 'center',
-            gap: theme.spacing.sm,
+            gap: 'var(--db-space-2)',
             // Reserve the tab content's scroll bar width plus its padding so the controls line up
             // with the charts below instead of sitting against the scroll bar.
-            paddingRight: theme.spacing.md,
+            paddingRight: 'var(--db-space-4)',
             overflow: 'hidden',
             scrollbarGutter: 'stable',
           }}
@@ -293,9 +300,8 @@ const ExperimentGenAIOverviewPageImpl = () => {
            * TODO: remove this once this is supported in backend
            */}
           <TracesV3DateSelector excludeOptions={['ALL']} componentId="mlflow.experiment.overview" />
-
           {shouldEnableIssueDetection() && (
-            <div css={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: theme.spacing.sm }}>
+            <div css={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 'var(--db-space-2)' }}>
               <DetectIssuesButton
                 componentId="mlflow.experiment.overview.detect-issues-button"
                 onClick={() => navigate(`${Routes.getExperimentPageTracesTabRoute(experimentId)}?detectIssues=true`)}
@@ -307,6 +313,7 @@ const ExperimentGenAIOverviewPageImpl = () => {
         <OverviewChartProvider
           experimentIds={[experimentId]}
           startTimeMs={startTimeMs}
+          timeSeriesStartTimeMs={chartStartTimeMs}
           endTimeMs={endTimeMs}
           timeIntervalSeconds={timeIntervalSeconds}
           timeBuckets={timeBuckets}
@@ -317,6 +324,7 @@ const ExperimentGenAIOverviewPageImpl = () => {
             <TabContentContainer>
               {/* Requests chart - full width */}
               <LazyTraceRequestsChart />
+              <LazyTraceTagValuesChart />
 
               {/* Latency and Errors charts - side by side (latency requires UC) */}
               <ChartGrid>

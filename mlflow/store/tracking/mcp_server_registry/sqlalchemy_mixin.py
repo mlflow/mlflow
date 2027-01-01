@@ -411,7 +411,8 @@ class SqlAlchemyMCPServerRegistryMixin:
                     f"Alias '{alias}' not found for MCP server '{name}'",
                     error_code=RESOURCE_DOES_NOT_EXIST,
                 )
-            return self.get_mcp_server_version(name, alias_row.version)
+            sv = self._get_live_mcp_server_version_or_raise(session, name, alias_row.version)
+            return sv.to_mlflow_entity()
 
     def _resolve_latest_version_orm(self, session, server_name: str) -> SqlMCPServerVersion:
         """Resolve 'latest' to a SqlMCPServerVersion within an existing session."""

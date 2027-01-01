@@ -13,9 +13,12 @@ from mlflow.genai.label_schemas.label_schemas import (
     LabelSchemaType,
 )
 from mlflow.genai.label_schemas.validation import (
+    CATEGORICAL_OPTIONS_MAX_COUNT,
     DEFAULT_LABEL_SCHEMA_INSTRUCTION,
     DEFAULT_LABEL_SCHEMA_NAME,
+    MAX_LABEL_SCHEMAS_PER_EXPERIMENT,
 )
+from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, ErrorCode
 from mlflow.store.tracking.dbmodels.models import SqlLabelSchema
 
 from tests.store.tracking.sqlalchemy_store.conftest import _create_experiments
@@ -321,8 +324,8 @@ def test_delete_missing_is_noop(store):
             "at most 64 characters",
         ),
         (
-            {"input": InputCategorical(options=[f"o{i}" for i in range(11)])},
-            "at most 10",
+            {"input": InputCategorical(options=[f"o{i}" for i in range(61)])},
+            "at most 60",
         ),
         (
             {"input": InputCategorical(options=["a"], multi_select=1)},
@@ -372,6 +375,32 @@ def test_create_validation_rejects_bad_inputs(store, kwargs, match):
     }
     with pytest.raises(MlflowException, match=match):
         store.create_label_schema(**(defaults | kwargs))
+
+
+def test_create_categorical_schema_accepts_options_at_cap(store):
+    exp_id = _create_experiments(store, "test_categorical_cap")
+    options = [f"o{i}" for i in range(CATEGORICAL_OPTIONS_MAX_COUNT)]
+    schema = store.create_label_schema(
+        experiment_id=exp_id, name="Tone", type="feedback", input=InputCategorical(options=options)
+    )
+    assert schema.input.options == options
+
+
+def test_create_label_schema_rejects_schema_over_experiment_cap(store):
+    exp_id = _create_experiments(store, "test_schema_cap")
+    # Seed the default question first: it is not counted toward the cap.
+    store.list_label_schemas(exp_id)
+    for i in range(MAX_LABEL_SCHEMAS_PER_EXPERIMENT):
+        store.create_label_schema(
+            experiment_id=exp_id, name=f"s{i}", type="feedback", input=InputText()
+        )
+
+    with pytest.raises(MlflowException, match="at most 60 label schemas") as exc:
+        store.create_label_schema(
+            experiment_id=exp_id, name="one_too_many", type="feedback", input=InputText()
+        )
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    assert len(store.list_label_schemas(exp_id)) == MAX_LABEL_SCHEMAS_PER_EXPERIMENT + 1
 
 
 def test_round_trip_preserves_categorical_multi_select(store):

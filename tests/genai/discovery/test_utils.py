@@ -4,6 +4,7 @@ from unittest import mock
 import pytest
 
 from mlflow.entities.issue import Issue, IssueStatus
+from mlflow.entities.span import create_mlflow_span
 from mlflow.entities.trace import Trace
 from mlflow.entities.trace_data import TraceData
 from mlflow.entities.trace_info import TraceInfo
@@ -24,6 +25,8 @@ from mlflow.genai.discovery.utils import (
 from mlflow.genai.utils.gateway_utils import GatewayConfig
 from mlflow.genai.utils.trace_utils import _extract_trace_timing_info
 from mlflow.metrics.genai.model_utils import _get_provider_instance
+
+from tests.tracing.helper import create_mock_otel_span
 
 
 def test_format_trace_content_includes_errors(make_trace):
@@ -269,6 +272,19 @@ def test_group_traces_by_session_sorts_by_timestamp(make_trace):
     assert session_traces[0].info.trace_id == trace1.info.trace_id
     assert session_traces[1].info.trace_id == trace2.info.trace_id
     assert session_traces[2].info.trace_id == trace3.info.trace_id
+
+
+def test_group_traces_by_session_breaks_timestamp_ties_by_root_span_start(make_trace):
+    later = make_trace(session_id="session-1")
+    early = make_trace(session_id="session-1")
+    for trace, start_time_ns in [(later, 1_000_600_000), (early, 1_000_000_000)]:
+        trace.info.request_time = 1000
+        otel_span = create_mock_otel_span(trace_id=1, span_id=1, start_time=start_time_ns)
+        trace.data.spans = [create_mlflow_span(otel_span, trace.info.trace_id)]
+
+    result = group_traces_by_session([later, early])
+
+    assert result["session-1"] == [early, later]
 
 
 @pytest.mark.parametrize(

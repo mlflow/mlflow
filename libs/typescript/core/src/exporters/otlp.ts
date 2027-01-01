@@ -51,7 +51,7 @@ function decodePrimitive(value: string): unknown {
   return parsed == null || typeof parsed !== 'object' ? parsed : value;
 }
 
-// Mirrors the check in the server's `strip_otlp_double_encoding`.
+// Mirrors the check in the server's `_dump_otlp_attribute_value`.
 function holdsJsonStringObjectOrArray(value: string): boolean {
   try {
     const parsed: unknown = JSON.parse(value);

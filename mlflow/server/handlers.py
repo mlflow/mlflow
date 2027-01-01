@@ -98,6 +98,8 @@ from mlflow.environment_variables import (
     MLFLOW_PRESIGNED_DOWNLOAD_URL_TTL_SECONDS,
     MLFLOW_SERVER_ENABLE_JOB_EXECUTION,
     MLFLOW_SERVER_INFO_TRACKING_AUTH,
+    MLFLOW_SQL_TRACE_ROLLUPS_ENABLED,
+    MLFLOW_TRACE_STORE_URI,
 )
 from mlflow.exceptions import (
     MlflowException,
@@ -142,6 +144,7 @@ from mlflow.prompt.registry_utils import validate_prompt_version_tag_key_is_muta
 from mlflow.protos import databricks_pb2
 from mlflow.protos.databricks_pb2 import (
     BAD_REQUEST,
+    ENDPOINT_NOT_FOUND,
     FEATURE_DISABLED,
     INTERNAL_ERROR,
     INVALID_PARAMETER_VALUE,
@@ -399,6 +402,7 @@ from mlflow.store.artifact.s3_artifact_repo import S3ArtifactRepository
 from mlflow.store.artifact.utils.models import _parse_model_uri, get_model_name_and_version
 from mlflow.store.db.db_types import DATABASE_ENGINES, MSSQL
 from mlflow.store.jobs.abstract_store import AbstractJobStore
+from mlflow.store.jobs.registry import _get_job_store_registry
 from mlflow.store.model_registry.abstract_store import AbstractStore as AbstractModelRegistryStore
 from mlflow.store.model_registry.rest_store import RestStore as ModelRegistryRestStore
 from mlflow.store.tracking import (
@@ -455,7 +459,7 @@ from mlflow.utils.mlflow_tags import (
     MLFLOW_TRACE_SPANS_LOCATION,
 )
 from mlflow.utils.promptlab_utils import _create_promptlab_run_impl
-from mlflow.utils.proto_json_utils import message_to_json, parse_dict
+from mlflow.utils.proto_json_utils import message_to_dict, message_to_json, parse_dict
 from mlflow.utils.providers import (
     get_all_providers,
     get_models,
@@ -491,16 +495,17 @@ from mlflow.utils.uri import (
     validate_query_string,
 )
 from mlflow.utils.validation import (
-    _GATEWAY_ENDPOINT_REMEDY,
+    _MODEL_URL_REMEDY,
     MAX_CUSTOM_VIEWS_PER_EXPERIMENT,
     MAX_DATASET_RECORDS_PER_UPSERT,
     _validate_batch_log_api_req,
     _validate_experiment_artifact_location,
     _validate_experiment_artifact_location_length,
     _validate_experiment_id,
+    _validate_gateway_model_name,
     _validate_gateway_secret_auth_config,
     _validate_gateway_secret_value,
-    _validate_model_identifier,
+    _validate_model_is_not_url,
     _validate_prompt_optimizer_config,
     _validate_scorer_destination_options,
     _validate_trace_archival_location,
@@ -706,6 +711,11 @@ def _get_servable_proxied_artifact_repo(artifact_uri: str) -> ArtifactRepository
             f"artifacts but {ARTIFACTS_DESTINATION_ENV_VAR} is unset."
         )
     path = _get_proxied_run_artifact_destination_path(artifact_uri)
+    # A workspace whose `default_artifact_root` is itself proxied stores locations without the
+    # `workspaces/<name>` prefix, but the upload routes add it; scope the path the same way so
+    # reads find what was written.
+    if MLFLOW_ENABLE_WORKSPACES.get() and workspace_context.get_request_workspace():
+        path = _get_workspace_scoped_repo_path_if_enabled(path)
     return get_artifact_repository(posixpath.join(root, path))
 
 
@@ -833,7 +843,12 @@ def _get_tracking_store(
     if _tracking_store is None:
         store_uri = backend_store_uri or os.environ.get(BACKEND_STORE_URI_ENV_VAR, None)
         artifact_root = default_artifact_root or os.environ.get(ARTIFACT_ROOT_ENV_VAR, None)
-        _tracking_store = _tracking_store_registry.get_store(store_uri, artifact_root)
+        if (trace_store_uri := MLFLOW_TRACE_STORE_URI.get()) is not None:
+            _tracking_store = _tracking_store_registry.get_store(
+                store_uri, artifact_root, trace_store_uri=trace_store_uri
+            )
+        else:
+            _tracking_store = _tracking_store_registry.get_store(store_uri, artifact_root)
         utils.set_tracking_uri(store_uri)
     return _tracking_store
 
@@ -865,9 +880,6 @@ def _get_job_store(backend_store_uri: str | None = None) -> AbstractJobStore:
         An instance of AbstractJobStore
     """
     from mlflow.server import BACKEND_STORE_URI_ENV_VAR
-    from mlflow.store.jobs.sqlalchemy_store import SqlAlchemyJobStore
-    from mlflow.store.jobs.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyJobStore
-    from mlflow.utils.uri import extract_db_type_from_uri
 
     global _job_store
     if _job_store is None:
@@ -875,22 +887,20 @@ def _get_job_store(backend_store_uri: str | None = None) -> AbstractJobStore:
         if not store_uri:
             raise MlflowException.invalid_parameter_value("Job store requires a backend store URI")
         try:
-            extract_db_type_from_uri(store_uri)
+            store_builder = _get_job_store_registry().get_store_builder(store_uri)
         except (MlflowException, ValueError):
-            # Require a database backend URI for the job store
+            # Require a backend URI with a registered job store, such as a database URI
             # Raise MlflowException so the CLI/REST layer returns a structured 400
             # instead of surfacing a generic 500 from ValueError
             raise MlflowException.invalid_parameter_value("Job store requires a backend store URI")
 
-        store_cls = (
-            WorkspaceAwareSqlAlchemyJobStore
-            if MLFLOW_ENABLE_WORKSPACES.get()
-            else SqlAlchemyJobStore
-        )
-        _job_store = store_cls(store_uri)
+        job_store = store_builder(store_uri)
 
+        # Verify before caching, or a later call returns the rejected store unchecked.
         if MLFLOW_ENABLE_WORKSPACES.get():
-            _verify_job_store_workspace_support(_job_store)
+            _verify_job_store_workspace_support(job_store)
+
+        _job_store = job_store
 
     return _job_store
 
@@ -925,6 +935,10 @@ def initialize_backend_stores(
         _verify_model_registry_store_workspace_support(registry_store)
 
     _verify_tracking_store_trace_archival_support(tracking_store)
+    if MLFLOW_SQL_TRACE_ROLLUPS_ENABLED.get():
+        from mlflow.tracing.trace_rollup_service import validate_sql_trace_rollup_store
+
+        validate_sql_trace_rollup_store(tracking_store)
 
 
 def initialize_workspace_store(workspace_store_uri: str) -> None:
@@ -941,6 +955,21 @@ def _store_supports_workspaces(
 def _store_supports_trace_archival(store: AbstractTrackingStore) -> bool:
     """Return whether the provided tracking store reports trace archival support."""
     return bool(getattr(store, "supports_trace_archival", False))
+
+
+def is_trace_archival_enabled(store: AbstractTrackingStore | None = None) -> bool:
+    try:
+        config = get_trace_archival_server_config()
+    except Exception:
+        _logger.warning(
+            "Failed to load trace archival config; reporting it disabled.", exc_info=True
+        )
+        return False
+    return bool(
+        config
+        and config.enabled
+        and _store_supports_trace_archival(store if store is not None else _get_tracking_store())
+    )
 
 
 def _verify_tracking_store_workspace_support(tracking_store: AbstractTrackingStore) -> None:
@@ -1254,9 +1283,7 @@ def _get_scoped_registered_model_filter() -> str | None:
     return getattr(g, SCOPED_REGISTERED_MODEL_FILTER, None) if has_request_context() else None
 
 
-def _get_request_message(
-    request_message, flask_request=request, schema=None, *, raise_on_parse_error=False
-):
+def _get_request_message(request_message, flask_request=request, schema=None):
     # Flask dispatches HEAD to the ListScorers GET view. Keep its selector parsing
     # identical without changing method policy for unrelated endpoints.
     if (
@@ -1293,6 +1320,10 @@ def _get_request_message(
                 request_json[field.name] = value
     else:
         request_json = _get_normalized_request_json(flask_request)
+        # A non-object body carries no fields. Treat it as empty, as the authorization
+        # layer does, so both layers act on the same (empty) request.
+        if not isinstance(request_json, dict):
+            request_json = {}
 
     _reject_conflicting_field_aliases(request_json, request_message.DESCRIPTOR)
     proto_parsing_succeeded = True
@@ -1304,8 +1335,10 @@ def _get_request_message(
         parse_error = e
 
     _validate_request_json_with_schema(request_json, schema, proto_parsing_succeeded)
-    # Auth scopers must reject partial messages before rewriting authorization fields.
-    if raise_on_parse_error and parse_error is not None:
+    # `ParseDict` stops at the first invalid field, leaving the message partially populated.
+    # Refuse it rather than act on a message that differs from the request body, which the
+    # authorization layer may have read.
+    if parse_error is not None:
         raise MlflowException.invalid_parameter_value(
             f"Invalid request: {parse_error}"
         ) from parse_error
@@ -1515,13 +1548,17 @@ def _disable_unless_serve_artifacts(func):
     @wraps(func)
     def wrapper(*args, **kwargs):
         if not _is_serving_proxied_artifacts():
+            # 404 rather than 503: the client retries 503 as a transient failure.
+            e = MlflowException(
+                f"Endpoint: {request.url_rule} disabled due to the mlflow server running "
+                "with `--no-serve-artifacts`. To enable artifacts server functionality, "
+                "run `mlflow server` with `--serve-artifacts`",
+                error_code=ENDPOINT_NOT_FOUND,
+            )
             return Response(
-                (
-                    f"Endpoint: {request.url_rule} disabled due to the mlflow server running "
-                    "with `--no-serve-artifacts`. To enable artifacts server functionality, "
-                    "run `mlflow server` with `--serve-artifacts`"
-                ),
-                503,
+                e.serialize_as_json(),
+                status=e.get_http_status_code(),
+                mimetype="application/json",
             )
         return func(*args, **kwargs)
 
@@ -1902,10 +1939,21 @@ def _delete_workspace_handler(workspace_name: str):
             f"Must be one of: {', '.join(m.value for m in WorkspaceDeletionMode)}"
         )
     store = _get_workspace_store()
+    tracking_store = _get_tracking_store()
+    supports_trace_stores = tracking_store.supports_trace_stores()
+    if supports_trace_stores:
+        tracking_store.before_workspace_deleted(workspace_name, mode)
     try:
         store.delete_workspace(workspace_name, mode=mode)
     except NotImplementedError:
         raise _workspace_not_supported("Workspace deletion is not supported by this provider")
+    if supports_trace_stores and mode == WorkspaceDeletionMode.CASCADE:
+        try:
+            tracking_store.on_workspace_deleted(workspace_name)
+        except Exception:
+            _logger.exception(
+                "Trace store hook failed after cascading workspace deletion %s.", workspace_name
+            )
     return Response(status=204)
 
 
@@ -2360,15 +2408,11 @@ def search_runs_impl(request_message):
     max_results = request_message.max_results
     experiment_ids = list(request_message.experiment_ids)
 
-    # NB: Local import to avoid circular dependency (auth imports from handlers)
-    try:
+    if _is_server_auth_enabled():
+        # NB: Local import to avoid circular dependency (auth imports from handlers)
         from mlflow.server import auth
 
-        if auth.auth_config:
-            experiment_ids = auth.filter_experiment_ids(experiment_ids)
-    except ImportError:
-        # Auth module not available (Flask-WTF not installed), skip filtering
-        pass
+        experiment_ids = auth.filter_experiment_ids(experiment_ids)
 
     order_by = request_message.order_by
     run_entities = _get_tracking_store().search_runs(
@@ -3487,6 +3531,20 @@ def _resolve_registered_model_source_lineage(
     )
 
 
+def _is_registered_model_version_source(source: str) -> bool:
+    return (
+        urllib.parse.urlparse(source).scheme == "models"
+        and _parse_model_version_source(source).model_id is None
+    )
+
+
+def _validate_source_model_run(source: str, run_id: str, model_id: str) -> None:
+    # A logged model records the run that produced it, so a run_id declared alongside it must be
+    # that run, as `_validate_source_run` requires when no model_id is given.
+    if _get_source_model(model_id, source).source_run_id != run_id:
+        _raise_invalid_model_version_source(source, "run_id")
+
+
 def _raise_invalid_model_version_source(source: str, source_id_name: str) -> None:
     raise MlflowException(
         f"Invalid model version source: '{source}'. The {source_id_name} request parameter must "
@@ -3537,6 +3595,9 @@ def _create_model_version():
         )
         if model_id:
             _validate_source_model(source, model_id)
+            # Lineage copied from a registered model version was already matched against it.
+            if run_id and not _is_registered_model_version_source(source):
+                _validate_source_model_run(source, run_id, model_id)
         else:
             _validate_source_run(source, run_id)
     store = _get_model_registry_store()
@@ -3616,7 +3677,10 @@ def get_model_version_artifact_handler():
     version = request.args.get("version")
     path = request.args["path"]
     path = validate_path_is_safe(path)
-    artifact_uri = _get_model_registry_store().get_model_version_download_uri(name, version)
+    # Serve the location the auth app checked: a rename since then could swap in another version.
+    artifact_uri = g.get("authorized_model_version_uri") or (
+        _get_model_registry_store().get_model_version_download_uri(name, version)
+    )
     if request.args.get("presigned") == "true" and RunsArtifactRepository.is_runs_uri(artifact_uri):
         run_id, source_path = RunsArtifactRepository.parse_runs_uri(artifact_uri)
         if urllib.parse.urlparse(artifact_uri).netloc:
@@ -4116,7 +4180,13 @@ def _get_workspace_scoped_repo_path_if_enabled(artifact_path: str | None) -> str
             "Ensure X-MLFLOW-WORKSPACE is set or call mlflow.set_workspace()."
         )
 
-    normalized = artifact_path.lstrip("/") if artifact_path else ""
+    # The artifact store resolves `.` segments, so `./workspaces/<ws>` names the same directory
+    # as `workspaces/<ws>`. Drop them before matching the reserved prefix.
+    normalized = (
+        "/".join(segment for segment in artifact_path.split("/") if segment != ".").lstrip("/")
+        if artifact_path
+        else ""
+    )
     base = posixpath.join("workspaces", workspace)
 
     if not normalized:
@@ -4126,7 +4196,7 @@ def _get_workspace_scoped_repo_path_if_enabled(artifact_path: str | None) -> str
 
     # Case-insensitive because a case-insensitive local store serves ``WORKSPACES/`` as
     # ``workspaces/``.
-    if workspace == DEFAULT_WORKSPACE_NAME and not normalized.lower().startswith("workspaces/"):
+    if workspace == DEFAULT_WORKSPACE_NAME and normalized.split("/", 1)[0].lower() != "workspaces":
         # Legacy default-workspace artifacts never had the workspace prefix; allow them to be served
         # without rewriting as long as the path isn't trying to opt into the reserved namespace.
         return artifact_path
@@ -4143,9 +4213,19 @@ def _get_workspace_scoped_repo_path_if_enabled(artifact_path: str | None) -> str
                 f"Artifact path targets workspace '{requested_workspace}' "
                 f"but the workspace specified in the request is '{workspace}'."
             )
-        return normalized
+        # Keep everything after the prefix as sent: object stores such as S3 keep `.` segments in
+        # keys, so resolving them would address a different object than the one uploaded.
+        segments = artifact_path.split("/")
+        index = 0
+        # Skip to `workspaces`, then past it to the workspace name.
+        while segments[index] in ("", "."):
+            index += 1
+        index += 1
+        while segments[index] == ".":
+            index += 1
+        return "/".join([leading_segments[0], requested_workspace, *segments[index + 1 :]])
 
-    return posixpath.join(base, normalized)
+    return posixpath.join(base, artifact_path.lstrip("/"))
 
 
 @catch_mlflow_exception
@@ -4242,6 +4322,13 @@ def _delete_artifact_mlflow_artifacts(artifact_path):
     artifact_path = validate_path_is_safe(artifact_path)
     _reject_skill_artifact_mutation(artifact_path)
     artifact_path = _get_workspace_scoped_repo_path_if_enabled(artifact_path)
+    # The artifact root, the shared `workspaces` directory and each workspace root hold Skill
+    # uploads, which must not be deleted.
+    segments = [segment for segment in artifact_path.split("/") if segment not in ("", ".")]
+    if not segments or (len(segments) <= 2 and segments[0].lower() == "workspaces"):
+        raise MlflowException.invalid_parameter_value(
+            "Cannot delete the artifact root or a workspace root."
+        )
     _get_request_message(DeleteArtifact())
     artifact_repo = _get_artifact_repo_mlflow_artifacts()
     artifact_repo.delete_artifacts(artifact_path)
@@ -4258,11 +4345,10 @@ def _get_graphql_auth_middleware():
     Returns:
         A list of middleware instances if auth is enabled, empty list otherwise.
     """
-    try:
-        from mlflow.server.auth import get_graphql_authorization_middleware
-    except Exception:
-        # The basic-auth app imports this module, so it cannot be running if the import fails.
+    if not _is_server_auth_enabled():
         return []
+
+    from mlflow.server.auth import get_graphql_authorization_middleware
 
     # Errors here must propagate: returning no middleware while auth is enabled would skip
     # authorization for every GraphQL field.
@@ -5022,6 +5108,31 @@ def get_trace_artifact_handler() -> Response:
                 error_code=INTERNAL_ERROR,
             )
 
+    projection = request.args.get("span_projection")
+    if projection in {"outline", "content"}:
+        from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
+
+        if projection == "outline":
+            spans = (
+                store.get_trace_span_outline(request_id)
+                if isinstance(store, SqlAlchemyStore)
+                else []
+            )
+            return jsonify({"span_outline": spans})
+
+        span_ids = request.args.getlist("span_id")
+        if not 1 <= len(span_ids) <= 32 or any(
+            not re.fullmatch(r"[0-9a-f]{16}", span_id) for span_id in span_ids
+        ):
+            raise MlflowException(
+                "Content projection requires between 1 and 32 hexadecimal span IDs.",
+                error_code=INVALID_PARAMETER_VALUE,
+            )
+        if not isinstance(store, SqlAlchemyStore):
+            return jsonify({"spans": []})
+        data = store.get_trace_span_content(request_id, span_ids)
+        return Response(data.to_json_bytes(), mimetype="application/json")
+
     trace_data = _fetch_trace_data_from_store(store, request_id)
     if trace_data is None:
         trace_info = store.get_trace_info(request_id)
@@ -5699,7 +5810,7 @@ def _add_items_to_review_queue():
     # exists in the queue's experiment before attaching. A missing or
     # cross-experiment id would otherwise become a ghost PENDING item the UI
     # can't render, and reviewing it would leak traces across experiments.
-    queue = store.get_review_queue(request_message.queue_id)
+    queue = store.get_review_queue(request_message.queue_id, with_item_counts=False)
     experiment_by_trace = {
         info.trace_id: str(info.experiment_id) for info in store.batch_get_trace_infos(item_ids)
     }
@@ -5730,6 +5841,11 @@ def _remove_items_from_review_queue():
 @catch_mlflow_exception
 @_disable_if_artifacts_only
 def _list_review_queue_items():
+    include_assignees = request.args.get("include_assignees", "false").lower()
+    if include_assignees not in {"true", "false"}:
+        raise MlflowException.invalid_parameter_value(
+            "`include_assignees` must be 'true' or 'false'."
+        )
     request_message = _get_request_message(
         ListReviewQueueItems(),
         schema={
@@ -5752,12 +5868,100 @@ def _list_review_queue_items():
         items=[i.to_proto() for i in items],
         next_page_token=items.token or "",
     )
-    return _wrap_response(response)
+    result = _wrap_response(response)
+    # Keep protobuf clients on the existing response shape unless they opt in.
+    if include_assignees == "true":
+        data = result.get_json()
+        for entry, item in zip(data.get("items", []), items, strict=True):
+            entry["assignees"] = item.assignees
+        result.set_data(json.dumps(data))
+    return result
+
+
+@catch_mlflow_exception
+@_disable_if_artifacts_only
+def _set_review_queue_item_assignees():
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        raise MlflowException.invalid_parameter_value("Expected a JSON object.")
+    if "item_ids" in body:
+        if "item_id" in body:
+            raise MlflowException.invalid_parameter_value("Provide item_id or item_ids, not both.")
+        _validate_request_json_with_schema(
+            body,
+            {
+                "queue_id": [_assert_required, _assert_string],
+                "item_ids": [_assert_required, _assert_array, _assert_item_type_string],
+                "assignees": [_assert_required, _assert_array, _assert_item_type_string],
+                "operation": [_assert_required, _assert_string],
+            },
+            proto_parsing_succeeded=None,
+        )
+        items = _get_tracking_store().modify_review_queue_item_assignees(
+            body["queue_id"],
+            item_ids=body["item_ids"],
+            assignees=body["assignees"],
+            operation=body["operation"],
+        )
+        return jsonify({
+            "items": [{"item_id": item.item_id, "assignees": item.assignees} for item in items]
+        })
+
+    if "operation" in body:
+        raise MlflowException.invalid_parameter_value("operation requires item_ids.")
+    _validate_request_json_with_schema(
+        body,
+        {
+            "queue_id": [_assert_required, _assert_string],
+            "item_id": [_assert_required, _assert_string],
+            "assignees": [_assert_required, _assert_array, _assert_item_type_string],
+        },
+        proto_parsing_succeeded=None,
+    )
+    item = _get_tracking_store().set_review_queue_item_assignees(
+        body["queue_id"], item_id=body["item_id"], assignees=body["assignees"]
+    )
+    return jsonify({"assignees": item.assignees})
+
+
+@catch_mlflow_exception
+@_disable_if_artifacts_only
+def _auto_assign_review_queue_items():
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        raise MlflowException.invalid_parameter_value("Expected a JSON object.")
+    _validate_request_json_with_schema(
+        body,
+        {
+            "queue_id": [_assert_required, _assert_string],
+            "strategy": [_assert_required, _assert_string],
+            "assignees_per_item": [_assert_required],
+            "candidates": [_assert_array, _assert_item_type_string],
+            "item_ids": [_assert_array, _assert_item_type_string],
+            "validate_only": [_assert_bool],
+            "expected_assignments": [_assert_array],
+        },
+        proto_parsing_succeeded=None,
+    )
+    items = _get_tracking_store().auto_assign_review_queue_items(
+        body["queue_id"],
+        strategy=body["strategy"],
+        assignees_per_item=body["assignees_per_item"],
+        candidates=body.get("candidates"),
+        item_ids=body.get("item_ids"),
+        validate_only=body.get("validate_only", False),
+        expected_assignments=body.get("expected_assignments"),
+    )
+    return jsonify({
+        "items": [{"item_id": item.item_id, "assignees": item.assignees} for item in items]
+    })
 
 
 @catch_mlflow_exception
 @_disable_if_artifacts_only
 def _set_review_queue_item_status():
+    from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
+
     request_message = _get_request_message(
         SetReviewQueueItemStatus(),
         schema={
@@ -5780,11 +5984,14 @@ def _set_review_queue_item_status():
         completed_by = (
             request_message.completed_by if request_message.HasField("completed_by") else None
         )
-    item = _get_tracking_store().set_review_queue_item_status(
+    store = _get_tracking_store()
+    kwargs = {"reviewer": username} if isinstance(store, SqlAlchemyStore) else {}
+    item = store.set_review_queue_item_status(
         request_message.queue_id,
         item_id=request_message.item_id,
         status=status,
         completed_by=completed_by,
+        **kwargs,
     )
     return _wrap_response(SetReviewQueueItemStatus.Response(item=item.to_proto()))
 
@@ -5893,7 +6100,7 @@ def _resolve_issue_detection_model(
     request. The model always comes from the request: a run never borrows the model or the secret
     saved in the experiment's detection schedule, which belong to the scheduled runs.
     """
-    _validate_model_identifier(model, "`model`", _GATEWAY_ENDPOINT_REMEDY)
+    _validate_model_is_not_url(model, "`model`", _MODEL_URL_REMEDY)
     provider, model_name = _parse_detection_model(model)
     credentials = None
     if secret_id:
@@ -6399,7 +6606,7 @@ def _sync_issue_detection_schedule_state_handler():
         reanchor_timing,
         write_detection_schedule_state,
     )
-    from mlflow.utils.time import get_current_time_millis
+    from mlflow.utils.time import get_current_time_millis  # clint: disable=redundant-lazy-import
 
     _validate_content_type(request, ["application/json"])
     request_json = _get_validated_flask_request_json(
@@ -6955,11 +7162,11 @@ def _validate_serialized_scorer_payload(serialized_scorer: str) -> None:
     is deserialized. Reconstructing them server-side is blocked unless the operator opts in with
     `MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS`; the check is recursive, so a decorator nested inside an
     ensemble is caught too (see `custom_scorer_execution_blocked`). Decorator scorers with empty
-    source code, which can never run, are rejected too. Third-party scorer kwargs and judge
-    inference params that would steer the judge's outbound requests, and model identifiers
-    anywhere in the scorer that are URLs, are always rejected, independent of that flag. Applied
-    to caller payloads and to registered scorers fetched from the store, since rows written
-    before these checks existed can carry the same fields.
+    source code, which can never run, are rejected too. Third-party scorer kwargs, judge
+    inference params and model names that would steer the judge's outbound requests are always
+    rejected, independent of that flag. Applied to caller payloads and to registered scorers
+    fetched from the store, since rows written before these checks existed can carry the same
+    fields.
     """
     try:
         serialized_data = json.loads(serialized_scorer)
@@ -7073,12 +7280,18 @@ def _get_scorer_list_scope():
     return scope
 
 
+def _scorer_to_json(scorer):
+    data = message_to_dict(scorer.to_proto())
+    if scorer.tags:
+        data["tags"] = scorer.tags
+    return data
+
+
 @catch_mlflow_exception
 @_disable_if_artifacts_only
 def _list_scorers():
     request_message = _get_list_scorers_request()
     scope = _get_scorer_list_scope()
-    response_message = ListScorers.Response()
     store = _get_tracking_store()
     kwargs = {} if scope is None else {"scorer_scope": scope}
     field = request_message.DESCRIPTOR.fields_by_name["experiment_ids"]
@@ -7109,10 +7322,8 @@ def _list_scorers():
         else:
             experiment_ids = _search_active_experiment_ids(store)
         scorers = store.list_scorers_across_experiments(experiment_ids, **kwargs)
-    response_message.scorers.extend([scorer.to_proto() for scorer in scorers])
-    response = Response(mimetype="application/json")
-    response.set_data(message_to_json(response_message))
-    return response
+    data = {"scorers": [_scorer_to_json(scorer) for scorer in scorers]} if scorers else {}
+    return Response(json.dumps(data), mimetype="application/json")
 
 
 @catch_mlflow_exception
@@ -7125,14 +7336,11 @@ def _list_scorer_versions():
             "name": [_assert_required, _assert_string],
         },
     )
-    response_message = ListScorerVersions.Response()
     scorers = _get_tracking_store().list_scorer_versions(
         request_message.experiment_id, request_message.name
     )
-    response_message.scorers.extend([scorer.to_proto() for scorer in scorers])
-    response = Response(mimetype="application/json")
-    response.set_data(message_to_json(response_message))
-    return response
+    data = {"scorers": [_scorer_to_json(scorer) for scorer in scorers]} if scorers else {}
+    return Response(json.dumps(data), mimetype="application/json")
 
 
 @catch_mlflow_exception
@@ -7146,16 +7354,41 @@ def _get_scorer():
             "version": [_assert_intlike],
         },
     )
-    response_message = GetScorer.Response()
     scorer_version = _get_tracking_store().get_scorer(
         request_message.experiment_id,
         request_message.name,
         request_message.version if request_message.HasField("version") else None,
     )
-    response_message.scorer.CopyFrom(scorer_version.to_proto())
-    response = Response(mimetype="application/json")
-    response.set_data(message_to_json(response_message))
-    return response
+    return Response(
+        json.dumps({"scorer": _scorer_to_json(scorer_version)}), mimetype="application/json"
+    )
+
+
+def _get_scorer_tag_update():
+    body = _get_request_json()
+    if not isinstance(body, dict):
+        raise MlflowException.invalid_parameter_value("Expected a JSON object.")
+    _validate_request_json_with_schema(
+        body,
+        {
+            "experiment_id": [_assert_required, _assert_string],
+            "name": [_assert_required, _assert_string],
+            "tags": [_assert_dict],
+            "delete_keys": [_assert_array, _assert_item_type_string],
+        },
+        proto_parsing_succeeded=None,
+    )
+    tags = body.get("tags", {})
+    if any(not isinstance(value, str) for value in tags.values()):
+        raise MlflowException.invalid_parameter_value("Scorer tag values must be strings.")
+    return body["experiment_id"], body["name"], tags, body.get("delete_keys", [])
+
+
+@catch_mlflow_exception
+@_disable_if_artifacts_only
+def _update_scorer_tags():
+    _get_tracking_store().update_scorer_tags(*_get_scorer_tag_update())
+    return jsonify({})
 
 
 @catch_mlflow_exception
@@ -7306,6 +7539,27 @@ def _get_gateway_secret_info():
     return _wrap_response(response_message)
 
 
+# ``auth_config`` keys that name the host a gateway secret's credential is sent to.
+_GATEWAY_SECRET_DESTINATION_KEYS = ("api_base", "auth_url")
+
+
+def _validate_gateway_secret_destination_unchanged(secret_id: str, auth_config: dict[str, Any]):
+    # The stored secret value is never returned by the API, so pointing an existing secret at a
+    # new host requires supplying the credential again. Otherwise anyone allowed to update the
+    # secret could have the gateway send it to a host they control.
+    new_destinations = {
+        key: value for key in _GATEWAY_SECRET_DESTINATION_KEYS if (value := auth_config.get(key))
+    }
+    if not new_destinations:
+        return
+    stored = _get_tracking_store().get_secret_info(secret_id=secret_id).auth_config or {}
+    if changed := [k for k, v in new_destinations.items() if v != stored.get(k)]:
+        raise MlflowException.invalid_parameter_value(
+            f"Changing {', '.join(map(repr, changed))} in auth_config requires secret_value: "
+            "provide the credential again in the same request to send it to a new destination."
+        )
+
+
 @catch_mlflow_exception
 @_disable_if_artifacts_only
 @_disable_if_gateway_disabled
@@ -7325,6 +7579,8 @@ def _update_gateway_secret():
     # Empty map means no update to secret_value
     secret_value = dict(request_message.secret_value) or None
     _validate_gateway_secret_value(secret_value)
+    if secret_value is None and auth_config:
+        _validate_gateway_secret_destination_unchanged(request_message.secret_id, auth_config)
 
     secret = _get_tracking_store().update_gateway_secret(
         secret_id=request_message.secret_id,
@@ -7445,6 +7701,9 @@ def _create_gateway_endpoint():
         fallback_config=fallback_config,
         experiment_id=experiment_id,
         usage_tracking=usage_tracking,
+        # Passed only when enabled (False is the default), so stores that predate the
+        # parameter, e.g. plugin stores, keep working for requests that don't use it.
+        **({"exclude_content": True} if request_message.exclude_content else {}),
     )
     response_message = CreateGatewayEndpoint.Response()
     response_message.endpoint.CopyFrom(endpoint.to_proto())
@@ -7526,6 +7785,12 @@ def _update_gateway_endpoint():
         fallback_config=fallback_config,
         experiment_id=experiment_id,
         usage_tracking=usage_tracking,
+        # Passed only when set, as for create; an explicit False is how redaction is turned off.
+        **(
+            {"exclude_content": request_message.exclude_content}
+            if request_message.HasField("exclude_content")
+            else {}
+        ),
     )
     response_message = UpdateGatewayEndpoint.Response()
     response_message.endpoint.CopyFrom(endpoint.to_proto())
@@ -7570,6 +7835,14 @@ def _list_gateway_endpoints():
 # =============================================================================
 
 
+def _validate_gateway_model_definition(provider: str, model_name: str) -> None:
+    from mlflow.server.gateway_api import _is_called_through_litellm
+
+    # Providers that MLflow calls itself take the address from the secret, never the model name.
+    if _is_called_through_litellm(provider):
+        _validate_gateway_model_name(provider, model_name)
+
+
 @catch_mlflow_exception
 @_disable_if_artifacts_only
 @_disable_if_gateway_disabled
@@ -7584,7 +7857,7 @@ def _create_gateway_model_definition():
             "created_by": [_assert_string],
         },
     )
-    _validate_model_identifier(request_message.model_name, "model_name")
+    _validate_gateway_model_definition(request_message.provider, request_message.model_name)
     model_definition = _get_tracking_store().create_gateway_model_definition(
         name=request_message.name,
         secret_id=request_message.secret_id,
@@ -7650,7 +7923,14 @@ def _update_gateway_model_definition():
             "provider": [_assert_string],
         },
     )
-    _validate_model_identifier(request_message.model_name, "model_name")
+    if request_message.provider or request_message.model_name:
+        stored = _get_tracking_store().get_gateway_model_definition(
+            request_message.model_definition_id
+        )
+        _validate_gateway_model_definition(
+            request_message.provider or stored.provider,
+            request_message.model_name or stored.model_name,
+        )
     model_definition = _get_tracking_store().update_gateway_model_definition(
         model_definition_id=request_message.model_definition_id,
         name=request_message.name or None,
@@ -7872,9 +8152,9 @@ def _validate_budget_target_scope(target_scope, target_value):
 def _is_server_auth_enabled() -> bool:
     """Whether MLflow server authentication is active.
 
-    Checked without importing the auth app (mirrors ``gateway_api``): the gateway
-    only populates ``request.state.username`` when auth is initialized, so USER-scoped
-    budgets cannot attribute spend to a user unless this is True.
+    Checked without importing the auth app (mirrors ``gateway_api``). Request handlers must
+    check this before importing ``mlflow.server.auth``: without Flask-WTF that import fails on
+    every request, and concurrent requests can see the partially initialized module.
     """
     auth_mod = sys.modules.get("mlflow.server.auth")
     return bool(auth_mod and auth_mod.is_auth_enabled())
@@ -8346,7 +8626,7 @@ def _update_endpoint_guardrail_config():
     return _wrap_response(response_message)
 
 
-def build_server_info_payload() -> dict[str, Any]:
+def build_server_info_payload(*, tracking_mcp_enabled: bool = False) -> dict[str, Any]:
     # This JSON is returned with no login, including when basic auth is on.
     # Clients use it to learn how the server is set up before they authenticate.
     # Do not add secrets, credentials, tenant data, or internal addresses.
@@ -8381,20 +8661,7 @@ def build_server_info_payload() -> dict[str, Any]:
         trace_archival_enabled = False
     else:
         store = _get_tracking_store()
-        try:
-            trace_archival_config = get_trace_archival_server_config()
-        except Exception:
-            _logger.warning(
-                "Failed to load trace archival config while serving server-info; "
-                + "defaulting to disabled.",
-                exc_info=True,
-            )
-            trace_archival_config = None
-        trace_archival_enabled = bool(
-            trace_archival_config
-            and trace_archival_config.enabled
-            and _store_supports_trace_archival(store)
-        )
+        trace_archival_enabled = is_trace_archival_enabled(store)
 
         if isinstance(store, FileStore):
             store_type = "FileStore"
@@ -8461,6 +8728,7 @@ def build_server_info_payload() -> dict[str, Any]:
         SERVER_INFO_MODEL_ARTIFACT_PRESIGNED_DOWNLOADS_SUPPORTED: presigned_transfers_supported,
         SERVER_INFO_FEATURES_ENABLED: {
             "gateway": MLFLOW_ENABLE_AI_GATEWAY.get(),
+            "tracking_mcp": tracking_mcp_enabled,
             "scheduled_issue_detection": scheduled_issue_detection_enabled,
         },
         SERVER_INFO_TRACKING_AUTH: MLFLOW_SERVER_INFO_TRACKING_AUTH.get() or "",
@@ -8500,7 +8768,6 @@ def _list_supported_models():
 @_disable_if_artifacts_only
 @_disable_if_gateway_disabled
 def _get_provider_config():
-    from mlflow.utils.providers import has_env_credentials
 
     try:
         provider = request.args.get("provider")
@@ -8690,6 +8957,18 @@ def get_endpoints(get_handler=get_handler):
     return (
         get_service_endpoints(MlflowService, get_handler)
         + get_internal_online_scoring_endpoints()
+        + [
+            (path, _update_scorer_tags, ["POST"])
+            for path in _get_paths("/mlflow/scorers/update-tags", version=3)
+        ]
+        + [
+            (path, _set_review_queue_item_assignees, ["POST"])
+            for path in _get_paths("/mlflow/review-queues/items/set-assignees", version=3)
+        ]
+        + [
+            (path, _auto_assign_review_queue_items, ["POST"])
+            for path in _get_paths("/mlflow/review-queues/items/auto-assign", version=3)
+        ]
         + get_service_endpoints(ModelRegistryService, get_handler)
         + get_service_endpoints(MlflowArtifactsService, get_handler)
         + get_service_endpoints(WebhookService, get_handler)
@@ -8816,25 +9095,26 @@ def _generate_demo():
     features = request_json.get("features")
 
     store = _get_tracking_store()
-    experiment = store.get_experiment_by_name(DEMO_EXPERIMENT_NAME)
-
     generator_names = demo_registry.list_generators()
     if features is not None:
         generator_names = [n for n in generator_names if n in features]
 
-    all_exist = False
-    if experiment and experiment.lifecycle_stage == "active":
-        all_exist = all(demo_registry.get(name)().is_generated() for name in generator_names)
-
-    if experiment and all_exist:
-        return jsonify({
-            "status": "exists",
-            "experiment_id": experiment.experiment_id,
-            "features_generated": [],
-            "navigation_url": f"/experiments/{experiment.experiment_id}",
-        })
-
+    # Hold the lock while checking so a request made during an in-progress generation waits
+    # for it instead of seeing a partially generated demo experiment.
     with _demo_generate_lock:
+        experiment = store.get_experiment_by_name(DEMO_EXPERIMENT_NAME)
+        all_exist = False
+        if experiment and experiment.lifecycle_stage == "active":
+            all_exist = all(demo_registry.get(name)().is_generated() for name in generator_names)
+
+        if experiment and all_exist:
+            return jsonify({
+                "status": "exists",
+                "experiment_id": experiment.experiment_id,
+                "features_generated": [],
+                "navigation_url": f"/experiments/{experiment.experiment_id}",
+            })
+
         results = generate_all_demos(features=features)
 
     experiment = store.get_experiment_by_name(DEMO_EXPERIMENT_NAME)
@@ -8861,17 +9141,18 @@ def _delete_demo():
     from mlflow.demo.base import DEMO_EXPERIMENT_NAME
     from mlflow.demo.registry import demo_registry
 
-    deleted_features = []
-    for name in demo_registry.list_generators():
-        generator = demo_registry.get(name)()
-        if generator._data_exists():
-            generator.delete_demo()
-            deleted_features.append(name)
+    with _demo_generate_lock:
+        deleted_features = []
+        for name in demo_registry.list_generators():
+            generator = demo_registry.get(name)()
+            if generator._data_exists():
+                generator.delete_demo()
+                deleted_features.append(name)
 
-    store = _get_tracking_store()
-    experiment = store.get_experiment_by_name(DEMO_EXPERIMENT_NAME)
-    if experiment and experiment.lifecycle_stage == "active":
-        store.delete_experiment(experiment.experiment_id)
+        store = _get_tracking_store()
+        experiment = store.get_experiment_by_name(DEMO_EXPERIMENT_NAME)
+        if experiment and experiment.lifecycle_stage == "active":
+            store.delete_experiment(experiment.experiment_id)
 
     return jsonify({
         "status": "deleted",
@@ -9011,7 +9292,16 @@ def _set_dataset_tags_handler(dataset_id):
 
 @catch_mlflow_exception
 @_disable_if_artifacts_only
-def _delete_dataset_tag_handler(dataset_id, key):
+def _delete_dataset_tag_handler(dataset_id, key=None):
+    if key is None:
+        request_message = _get_request_message(
+            DeleteDatasetTag(),
+            schema={"key": [_assert_string]},
+        )
+        if not request_message.HasField("key"):
+            raise MlflowException.invalid_parameter_value(missing_value("key"))
+        key = request_message.key
+
     _get_tracking_store().delete_dataset_tag(
         dataset_id=dataset_id,
         key=key,
@@ -9348,37 +9638,52 @@ def _create_prompt_optimization_job():
     )
     run_id = run.info.run_id
 
-    # Log optimization config as run parameters
-    params_to_log = [
-        Param("source_prompt_uri", prompt_uri),
-        Param("optimizer_type", optimizer_type),
-        Param("dataset_id", dataset_id),
-        Param("scorer_names", json.dumps(scorers)),
-    ]
-    if config.optimizer_config_json:
-        params_to_log.append(Param("optimizer_config_json", config.optimizer_config_json))
-    tracking_store.log_batch(run_id=run_id, metrics=[], params=params_to_log, tags=[])
+    try:
+        # Log optimization config as run parameters
+        params_to_log = [
+            Param("source_prompt_uri", prompt_uri),
+            Param("optimizer_type", optimizer_type),
+            Param("dataset_id", dataset_id),
+            Param("scorer_names", json.dumps(scorers)),
+        ]
+        if config.optimizer_config_json:
+            params_to_log.append(Param("optimizer_config_json", config.optimizer_config_json))
+        tracking_store.log_batch(run_id=run_id, metrics=[], params=params_to_log, tags=[])
 
-    # Link the evaluation dataset to the run for lineage tracking (if dataset_id is provided)
-    if dataset_id:
-        dataset = get_genai_dataset(dataset_id=dataset_id)
-        dataset_input = DatasetInput(
-            dataset=dataset._to_mlflow_entity(),
-            tags=[InputTag(key="mlflow.data.context", value="optimization")],
-        )
-        tracking_store.log_inputs(run_id=run_id, datasets=[dataset_input])
+        # Link the evaluation dataset to the run for lineage tracking (if dataset_id is provided)
+        if dataset_id:
+            dataset = get_genai_dataset(dataset_id=dataset_id)
+            dataset_input = DatasetInput(
+                dataset=dataset._to_mlflow_entity(),
+                tags=[InputTag(key="mlflow.data.context", value="optimization")],
+            )
+            tracking_store.log_inputs(run_id=run_id, datasets=[dataset_input])
 
-    params = {
-        "run_id": run_id,
-        "experiment_id": experiment_id,
-        "prompt_uri": prompt_uri,
-        "dataset_id": dataset_id,
-        "optimizer_type": optimizer_type,
-        "optimizer_config": optimizer_config,
-        "scorer_names": scorers,
-    }
+        params = {
+            "run_id": run_id,
+            "experiment_id": experiment_id,
+            "prompt_uri": prompt_uri,
+            "dataset_id": dataset_id,
+            "optimizer_type": optimizer_type,
+            "optimizer_config": optimizer_config,
+            "scorer_names": scorers,
+        }
 
-    job_entity = submit_job(optimize_prompts_job, params)
+        job_entity = submit_job(optimize_prompts_job, params)
+    except Exception:
+        # A saved job owns the run, even if it could not be queued, so only fail the run if there is
+        # none. Best effort, so that the caller still gets the original error if this fails too.
+        try:
+            if not _has_prompt_optimization_job(run_id):
+                tracking_store.update_run_info(
+                    run_id=run_id,
+                    run_status=RunStatus.FAILED,
+                    end_time=get_current_time_millis(),
+                    run_name=None,
+                )
+        except Exception:
+            _logger.warning("Failed to mark run %s as failed", run_id, exc_info=True)
+        raise
 
     response_message = CreatePromptOptimizationJob.Response()
     optimization_job = PromptOptimizationJobProto()
@@ -9399,8 +9704,17 @@ def _create_prompt_optimization_job():
     return _wrap_response(response_message)
 
 
+def _has_prompt_optimization_job(run_id: str) -> bool:
+    try:
+        job_store = _get_job_store()
+    except Exception:
+        # Saving a job caches the store, so if there is no store, no job was saved.
+        return False
+    jobs = job_store.list_jobs(job_name="optimize_prompts", params={"run_id": run_id})
+    return any(True for _ in jobs)
+
+
 def _build_prompt_optimization_job_from_entity(job_entity):
-    from mlflow.entities._job_status import JobStatus as EntityJobStatus
     from mlflow.genai.optimize.job import OptimizerType
 
     optimization_job = PromptOptimizationJobProto()

@@ -201,6 +201,19 @@ describe('fetchModelVersionArtifact', () => {
     },
   );
 
+  test('refuses a model-version signed URL that is not a web URL', async () => {
+    jest.spyOn(ServerInfo, 'getModelArtifactPresignedDownloadsSupportedSync').mockReturnValue(true);
+    jest
+      .spyOn(MlflowService, 'getModelVersionPresignedDownloadUrl')
+      .mockResolvedValue({ url: 'data:text/plain,forged', headers: {} });
+    const read = jest.spyOn(ArtifactUtils, 'getArtifactContent');
+    await expect(fetchModelVersionArtifact('Model A', '1')).rejects.toMatchObject({
+      status: 502,
+      text: expect.stringContaining('unsupported scheme'),
+    });
+    expect(read).not.toHaveBeenCalled();
+  });
+
   test.each([false, true])(
     'allows unsupported model-version signing to fall back only in normal mode: %s',
     async (enforced) => {

@@ -31,13 +31,13 @@ export const ExperimentLoggedModelStatusIndicator = ({ data }: { data: LoggedMod
 
   const getTagColor = () => {
     if (status === LoggedModelStatusProtoEnum.LOGGED_MODEL_READY) {
-      return theme.isDarkMode ? theme.colors.green800 : theme.colors.green100;
+      return theme.colors.backgroundSuccess;
     }
     if (status === LoggedModelStatusProtoEnum.LOGGED_MODEL_UPLOAD_FAILED) {
-      return theme.isDarkMode ? theme.colors.red800 : theme.colors.red100;
+      return theme.colors.backgroundDanger;
     }
     if (status === LoggedModelStatusProtoEnum.LOGGED_MODEL_PENDING) {
-      return theme.isDarkMode ? theme.colors.yellow800 : theme.colors.yellow100;
+      return theme.colors.backgroundWarning;
     }
 
     return undefined;

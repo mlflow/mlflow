@@ -3,13 +3,14 @@
 import json
 import logging
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 
 from mlflow.entities.experiment_tag import ExperimentTag
 from mlflow.environment_variables import (
     MLFLOW_ONLINE_SCORING_DEFAULT_SESSION_COMPLETION_BUFFER_SECONDS,
 )
 from mlflow.genai.scorers.online.constants import MAX_LOOKBACK_MS
+from mlflow.genai.scorers.online.scoring_batch import Position
 from mlflow.store.tracking.abstract_store import AbstractStore
 from mlflow.utils.mlflow_tags import MLFLOW_LATEST_ONLINE_SCORING_SESSION_CHECKPOINT
 
@@ -20,20 +21,36 @@ _logger = logging.getLogger(__name__)
 class OnlineSessionScoringCheckpoint:
     timestamp_ms: int  # Last trace timestamp of the last processed session
     session_id: str | None = None  # Session ID for tiebreaking when timestamps match
+    # Where scorers that are behind this checkpoint resume, by scorer name. All others resume here.
+    scorer_positions: dict[str, Position] = field(default_factory=dict)
+
+    @property
+    def position(self) -> Position:
+        return self.timestamp_ms, self.session_id or ""
 
     def to_json(self) -> str:
-        return json.dumps(asdict(self))
+        data = asdict(self)
+        # MLflow versions without scorer positions can only read checkpoints that omit them
+        if not self.scorer_positions:
+            del data["scorer_positions"]
+        return json.dumps(data)
 
     @classmethod
     def from_json(cls, json_str: str) -> "OnlineSessionScoringCheckpoint":
-        data = json.loads(json_str)
-        return cls(**data)
+        data = dict(json.loads(json_str))
+        positions = dict(data.pop("scorer_positions", {}))
+        return cls(
+            **data,
+            scorer_positions={name: (ts, item_id) for name, (ts, item_id) in positions.items()},
+        )
 
 
 @dataclass
 class OnlineSessionScoringTimeWindow:
     min_last_trace_timestamp_ms: int
     max_last_trace_timestamp_ms: int
+    # Scorers that are behind the checkpoint resume no earlier than this
+    min_lookback_timestamp_ms: int = 0
 
 
 class OnlineSessionCheckpointManager:
@@ -102,4 +119,5 @@ class OnlineSessionCheckpointManager:
         return OnlineSessionScoringTimeWindow(
             min_last_trace_timestamp_ms=min_last_trace_timestamp_ms,
             max_last_trace_timestamp_ms=max_last_trace_timestamp_ms,
+            min_lookback_timestamp_ms=min_lookback_time_ms,
         )

@@ -1,7 +1,7 @@
 import json
 import logging
 import math
-from typing import TYPE_CHECKING, Any, Collection
+from typing import TYPE_CHECKING, Any, Callable, Collection
 
 from mlflow.entities import Assessment, Trace, TraceData
 from mlflow.entities.assessment import DEFAULT_FEEDBACK_NAME, Feedback
@@ -14,7 +14,7 @@ from mlflow.genai.evaluation.constant import (
     AgentEvaluationReserverKey,
 )
 from mlflow.genai.scorers import Scorer
-from mlflow.genai.scorers.base import _to_python_scalar
+from mlflow.genai.scorers.base import SCORER_BACKEND_TRACKING, _to_python_scalar
 from mlflow.genai.scorers.scorer_utils import get_scorer_definition_digest
 from mlflow.models import EvaluationMetric
 from mlflow.tracing.constant import AssessmentMetadataKey
@@ -227,9 +227,25 @@ def _deserialize_trace_column_if_needed(df: "pd.DataFrame") -> "pd.DataFrame":
     return df
 
 
+def _fill_missing_from_trace(
+    df: "pd.DataFrame", column: str, extract: Callable[[Trace], Any]
+) -> list[Any]:
+    """
+    Return the values of `column`, extracting from the row's trace where the value is missing.
+
+    This is decided per row, not per column, because pandas fills the missing keys with NaN when
+    only some of the rows have a trace.
+    """
+    values = df[column] if column in df.columns else [None] * len(df)
+    return [
+        extract(trace) if is_none_or_nan(value) and not is_none_or_nan(trace) else value
+        for value, trace in zip(values, df["trace"])
+    ]
+
+
 def _extract_request_response_from_trace(df: "pd.DataFrame") -> "pd.DataFrame":
     """
-    Add `inputs` and `outputs` columns from traces if it is not already present.
+    Fill missing `inputs` and `outputs` from the trace of each row, if the row has one.
     """
     if "trace" not in df.columns:
         return df
@@ -246,19 +262,16 @@ def _extract_request_response_from_trace(df: "pd.DataFrame") -> "pd.DataFrame":
             return None
         return getattr(root_span, attribute, None)
 
-    if "inputs" not in df.columns:
-        df["inputs"] = df["trace"].apply(
-            lambda trace: _safe_extract_from_root_span(trace, "inputs")
-        )
-    if "outputs" not in df.columns:
-        df["outputs"] = df["trace"].apply(
-            lambda trace: _safe_extract_from_root_span(trace, "outputs")
+    for column in ("inputs", "outputs"):
+        df[column] = _fill_missing_from_trace(
+            df, column, lambda trace: _safe_extract_from_root_span(trace, column)
         )
 
     # Warn once if any traces have missing root spans
-    missing_root_span_mask = df["trace"].apply(lambda trace: trace.data._get_root_span() is None)
-    if missing_root_span_mask.any():
-        missing_count = missing_root_span_mask.sum()
+    missing_count = sum(
+        not is_none_or_nan(trace) and trace.data._get_root_span() is None for trace in df["trace"]
+    )
+    if missing_count > 0:
         _logger.warning(
             f"{missing_count} trace(s) do not have a root span, so input and output data may be"
             " missing for these traces. This may occur if traces were fetched using"
@@ -271,21 +284,22 @@ def _extract_request_response_from_trace(df: "pd.DataFrame") -> "pd.DataFrame":
 
 def _extract_expectations_from_trace(df: "pd.DataFrame") -> "pd.DataFrame":
     """
-    Add `expectations` columns to the dataframe from assessments
-    stored in the traces, if the "expectations" column is not already present.
+    Fill missing `expectations` from the assessments stored in the trace of each row, if the row
+    has one.
     """
-    if "trace" not in df.columns or "expectations" in df.columns:
+    if "trace" not in df.columns:
         return df
 
-    expectations_column = []
-    for trace in df["trace"]:
-        expectations = {}
-        for assessment in trace.info.assessments or []:
-            if assessment.expectation is not None:
-                expectations[assessment.name] = assessment.expectation.value
-        expectations_column.append(expectations)
+    def _extract_expectations(trace: Trace) -> dict[str, Any]:
+        return {
+            assessment.name: assessment.expectation.value
+            for assessment in trace.info.assessments or []
+            if assessment.expectation is not None
+        }
+
+    expectations_column = _fill_missing_from_trace(df, "expectations", _extract_expectations)
     # If no trace has assessments, not add the column
-    if all(len(expectations) == 0 for expectations in expectations_column):
+    if "expectations" not in df.columns and not any(expectations_column):
         return df
 
     df["expectations"] = expectations_column
@@ -437,7 +451,7 @@ def _standardize_scorer_value(scorer_name: str, value: Any) -> list[Feedback]:
 def add_scorer_metadata(scorer: "Scorer", feedbacks: list[Feedback]) -> None:
     """
     Attach scorer provenance to generated feedbacks: the definition digest of every scorer, plus
-    the name, version and resource name of a registered scorer.
+    the name, version, experiment ID or resource name of a registered scorer.
     """
     metadata = {}
     if scorer_digest := get_scorer_definition_digest(scorer):
@@ -445,6 +459,10 @@ def add_scorer_metadata(scorer: "Scorer", feedbacks: list[Feedback]) -> None:
     if (scorer_version := getattr(scorer, "scorer_version", None)) is not None:
         metadata[AssessmentMetadataKey.SCORER_NAME] = scorer.name
         metadata[AssessmentMetadataKey.SCORER_VERSION] = str(scorer_version)
+        if getattr(scorer, "_registered_backend", None) == SCORER_BACKEND_TRACKING and (
+            experiment_id := getattr(scorer, "_experiment_id", None)
+        ):
+            metadata[AssessmentMetadataKey.SCORER_EXPERIMENT_ID] = experiment_id
         if scorer_resource_name := getattr(scorer, "canonical_resource_name", None):
             metadata[AssessmentMetadataKey.SCORER_RESOURCE_NAME] = scorer_resource_name
         if scorer_resource_name_type := getattr(scorer, "canonical_resource_name_type", None):

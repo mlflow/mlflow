@@ -54,6 +54,20 @@ export const getActiveWorkspace = (): string | null => {
 
 const isAbsoluteUrl = (value: string) => /^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(value);
 
+// Duplicate of mlflow/server/js/src/common/utils/LinkTargetUtils.ts, which can't be imported across the
+// web-shared package boundary. The router renders a `to` string that starts with a scheme verbatim as the
+// anchor's `href`, so only `http:`, `https:` and `mailto:` URLs are accepted; refused values link to the
+// root route instead. Browsers drop tabs and newlines anywhere in a URL and skip leading spaces and control
+// characters before reading its scheme, so the check does the same.
+const ALLOWED_URL_SCHEMES = new Set(['http', 'https', 'mailto']);
+const REFUSED_LINK_TARGET_FALLBACK = '/';
+const isAllowedLinkTarget = (to: string): boolean => {
+  // eslint-disable-next-line no-control-regex
+  const normalized = to.replace(/[\t\n\r]/g, '').replace(/^[\u0000-\u0020]+/, '');
+  const scheme = /^([a-zA-Z][a-zA-Z\d+\-.]*):/.exec(normalized)?.[1];
+  return scheme === undefined || ALLOWED_URL_SCHEMES.has(scheme.toLowerCase());
+};
+
 /**
  * Routes that never have workspace context. Root '/' is contextual.
  * Kept as an extension point for any future workspace-agnostic routes.
@@ -239,7 +253,9 @@ const Link = React.forwardRef<
   HTMLAnchorElement,
   ComponentProps<typeof LinkDirect> & { disableWorkspacePrefix?: boolean; componentId: string }
 >(function Link(props, ref) {
-  const { to, disableWorkspacePrefix, componentId, onClick, ...rest } = props;
+  const { to: requestedTo, disableWorkspacePrefix, componentId, onClick, ...rest } = props;
+  const to =
+    typeof requestedTo === 'string' && !isAllowedLinkTarget(requestedTo) ? REFUSED_LINK_TARGET_FALLBACK : requestedTo;
   const finalTo = disableWorkspacePrefix ? to : prefixRouteWithWorkspaceForTo(to);
   const events = useMemo(() => [DesignSystemEventProviderAnalyticsEventTypes.OnClick], []);
   const eventContext = useDesignSystemEventComponentCallbacks({

@@ -3,6 +3,7 @@ import { DesignSystemProvider } from '@databricks/design-system';
 import { IntlProvider } from '@databricks/i18n';
 import { render, screen } from '@databricks/web-shared/test-utils/render';
 
+import { TraceSearchContext } from '../ModelTraceExplorerSearchHighlights';
 import { ModelTraceExplorerFieldRenderer } from './ModelTraceExplorerFieldRenderer';
 
 const ProvidersWrapper = ({ children }: { children: React.ReactNode }) => (
@@ -12,6 +13,28 @@ const ProvidersWrapper = ({ children }: { children: React.ReactNode }) => (
 );
 
 describe('ModelTraceExplorerFieldRenderer', () => {
+  it('reveals a hidden chat message when the field mounts with a matching search', () => {
+    const data = JSON.stringify([
+      { role: 'user', content: 'Look up the inventory' },
+      { role: 'assistant', content: 'I found two results.' },
+    ]);
+
+    render(
+      <TraceSearchContext.Provider value={{ query: 'inventory', activeMatch: null }}>
+        <ModelTraceExplorerFieldRenderer
+          title="messages"
+          data={data}
+          renderMode="default"
+          chatMessageFormat="openai"
+          maxVisibleMessages={1}
+        />
+      </TraceSearchContext.Provider>,
+      { wrapper: ProvidersWrapper },
+    );
+
+    expect(screen.getByText('Look up the inventory')).toBeInTheDocument();
+  });
+
   it('preserves unchanged lines between separate changes in a large JSON value', () => {
     const unchangedLines = Array.from({ length: 350 }, (_, index) => `line-${index}`);
     const baseline = JSON.stringify({
