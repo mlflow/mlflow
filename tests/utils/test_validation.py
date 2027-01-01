@@ -1423,7 +1423,13 @@ def test_find_destination_keys_handles_pair_lists_at_root(value, expected):
 
 _PROPERTIES_SCHEMA = {
     "type": "object",
-    "properties": {"url": {"type": "string"}, "api_key": {"type": "object"}},
+    "properties": {
+        "url": {"type": "string"},
+        "api_key": {"type": "object"},
+        "token_exchange_endpoint": {"type": "string"},
+        "wx_credentials": {"type": "object"},
+        "watsonx_credentials": {"type": "object"},
+    },
 }
 _TOOL = {"name": "fetch", "parameters": _PROPERTIES_SCHEMA}
 _SCHEMA_OPTIONS = [
@@ -1439,7 +1445,7 @@ _SCHEMA_OPTIONS = [
 
 
 @pytest.mark.parametrize("options", _SCHEMA_OPTIONS)
-def test_scorer_options_accept_url_and_api_key_as_schema_property_names(options):
+def test_scorer_options_accept_option_names_as_schema_property_names(options):
     # Property names in a JSON schema are the user's data, not LiteLLM options.
     _validate_scorer_destination_options(_instructions_judge(options))
     _validate_scorer_destination_options(_trulens_scorer({"completion_kwargs": options}))
@@ -1453,6 +1459,10 @@ def test_scorer_options_accept_url_and_api_key_as_schema_property_names(options)
     [
         ({**_SCHEMA_OPTIONS[0], "url": "http://h/"}, {"url"}),
         ({**_SCHEMA_OPTIONS[0], "extra_body": {"url": "http://h/"}}, {"url"}),
+        *(
+            ({**_SCHEMA_OPTIONS[0], "extra_body": {key: "http://h/"}}, {key})
+            for key in ("token_exchange_endpoint", "wx_credentials", "watsonx_credentials")
+        ),
         ({"response_format": {"api_base": "http://h/"}}, {"api_base"}),
         ([["tools", [{"base_url": "http://h/"}]], ["url", "http://h/"]], {"base_url", "url"}),
     ],
@@ -1901,6 +1911,62 @@ def test_validate_scorer_destination_options_rejects_url_model(serialized_scorer
     assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
     assert "gateway:/<name>" in exc.value.message
     assert "127.0.0.1" not in exc.value.message
+
+
+_SCHEMA_WITH_URL_MODEL = {
+    "type": "object",
+    "properties": {"model": {"type": "string"}},
+    "examples": [{"model": "https://example.com/model"}],
+}
+_OPTIONS_WITH_URL_MODEL_IN_SCHEMA = [
+    {"response_format": {"type": "json_schema", "json_schema": {"schema": _SCHEMA_WITH_URL_MODEL}}},
+    {"response_format": {"type": "json_object", "response_schema": _SCHEMA_WITH_URL_MODEL}},
+    {"tools": [{"type": "function", "function": {"parameters": _SCHEMA_WITH_URL_MODEL}}]},
+    {"tools": [{"name": "f", "input_schema": _SCHEMA_WITH_URL_MODEL}]},
+    {"tools": [{"name": "f", "input_examples": [{"model": "https://example.com/model"}]}]},
+    {"functions": [{"name": "f", "parameters": _SCHEMA_WITH_URL_MODEL}]},
+]
+
+
+@pytest.mark.parametrize("make_scorer", [_instructions_judge, _builtin_judge, _trulens_scorer])
+@pytest.mark.parametrize("options", _OPTIONS_WITH_URL_MODEL_IN_SCHEMA)
+def test_validate_scorer_destination_options_accepts_url_model_in_schema(make_scorer, options):
+    _validate_scorer_destination_options(make_scorer(options))
+    # The same value is still refused as the model to call.
+    with pytest.raises(MlflowException, match="must be a model name, not a URL"):
+        _validate_scorer_destination_options(
+            make_scorer({**options, "model": "https://example.com/model"})
+        )
+
+
+def test_validate_scorer_destination_options_accepts_url_model_in_schema_pairs():
+    options = [[key, value] for key, value in _OPTIONS_WITH_URL_MODEL_IN_SCHEMA[0].items()]
+    _validate_scorer_destination_options(_trulens_scorer({"completion_kwargs": options}))
+    with pytest.raises(MlflowException, match="must be a model name, not a URL"):
+        _validate_scorer_destination_options(
+            _trulens_scorer({
+                "completion_kwargs": [*options, ["model", "https://example.com/model"]]
+            })
+        )
+
+
+@pytest.mark.parametrize("make_scorer", [_instructions_judge, _builtin_judge, _trulens_scorer])
+@pytest.mark.parametrize("wrap", [dict, lambda options: {"extra_body": options}])
+@pytest.mark.parametrize(
+    "key", ["schema", "response_schema", "parameters", "input_schema", "input_examples"]
+)
+def test_validate_scorer_destination_options_rejects_url_model_outside_schema_options(
+    make_scorer, wrap, key
+):
+    options = wrap({key: {"model": "https://example.com/model"}})
+    with pytest.raises(MlflowException, match="must be a model name, not a URL"):
+        _validate_scorer_destination_options(make_scorer(options))
+
+
+def test_validate_scorer_destination_options_rejects_url_model_of_tool():
+    options = {"tools": [{"type": "custom_tool", "model": "https://example.com/model"}]}
+    with pytest.raises(MlflowException, match="must be a model name, not a URL"):
+        _validate_scorer_destination_options(_instructions_judge(options))
 
 
 _MODEL_NAMES = [

@@ -1532,7 +1532,13 @@ def _validate_gateway_secret_value(secret_value: dict[str, Any] | None) -> None:
 # LiteLLM options.
 _JSON_SCHEMA_OPTION_KEYS = frozenset({"response_format", "tools", "functions"})
 # Names that LiteLLM doesn't use as a destination inside those options.
-_SCHEMA_PROPERTY_KEYS = frozenset({"url", "api_key"})
+_SCHEMA_PROPERTY_KEYS = frozenset({
+    "url",
+    "api_key",
+    "token_exchange_endpoint",
+    "wx_credentials",
+    "watsonx_credentials",
+})
 
 
 def _find_destination_keys(value: Any) -> set[str]:
@@ -1540,10 +1546,13 @@ def _find_destination_keys(value: Any) -> set[str]:
 
 
 def _iter_key_values(
-    value: Any, keys: frozenset[str], skip: frozenset[str] = frozenset()
+    value: Any,
+    keys: frozenset[str],
+    skip: frozenset[str] = frozenset(),
+    schema_skip: frozenset[str] = frozenset(),
 ) -> Iterator[tuple[str, Any]]:
     """Yield ``(key, value)`` for every one of ``keys`` nested anywhere in ``value``, except inside
-    the values of the keys in ``skip``.
+    the values of the keys in ``skip``. ``schema_skip`` adds to ``skip`` inside JSON schema options.
 
     ``dict()`` also accepts a list of two-item pairs, which is how nested option maps such as
     trulens' ``completion_kwargs`` are materialized, so those are read too. Inside JSON schema
@@ -1556,16 +1565,18 @@ def _iter_key_values(
             if key not in skip:
                 is_schema = key in _JSON_SCHEMA_OPTION_KEYS
                 nested_keys = keys - _SCHEMA_PROPERTY_KEYS if is_schema else keys
-                yield from _iter_key_values(nested, nested_keys, skip)
+                nested_skip = skip | schema_skip if is_schema else skip
+                yield from _iter_key_values(nested, nested_keys, nested_skip, schema_skip)
     elif isinstance(value, list):
         for nested in value:
-            nested_keys = keys
+            nested_keys, nested_skip = keys, skip
             if isinstance(nested, list) and len(nested) == 2 and isinstance(nested[0], str):
                 if nested[0] in keys:
                     yield nested[0], nested[1]
                 if nested[0] in _JSON_SCHEMA_OPTION_KEYS:
                     nested_keys = keys - _SCHEMA_PROPERTY_KEYS
-            yield from _iter_key_values(nested, nested_keys, skip)
+                    nested_skip = skip | schema_skip
+            yield from _iter_key_values(nested, nested_keys, nested_skip, schema_skip)
 
 
 def _validate_model_is_not_url(model: Any, field_name: str, remedy: str) -> None:
@@ -1905,6 +1916,9 @@ def _validate_judge_inference_params(
 
 
 _SCORER_MODEL_KEYS = frozenset({"model", "embedding_model"})
+# Inside JSON schema options, the keys whose values are schemas or example data, where ``model`` is
+# not the model to call. A tool's own ``model`` is still checked.
+_SCHEMA_DATA_KEYS = _RESPONSE_SCHEMA_KEYS | {"parameters", "input_schema", "input_examples"}
 _MODEL_URL_REMEDY = (
     "To call a custom endpoint, use a gateway endpoint ('gateway:/<name>') whose secret sets "
     "'api_base'."
@@ -1922,7 +1936,9 @@ def _validate_scorer_destination_options(
     """
     _validate_third_party_scorer_data(serialized_scorer, show_value=show_value)
     _validate_judge_inference_params(serialized_scorer, show_value=show_value)
-    for key, value in _iter_key_values(serialized_scorer, _SCORER_MODEL_KEYS):
+    for key, value in _iter_key_values(
+        serialized_scorer, _SCORER_MODEL_KEYS, schema_skip=_SCHEMA_DATA_KEYS
+    ):
         _validate_model_is_not_url(value, f"The scorer's {key!r}", _MODEL_URL_REMEDY)
 
 
