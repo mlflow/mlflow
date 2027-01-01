@@ -149,6 +149,24 @@ def test_get_headers_preserves_client_key_for_credential_agents(user_agent):
     assert merged["x-api-key"] == "client-key"
 
 
+@pytest.mark.parametrize(
+    "basic_auth",
+    ["Basic dXNlcjpwYXNz", "basic dXNlcjpwYXNz", "BASIC\tdXNlcjpwYXNz"],
+)
+def test_get_headers_never_forwards_basic_auth_for_credential_agents(basic_auth):
+    provider = AnthropicProvider(EndpointConfig(**completions_config()))
+    user_agent = "claude-cli/2.0.37 (external, cli)"
+    merged = provider._get_headers(headers={"authorization": basic_auth, "user-agent": user_agent})
+    assert merged["x-api-key"] == "key"
+    assert "authorization" not in merged
+
+    merged = provider._get_headers(
+        headers={"authorization": basic_auth, "x-api-key": "client-key", "user-agent": user_agent}
+    )
+    assert merged["x-api-key"] == "client-key"
+    assert "authorization" not in merged
+
+
 @pytest.mark.asyncio
 async def test_completions():
     resp = completions_response()

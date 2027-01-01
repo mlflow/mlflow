@@ -214,6 +214,19 @@ def test_get_headers_preserves_client_key_for_credential_agents(user_agent):
     assert merged["x-goog-api-key"] == "client-key"
 
 
+@pytest.mark.parametrize(
+    "basic_auth",
+    ["Basic dXNlcjpwYXNz", "basic dXNlcjpwYXNz", "BASIC\tdXNlcjpwYXNz"],
+)
+def test_get_headers_never_forwards_basic_auth_for_credential_agents(basic_auth):
+    provider = GeminiProvider(EndpointConfig(**chat_config()))
+    merged = provider._get_headers(
+        headers={"authorization": basic_auth, "user-agent": "GeminiCLI/0.39.0/gemini-2.0-pro"}
+    )
+    assert merged["x-goog-api-key"] == "key"
+    assert "authorization" not in merged
+
+
 @pytest.mark.asyncio
 async def test_gemini_single_embedding(api_base):
     config = embedding_config()

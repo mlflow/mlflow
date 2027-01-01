@@ -15,6 +15,7 @@ from mlflow.gateway.providers.base import (
     PassthroughAction,
     ProviderAdapter,
     _client_provides_auth,
+    _drop_basic_auth_header,
 )
 from mlflow.gateway.providers.utils import (
     proxy_root_url,
@@ -239,6 +240,7 @@ class OpenAICompatibleProvider(BaseProvider):
     ) -> dict[str, str]:
         result_headers = self.headers.copy()
         if headers:
+            headers = _drop_basic_auth_header(headers)
             if _client_provides_auth(headers):
                 # Preserve the client's own credentials for subscription-based tools
                 # (e.g. Claude Code, Codex, Gemini CLI) instead of using the server key.
