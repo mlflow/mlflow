@@ -2,6 +2,7 @@
 Utilities for validating user inputs such as metric names and parameter names.
 """
 
+import inspect
 import ipaddress
 import json
 import logging
@@ -1539,8 +1540,11 @@ def _find_destination_keys(value: Any) -> set[str]:
     return set()
 
 
-def _iter_key_values(value: Any, keys: frozenset[str]) -> Iterator[tuple[str, Any]]:
-    """Yield ``(key, value)`` for every one of ``keys`` nested anywhere in ``value``.
+def _iter_key_values(
+    value: Any, keys: frozenset[str], skip: frozenset[str] = frozenset()
+) -> Iterator[tuple[str, Any]]:
+    """Yield ``(key, value)`` for every one of ``keys`` nested anywhere in ``value``, except inside
+    the values of the keys in ``skip``.
 
     Like ``_find_destination_keys``, this also reads the two-item pairs ``dict()`` accepts.
     """
@@ -1548,7 +1552,8 @@ def _iter_key_values(value: Any, keys: frozenset[str]) -> Iterator[tuple[str, An
         for key, nested in value.items():
             if key in keys:
                 yield key, nested
-            yield from _iter_key_values(nested, keys)
+            if key not in skip:
+                yield from _iter_key_values(nested, keys, skip)
     elif isinstance(value, list):
         for nested in value:
             if (
@@ -1558,7 +1563,173 @@ def _iter_key_values(value: Any, keys: frozenset[str]) -> Iterator[tuple[str, An
                 and nested[0] in keys
             ):
                 yield nested[0], nested[1]
-            yield from _iter_key_values(nested, keys)
+            yield from _iter_key_values(nested, keys, skip)
+
+
+# LiteLLM validates a response against the request's JSON schema (``post_call_processing`` in
+# ``litellm/utils.py``) when ``enable_json_schema_validation`` is True, in the request or as
+# ``litellm.enable_json_schema_validation``, or when a ``json_object`` response format has
+# ``enforce_validation`` set to True.
+_SCHEMA_VALIDATION_OPTIONS = frozenset({"enable_json_schema_validation", "enforce_validation"})
+_RESPONSE_SCHEMA_KEYS = frozenset({
+    "schema",
+    "response_schema",
+    "responseSchema",
+    "response_json_schema",
+    "responseJsonSchema",
+})
+# Top-level LLM options that carry content or tool definitions rather than a response schema.
+_NON_RESPONSE_SCHEMA_OPTIONS = frozenset({"messages", "input", "contents", "tools"})
+# LLM options that can replace a call's ``stream`` or make LiteLLM return a complete response.
+_NON_STREAMING_OPTIONS = frozenset({"stream", "complete_response", "fallbacks"})
+
+
+def _litellm_validates_response_schemas(disabled_by_request: bool) -> bool:
+    try:
+        import litellm
+    except ImportError:
+        return False
+    if litellm.enable_json_schema_validation is not True:
+        return False
+    if not disabled_by_request:
+        return True
+    # Since 1.82.1, LiteLLM has a parameter that lets a request turn the global setting off.
+    try:
+        parameters = inspect.signature(litellm.completion).parameters
+    except (TypeError, ValueError):
+        return True
+    return "enable_json_schema_validation" not in parameters
+
+
+# The keyword that identifies a schema, by its `$schema`. Drafts 3 and 4 spell `$id` as `id`.
+_JSON_SCHEMA_ID_KEYWORDS = {None: "$id"} | {
+    f"{draft}{suffix}": "id" if draft.endswith(("-03/schema", "-04/schema")) else "$id"
+    for draft in (
+        "http://json-schema.org/draft-03/schema",
+        "http://json-schema.org/draft-04/schema",
+        "http://json-schema.org/draft-06/schema",
+        "http://json-schema.org/draft-07/schema",
+        "https://json-schema.org/draft/2019-09/schema",
+        "https://json-schema.org/draft/2020-12/schema",
+    )
+    for suffix in ("", "#")
+}
+# An absolute URL that every supported jsonschema version uses as written when it resolves a local
+# reference: no fragment, `;` or empty or dot path segment, and no trailing punctuation.
+_PLAIN_JSON_SCHEMA_ID = re.compile(
+    r"(urn:[\w:.-]*|[a-z][a-z0-9+.-]*:///?(?![/.]|.*(//|/\.(?!\w)))[\w.~:/?@%+,=&!-]*)[\w!]#?",
+    re.ASCII,
+)
+
+
+def _iter_dicts(value: Any) -> Iterator[dict[str, Any]]:
+    if isinstance(value, dict):
+        yield value
+        value = value.values()
+    elif not isinstance(value, list):
+        return
+    for nested in value:
+        yield from _iter_dicts(nested)
+
+
+def _validate_local_json_schema(schema: Any, field_name: str) -> None:
+    """Require a JSON schema to be self-contained: local references, resolved against the schema
+    itself.
+    """
+    schemas = list(_iter_dicts(schema))
+
+    def find(*keywords: str) -> list[tuple[bool, str, str]]:
+        # Only strings are keywords: an object property of the same name maps to a schema.
+        return [
+            (s is schema, keyword, s[keyword])
+            for s in schemas
+            for keyword in keywords
+            if isinstance(s.get(keyword), str)
+        ]
+
+    for _, keyword, ref in find("$ref", "$dynamicRef"):
+        if not ref.startswith("#"):
+            raise MlflowException.invalid_parameter_value(
+                f"Invalid JSON schema in {field_name!r}: when response schema validation "
+                f"is enabled, the {keyword!r} keyword must be a local reference that "
+                "starts with '#', such as '#/$defs/Name'."
+            )
+
+    dialect = schema.get("$schema") if isinstance(schema, dict) else None
+    if dialect is None or isinstance(dialect, str):
+        root_keyword = _JSON_SCHEMA_ID_KEYWORDS.get(dialect)
+    else:
+        root_keyword = None
+    # With an unknown or nested dialect, either keyword can be an identifier.
+    has_nested_dialect = any(not is_root for is_root, _, _ in find("$schema"))
+    ids = find("$id", "id") if root_keyword is None or has_nested_dialect else find(root_keyword)
+    # Identifiers only change how references are resolved, and only matter if one is a URL.
+    if not find("$ref", "$dynamicRef", "$recursiveRef") or not any(":" in i for _, _, i in ids):
+        return
+    for is_root, keyword, value in ids:
+        if (
+            not is_root
+            or (keyword != root_keyword and (root_keyword is not None or has_nested_dialect))
+            or (":" in value and not _PLAIN_JSON_SCHEMA_ID.fullmatch(value))
+        ):
+            raise MlflowException.invalid_parameter_value(
+                f"Invalid JSON schema in {field_name!r}: when response schema validation is "
+                f"enabled, a schema that contains references can only use the {keyword!r} keyword "
+                "at its top level, with a plain absolute URL that has no fragment or trailing "
+                "slash, such as 'https://example.com/schema.json'. Remove or change the "
+                f"{keyword!r} keyword."
+            )
+
+
+def _litellm_only_streams(options: dict[str, Any]) -> bool:
+    """Whether LiteLLM never completes the response of a call with ``options`` and ``stream=True``.
+
+    LiteLLM doesn't validate a streamed response. To run a hosted tool, such as file search, it can
+    complete the response first and then stream the result, so only the caller's own tools count.
+    """
+    tools = options.get("tools") or []
+    options = {
+        k: v for k, v in options.items() if k not in _NON_RESPONSE_SCHEMA_OPTIONS | {"stream"}
+    }
+    return (
+        # A response schema can have properties with the same names as these options.
+        not any(_iter_key_values(options, _NON_STREAMING_OPTIONS, skip=_RESPONSE_SCHEMA_KEYS))
+        and isinstance(tools, list)
+        and all(
+            isinstance(tool, dict) and tool.get("type", "function") in ("function", "custom")
+            for tool in tools
+        )
+    )
+
+
+def _validate_response_schemas(
+    options: dict[str, Any] | None, *, request_can_disable: bool = False, stream: bool = False
+) -> None:
+    """Require the response schemas in LLM options to be self-contained if they will be used to
+    validate the response. Nothing is checked when response schema validation is off.
+
+    Set ``request_can_disable`` only if LiteLLM applies a top-level
+    ``enable_json_schema_validation`` in ``options`` to the call, so that False turns off its
+    global setting.
+
+    Set ``stream`` only if the call is made with ``stream=True``, whatever ``options`` contains.
+    """
+    if stream and _litellm_only_streams(options or {}):
+        return
+    options = {k: v for k, v in (options or {}).items() if k not in _NON_RESPONSE_SCHEMA_OPTIONS}
+    schemas = list(_iter_key_values(options, _RESPONSE_SCHEMA_KEYS))
+    if not schemas:
+        return
+    settings = list(_iter_key_values(options, _SCHEMA_VALIDATION_OPTIONS))
+    # Nested values count too: one in `fallbacks`, even None, replaces the top-level value.
+    disabled = (
+        request_can_disable
+        and options.get("enable_json_schema_validation") is False
+        and all(v is False for k, v in settings if k == "enable_json_schema_validation")
+    )
+    if any(v is True for _, v in settings) or _litellm_validates_response_schemas(disabled):
+        for key, schema in schemas:
+            _validate_local_json_schema(schema, key)
 
 
 def _iter_third_party_scorer_data(value: Any) -> Iterator[dict[str, Any]]:
@@ -1630,6 +1801,7 @@ def _validate_third_party_scorer_data(
                 _load_gateway_vertex_credentials(
                     value, f"third_party_scorer_data.kwargs {key!r}", allow_file=False
                 )
+        _validate_response_schemas(kwargs)
 
 
 # Serialized judges whose data carries ``inference_params``: ``InstructionsJudge`` (``make_judge``)
@@ -1689,6 +1861,7 @@ def _validate_judge_inference_params(
         )
         # Like third-party scorer kwargs, these are used as stored, so a path is never accepted.
         _validate_gateway_vertex_credentials(params, f"{field}.inference_params", allow_file=False)
+        _validate_response_schemas(params, request_can_disable=True)
 
 
 def _validate_scorer_destination_options(
