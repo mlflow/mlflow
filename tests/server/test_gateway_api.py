@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import anyio
 import httpx
+import litellm
 import numpy as np
 import pytest
 import yarl
@@ -111,7 +112,7 @@ from mlflow.tracing.constant import (
 from mlflow.types.chat import ChatCompletionRequest
 from mlflow.utils.uri import append_to_uri_path
 
-from tests.helper_functions import service_account_key
+from tests.helper_functions import service_account_key, start_context_window_error_server
 
 pytestmark = pytest.mark.notrackingurimock
 
@@ -3438,6 +3439,21 @@ async def test_litellm_does_not_validate_streamed_responses(
         body = _chat_body(schema) | {"model": endpoint.name}
         await openai_passthrough_chat(create_mock_request(cached_body=body))
         validate_schema.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_chat_request_cannot_choose_the_context_window_fallback_model(store, monkeypatch):
+    endpoint = _create_endpoint(store, "chat", "hosted_vllm")
+    with start_context_window_error_server() as (url, models):
+        monkeypatch.setenv("HOSTED_VLLM_API_BASE", url)
+        with pytest.raises(litellm.ContextWindowExceededError, match="maximum context length"):
+            await invocations(endpoint.name, create_mock_request(cached_body=_MESSAGES))
+        assert models == ["m"]
+
+        option = {"context_window_fallback_dict": {"hosted_vllm/m": "hosted_vllm/big"}}
+        with pytest.raises(HTTPException, match="must not set 'context_window_fallback_dict'"):
+            await invocations(endpoint.name, create_mock_request(cached_body=_MESSAGES | option))
+        assert models == ["m"]
 
 
 @pytest.mark.asyncio

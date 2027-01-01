@@ -1267,6 +1267,8 @@ GATEWAY_DESTINATION_KEYS = frozenset({
     "url",
     "wx_credentials",
     "watsonx_credentials",
+    # Maps a model to the model LiteLLM calls instead after a context-window error.
+    "context_window_fallback_dict",
 })
 # ``api_base`` is the one validated way to choose the upstream, so the aliases are rejected in
 # ``auth_config`` and nothing egress-controlling may hide in the encrypted, unvalidated

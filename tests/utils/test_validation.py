@@ -1170,6 +1170,7 @@ def test_validate_gateway_secret_rejects_invalid_snowflake_account_ids(value):
         "url",
         "wx_credentials",
         "watsonx_credentials",
+        "context_window_fallback_dict",
         # LiteLLM would use it in place of the model definition's provider and model name.
         "model",
     ],
@@ -1199,6 +1200,7 @@ def test_validate_gateway_secret_auth_config_rejects_litellm_destination_aliases
         "url",
         "wx_credentials",
         "watsonx_credentials",
+        "context_window_fallback_dict",
         # LiteLLM would use it in place of the model definition's provider and model name.
         "model",
     ],

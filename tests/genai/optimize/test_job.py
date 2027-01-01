@@ -158,6 +158,7 @@ def _optimizer_config(optimizer_type, llm_options, model="openai:/gpt-4o"):
                 "api_base",
                 "api_key",
                 "base_url",
+                "context_window_fallback_dict",
                 "fallbacks",
                 "openai_identity_token_file",
                 "response_format",

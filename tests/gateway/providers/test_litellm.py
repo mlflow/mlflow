@@ -1227,6 +1227,7 @@ def chat_config_with_base_url_alias():
         ("url", "http://127.0.0.1:8080"),
         ("wx_credentials", {"url": "http://127.0.0.1:8080", "api_key": "k"}),
         ("watsonx_credentials", {"url": "http://127.0.0.1:8080", "api_key": "k"}),
+        ("context_window_fallback_dict", {"m": "big"}),
         ("aws_region_name", "evil.example/invocations?x="),
         ("vertex_location", "evil.example/#"),
         ("vertex_ai_location", "evil.example/#"),
@@ -1517,6 +1518,7 @@ async def test_chat_folds_public_base_url_alias_into_api_base_when_upstream_prot
         ("url", "http://10.0.0.1/"),
         ("wx_credentials", {"url": "http://10.0.0.1/", "api_key": "k"}),
         ("watsonx_credentials", {"url": "http://10.0.0.1/", "api_key": "k"}),
+        ("context_window_fallback_dict", {"m": "big"}),
     ],
 )
 async def test_chat_rejects_stored_destination_keys_when_upstream_protection_is_on(
