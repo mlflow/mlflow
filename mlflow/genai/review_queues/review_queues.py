@@ -7,7 +7,6 @@ from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
 from mlflow.utils.annotations import experimental
 
 
-@experimental(version="3.14.0")
 class ReviewItemType(StrEnum):
     """What kind of object a queue item points at.
 
@@ -30,7 +29,6 @@ class ReviewItemType(StrEnum):
         )
 
 
-@experimental(version="3.14.0")
 class ReviewQueueType(StrEnum):
     """The flavor of a review queue.
 
@@ -64,7 +62,6 @@ class ReviewQueueType(StrEnum):
         )
 
 
-@experimental(version="3.14.0")
 class ReviewStatus(StrEnum):
     """Shared-pool workflow status of a single attached item.
 
@@ -113,7 +110,6 @@ class ReviewStatus(StrEnum):
         return mapping[proto]
 
 
-@experimental(version="3.14.0")
 @dataclass
 class ReviewQueueItem:
     """One item attached to a queue plus its shared-pool workflow status.
@@ -170,7 +166,6 @@ class ReviewQueueItem:
         )
 
 
-@experimental(version="3.14.0")
 @dataclass
 class ReviewQueue:
     """A named bundle of attached items, questions, and assigned users.

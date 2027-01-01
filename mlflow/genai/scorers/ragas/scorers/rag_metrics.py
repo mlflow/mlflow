@@ -37,7 +37,6 @@ class ContextPrecision(RagasScorer):
     metric_name: ClassVar[str] = "ContextPrecision"
 
 
-@experimental(version="3.14.0")
 @format_docstring(_MODEL_API_DOC)
 class ContextUtilization(RagasScorer):
     """
