@@ -7321,6 +7321,32 @@ def test_invoke_scorer_rejects_judge_destination_inference_params(make_scorer, f
         mock_submit.assert_not_called()
 
 
+def test_invoke_scorer_requires_local_schema_references():
+    scorer = _judge_with_params({
+        "enable_json_schema_validation": True,
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {"name": "s", "schema": {"$ref": "definitions.json"}},
+        },
+    })
+
+    with (
+        mock.patch("mlflow.server.jobs.submit_job") as mock_submit,
+        app.test_client() as c,
+    ):
+        response = c.post(
+            "/ajax-api/3.0/mlflow/scorer/invoke",
+            json={
+                "experiment_id": "exp-123",
+                "serialized_scorer": json.dumps(scorer.model_dump()),
+                "trace_ids": ["trace1"],
+            },
+        )
+    assert response.status_code == 400
+    assert "Invalid JSON schema in 'schema'" in response.get_json()["message"]
+    mock_submit.assert_not_called()
+
+
 def test_invoke_scorer_rejects_judge_non_region_inference_params():
     # Providers such as SageMaker build the request host from `aws_region_name`.
     judge = make_judge(

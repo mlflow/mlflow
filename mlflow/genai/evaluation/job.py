@@ -20,8 +20,10 @@ from mlflow.genai.scorers.base import (
     Scorer,
     _job_executor_scorer_context,
 )
+from mlflow.genai.scorers.scorer_utils import _parse_serialized_scorer
 from mlflow.server.jobs import job
 from mlflow.store.tracking import MAX_TRACE_LINKS_PER_REQUEST
+from mlflow.utils.validation import _validate_scorer_destination_options
 
 _logger = logging.getLogger(__name__)
 
@@ -51,6 +53,12 @@ def invoke_genai_evaluate_job(
     client = MlflowClient()
 
     try:
+        # The submitting handler checks this too, but the job can have been queued by an earlier
+        # version or run with different LiteLLM settings.
+        for serialized_scorer in serialized_scorers:
+            _validate_scorer_destination_options(
+                _parse_serialized_scorer(serialized_scorer), show_value=False
+            )
         if experiment_id is None:
             experiment_id = client.get_run(run_id).info.experiment_id
         # The submitting handler only rejects traces that already exist in another experiment, so
