@@ -8022,6 +8022,11 @@ def set_can_manage_scorer_permission(resp: Response):
 
 
 def delete_scorer_permissions_cascade(resp: Response):
+    # With a ``version`` the handler deletes only that version and the store keeps the scorer
+    # record, even once its last version is gone, so the grants on the scorer still apply.
+    # ``version`` is read the way the handler and ``validate_can_delete_scorer`` read it.
+    if _get_request_message(DeleteScorer()).HasField("version"):
+        return
     data = _get_delete_request_args()
     experiment_id = data.get("experiment_id")
     name = data.get("name")
