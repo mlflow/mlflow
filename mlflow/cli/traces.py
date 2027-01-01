@@ -754,7 +754,7 @@ def update_assessment(
     existing = client.get_assessment(trace_id, assessment_id)
 
     # Parse value if provided
-    parsed_value = value
+    parsed_value = existing.value if value is None else value
     if value:
         try:
             parsed_value = json.loads(value)
@@ -771,13 +771,13 @@ def update_assessment(
             raise click.UsageError("--rationale is not supported for expectation assessments.")
         updated_assessment = Expectation(
             name=existing.name,  # Always use existing name (cannot be changed)
-            value=parsed_value if value else existing.value,
+            value=parsed_value,
             metadata=parsed_metadata if metadata else existing.metadata,
         )
     else:
         updated_assessment = Feedback(
             name=existing.name,  # Always use existing name (cannot be changed)
-            value=parsed_value if value else existing.value,
+            value=parsed_value,
             rationale=rationale if rationale is not None else existing.rationale,
             metadata=parsed_metadata if metadata else existing.metadata,
         )

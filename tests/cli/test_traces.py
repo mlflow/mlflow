@@ -76,6 +76,8 @@ def test_get_command_params():
     ("option", "value", "exit_code", "updated_values"),
     [
         ("--value", "Lyon", 0, ["Lyon"]),
+        ("--value", "", 0, [""]),
+        ("--metadata", '{"key":"value"}', 0, ["Paris"]),
         ("--rationale", "x", 2, []),
     ],
 )
