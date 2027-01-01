@@ -561,6 +561,30 @@ def test_server_artifacts_only_conflicts_with_trace_archival_config_env_var(tmp_
         MLFLOW_TRACE_ARCHIVAL_CONFIG.unset()
 
 
+def test_server_rejects_trace_archival_location_in_artifacts_destination(tmp_path):
+    destination = tmp_path / "artifacts"
+    config_path = _write_trace_archival_config(
+        tmp_path, location=(destination / "trace-archive").as_uri()
+    )
+
+    with mock.patch("mlflow.server._run_server") as run_server_mock:
+        with pytest.raises(click.UsageError, match="overlaps the artifacts destination"):
+            CliRunner().invoke(
+                server,
+                [
+                    "--backend-store-uri",
+                    f"sqlite:///{tmp_path / 'backend.db'}",
+                    "--artifacts-destination",
+                    str(destination),
+                    "--trace-archival-config",
+                    str(config_path),
+                ],
+                catch_exceptions=False,
+                standalone_mode=False,
+            )
+    run_server_mock.assert_not_called()
+
+
 def test_server_workspace_uri_sets_env_when_workspaces_enabled(tmp_path):
     handlers._tracking_store = None
     handlers._model_registry_store = None

@@ -8,6 +8,7 @@ import logging
 import math
 import numbers
 import os
+import pathlib
 import posixpath
 import re
 import socket
@@ -230,11 +231,64 @@ def _validate_trace_archival_location(value: Any, *, parameter_name: str | None 
     return trimmed
 
 
+def _storage_location_key(uri: str) -> tuple[str, tuple[str, ...]]:
+    # Imported lazily to avoid a module import cycle through `mlflow.utils.databricks_utils`.
+    from mlflow.utils.file_utils import local_file_uri_to_path
+
+    parsed = urllib.parse.urlparse(uri)
+    scheme = parsed.scheme.lower()
+    # A one-letter scheme is a Windows drive letter, not a URI scheme.
+    if scheme in ("", "file") or (is_windows() and len(scheme) == 1):
+        path = os.path.normcase(os.path.realpath(local_file_uri_to_path(uri)))
+        return "file", pathlib.PurePath(path).parts
+    netloc = parsed.netloc.lower()
+    if scheme in ("wasbs", "abfss"):
+        # `wasbs://<container>@<account>.blob.<suffix>` and
+        # `abfss://<container>@<account>.dfs.<suffix>` address the same storage.
+        scheme = "azure"
+        netloc = re.sub(r"^([^@]*@[^.]*)\.(?:blob|dfs)\.", r"\1.", netloc)
+    segments = tuple(segment for segment in parsed.path.split("/") if segment not in ("", "."))
+    return f"{scheme}://{netloc}", segments
+
+
+def _validate_trace_archival_location_outside_artifacts_destination(
+    location: str, artifacts_destination: str, *, parameter_name: str
+) -> None:
+    """
+    Reject a trace archival location that is inside, equal to, or contains the server's
+    artifacts destination. The artifact proxy serves everything under the destination and
+    authorizes paths by their leading segments, which do not name the workspace or experiment
+    that archived traces belong to.
+    """
+    location_scope, location_segments = _storage_location_key(location)
+    destination_scope, destination_segments = _storage_location_key(artifacts_destination)
+    common = min(len(location_segments), len(destination_segments))
+    if (
+        location_scope == destination_scope
+        and location_segments[:common] == destination_segments[:common]
+    ):
+        raise MlflowException.invalid_parameter_value(
+            f"Invalid value for '{parameter_name}'. Trace archival location {location!r} "
+            "overlaps the artifacts destination that the server proxies "
+            "(`--artifacts-destination`). Use a trace archival location outside it."
+        )
+
+
 def _validate_trace_archival_repository_support(
     value: Any, *, parameter_name: str | None = None
 ) -> str:
     location = _validate_trace_archival_location(value, parameter_name=parameter_name)
     parameter_name = parameter_name or "trace_archival_location"
+
+    # Imported lazily because `mlflow.server` pulls in the server dependencies.
+    from mlflow.server.constants import ARTIFACTS_DESTINATION_ENV_VAR, SERVE_ARTIFACTS_ENV_VAR
+
+    if os.environ.get(SERVE_ARTIFACTS_ENV_VAR) == "true" and (
+        artifacts_destination := os.environ.get(ARTIFACTS_DESTINATION_ENV_VAR)
+    ):
+        _validate_trace_archival_location_outside_artifacts_destination(
+            location, artifacts_destination, parameter_name=parameter_name
+        )
 
     # Imported lazily to avoid a module import cycle with artifact repository validation helpers.
     from mlflow.store.artifact.artifact_repo import ArtifactRepository

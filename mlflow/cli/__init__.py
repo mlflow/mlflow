@@ -70,6 +70,7 @@ from mlflow.utils.server_cli_utils import (
     resolve_default_artifact_root,
 )
 from mlflow.utils.uri import is_local_uri
+from mlflow.utils.validation import _validate_trace_archival_location_outside_artifacts_destination
 from mlflow.utils.workspace_utils import resolve_workspace_store_uri
 
 _logger = logging.getLogger(__name__)
@@ -751,7 +752,13 @@ def server(
         os.environ[MLFLOW_TRACE_STORE_URI.name] = trace_store_uri
     if trace_archival_config is not None:
         try:
-            load_trace_archival_server_config(trace_archival_config)
+            archival_config = load_trace_archival_server_config(trace_archival_config)
+            if serve_artifacts and artifacts_destination:
+                _validate_trace_archival_location_outside_artifacts_destination(
+                    archival_config.location,
+                    artifacts_destination,
+                    parameter_name="trace_archival.location",
+                )
         except MlflowException as e:
             raise click.UsageError(e.message) from e
 
