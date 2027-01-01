@@ -91,6 +91,33 @@ async def test_aiohttp_post_strips_client_content_encoding():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "header_name",
+    [
+        "cookie",
+        "Cookie",
+        "x-mlflow-assistant-delegation",
+        "X-MLflow-Assistant-Delegation",
+        "x-mlflow-authorization",
+    ],
+)
+async def test_aiohttp_post_strips_caller_mlflow_credentials(header_name):
+    mock_client = mock_http_client(MockAsyncResponse({}))
+    with mock.patch("aiohttp.ClientSession", return_value=mock_client) as mock_session_cls:
+        async with _aiohttp_post(
+            headers={"Authorization": "Bearer key", "x-custom": "kept", header_name: "secret"},
+            base_url="https://api.example.com",
+            path="/v1/chat",
+            payload={"model": "x"},
+        ):
+            pass
+        call_headers = mock_session_cls.call_args.kwargs["headers"]
+        assert header_name.lower() not in {k.lower() for k in call_headers}
+        assert call_headers["Authorization"] == "Bearer key"
+        assert call_headers["x-custom"] == "kept"
+
+
+@pytest.mark.asyncio
 async def test_aiohttp_post_uses_timeout_from_env_var(monkeypatch):
     monkeypatch.setenv("MLFLOW_GATEWAY_ROUTE_TIMEOUT_SECONDS", "2")
 
