@@ -1,3 +1,4 @@
+import contextlib
 import json
 from unittest import mock
 
@@ -10,14 +11,19 @@ from mlflow.entities.trace_info import TraceInfo
 from mlflow.entities.trace_location import TraceLocation
 from mlflow.entities.trace_state import TraceState
 from mlflow.exceptions import MlflowException
+from mlflow.gateway.config import Provider
+from mlflow.genai.judges import make_judge
 from mlflow.genai.judges.adapters.gateway_adapter import InvokeOutput
 from mlflow.genai.judges.model_api import ModelAPI
 from mlflow.genai.judges.utils.invocation_utils import (
+    FieldExtraction,
     _invoke_databricks_structured_output,
     get_chat_completions_with_structured_output,
     invoke_judge_model,
 )
+from mlflow.genai.scorers import make_scorer_ensemble
 from mlflow.types.llm import ChatMessage
+from mlflow.utils.validation import _can_use_litellm
 
 # ---------------------------------------------------------------------------
 # Helpers / fixtures
@@ -450,3 +456,45 @@ def test_structured_output_schema_injection(
 
     assert isinstance(result, TestSchema)
     assert result.outputs == "test result"
+
+
+@pytest.mark.parametrize("call", ["judge", "ensemble", "structured_output"])
+@pytest.mark.parametrize(
+    ("provider", "uses_litellm"),
+    [
+        *((provider, False) for provider in sorted(Provider.values() - {"litellm"})),
+        *((provider, True) for provider in ["huggingface", "hosted_vllm", "endpoints"]),
+    ],
+)
+def test_scorer_validation_knows_which_judges_use_litellm(
+    provider, uses_litellm, call, monkeypatch
+):
+    for name in ["AZURE_API_BASE", "DATABRICKS_HOST", "MLFLOW_GENAI_JUDGE_BASE_URL"]:
+        monkeypatch.setenv(name, "https://localhost")
+    for name in ["AZURE_API_KEY", "DATABRICKS_TOKEN", "OPENAI_API_KEY", "TYPESAFE_API_KEY"]:
+        monkeypatch.setenv(name, "test-key")
+    model = f"{provider}:/m"
+    judge = make_judge(name="judge", instructions="Is {{ outputs }} polite?", model=model)
+    if call == "ensemble":
+        native_judge = make_judge(
+            name="native_judge", instructions="Is {{ outputs }} polite?", model="openai:/m"
+        )
+        judge = make_scorer_ensemble(
+            name="ensemble", scorers=[native_judge, judge], ensemble_fn="majority_vote"
+        )
+    with (
+        mock.patch("litellm.completion", side_effect=RuntimeError) as mock_completion,
+        mock.patch("requests.Session.send", side_effect=RuntimeError),
+        mock.patch("botocore.httpsession.URLLib3Session.send", side_effect=RuntimeError),
+        contextlib.suppress(Exception),
+    ):
+        if call != "structured_output":
+            judge(outputs="Hello")
+        else:
+            get_chat_completions_with_structured_output(
+                model_uri=model,
+                messages=[ChatMessage(role="user", content="Hello")],
+                output_schema=FieldExtraction,
+            )
+    assert mock_completion.called is uses_litellm
+    assert _can_use_litellm(judge.model_dump()) is uses_litellm

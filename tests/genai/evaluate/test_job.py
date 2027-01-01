@@ -273,7 +273,7 @@ def test_invoke_genai_evaluate_job_setup_failure_marks_run_failed():
     [
         (
             {
-                "model": "openai:/gpt-4o-mini",
+                "model": "huggingface:/m",
                 "inference_params": {
                     "enable_json_schema_validation": True,
                     "response_format": {
