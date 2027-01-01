@@ -2122,6 +2122,46 @@ def test_validate_response_schemas_ignores_properties_named_like_the_options(
     _validate_response_schemas(_json_schema_options(schema))
 
 
+@pytest.mark.parametrize(
+    "options",
+    [
+        {},
+        {"stream": False},
+        {"messages": [{"role": "user", "content": {"stream": False}}]},
+        {"tools": None},
+        {"tools": [{"type": "function", "function": {"name": "f"}}, {"name": "g"}]},
+        {"tools": [{"type": "custom", "name": "f"}]},
+        {"tools": [{"functionDeclarations": [{"name": "stream"}]}]},
+    ],
+)
+def test_validate_response_schemas_skips_streaming_calls(options):
+    options |= _json_schema_options(_EXTERNAL_REF_SCHEMA, enable_json_schema_validation=True)
+    _validate_response_schemas(options, stream=True)
+    with pytest.raises(MlflowException, match="Invalid JSON schema in 'schema'"):
+        _validate_response_schemas(options)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"complete_response": True},
+        {"fallbacks": ["m"]},
+        {"extra_body": {"stream": False}},
+        {"extra_body": [{"complete_response": True}]},
+        {"tools": [{"name": "f"}, {"type": "file_search"}]},
+        {"tools": [{"type": "mcp"}]},
+        {"tools": [{"type": "advisor_20260301"}]},
+        {"tools": [{"type": None}]},
+        {"tools": ["file_search"]},
+        {"tools": {"type": "file_search"}},
+    ],
+)
+def test_validate_response_schemas_checks_streaming_calls_that_may_be_completed_first(options):
+    options |= _json_schema_options(_EXTERNAL_REF_SCHEMA, enable_json_schema_validation=True)
+    with pytest.raises(MlflowException, match="Invalid JSON schema in 'schema'"):
+        _validate_response_schemas(options, stream=True)
+
+
 @pytest.mark.parametrize("options", [None, {}, {"temperature": 0.0}])
 def test_validate_response_schemas_accepts_options_without_a_schema(options):
     _validate_response_schemas(options)

@@ -179,7 +179,11 @@ class LiteLLMProvider(BaseProvider):
         return kwargs
 
     async def _prepare_litellm_kwargs(
-        self, payload: dict[str, Any], action: PassthroughAction | None = None
+        self,
+        payload: dict[str, Any],
+        action: PassthroughAction | None = None,
+        *,
+        stream: bool = False,
     ) -> dict[str, Any]:
         """Build LiteLLM kwargs and refuse any destination LiteLLM must not be sent to.
 
@@ -217,6 +221,16 @@ class LiteLLMProvider(BaseProvider):
                 "provider credentials are fixed by the endpoint configuration.",
             )
         kwargs = self._build_litellm_kwargs(payload)
+        match action:
+            case PassthroughAction.GEMINI_STREAM_GENERATE_CONTENT:
+                stream = True
+            case (
+                PassthroughAction.OPENAI_CHAT
+                | PassthroughAction.OPENAI_RESPONSES
+                | PassthroughAction.ANTHROPIC_MESSAGES
+            ):
+                # These handlers stream if `stream` has any truthy value.
+                stream = bool(kwargs.get("stream"))
         try:
             # LiteLLM's Gemini route drops a request's `enable_json_schema_validation`.
             _validate_response_schemas(
@@ -226,6 +240,7 @@ class LiteLLMProvider(BaseProvider):
                     PassthroughAction.GEMINI_GENERATE_CONTENT,
                     PassthroughAction.GEMINI_STREAM_GENERATE_CONTENT,
                 ),
+                stream=stream,
             )
         except MlflowException as e:
             raise HTTPException(status_code=400, detail=e.message) from None
@@ -306,7 +321,7 @@ class LiteLLMProvider(BaseProvider):
         self.check_for_model_field(payload_dict)
 
         kwargs = await self._prepare_litellm_kwargs(
-            self.adapter_class.chat_to_model(payload_dict, self.config)
+            self.adapter_class.chat_to_model(payload_dict, self.config), stream=True
         )
         kwargs["stream"] = True
 

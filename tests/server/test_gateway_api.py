@@ -5,6 +5,7 @@ import json
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -2860,6 +2861,21 @@ def _chat_body(schema):
     return _MESSAGES | {"response_format": {"type": "json_schema", "json_schema": json_schema}}
 
 
+def _responses_body(schema):
+    return {
+        "input": "hello",
+        "text": {"format": {"type": "json_schema", "name": "s", "schema": schema}},
+    }
+
+
+def _messages_body(schema):
+    return _MESSAGES | {"output_format": {"type": "json_schema", "schema": schema}}
+
+
+def _gemini_body(schema):
+    return _CONTENTS | {"generationConfig": {"responseJsonSchema": schema}}
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("litellm_setting", "request_setting"), [(False, True), (True, None), (True, False)]
@@ -2870,17 +2886,8 @@ def _chat_body(schema):
         (chat_completions, _chat_body),
         (invocations, _chat_body),
         (openai_passthrough_chat, _chat_body),
-        (
-            openai_passthrough_responses,
-            lambda s: {
-                "input": "hello",
-                "text": {"format": {"type": "json_schema", "name": "s", "schema": s}},
-            },
-        ),
-        (
-            anthropic_passthrough_messages,
-            lambda s: _MESSAGES | {"output_format": {"type": "json_schema", "schema": s}},
-        ),
+        (openai_passthrough_responses, _responses_body),
+        (anthropic_passthrough_messages, _messages_body),
         (
             anthropic_passthrough_messages,
             lambda s: (
@@ -2891,10 +2898,7 @@ def _chat_body(schema):
             gemini_passthrough_generate_content,
             lambda s: _CONTENTS | {"generationConfig": {"responseSchema": s}},
         ),
-        (
-            gemini_passthrough_generate_content,
-            lambda s: _CONTENTS | {"generationConfig": {"responseJsonSchema": s}},
-        ),
+        (gemini_passthrough_generate_content, _gemini_body),
     ],
 )
 async def test_litellm_routes_require_local_schema_references(
@@ -2948,6 +2952,190 @@ async def test_litellm_routes_require_local_schema_references(
         with pytest.raises(ProviderCalled, match="provider called"):
             await call("#/$defs/Name")
         assert sum(m.call_count for m in provider_calls) == 1
+
+
+_STREAMING_ROUTES = [
+    (chat_completions, _chat_body),
+    (invocations, _chat_body),
+    (openai_passthrough_chat, _chat_body),
+    (openai_passthrough_responses, _responses_body),
+    (anthropic_passthrough_messages, _messages_body),
+    (gemini_passthrough_stream_generate_content, _gemini_body),
+]
+
+
+async def _stream(handler, endpoint_name, body):
+    if handler is not gemini_passthrough_stream_generate_content:
+        body = {"stream": True} | body
+    if handler in (invocations, gemini_passthrough_stream_generate_content):
+        response = await handler(endpoint_name, create_mock_request(cached_body=body))
+    else:
+        response = await handler(create_mock_request(cached_body=body | {"model": endpoint_name}))
+    assert isinstance(response, StreamingResponse)
+    chunks = [chunk async for chunk in response.body_iterator]
+    return "".join(c if isinstance(c, str) else c.decode() for c in chunks)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("litellm_setting", "request_setting"), [(False, True), (True, None)])
+@pytest.mark.parametrize(("handler", "make_body"), _STREAMING_ROUTES)
+@pytest.mark.parametrize(
+    ("options", "is_accepted"),
+    [
+        ({}, True),
+        ({"complete_response": True}, False),
+        ({"extra_body": {"stream": False}}, False),
+    ],
+)
+async def test_streaming_litellm_routes_allow_any_schema_references(
+    store, monkeypatch, handler, make_body, litellm_setting, request_setting, options, is_accepted
+):
+    endpoint = _create_endpoint(store, "schema", "hosted_vllm")
+    monkeypatch.setattr("litellm.enable_json_schema_validation", litellm_setting)
+    body = make_body(_response_schema("definitions.json#/$defs/Name")) | options
+    if request_setting is not None:
+        body["enable_json_schema_validation"] = request_setting
+
+    async def empty_stream(**kwargs):
+        for chunk in ():
+            yield chunk
+
+    with (
+        mock.patch("litellm.acompletion", return_value=empty_stream()) as completion,
+        mock.patch("litellm.aresponses", return_value=empty_stream()) as responses,
+        mock.patch("litellm.anthropic.messages.acreate", return_value=empty_stream()) as messages,
+        mock.patch(
+            "litellm.google_genai.agenerate_content", return_value=empty_stream()
+        ) as generate_content,
+    ):
+        output = await _stream(handler, endpoint.name, body)
+        assert ("Invalid JSON schema in" in output) is not is_accepted
+        calls = [
+            call
+            for m in (completion, responses, messages, generate_content)
+            for call in m.call_args_list
+        ]
+        assert [call.kwargs["stream"] for call in calls] == ([True] if is_accepted else [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("handler", "make_body", "tool"),
+    [
+        (openai_passthrough_chat, _chat_body, {"type": "mcp", "server_label": "s"}),
+        (
+            openai_passthrough_responses,
+            _responses_body,
+            {"type": "file_search", "vector_store_ids": ["v"]},
+        ),
+        (
+            anthropic_passthrough_messages,
+            _messages_body,
+            {"type": "advisor_20260301", "name": "advisor", "model": "m"},
+        ),
+    ],
+)
+async def test_streaming_litellm_routes_require_local_schema_references_with_hosted_tools(
+    store, handler, make_body, tool
+):
+    endpoint = _create_endpoint(store, "schema", "hosted_vllm")
+    body = make_body(_response_schema("definitions.json#/$defs/Name"))
+    body |= {"tools": [tool], "enable_json_schema_validation": True}
+    assert "Invalid JSON schema in" in await _stream(handler, endpoint.name, body)
+
+
+@pytest.fixture
+def chat_completions_server():
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            message = {"role": "assistant", "content": '{"name": "Ada"}'}
+            response = {"id": "1", "created": 1, "model": "m"}
+            if body.get("stream"):
+                content_type = "text/event-stream"
+                choices = [
+                    {"index": 0, "delta": message, "finish_reason": None},
+                    {"index": 0, "delta": {}, "finish_reason": "stop"},
+                ]
+                chunks = [
+                    json.dumps(response | {"object": "chat.completion.chunk", "choices": [c]})
+                    for c in choices
+                ]
+                data = "".join(f"data: {chunk}\n\n" for chunk in [*chunks, "[DONE]"])
+            else:
+                content_type = "application/json"
+                data = json.dumps(
+                    response
+                    | {
+                        "object": "chat.completion",
+                        "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
+                        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                    }
+                )
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data.encode())
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = threading.Thread(
+            target=server.serve_forever, name="chat-completions-server", daemon=True
+        )
+        thread.start()
+        yield f"http://127.0.0.1:{server.server_port}/v1"
+        server.shutdown()
+        thread.join()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("handler", "make_body"),
+    [*_STREAMING_ROUTES, (anthropic_passthrough_messages, _chat_body)],
+)
+async def test_litellm_does_not_validate_streamed_responses(
+    store, monkeypatch, chat_completions_server, handler, make_body
+):
+    monkeypatch.setenv("MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS", "true")
+    monkeypatch.setenv("MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES", "http")
+    monkeypatch.setattr("litellm.enable_json_schema_validation", True)
+    # LiteLLM sends every route's request for this provider to its chat completions API.
+    endpoint = _create_endpoint(
+        store, "schema", "lm_studio", auth_config={"api_base": chat_completions_server}
+    )
+    schema = _response_schema("#/$defs/Name")
+    function = {"name": "f", "parameters": {"type": "object"}}
+    if handler is gemini_passthrough_stream_generate_content:
+        tools = [{"functionDeclarations": [function]}]
+    elif handler is anthropic_passthrough_messages:
+        tools = [{"name": "f", "input_schema": {"type": "object"}}]
+    else:
+        tools = [{"type": "function", "function": function} | function]
+
+    with (
+        mock.patch(
+            "litellm.litellm_core_utils.json_validation_rule.validate_schema"
+        ) as validate_schema,
+        # LiteLLM 1.80's background log worker can keep the event loop from closing.
+        mock.patch(
+            "litellm.litellm_core_utils.logging_worker.GLOBAL_LOGGING_WORKER"
+            ".ensure_initialized_and_enqueue",
+            side_effect=lambda async_coroutine, **kwargs: async_coroutine.close(),
+        ),
+    ):
+        for options in ({}, {"tools": tools}):
+            body = make_body(schema) | options | {"max_tokens": 10}
+            output = await _stream(handler, endpoint.name, body)
+            validate_schema.assert_not_called()
+            assert "Ada" in output
+
+        # The same schema is validated if the response isn't streamed.
+        body = _chat_body(schema) | {"model": endpoint.name}
+        await openai_passthrough_chat(create_mock_request(cached_body=body))
+        validate_schema.assert_called_once()
 
 
 @pytest.mark.asyncio

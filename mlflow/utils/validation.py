@@ -1576,6 +1576,8 @@ _RESPONSE_SCHEMA_KEYS = frozenset({
 })
 # Top-level LLM options that carry content or tool definitions rather than a response schema.
 _NON_RESPONSE_SCHEMA_OPTIONS = frozenset({"messages", "input", "contents", "tools"})
+# LLM options that can replace a call's ``stream`` or make LiteLLM return a complete response.
+_NON_STREAMING_OPTIONS = frozenset({"stream", "complete_response", "fallbacks"})
 
 
 def _litellm_validates_response_schemas(disabled_by_request: bool) -> bool:
@@ -1675,8 +1677,28 @@ def _validate_local_json_schema(schema: Any, field_name: str) -> None:
             )
 
 
+def _litellm_only_streams(options: dict[str, Any]) -> bool:
+    """Whether LiteLLM never completes the response of a call with ``options`` and ``stream=True``.
+
+    LiteLLM doesn't validate a streamed response. To run a hosted tool, such as file search, it can
+    complete the response first and then stream the result, so only the caller's own tools count.
+    """
+    tools = options.get("tools") or []
+    options = {
+        k: v for k, v in options.items() if k not in _NON_RESPONSE_SCHEMA_OPTIONS | {"stream"}
+    }
+    return (
+        not any(_iter_key_values(options, _NON_STREAMING_OPTIONS))
+        and isinstance(tools, list)
+        and all(
+            isinstance(tool, dict) and tool.get("type", "function") in ("function", "custom")
+            for tool in tools
+        )
+    )
+
+
 def _validate_response_schemas(
-    options: dict[str, Any] | None, *, request_can_disable: bool = False
+    options: dict[str, Any] | None, *, request_can_disable: bool = False, stream: bool = False
 ) -> None:
     """Require the response schemas in LLM options to be self-contained if they will be used to
     validate the response. Nothing is checked when response schema validation is off.
@@ -1684,7 +1706,11 @@ def _validate_response_schemas(
     Set ``request_can_disable`` only if LiteLLM applies a top-level
     ``enable_json_schema_validation`` in ``options`` to the call, so that False turns off its
     global setting.
+
+    Set ``stream`` only if the call is made with ``stream=True``, whatever ``options`` contains.
     """
+    if stream and _litellm_only_streams(options or {}):
+        return
     options = {k: v for k, v in (options or {}).items() if k not in _NON_RESPONSE_SCHEMA_OPTIONS}
     schemas = list(_iter_key_values(options, _RESPONSE_SCHEMA_KEYS))
     if not schemas:
