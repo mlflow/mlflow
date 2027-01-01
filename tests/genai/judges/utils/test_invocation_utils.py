@@ -1,5 +1,6 @@
 import contextlib
 import json
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -23,6 +24,7 @@ from mlflow.genai.judges.utils.invocation_utils import (
 )
 from mlflow.genai.scorers import make_scorer_ensemble
 from mlflow.types.llm import ChatMessage
+from mlflow.utils.providers import _CORE_PROVIDER_ENV_VARS, provider_credential_env_vars
 from mlflow.utils.validation import _can_use_litellm
 
 # ---------------------------------------------------------------------------
@@ -458,23 +460,88 @@ def test_structured_output_schema_injection(
     assert result.outputs == "test result"
 
 
-@pytest.mark.parametrize("call", ["judge", "ensemble", "structured_output"])
-@pytest.mark.parametrize(
-    ("provider", "uses_litellm"),
-    [
-        *((provider, False) for provider in sorted(Provider.values() - {"litellm"})),
-        *((provider, True) for provider in ["huggingface", "hosted_vllm", "endpoints"]),
-    ],
-)
-def test_scorer_validation_knows_which_judges_use_litellm(
-    provider, uses_litellm, call, monkeypatch
-):
-    for name in ["AZURE_API_BASE", "DATABRICKS_HOST", "MLFLOW_GENAI_JUDGE_BASE_URL"]:
-        monkeypatch.setenv(name, "https://localhost")
-    for name in ["AZURE_API_KEY", "DATABRICKS_TOKEN", "OPENAI_API_KEY", "TYPESAFE_API_KEY"]:
-        monkeypatch.setenv(name, "test-key")
-    model = f"{provider}:/m"
-    judge = make_judge(name="judge", instructions="Is {{ outputs }} polite?", model=model)
+_OPENAI_URL = "https://api.openai.com/v1/chat/completions"
+_BEDROCK_URL = "https://bedrock-runtime.us-east-1.amazonaws.com/model/anthropic.m/invoke"
+# Where a judge on each built-in provider that can run judges sends its request.
+_NATIVE_JUDGE_URLS = {
+    "amazon-bedrock": _BEDROCK_URL,
+    "anthropic": "https://api.anthropic.com/v1/messages",
+    "azure": "https://azure.test/openai/deployments/m/chat/completions?api-version=v1",
+    "bedrock": _BEDROCK_URL,
+    "databricks": "https://databricks.com/serving-endpoints/chat/completions",
+    "deepseek": "https://api.deepseek.com/v1/chat/completions",
+    "gemini": "https://generativelanguage.googleapis.com/v1beta/models/m:generateContent",
+    "groq": "https://api.groq.com/openai/v1/chat/completions",
+    "mistral": "https://api.mistral.ai/v1/chat/completions",
+    "ollama": "http://localhost:11434/v1/chat/completions",
+    "openai": _OPENAI_URL,
+    "openrouter": "https://openrouter.ai/api/v1/chat/completions",
+    "sap-ai-core": "https://sap.test/",
+    "togetherai": "https://api.together.xyz/v1/chat/completions",
+    "typesafe": "https://api.typesafe.ai/v1/systemone",
+    "vertex_ai": (
+        "https://us-central1-aiplatform.googleapis.com/v1/projects/p/locations/us-central1/"
+        "publishers/google/models/m:generateContent"
+    ),
+    "xai": "https://api.x.ai/v1/chat/completions",
+}
+# Built-in providers that run judges, but whose structured output call stops before any request.
+_NO_STRUCTURED_OUTPUT = {
+    "amazon-bedrock": "AmazonBedrockProvider does not implement get_endpoint_url",
+    "bedrock": "AmazonBedrockProvider does not implement get_endpoint_url",
+    "typesafe": "Provider 'typesafe' is not supported for evaluation",
+}
+_JUDGE_CALLS = ["judge", "ensemble", "structured_output"]
+
+
+@pytest.fixture
+def provider_settings(monkeypatch):
+    for provider in _CORE_PROVIDER_ENV_VARS:
+        for name in provider_credential_env_vars(provider):
+            monkeypatch.setenv(name, "test-key")
+    for name, value in {
+        "AWS_REGION": "us-east-1",
+        "AZURE_API_BASE": "https://azure.test",
+        "AZURE_API_VERSION": "v1",
+        "DATABRICKS_HOST": "https://databricks.com",
+        "DATABRICKS_TOKEN": "test-key",
+        "MLFLOW_GENAI_JUDGE_BASE_URL": "https://sap.test",
+        # Don't download model prices, so that the only requests are the ones to a model.
+        "MLFLOW_MODEL_CATALOG_URI": "",
+        "VERTEX_LOCATION": "us-central1",
+        "VERTEX_PROJECT": "p",
+    }.items():
+        monkeypatch.setenv(name, value)
+    # Vertex AI signs in before it calls the model.
+    with mock.patch(
+        "mlflow.gateway.providers.vertex_ai.VertexAIProvider._get_credentials",
+        return_value=SimpleNamespace(token="test-token"),
+    ):
+        yield
+
+
+@contextlib.contextmanager
+def _failing_model_clients():
+    """Fail every model call. Yields the LiteLLM mock and the URLs requested without LiteLLM."""
+    urls = []
+
+    def send(request, **kwargs):
+        urls.append(request.url)
+        raise RuntimeError("request failed")
+
+    with (
+        mock.patch("litellm.completion", side_effect=RuntimeError) as mock_completion,
+        mock.patch("requests.Session.send", side_effect=send),
+        mock.patch("botocore.httpsession.URLLib3Session.send", side_effect=send),
+    ):
+        yield mock_completion, urls
+
+
+def _make_judge(provider, call):
+    model = f"{provider}:/{'anthropic.m' if 'bedrock' in provider else 'm'}"
+    judge = make_judge(
+        name="judge", instructions="Is {{ outputs }} polite?", model=model, feedback_value_type=bool
+    )
     if call == "ensemble":
         native_judge = make_judge(
             name="native_judge", instructions="Is {{ outputs }} polite?", model="openai:/m"
@@ -482,19 +549,73 @@ def test_scorer_validation_knows_which_judges_use_litellm(
         judge = make_scorer_ensemble(
             name="ensemble", scorers=[native_judge, judge], ensemble_fn="majority_vote"
         )
-    with (
-        mock.patch("litellm.completion", side_effect=RuntimeError) as mock_completion,
-        mock.patch("requests.Session.send", side_effect=RuntimeError),
-        mock.patch("botocore.httpsession.URLLib3Session.send", side_effect=RuntimeError),
-        contextlib.suppress(Exception),
-    ):
-        if call != "structured_output":
-            judge(outputs="Hello")
-        else:
-            get_chat_completions_with_structured_output(
-                model_uri=model,
-                messages=[ChatMessage(role="user", content="Hello")],
-                output_schema=FieldExtraction,
-            )
-    assert mock_completion.called is uses_litellm
-    assert _can_use_litellm(judge.model_dump()) is uses_litellm
+    return model, judge
+
+
+def _call_judge(model, judge, call):
+    if call != "structured_output":
+        return judge(outputs="Hello")
+    return get_chat_completions_with_structured_output(
+        model_uri=model,
+        messages=[ChatMessage(role="user", content="Hello")],
+        output_schema=FieldExtraction,
+    )
+
+
+@pytest.mark.parametrize("call", _JUDGE_CALLS)
+@pytest.mark.parametrize("provider", ["huggingface", "hosted_vllm", "endpoints"])
+def test_scorer_validation_knows_which_judges_use_litellm(provider, call, provider_settings):
+    model, judge = _make_judge(provider, call)
+    with _failing_model_clients() as (mock_completion, _), contextlib.suppress(Exception):
+        _call_judge(model, judge, call)
+    mock_completion.assert_called()
+    assert _can_use_litellm(judge.model_dump())
+
+
+@pytest.mark.parametrize(
+    ("provider", "call"),
+    [
+        (provider, call)
+        for provider in _NATIVE_JUDGE_URLS
+        for call in _JUDGE_CALLS
+        if call != "structured_output" or provider not in _NO_STRUCTURED_OUTPUT
+    ],
+)
+def test_scorer_validation_knows_which_judges_call_their_provider(
+    provider, call, provider_settings
+):
+    model, judge = _make_judge(provider, call)
+    error = "failed to aggregate" if call == "ensemble" else "request failed"
+    with _failing_model_clients() as (mock_completion, urls), pytest.raises(Exception, match=error):
+        _call_judge(model, judge, call)
+    assert _NATIVE_JUDGE_URLS[provider] in urls
+    mock_completion.assert_not_called()
+    assert not _can_use_litellm(judge.model_dump())
+
+
+@pytest.mark.parametrize(
+    ("provider", "call", "error"),
+    [
+        *(
+            (provider, call, f"Provider '{provider}' is not supported for evaluation")
+            for provider in sorted(Provider.values() - {"litellm", *_NATIVE_JUDGE_URLS})
+            for call in _JUDGE_CALLS
+        ),
+        *(
+            (provider, "structured_output", error)
+            for provider, error in _NO_STRUCTURED_OUTPUT.items()
+        ),
+    ],
+)
+def test_scorer_validation_knows_which_judges_stop_before_any_request(
+    provider, call, error, provider_settings
+):
+    model, judge = _make_judge(provider, call)
+    # An ensemble reports that one of its judges failed, not why.
+    error = "failed to aggregate" if call == "ensemble" else error
+    with _failing_model_clients() as (mock_completion, urls), pytest.raises(Exception, match=error):
+        _call_judge(model, judge, call)
+    # The ensemble's other judge calls OpenAI
+    assert urls == ([_OPENAI_URL] if call == "ensemble" else [])
+    mock_completion.assert_not_called()
+    assert not _can_use_litellm(judge.model_dump())
