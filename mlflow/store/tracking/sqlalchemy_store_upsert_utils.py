@@ -6,11 +6,20 @@ import sqlalchemy
 from sqlalchemy.orm import Session
 
 
-def _bulk_upsert(session: Session, model_class: type, rows: list[dict[str, Any]]) -> None:
+def _bulk_upsert(
+    session: Session,
+    model_class: type,
+    rows: list[dict[str, Any]],
+    *,
+    rewrite_primary_key: bool = False,
+) -> None:
     """Bulk upsert rows using dialect-specific INSERT ON CONFLICT.
 
     Rows are inserted in batches to stay within database limits (e.g., SQLite's
     SQLITE_MAX_VARIABLE_NUMBER on older versions, MySQL's max_allowed_packet).
+
+    Set ``rewrite_primary_key`` to keep the incoming spelling when the database
+    collation treats different primary key spellings as equal.
 
     Falls back to per-row session.merge() for unsupported dialects (e.g., MSSQL).
     """
@@ -27,7 +36,9 @@ def _bulk_upsert(session: Session, model_class: type, rows: list[dict[str, Any]]
     update_columns = [
         c.name
         for c in table.columns
-        if c.name not in pk_columns and not c.computed and c.name in provided_columns
+        if (rewrite_primary_key or c.name not in pk_columns)
+        and not c.computed
+        and c.name in provided_columns
     ]
 
     batch_size = 100

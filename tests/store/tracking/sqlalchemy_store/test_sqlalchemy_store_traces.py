@@ -11541,6 +11541,27 @@ def test_delete_traces_ignores_archive_tags_with_non_exact_keys(
 
 
 @pytest.mark.usefixtures("case_insensitive_trace_tag_keys")
+def test_archive_traces_with_aliased_archive_location(store: SqlAlchemyStore, tmp_path: Path):
+    exp_id = store.create_experiment("archive-location-alias")
+    trace_id = "tr-archive-location-alias"
+    span = create_test_span(trace_id)
+    store.log_spans(exp_id, [span])
+    # Exercise both parts of the tag's primary key when the trace ID is also case-insensitive.
+    with store.ManagedSessionMaker(read_only=True) as session:
+        matches_uppercase = session.get(SqlTraceInfo, trace_id.upper()) is not None
+    tag_trace_id = trace_id.upper() if matches_uppercase else trace_id
+    store.set_trace_tag(tag_trace_id, TraceTagKey.ARCHIVE_LOCATION.upper(), "user-value")
+
+    archived = _archive_traces(
+        store, default_trace_archival_location=tmp_path.as_uri(), default_retention="1d"
+    )
+    assert archived == 1
+    trace = store.get_trace(trace_id)
+    assert TraceTagKey.ARCHIVE_LOCATION in trace.info.tags
+    assert [s.span_id for s in trace.data.spans] == [span.span_id]
+
+
+@pytest.mark.usefixtures("case_insensitive_trace_tag_keys")
 @pytest.mark.parametrize(
     "aliased_key",
     [TraceTagKey.SPANS_LOCATION.upper(), TraceTagKey.ARCHIVE_LOCATION.upper()],
@@ -11670,7 +11691,7 @@ def test_trace_tag_alias_check_sees_archive_tags_committed_after_snapshot(
         validate_trace_accessible(session, trace_id)
         # Take the mutation's snapshot before archival commits the reserved row.
         session.query(SqlTraceTag.key).filter(SqlTraceTag.request_id == trace_id).all()
-        # Write the row the way `_finalize_archived_trace()` does.
+        # Commit the reserved key in a separate transaction, as archival would.
         with store.ManagedSessionMaker(read_only=False) as archival_session:
             archival_session.merge(
                 SqlTraceTag(

@@ -3988,6 +3988,8 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                         "value": artifact_uri,
                     },
                 ],
+                # Readers match both the trace ID and reserved tag key by exact spelling.
+                rewrite_primary_key=True,
             )
             (
                 session
