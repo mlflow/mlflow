@@ -2,6 +2,7 @@
 Utilities for validating user inputs such as metric names and parameter names.
 """
 
+import contextlib
 import ipaddress
 import json
 import logging
@@ -243,7 +244,16 @@ def _storage_location_key(uri: str) -> tuple[str, tuple[str, ...]]:
         return "file", pathlib.PurePath(path).parts
     netloc = parsed.netloc.lower()
     path = parsed.path
-    if scheme in ("wasbs", "abfss"):
+    if scheme in ("s3", "gs"):
+        # Empty and `.` segments are a literal part of the object key, except for the separators
+        # after the bucket and before the appended artifact path.
+        key = path.removeprefix("/").removesuffix("/")
+        # `s3://bucket//` has the key prefix `/`, unlike `s3://bucket/`.
+        segments = tuple(key.split("/")) if key or path.startswith("//") else ()
+        return f"{scheme}://{netloc}", segments
+    if scheme in ("r2", "b2"):
+        netloc = netloc.removesuffix(":443")
+    elif scheme in ("wasbs", "abfss"):
         # `wasbs://<container>@<account>.blob.<suffix>` and
         # `abfss://<container>@<account>.dfs.<suffix>` address the same storage.
         path = path.removeprefix("/")
@@ -265,13 +275,25 @@ def _storage_location_key(uri: str) -> tuple[str, tuple[str, ...]]:
     elif scheme in ("ftp", "sftp", "hdfs", "viewfs"):
         # Imported lazily to avoid a module import cycle.
         from mlflow.store.artifact.host_policy import host_addressed_uri_targets
+        from mlflow.store.artifact.sftp_artifact_repo import _lookup_ssh_config
 
         # Ignore the user, which does not select different storage, fill in the default port, and
         # treat `viewfs` as `hdfs`, which reaches the same service.
         ((scheme, hostname, port),) = host_addressed_uri_targets(uri)
+        if scheme in ("ftp", "sftp"):
+            hostname = hostname or "localhost"
+        elif scheme == "hdfs":
+            # The Hadoop client connects to the default NameNode port if the URI omits it.
+            port = port or 8020
+        if scheme == "sftp":
+            # `SFTPArtifactRepository` applies `~/.ssh/config`. Without paramiko, it cannot connect.
+            with contextlib.suppress(ImportError):
+                ssh_config = _lookup_ssh_config(hostname)
+                hostname = ssh_config.get("hostname", hostname).lower()
+                if parsed.port is None:
+                    port = int(ssh_config.get("port", port))
         netloc = f"{hostname}:{port}"
-        # These are file systems, which resolve `..`. Object stores such as S3 can keep it as a
-        # literal part of the key.
+        # These are file systems, which resolve `..`.
         path = posixpath.normpath(f"/{path}")
     segments = tuple(segment for segment in path.split("/") if segment not in ("", "."))
     return f"{scheme}://{netloc}", segments

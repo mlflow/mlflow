@@ -4,6 +4,7 @@ import sys
 import urllib.parse
 from contextlib import contextmanager
 from queue import Queue
+from typing import Any
 
 from mlflow.entities import FileInfo
 from mlflow.store.artifact.artifact_repo import ArtifactRepository
@@ -19,6 +20,18 @@ def _put_r_for_windows(sftp, local_dir, remote_dir, preserve_mtime=False):
             _put_r_for_windows(sftp, local_path, remote_path, preserve_mtime)
         else:
             sftp.put(local_path, remote_path, preserve_mtime=preserve_mtime)
+
+
+def _lookup_ssh_config(host: str) -> dict[str, Any]:
+    import paramiko
+
+    ssh_config = paramiko.SSHConfig()
+    user_config_file = os.path.expanduser("~/.ssh/config")
+    if os.path.exists(user_config_file):
+        with open(user_config_file) as f:
+            ssh_config.parse(f)
+
+    return ssh_config.lookup(host)
 
 
 class _SftpPool:
@@ -52,19 +65,12 @@ class SFTPArtifactRepository(ArtifactRepository):
         }
         self.path = parsed.path or "/"
 
-        import paramiko
         import pysftp
 
         if self.config["host"] is None:
             self.config["host"] = "localhost"
 
-        ssh_config = paramiko.SSHConfig()
-        user_config_file = os.path.expanduser("~/.ssh/config")
-        if os.path.exists(user_config_file):
-            with open(user_config_file) as f:
-                ssh_config.parse(f)
-
-        user_config = ssh_config.lookup(self.config["host"])
+        user_config = _lookup_ssh_config(self.config["host"])
 
         if "hostname" in user_config:
             self.config["host"] = user_config["hostname"]

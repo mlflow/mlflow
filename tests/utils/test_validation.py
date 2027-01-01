@@ -1,3 +1,4 @@
+import contextlib
 import copy
 import json
 import os
@@ -1977,7 +1978,10 @@ _validate_trace_archival_repository_support(sys.argv[1])
         ("s3://bucket/artifacts/archive", "s3://bucket/artifacts"),
         ("s3://bucket/artifacts", "s3://bucket/artifacts/"),
         ("s3://Bucket/artifacts/archive", "S3://bucket/artifacts"),
-        ("s3://bucket//artifacts/./archive", "s3://bucket/artifacts"),
+        ("s3://bucket/artifacts//./archive", "s3://bucket/artifacts"),
+        ("s3://bucket//artifacts/archive", "s3://bucket//artifacts"),
+        ("s3://bucket//archive", "s3://bucket/"),
+        ("s3://bucket//archive", "s3://bucket//"),
         ("s3://bucket", "s3://bucket/artifacts"),
         ("gs://bucket/artifacts/archive", "gs://bucket/artifacts"),
         (
@@ -2024,7 +2028,12 @@ _validate_trace_archival_repository_support(sys.argv[1])
         ("sftp://user@host/x/../art/archive", "sftp://user@host/art"),
         ("sftp://archiver@host/art/archive", "sftp://user@host/art"),
         ("sftp://user@host:22/art/archive", "sftp://user@host/art"),
+        ("sftp:///art/archive", "sftp://localhost/art"),
         ("hdfs://user@host:8020/x/../art/archive", "hdfs://host:8020/art"),
+        ("hdfs://ignored@host/art/archive", "hdfs://host/art"),
+        ("hdfs://host:8020/art/archive", "hdfs://host/art"),
+        ("r2://bucket@host:443/art/archive", "r2://bucket@host/art"),
+        ("b2://bucket@host/art/archive", "b2://bucket@host:443/art"),
         ("viewfs://host/art/archive", "hdfs://host/art"),
         ("hdfs://host/art/archive", "viewfs://host/art"),
     ],
@@ -2063,8 +2072,12 @@ def test_validate_trace_archival_location_outside_artifacts_destination_rejects_
             "wasbs://data@account.blob.core.windows.net/artifacts/../archive",
             "wasbs://data@account.blob.core.windows.net/artifacts",
         ),
-        # S3 can keep `..` as a literal part of the object key.
+        # S3 and GCS keep empty, `.`, and `..` segments as a literal part of the object key.
         ("s3://bucket/x/../artifacts/archive", "s3://bucket/artifacts"),
+        ("s3://bucket//artifacts/archive", "s3://bucket/artifacts"),
+        ("s3://bucket/./artifacts/archive", "s3://bucket/artifacts"),
+        ("s3://bucket/artifacts", "s3://bucket//"),
+        ("gs://bucket//artifacts/archive", "gs://bucket/artifacts"),
         ("ftp://user@host/art/../archive", "ftp://user@host/art"),
         ("ftp://user@host:2121/art/archive", "ftp://user@host/art"),
         ("sftp://user@other/art/archive", "sftp://user@host/art"),
@@ -2078,3 +2091,33 @@ def test_validate_trace_archival_location_outside_artifacts_destination_accepts_
     _validate_trace_archival_location_outside_artifacts_destination(
         location, artifacts_destination, parameter_name="location"
     )
+
+
+@pytest.mark.parametrize(
+    ("location", "overlaps"),
+    [
+        ("sftp://storage/art/archive", True),
+        ("sftp://storage:2222/art/archive", True),
+        ("sftp://storage.internal:2222/art/archive", True),
+        ("sftp://storage:22/art/archive", False),
+        ("sftp://storage.internal/art/archive", False),
+    ],
+)
+def test_validate_trace_archival_location_outside_artifacts_destination_applies_ssh_config(
+    tmp_path, monkeypatch, location, overlaps
+):
+    pytest.importorskip("paramiko")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    ssh_config = tmp_path / ".ssh" / "config"
+    ssh_config.parent.mkdir()
+    ssh_config.write_text("Host storage\n  HostName Storage.internal\n  Port 2222\n")
+
+    with (
+        pytest.raises(MlflowException, match="overlaps the artifacts destination")
+        if overlaps
+        else contextlib.nullcontext()
+    ):
+        _validate_trace_archival_location_outside_artifacts_destination(
+            location, "sftp://storage/art", parameter_name="location"
+        )
