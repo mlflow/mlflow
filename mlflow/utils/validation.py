@@ -266,8 +266,9 @@ def _storage_location_key(uri: str) -> tuple[str, tuple[str, ...]]:
         # Imported lazily to avoid a module import cycle.
         from mlflow.store.artifact.host_policy import host_addressed_uri_targets
 
-        # Ignore the user, which does not select different storage, and fill in the default port.
-        ((_, hostname, port),) = host_addressed_uri_targets(uri)
+        # Ignore the user, which does not select different storage, fill in the default port, and
+        # treat `viewfs` as `hdfs`, which reaches the same service.
+        ((scheme, hostname, port),) = host_addressed_uri_targets(uri)
         netloc = f"{hostname}:{port}"
         # These are file systems, which resolve `..`. Object stores such as S3 can keep it as a
         # literal part of the key.
@@ -285,10 +286,11 @@ def _validate_trace_archival_location_outside_artifacts_destination(
     authorizes paths by their leading segments, which do not name the workspace or experiment
     that archived traces belong to.
     """
-    # These resolve to the artifact location of a run or model, which can be inside the
-    # destination and, for model aliases and stages, can change after this check.
+    # `runs` and `models` resolve to the artifact location of a run or model, which can be inside
+    # the destination and, for model aliases and stages, can change after this check. `http` and
+    # `https` can address the server's own artifact proxy, which writes to the destination.
     scheme = urllib.parse.urlparse(location).scheme
-    if scheme in ("runs", "models"):
+    if scheme in ("runs", "models", "http", "https"):
         raise MlflowException.invalid_parameter_value(
             f"Invalid value for '{parameter_name}'. Trace archival location {location!r} cannot "
             f"use the `{scheme}:` scheme when the server proxies artifacts, because it can resolve "
@@ -310,8 +312,17 @@ def _validate_trace_archival_location_outside_artifacts_destination(
 
 
 def _validate_trace_archival_repository_support(
-    value: Any, *, parameter_name: str | None = None
+    value: Any, *, parameter_name: str | None = None, artifacts_destination: str | None = None
 ) -> str:
+    """
+    Validate that archived traces can be stored at a location.
+
+    Args:
+        value: The trace archival location.
+        parameter_name: Name of the setting to report in errors.
+        artifacts_destination: The destination that the server proxies. Defaults to the one in the
+            environment of a running server.
+    """
     location = _validate_trace_archival_location(value, parameter_name=parameter_name)
     parameter_name = parameter_name or "trace_archival_location"
 
@@ -321,9 +332,11 @@ def _validate_trace_archival_repository_support(
         _SERVER_SERVE_ARTIFACTS_ENV_VAR,
     )
 
-    if os.environ.get(_SERVER_SERVE_ARTIFACTS_ENV_VAR) == "true" and (
-        artifacts_destination := os.environ.get(_SERVER_ARTIFACTS_DESTINATION_ENV_VAR)
-    ):
+    if artifacts_destination is None and os.environ.get(_SERVER_SERVE_ARTIFACTS_ENV_VAR) == "true":
+        artifacts_destination = os.environ.get(_SERVER_ARTIFACTS_DESTINATION_ENV_VAR)
+    # Check this before building the repository, which looks up the run or model of a `runs:/` or
+    # `models:/` location.
+    if artifacts_destination:
         _validate_trace_archival_location_outside_artifacts_destination(
             location, artifacts_destination, parameter_name=parameter_name
         )

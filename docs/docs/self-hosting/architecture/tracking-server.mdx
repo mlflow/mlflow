@@ -196,9 +196,9 @@ in-progress traces are skipped.
 
 When the server proxies artifacts (the default), the archival location, whether set for the server
 or for a workspace, must not be inside, equal to, or contain `--artifacts-destination`
-(`./mlartifacts` by default), and must not be a `runs:/` or `models:/` URI. Otherwise the server
-refuses to start, or rejects the workspace setting. Use a separate path or bucket. These
-restrictions do not apply with `--no-serve-artifacts`.
+(`./mlartifacts` by default), and must not be a `runs:/`, `models:/`, `http://`, or `https://` URI.
+Otherwise the server refuses to start, or rejects the workspace setting. Use a separate path or
+bucket. These restrictions do not apply with `--no-serve-artifacts`.
 ::::
 
 Create a YAML config file and point `MLFLOW_TRACE_ARCHIVAL_CONFIG` at it:

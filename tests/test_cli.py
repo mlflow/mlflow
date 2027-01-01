@@ -585,6 +585,32 @@ def test_server_rejects_trace_archival_location_in_artifacts_destination(tmp_pat
     run_server_mock.assert_not_called()
 
 
+@pytest.mark.parametrize("location", ["runs:/0123456789abcdef/archive", "models:/m-0123456789"])
+def test_server_rejects_run_and_model_trace_archival_location_before_lookup(tmp_path, location):
+    config_path = _write_trace_archival_config(tmp_path, location=location)
+
+    with (
+        mock.patch("mlflow.server._run_server") as run_server_mock,
+        mock.patch(
+            "mlflow.store.artifact.artifact_repository_registry.get_artifact_repository"
+        ) as get_repository_mock,
+        pytest.raises(click.UsageError, match="when the server proxies artifacts"),
+    ):
+        CliRunner().invoke(
+            server,
+            [
+                "--backend-store-uri",
+                f"sqlite:///{tmp_path / 'backend.db'}",
+                "--trace-archival-config",
+                str(config_path),
+            ],
+            catch_exceptions=False,
+            standalone_mode=False,
+        )
+    get_repository_mock.assert_not_called()
+    run_server_mock.assert_not_called()
+
+
 def test_server_workspace_uri_sets_env_when_workspaces_enabled(tmp_path):
     handlers._tracking_store = None
     handlers._model_registry_store = None

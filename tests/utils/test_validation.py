@@ -1924,6 +1924,19 @@ def test_validate_trace_archival_repository_support_rejects_run_and_model_uris(
         assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
 
 
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_validate_trace_archival_repository_support_rejects_http_uris(
+    tmp_path, serve_artifacts_from, scheme
+):
+    location = f"{scheme}://localhost:5000/api/2.0/mlflow-artifacts/artifacts/archive"
+    assert _validate_trace_archival_repository_support(location) == location
+
+    serve_artifacts_from(str(tmp_path / "artifacts"))
+    with pytest.raises(MlflowException, match=f"cannot use the `{scheme}:` scheme") as exc:
+        _validate_trace_archival_repository_support(location)
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
 @pytest.mark.parametrize("archive_name", ["archive", "artifacts-archive", "artifact"])
 def test_validate_trace_archival_repository_support_accepts_location_outside_destination(
     tmp_path, serve_artifacts_from, archive_name
@@ -2012,6 +2025,8 @@ _validate_trace_archival_repository_support(sys.argv[1])
         ("sftp://archiver@host/art/archive", "sftp://user@host/art"),
         ("sftp://user@host:22/art/archive", "sftp://user@host/art"),
         ("hdfs://user@host:8020/x/../art/archive", "hdfs://host:8020/art"),
+        ("viewfs://host/art/archive", "hdfs://host/art"),
+        ("hdfs://host/art/archive", "viewfs://host/art"),
     ],
 )
 def test_validate_trace_archival_location_outside_artifacts_destination_rejects_overlap(
@@ -2054,6 +2069,7 @@ def test_validate_trace_archival_location_outside_artifacts_destination_rejects_
         ("ftp://user@host:2121/art/archive", "ftp://user@host/art"),
         ("sftp://user@other/art/archive", "sftp://user@host/art"),
         ("sftp://user@host/archive", "sftp://user@host/art"),
+        ("viewfs://host/archive", "hdfs://host/art"),
     ],
 )
 def test_validate_trace_archival_location_outside_artifacts_destination_accepts_disjoint(

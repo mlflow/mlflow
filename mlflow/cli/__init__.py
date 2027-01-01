@@ -70,7 +70,6 @@ from mlflow.utils.server_cli_utils import (
     resolve_default_artifact_root,
 )
 from mlflow.utils.uri import is_local_uri
-from mlflow.utils.validation import _validate_trace_archival_location_outside_artifacts_destination
 from mlflow.utils.workspace_utils import resolve_workspace_store_uri
 
 _logger = logging.getLogger(__name__)
@@ -752,13 +751,11 @@ def server(
         os.environ[MLFLOW_TRACE_STORE_URI.name] = trace_store_uri
     if trace_archival_config is not None:
         try:
-            archival_config = load_trace_archival_server_config(trace_archival_config)
-            if serve_artifacts and artifacts_destination:
-                _validate_trace_archival_location_outside_artifacts_destination(
-                    archival_config.location,
-                    artifacts_destination,
-                    parameter_name="trace_archival.location",
-                )
+            # The server environment variables that hold the destination are not set yet.
+            load_trace_archival_server_config(
+                trace_archival_config,
+                artifacts_destination=artifacts_destination if serve_artifacts else None,
+            )
         except MlflowException as e:
             raise click.UsageError(e.message) from e
 
