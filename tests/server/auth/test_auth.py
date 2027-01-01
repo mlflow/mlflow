@@ -11258,11 +11258,15 @@ def test_delete_scorer_version_keeps_scorer_permissions(client, monkeypatch):
     assert delete(version=2) == 200
     assert register((blocked, blocked_pw)) == 403
 
-    # Deleting the scorer itself still clears its grants, so the name can be registered anew.
     assert register((owner, owner_pw)) == 200
     assert get((reader, reader_pw)).status_code == 200
+
+    # Deleting the scorer itself clears its grants even when no versions are left, so the name can
+    # be registered anew.
+    assert delete(version=1) == 200
     assert delete() == 200
     assert register((blocked, blocked_pw)) == 200
+    assert get((reader, reader_pw)).status_code == 403
 
 
 def test_source_prompt_requirements_resolves_the_name_like_load_prompt(monkeypatch):
