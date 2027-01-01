@@ -1,3 +1,4 @@
+import contextlib
 import copy
 import json
 import os
@@ -1917,6 +1918,15 @@ def litellm_schema_validation(monkeypatch):
             )
         ),
         ({"$defs": {"Name": {"$id": _URL_ID, "items": {"$ref": "#"}}}}, "$id"),
+        # A nested draft can change which keyword identifies a schema with a custom `$schema`.
+        (
+            {
+                "$schema": "https://example.com/dialect",
+                "id": _URL_ID,
+                "properties": {"name": {"$schema": f"{_DRAFT_4}#", "$ref": "#"}},
+            },
+            "id",
+        ),
     ],
 )
 def test_validate_response_schemas_rejects_schemas_that_are_not_self_contained(
@@ -1953,6 +1963,10 @@ def test_validate_response_schemas_rejects_schemas_that_are_not_self_contained(
         },
         *(schema for schema, _ in _UNSUPPORTED_ID_SCHEMAS),
         {"$id": _URL_ID, "$ref": "#"},
+        # With a custom `$schema`, either keyword can be the top-level identifier.
+        {"$schema": "https://example.com/dialect", "$id": _URL_ID, "$ref": "#"},
+        {"$schema": "https://example.com/dialect", "id": _URL_ID, "$ref": "#"},
+        {"$schema": "https://example.com/dialect", "$id": _URL_ID, "id": _URL_ID, "$ref": "#"},
         {"$id": f"{_URL_ID}#", "$schema": _DRAFT_7, "$ref": "#"},
         {"$schema": f"{_DRAFT_4}#", "id": _URL_ID, "$ref": "#"},
         {"$defs": {"Name": {"$schema": _DRAFT_7}}, "$ref": "#/$defs/Name"},
@@ -2031,6 +2045,14 @@ def test_validate_response_schemas_ignores_content_and_tools(option):
     })
 
 
+def _completion_without_request_setting(model, messages, **kwargs):
+    """LiteLLM's signature before 1.82.1, which ignored the request's setting."""
+
+
+def _completion_with_request_setting(model, messages, enable_json_schema_validation=None, **kwargs):
+    pass
+
+
 @pytest.mark.parametrize("options", [{}, {"enable_json_schema_validation": False}])
 def test_validate_response_schemas_follows_litellm_setting(options, litellm_schema_validation):
     options = _json_schema_options(_EXTERNAL_REF_SCHEMA, **options)
@@ -2038,6 +2060,56 @@ def test_validate_response_schemas_follows_litellm_setting(options, litellm_sche
     litellm_schema_validation(True)
     with pytest.raises(MlflowException, match="Invalid JSON schema in 'schema'"):
         _validate_response_schemas(options)
+
+
+@pytest.mark.parametrize(
+    ("completion", "options", "is_checked"),
+    [
+        (_completion_with_request_setting, {"enable_json_schema_validation": False}, False),
+        (_completion_without_request_setting, {"enable_json_schema_validation": False}, True),
+        # `inspect.signature` can't read this one.
+        (type, {"enable_json_schema_validation": False}, True),
+        *(
+            (_completion_with_request_setting, options, True)
+            for options in (
+                {},
+                {"enable_json_schema_validation": None},
+                {"enable_json_schema_validation": 0},
+                {"enable_json_schema_validation": "false"},
+                {"extra_body": {"enable_json_schema_validation": False}},
+                # A fallback's own value replaces the request's.
+                *(
+                    {
+                        "enable_json_schema_validation": False,
+                        "fallbacks": [{"model": "m", "enable_json_schema_validation": value}],
+                    }
+                    for value in (None, True)
+                ),
+                # LiteLLM always applies this one.
+                {
+                    "enable_json_schema_validation": False,
+                    "response_format": {
+                        "type": "json_object",
+                        "response_schema": _EXTERNAL_REF_SCHEMA,
+                        "enforce_validation": True,
+                    },
+                },
+            )
+        ),
+    ],
+)
+def test_validate_response_schemas_lets_a_request_disable_litellm_setting(
+    completion, options, is_checked, litellm_schema_validation, monkeypatch
+):
+    monkeypatch.setattr("litellm.completion", completion)
+    litellm_schema_validation(True)
+    options = _json_schema_options(_EXTERNAL_REF_SCHEMA, **options)
+    with (
+        pytest.raises(MlflowException, match="Invalid JSON schema in")
+        if is_checked
+        else contextlib.nullcontext()
+    ):
+        _validate_response_schemas(options, request_can_disable=True)
 
 
 def test_validate_response_schemas_ignores_properties_named_like_the_options(
@@ -2067,4 +2139,22 @@ def test_validate_response_schemas_accepts_options_without_a_schema(options):
 def test_validate_scorer_destination_options_checks_response_schemas(make_scorer):
     options = _json_schema_options(_EXTERNAL_REF_SCHEMA, enable_json_schema_validation=True)
     with pytest.raises(MlflowException, match="Invalid JSON schema in 'schema'"):
+        _validate_scorer_destination_options(make_scorer(options))
+
+
+@pytest.mark.parametrize(
+    ("make_scorer", "is_checked"),
+    [(_instructions_judge, False), (_builtin_judge, False), (_trulens_scorer, True)],
+)
+def test_validate_scorer_destination_options_lets_a_judge_disable_litellm_setting(
+    make_scorer, is_checked, litellm_schema_validation, monkeypatch
+):
+    monkeypatch.setattr("litellm.completion", _completion_with_request_setting)
+    litellm_schema_validation(True)
+    options = _json_schema_options(_EXTERNAL_REF_SCHEMA, enable_json_schema_validation=False)
+    with (
+        pytest.raises(MlflowException, match="Invalid JSON schema in 'schema'")
+        if is_checked
+        else contextlib.nullcontext()
+    ):
         _validate_scorer_destination_options(make_scorer(options))

@@ -2857,7 +2857,9 @@ def _chat_body(schema):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("enabled_by", ["request", "litellm"])
+@pytest.mark.parametrize(
+    ("litellm_setting", "request_setting"), [(False, True), (True, None), (True, False)]
+)
 @pytest.mark.parametrize(
     ("handler", "make_body"),
     [
@@ -2892,18 +2894,18 @@ def _chat_body(schema):
     ],
 )
 async def test_litellm_routes_require_local_schema_references(
-    store, monkeypatch, handler, make_body, enabled_by
+    store, monkeypatch, handler, make_body, litellm_setting, request_setting
 ):
     endpoint = _create_endpoint(store, "schema", "hosted_vllm")
-    monkeypatch.setattr("litellm.enable_json_schema_validation", enabled_by == "litellm")
+    monkeypatch.setattr("litellm.enable_json_schema_validation", litellm_setting)
 
     class ProviderCalled(Exception):
         pass
 
     async def call(ref):
         body = make_body(_response_schema(ref))
-        if enabled_by == "request":
-            body["enable_json_schema_validation"] = True
+        if request_setting is not None:
+            body["enable_json_schema_validation"] = request_setting
         request = create_mock_request(cached_body=body)
         if handler in (invocations, gemini_passthrough_generate_content):
             await handler(endpoint.name, request)
@@ -2927,6 +2929,12 @@ async def test_litellm_routes_require_local_schema_references(
         ) as generate_content,
     ):
         provider_calls = (completion, responses, messages, generate_content)
+        # LiteLLM's Gemini route ignores the request's setting.
+        if request_setting is False and handler is not gemini_passthrough_generate_content:
+            with pytest.raises(ProviderCalled, match="provider called"):
+                await call("definitions.json#/$defs/Name")
+            return
+
         with pytest.raises(HTTPException, match="Invalid JSON schema in") as exc:
             await call("definitions.json#/$defs/Name")
         assert exc.value.status_code == 400

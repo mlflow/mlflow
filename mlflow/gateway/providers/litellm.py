@@ -178,7 +178,9 @@ class LiteLLMProvider(BaseProvider):
 
         return kwargs
 
-    async def _prepare_litellm_kwargs(self, payload: dict[str, Any]) -> dict[str, Any]:
+    async def _prepare_litellm_kwargs(
+        self, payload: dict[str, Any], action: PassthroughAction | None = None
+    ) -> dict[str, Any]:
         """Build LiteLLM kwargs and refuse any destination LiteLLM must not be sent to.
 
         LiteLLM sends requests through its own HTTP client rather than ``_aiohttp_post``, so
@@ -216,7 +218,15 @@ class LiteLLMProvider(BaseProvider):
             )
         kwargs = self._build_litellm_kwargs(payload)
         try:
-            _validate_response_schemas(kwargs)
+            # LiteLLM's Gemini route drops a request's `enable_json_schema_validation`.
+            _validate_response_schemas(
+                kwargs,
+                request_can_disable=action
+                not in (
+                    PassthroughAction.GEMINI_GENERATE_CONTENT,
+                    PassthroughAction.GEMINI_STREAM_GENERATE_CONTENT,
+                ),
+            )
         except MlflowException as e:
             raise HTTPException(status_code=400, detail=e.message) from None
         if not upstream_protection_enabled():
@@ -567,7 +577,7 @@ class LiteLLMProvider(BaseProvider):
         self._validate_passthrough_action(action)
 
         model_name = self.adapter_class._get_litellm_model_name(self.config)
-        kwargs = await self._prepare_litellm_kwargs(payload)
+        kwargs = await self._prepare_litellm_kwargs(payload, action)
         kwargs["model"] = model_name
 
         match action:

@@ -2,6 +2,7 @@
 Utilities for validating user inputs such as metric names and parameter names.
 """
 
+import inspect
 import ipaddress
 import json
 import logging
@@ -1577,12 +1578,21 @@ _RESPONSE_SCHEMA_KEYS = frozenset({
 _NON_RESPONSE_SCHEMA_OPTIONS = frozenset({"messages", "input", "contents", "tools"})
 
 
-def _litellm_validates_response_schemas() -> bool:
+def _litellm_validates_response_schemas(disabled_by_request: bool) -> bool:
     try:
         import litellm
     except ImportError:
         return False
-    return litellm.enable_json_schema_validation is True
+    if litellm.enable_json_schema_validation is not True:
+        return False
+    if not disabled_by_request:
+        return True
+    # Since 1.82.1, LiteLLM has a parameter that lets a request turn the global setting off.
+    try:
+        parameters = inspect.signature(litellm.completion).parameters
+    except (TypeError, ValueError):
+        return True
+    return "enable_json_schema_validation" not in parameters
 
 
 # The keyword that identifies a schema, by its `$schema`. Drafts 3 and 4 spell `$id` as `id`.
@@ -1645,17 +1655,15 @@ def _validate_local_json_schema(schema: Any, field_name: str) -> None:
     else:
         root_keyword = None
     # With an unknown or nested dialect, either keyword can be an identifier.
-    if root_keyword is None or any(not is_root for is_root, _, _ in find("$schema")):
-        ids = find("$id", "id")
-    else:
-        ids = find(root_keyword)
+    has_nested_dialect = any(not is_root for is_root, _, _ in find("$schema"))
+    ids = find("$id", "id") if root_keyword is None or has_nested_dialect else find(root_keyword)
     # Identifiers only change how references are resolved, and only matter if one is a URL.
     if not find("$ref", "$dynamicRef", "$recursiveRef") or not any(":" in i for _, _, i in ids):
         return
     for is_root, keyword, value in ids:
         if (
             not is_root
-            or keyword != root_keyword
+            or (keyword != root_keyword and (root_keyword is not None or has_nested_dialect))
             or (":" in value and not _PLAIN_JSON_SCHEMA_ID.fullmatch(value))
         ):
             raise MlflowException.invalid_parameter_value(
@@ -1667,18 +1675,28 @@ def _validate_local_json_schema(schema: Any, field_name: str) -> None:
             )
 
 
-def _validate_response_schemas(options: dict[str, Any] | None) -> None:
+def _validate_response_schemas(
+    options: dict[str, Any] | None, *, request_can_disable: bool = False
+) -> None:
     """Require the response schemas in LLM options to be self-contained if they will be used to
     validate the response. Nothing is checked when response schema validation is off.
+
+    Set ``request_can_disable`` only if LiteLLM applies a top-level
+    ``enable_json_schema_validation`` in ``options`` to the call, so that False turns off its
+    global setting.
     """
     options = {k: v for k, v in (options or {}).items() if k not in _NON_RESPONSE_SCHEMA_OPTIONS}
     schemas = list(_iter_key_values(options, _RESPONSE_SCHEMA_KEYS))
     if not schemas:
         return
-    enabled = any(
-        value is True for _, value in _iter_key_values(options, _SCHEMA_VALIDATION_OPTIONS)
+    settings = list(_iter_key_values(options, _SCHEMA_VALIDATION_OPTIONS))
+    # Nested values count too: one in `fallbacks`, even None, replaces the top-level value.
+    disabled = (
+        request_can_disable
+        and options.get("enable_json_schema_validation") is False
+        and all(v is False for k, v in settings if k == "enable_json_schema_validation")
     )
-    if enabled or _litellm_validates_response_schemas():
+    if any(v is True for _, v in settings) or _litellm_validates_response_schemas(disabled):
         for key, schema in schemas:
             _validate_local_json_schema(schema, key)
 
@@ -1812,7 +1830,7 @@ def _validate_judge_inference_params(
         )
         # Like third-party scorer kwargs, these are used as stored, so a path is never accepted.
         _validate_gateway_vertex_credentials(params, f"{field}.inference_params", allow_file=False)
-        _validate_response_schemas(params)
+        _validate_response_schemas(params, request_can_disable=True)
 
 
 def _validate_scorer_destination_options(
