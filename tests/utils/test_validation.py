@@ -1431,6 +1431,7 @@ _PROPERTIES_SCHEMA = {
         "token_exchange_endpoint": {"type": "string"},
         "wx_credentials": {"type": "object"},
         "watsonx_credentials": {"type": "object"},
+        "context_window_fallback_dict": {"type": "object"},
     },
 }
 _TOOL = {"name": "fetch", "parameters": _PROPERTIES_SCHEMA}
@@ -1463,7 +1464,16 @@ def test_scorer_options_accept_option_names_as_schema_property_names(options):
         ({**_SCHEMA_OPTIONS[0], "extra_body": {"url": "http://h/"}}, {"url"}),
         *(
             ({**_SCHEMA_OPTIONS[0], "extra_body": {key: "http://h/"}}, {key})
-            for key in ("token_exchange_endpoint", "wx_credentials", "watsonx_credentials")
+            for key in (
+                "token_exchange_endpoint",
+                "wx_credentials",
+                "watsonx_credentials",
+                "context_window_fallback_dict",
+            )
+        ),
+        (
+            {**_SCHEMA_OPTIONS[0], "context_window_fallback_dict": {"m": "big"}},
+            {"context_window_fallback_dict"},
         ),
         ({"response_format": {"api_base": "http://h/"}}, {"api_base"}),
         ([["tools", [{"base_url": "http://h/"}]], ["url", "http://h/"]], {"base_url", "url"}),

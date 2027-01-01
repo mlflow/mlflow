@@ -1540,6 +1540,7 @@ _SCHEMA_PROPERTY_KEYS = frozenset({
     "token_exchange_endpoint",
     "wx_credentials",
     "watsonx_credentials",
+    "context_window_fallback_dict",
 })
 
 
