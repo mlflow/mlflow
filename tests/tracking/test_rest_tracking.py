@@ -3078,6 +3078,60 @@ def test_query_trace_metrics(mlflow_client, store_type):
     }
 
 
+def test_import_atif_handler(mlflow_client, store_type, tmp_path):
+    experiment_id = mlflow_client.create_experiment("atif-import")
+    url = f"{mlflow_client.tracking_uri}/ajax-api/3.0/mlflow/traces/import-atif"
+    meta = {
+        "type": "meta",
+        "meta": {"schema_version": "ATIF-v2.0", "document_type": "trajectories"},
+    }
+
+    def doc(*steps_by_trajectory):
+        rows = [meta]
+        for tid, steps in steps_by_trajectory:
+            trajectory = {"agent": {"name": "claude-code"}}
+            rows.append({"type": "trajectory", "trajectory_id": tid, "trajectory": trajectory})
+            rows += [{"type": "step", "trajectory_id": tid, "step": s} for s in steps]
+        return "\n".join(json.dumps(r) for r in rows)
+
+    user = {"step_id": 1, "source": "user", "content": [{"type": "text", "text": "hi"}]}
+    agent = {"step_id": 2, "source": "agent", "content": [{"type": "text", "text": "hello"}]}
+    response = requests.post(
+        url,
+        json={
+            "experiment_id": experiment_id,
+            "content": doc(("t1", [user, agent])),
+            "tags": {"source": "ui"},
+        },
+    )
+    if store_type == "file":
+        assert response.status_code == 501
+        return
+
+    assert response.status_code == 200, response.text
+    (trace_id,) = response.json()["trace_ids"]
+    trace = mlflow_client.get_trace(trace_id)
+    assert trace.info.experiment_id == experiment_id
+    assert trace.info.tags["source"] == "ui"
+    assert trace.info.trace_metadata["mlflow.atif.trajectoryId"] == "t1"
+    assert not any(k.startswith("service.") for k in trace.info.tags)
+    assert [(s.name, s.span_type) for s in trace.data.spans] == [
+        ("claude-code", "AGENT"),
+        ("llm", "CHAT_MODEL"),
+    ]
+
+    # A bad trajectory anywhere in the document stores nothing from it.
+    bad_step = {**agent, "step_id": "not-a-number"}
+    # A path to a valid ATIF file on the server is text, not a file to read.
+    server_file = tmp_path / "server.atif.jsonl"
+    server_file.write_text(doc(("t4", [user])))
+    bad_contents = [doc(("t2", [user]), ("t3", [bad_step])), json.dumps(meta) + "\n{"]
+    for content in [*bad_contents, str(server_file), ""]:
+        response = requests.post(url, json={"experiment_id": experiment_id, "content": content})
+        assert response.status_code == 400
+    assert len(mlflow_client.search_traces(locations=[experiment_id])) == 1
+
+
 @pytest.mark.parametrize("allow_partial", [True, False])
 def test_get_trace_handler(mlflow_client, allow_partial: bool, store_type):
     if store_type == "file":
