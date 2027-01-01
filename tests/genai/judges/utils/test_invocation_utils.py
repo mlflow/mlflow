@@ -588,9 +588,10 @@ def test_scorer_validation_knows_which_judges_call_their_provider(
     error = "failed to aggregate" if call == "ensemble" else "request failed"
     with _failing_model_clients() as (mock_completion, urls), pytest.raises(Exception, match=error):
         _call_judge(model, judge, call)
-    # The ensemble's other judge calls OpenAI
-    expected_urls = [_OPENAI_URL] if call == "ensemble" else []
-    assert sorted(urls) == sorted([*expected_urls, _NATIVE_JUDGE_URLS[provider]])
+    # Count the requests to the judge's own URL: a Databricks judge can also send a usage event,
+    # and the ensemble's other judge calls OpenAI.
+    url = _NATIVE_JUDGE_URLS[provider]
+    assert urls.count(url) == (2 if call == "ensemble" and url == _OPENAI_URL else 1)
     mock_completion.assert_not_called()
     assert not _can_use_litellm(judge.model_dump())
 
