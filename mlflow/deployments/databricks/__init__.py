@@ -348,7 +348,7 @@ class DatabricksDeploymentClient(BaseDeploymentClient):
 
             yield json.loads(value)
 
-    def create_endpoint(self, name=None, config=None, route_optimized=False):
+    def create_endpoint(self, name=None, config=None, route_optimized=None):
         """
         Create a new serving endpoint with the provided name and configuration.
 
@@ -481,6 +481,8 @@ class DatabricksDeploymentClient(BaseDeploymentClient):
             for key in ("tags", "rate_limits"):
                 if tags := config.pop(key, None):
                     extras[key] = tags
+            if route_optimized is None:
+                route_optimized = False
             payload = {"name": name, "config": config, "route_optimized": route_optimized, **extras}
 
         if warnings_list:
