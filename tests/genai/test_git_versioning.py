@@ -204,6 +204,7 @@ def test_enable_git_model_versioning_custom_remote_name(tmp_git_repo: Path):
     [
         ("https://user:token@github.com/test/repo.git", "https://github.com/test/repo.git"),
         ("https://token@github.com/test/repo.git", "https://github.com/test/repo.git"),
+        ("https://user:to[ken@github.com/test/repo.git", "https://github.com/test/repo.git"),
         ("git@github.com:test/repo.git", "git@github.com:test/repo.git"),
     ],
 )

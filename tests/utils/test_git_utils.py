@@ -16,6 +16,11 @@ from mlflow.utils.git_utils import _strip_credentials_from_url
         ("ssh://git@github.com/foo/bar.git", "ssh://github.com/foo/bar.git"),
         # git:// URL form with embedded userinfo
         ("git://user:secret@host/repo.git", "git://host/repo.git"),
+        # Unencoded brackets in the password
+        ("https://user:to[ken@github.com/foo/bar.git", "https://github.com/foo/bar.git"),
+        ("https://user:to]ken@github.com/foo/bar.git", "https://github.com/foo/bar.git"),
+        # IPv6 host
+        ("https://user:token@[::1]:8080/repo.git", "https://[::1]:8080/repo.git"),
         # Preserve port
         (
             "https://user:token@host.example.com:8080/repo.git",
@@ -25,6 +30,8 @@ from mlflow.utils.git_utils import _strip_credentials_from_url
         ("https://user@host/repo.git?foo=bar#section", "https://host/repo.git?foo=bar#section"),
         # No-op: HTTPS without credentials
         ("https://github.com/foo/bar.git", "https://github.com/foo/bar.git"),
+        # No-op: "@" in the path only
+        ("https://github.com/foo/b@r.git", "https://github.com/foo/b@r.git"),
         # No-op: SSH-style scp URL (no scheme to parse)
         ("git@github.com:foo/bar.git", "git@github.com:foo/bar.git"),
         # No-op: local file path
