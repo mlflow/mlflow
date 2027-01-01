@@ -1540,8 +1540,11 @@ def _find_destination_keys(value: Any) -> set[str]:
     return set()
 
 
-def _iter_key_values(value: Any, keys: frozenset[str]) -> Iterator[tuple[str, Any]]:
-    """Yield ``(key, value)`` for every one of ``keys`` nested anywhere in ``value``.
+def _iter_key_values(
+    value: Any, keys: frozenset[str], skip: frozenset[str] = frozenset()
+) -> Iterator[tuple[str, Any]]:
+    """Yield ``(key, value)`` for every one of ``keys`` nested anywhere in ``value``, except inside
+    the values of the keys in ``skip``.
 
     Like ``_find_destination_keys``, this also reads the two-item pairs ``dict()`` accepts.
     """
@@ -1549,7 +1552,8 @@ def _iter_key_values(value: Any, keys: frozenset[str]) -> Iterator[tuple[str, An
         for key, nested in value.items():
             if key in keys:
                 yield key, nested
-            yield from _iter_key_values(nested, keys)
+            if key not in skip:
+                yield from _iter_key_values(nested, keys, skip)
     elif isinstance(value, list):
         for nested in value:
             if (
@@ -1559,7 +1563,7 @@ def _iter_key_values(value: Any, keys: frozenset[str]) -> Iterator[tuple[str, An
                 and nested[0] in keys
             ):
                 yield nested[0], nested[1]
-            yield from _iter_key_values(nested, keys)
+            yield from _iter_key_values(nested, keys, skip)
 
 
 # LiteLLM validates a response against the request's JSON schema (``post_call_processing`` in
@@ -1688,7 +1692,8 @@ def _litellm_only_streams(options: dict[str, Any]) -> bool:
         k: v for k, v in options.items() if k not in _NON_RESPONSE_SCHEMA_OPTIONS | {"stream"}
     }
     return (
-        not any(_iter_key_values(options, _NON_STREAMING_OPTIONS))
+        # A response schema can have properties with the same names as these options.
+        not any(_iter_key_values(options, _NON_STREAMING_OPTIONS, skip=_RESPONSE_SCHEMA_KEYS))
         and isinstance(tools, list)
         and all(
             isinstance(tool, dict) and tool.get("type", "function") in ("function", "custom")

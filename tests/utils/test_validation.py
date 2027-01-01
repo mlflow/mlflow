@@ -2141,6 +2141,28 @@ def test_validate_response_schemas_skips_streaming_calls(options):
         _validate_response_schemas(options)
 
 
+@pytest.mark.parametrize("name", ["stream", "complete_response", "fallbacks"])
+@pytest.mark.parametrize(
+    "make_options",
+    [
+        _json_schema_options,
+        lambda s: {"response_format": {"type": "json_object", "response_schema": s}},
+        lambda s: {"text": {"format": {"type": "json_schema", "schema": s}}},
+        lambda s: {"output_config": {"format": {"type": "json_schema", "schema": s}}},
+        lambda s: {"generationConfig": {"responseSchema": s}},
+        lambda s: {"generationConfig": {"responseJsonSchema": s}},
+    ],
+)
+def test_validate_response_schemas_skips_streaming_calls_with_properties_named_like_options(
+    name, make_options
+):
+    schema = {"type": "object", "properties": {name: _EXTERNAL_REF_SCHEMA}}
+    options = make_options(schema) | {"enable_json_schema_validation": True}
+    _validate_response_schemas(options, stream=True)
+    with pytest.raises(MlflowException, match="Invalid JSON schema in"):
+        _validate_response_schemas(options | {"extra_body": {name: None}}, stream=True)
+
+
 @pytest.mark.parametrize(
     "options",
     [
