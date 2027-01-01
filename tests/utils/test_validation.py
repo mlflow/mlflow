@@ -1876,7 +1876,13 @@ def test_validate_scorer_destination_options_can_leave_out_rejected_values(
     ],
 )
 @pytest.mark.parametrize(
-    "make_value", [lambda key: key, json.dumps, lambda key: f" \n{json.dumps(key)}\t"]
+    "make_value",
+    [
+        lambda key: key,
+        json.dumps,
+        lambda key: f" \n{json.dumps(key)}\t",
+        lambda key: json.dumps(json.dumps(key)),
+    ],
 )
 def test_validate_scorer_destination_options_rejects_json_object_api_key(make_scorer, make_value):
     # LiteLLM's SAP provider reads the hosts to call from such a key.
@@ -1888,9 +1894,13 @@ def test_validate_scorer_destination_options_rejects_json_object_api_key(make_sc
     assert "127.0.0.1" not in exc.value.message
 
 
-@pytest.mark.parametrize("api_key", ["sk-123", "", None, "123", "[]", "{not json", "[" * 100_000])
-def test_validate_scorer_destination_options_accepts_plain_api_key(api_key):
-    _validate_scorer_destination_options(_instructions_judge({"api_key": api_key}))
+@pytest.mark.parametrize("make_scorer", [_instructions_judge, _trulens_scorer])
+@pytest.mark.parametrize(
+    "api_key",
+    ["sk-123", "", None, "123", '"quoted"', '"\\"sk-123\\""', "[]", "{not json", "[" * 100_000],
+)
+def test_validate_scorer_destination_options_accepts_plain_api_key(make_scorer, api_key):
+    _validate_scorer_destination_options(make_scorer({"api_key": api_key}))
 
 
 @pytest.mark.parametrize(

@@ -1606,11 +1606,12 @@ def _validate_api_key_is_not_json_object(options: dict[str, Any] | None, source:
     names the hosts to call.
     """
     for _, value in _iter_key_values(options, frozenset({"api_key"})):
-        if isinstance(value, str):
+        # LiteLLM also reads a service key that was encoded as JSON twice.
+        while isinstance(value, str):
             try:
                 value = json.loads(value)
             except (ValueError, RecursionError):
-                continue
+                break
         if isinstance(value, dict):
             raise MlflowException.invalid_parameter_value(
                 f"{source} 'api_key' must not be a JSON object. For SAP AI Core, use a gateway "
