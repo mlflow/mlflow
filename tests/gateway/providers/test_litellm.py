@@ -2,6 +2,9 @@ import asyncio
 from unittest import mock
 
 import pytest
+import pytest_asyncio
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 from fastapi import HTTPException
 from pydantic import ValidationError
 
@@ -1178,6 +1181,69 @@ async def test_chat_reaches_public_api_base_when_upstream_protection_is_on(prote
         await provider.chat(chat.RequestPayload(**payload))
 
     assert mock_completion.call_args[1]["api_base"] == "https://custom-api.example.com"
+
+
+@pytest_asyncio.fixture
+async def redirecting_upstream():
+    # Answers model calls with a redirect to another host name for the same server.
+    hits = []
+
+    async def handler(request):
+        hits.append(request.path)
+        if request.path.startswith("/v1"):
+            raise web.HTTPTemporaryRedirect(f"http://127.0.0.1:{request.url.port}/internal")
+        return web.json_response({})
+
+    app = web.Application()
+    app.router.add_route("*", "/{tail:.*}", handler)
+    server = TestServer(app, host="127.0.0.1")
+    await server.start_server()
+    server.hits = hits
+    try:
+        yield server
+    finally:
+        await server.close()
+
+
+@pytest.mark.parametrize("litellm_provider", ["custom_openai", "hosted_vllm", "aiohttp_openai"])
+@pytest.mark.asyncio
+async def test_chat_does_not_follow_upstream_redirects_when_upstream_protection_is_on(
+    protected_request, redirecting_upstream, litellm_provider
+):
+    config = chat_config_with_api_base()
+    config["model"]["config"]["litellm_provider"] = litellm_provider
+    config["model"]["config"]["litellm_auth_config"]["api_base"] = (
+        f"http://localhost:{redirecting_upstream.port}/v1"
+    )
+    getaddrinfo = mock.AsyncMock(return_value=_addrinfo("8.8.8.8"))
+    with mock.patch("mlflow.gateway.ssrf._getaddrinfo", getaddrinfo):
+        provider = LiteLLMProvider(EndpointConfig(**config))
+        payload = {"messages": [{"role": "user", "content": TEST_MESSAGE}]}
+        with pytest.raises(Exception, match="HTTP 307 redirect, which is not followed"):
+            await provider.chat(chat.RequestPayload(**payload))
+
+    getaddrinfo.assert_awaited_once_with("localhost")
+    assert redirecting_upstream.hits == ["/v1/chat/completions"]
+
+
+@pytest.mark.asyncio
+async def test_embeddings_do_not_follow_upstream_redirects_when_upstream_protection_is_on(
+    protected_request, redirecting_upstream
+):
+    config = chat_config_with_api_base()
+    config["endpoint_type"] = "llm/v1/embeddings"
+    config["model"]["config"]["litellm_provider"] = "openai"
+    config["model"]["config"]["litellm_auth_config"]["api_base"] = (
+        f"http://localhost:{redirecting_upstream.port}/v1"
+    )
+    getaddrinfo = mock.AsyncMock(return_value=_addrinfo("8.8.8.8"))
+    with mock.patch("mlflow.gateway.ssrf._getaddrinfo", getaddrinfo):
+        provider = LiteLLMProvider(EndpointConfig(**config))
+        with pytest.raises(Exception, match="HTTP 307 redirect, which is not followed"):
+            await provider.embeddings(embeddings.RequestPayload(input="hello"))
+
+    getaddrinfo.assert_awaited_once_with("localhost")
+    assert redirecting_upstream.hits == ["/v1/embeddings"]
 
 
 @pytest.mark.asyncio

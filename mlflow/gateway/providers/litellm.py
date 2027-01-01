@@ -197,14 +197,16 @@ class LiteLLMProvider(BaseProvider):
           hosts from, so those are rejected whatever the secret holds.
         - When upstream protection is on, the stored configuration may choose the upstream
           only through ``api_base`` (``base_url`` is folded in, since litellm prefers it),
-          which is resolved and checked. The remaining destination keys are refused because
-          only ``api_base`` is validated on write.
+          which is resolved and checked, and redirects from its host are refused for the
+          rest of the request. The remaining destination keys are refused because only
+          ``api_base`` is validated on write.
         """
         from fastapi import HTTPException
 
         from mlflow.gateway.ssrf import (
             GatewaySSRFProtectionError,
             assert_public_upstream_host,
+            refuse_upstream_redirects,
             upstream_protection_enabled,
         )
 
@@ -259,6 +261,7 @@ class LiteLLMProvider(BaseProvider):
                 await assert_public_upstream_host(api_base)
             except GatewaySSRFProtectionError as e:
                 raise HTTPException(status_code=502, detail=str(e)) from e
+            refuse_upstream_redirects(api_base)
         return kwargs
 
     async def _chat(self, payload: chat.RequestPayload) -> chat.ResponsePayload:
