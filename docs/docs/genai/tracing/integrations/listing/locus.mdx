@@ -94,10 +94,11 @@ Open the MLflow UI at `http://localhost:5000` and go to the **Traces** tab of th
 - Start `mlflow server` with a SQL-based backend store. The default SQLite store works.
 - Set the `TracerProvider` before you construct the agent.
 - MLflow accepts OTLP over HTTP only. Use the `opentelemetry.exporter.otlp.proto.http` exporter, not gRPC.
+- An existing ratio-based OpenTelemetry sampler may drop traces. For a local smoke test, set `OTEL_TRACES_SAMPLER=always_on` before you create the `TracerProvider`.
 
 **Chat spans show no prompt or completion text**
 
-Locus does not record prompt or completion text on spans. The chat spans carry the model, token usage and latency.
+By default, Locus does not record prompt or completion text on individual chat spans. They carry the model, token usage and latency.
 
 **Tool spans show no inputs or outputs**
 
