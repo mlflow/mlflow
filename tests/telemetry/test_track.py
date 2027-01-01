@@ -1,4 +1,5 @@
 import time
+import weakref
 from asyncio import CancelledError as AsyncCancelledError
 from concurrent.futures import CancelledError as FutureCancelledError
 from unittest import mock
@@ -6,6 +7,8 @@ from unittest import mock
 import pytest
 
 from mlflow.environment_variables import MLFLOW_DISABLE_TELEMETRY
+from mlflow.exceptions import MlflowException
+from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST
 from mlflow.telemetry.client import (
     TelemetryClient,
     _fetch_server_info,
@@ -26,6 +29,21 @@ from mlflow.version import VERSION
 
 class TestEvent(Event):
     name = "test_event"
+
+
+class ResultParsingEvent(Event):
+    name = "result_parsing_event"
+
+    @classmethod
+    def parse_result(cls, result):
+        # Like genai_evaluate, this can't handle the missing result of a failed call.
+        _, telemetry_data = result
+        return telemetry_data
+
+
+class DatabricksOnlyEvent(Event):
+    name = "databricks_only_event"
+    databricks_only = True
 
 
 def test_record_usage_event(mock_requests, mock_telemetry_client: TelemetryClient):
@@ -446,3 +464,130 @@ def test_is_telemetry_disabled_for_event():
             mock_set_telemetry_client.assert_called_once_with(None)
         # clean up
         client._clean_up()
+
+
+def test_record_usage_event_keeps_failure_when_result_parsing_needs_a_result(
+    mock_requests, mock_telemetry_client
+):
+    @record_usage_event(ResultParsingEvent)
+    def succeed_func():
+        return None, {"count": 1}
+
+    @record_usage_event(ResultParsingEvent)
+    def fail_func():
+        raise ValueError("test")
+
+    with mock.patch(
+        "mlflow.telemetry.track.get_telemetry_client", return_value=mock_telemetry_client
+    ):
+        succeed_func()
+        with pytest.raises(ValueError, match="test"):
+            fail_func()
+
+    mock_telemetry_client.flush()
+    records = [
+        record["data"]
+        for record in mock_requests
+        if record["data"]["event_name"] == ResultParsingEvent.name
+    ]
+    assert [(r["status"], r["params"]) for r in records] == [
+        (Status.SUCCESS.value, '{"count": 1}'),
+        (Status.FAILURE.value, None),
+    ]
+
+
+@pytest.fixture
+def forwarding_to_databricks():
+    with mock.patch("mlflow.telemetry.track._is_forwarding_to_databricks", return_value=True):
+        yield
+
+
+def test_record_usage_event_classifies_failures(mock_telemetry_client, forwarding_to_databricks):
+    @record_usage_event(DatabricksOnlyEvent)
+    def succeed_func():
+        return True
+
+    @record_usage_event(DatabricksOnlyEvent)
+    def fail_func():
+        raise MlflowException("not found", error_code=RESOURCE_DOES_NOT_EXIST)
+
+    with (
+        mock.patch(
+            "mlflow.telemetry.track.get_telemetry_client", return_value=mock_telemetry_client
+        ),
+        mock.patch.object(mock_telemetry_client, "add_record") as add_record,
+    ):
+        succeed_func()
+        with pytest.raises(MlflowException, match="not found"):
+            fail_func()
+
+    succeed_record, fail_record = (call.args[0] for call in add_record.call_args_list)
+    assert succeed_record.databricks_only
+    assert succeed_record.error_info is None
+    assert fail_record.databricks_only
+    assert fail_record.error_info == {
+        "exception_type": "MLFLOW_EXCEPTION",
+        "error_code": "RESOURCE_DOES_NOT_EXIST",
+        "sqlstate": "KAM00",
+        "error_class": "RESOURCE_NOT_FOUND",
+    }
+
+
+def test_record_event_sets_databricks_only(mock_telemetry_client, forwarding_to_databricks):
+    with (
+        mock.patch(
+            "mlflow.telemetry.track.get_telemetry_client", return_value=mock_telemetry_client
+        ),
+        mock.patch.object(mock_telemetry_client, "add_record") as add_record,
+    ):
+        _record_event(DatabricksOnlyEvent, {})
+        _record_event(TestEvent, {})
+
+    assert [call.args[0].databricks_only for call in add_record.call_args_list] == [True, False]
+
+
+@pytest.mark.parametrize(
+    ("tracking_uri", "recorded"), [("databricks", True), ("sqlite:///x.db", False)]
+)
+def test_databricks_only_events_are_only_recorded_when_forwarding(
+    tracking_uri, recorded, mock_telemetry_client
+):
+    @record_usage_event(DatabricksOnlyEvent)
+    def tracked_func():
+        return True
+
+    with (
+        _use_tracking_uri(tracking_uri),
+        mock.patch(
+            "mlflow.telemetry.track.get_telemetry_client", return_value=mock_telemetry_client
+        ),
+        mock.patch.object(mock_telemetry_client, "add_record") as add_record,
+    ):
+        tracked_func()
+        _record_event(DatabricksOnlyEvent, {})
+
+    assert add_record.call_count == (2 if recorded else 0)
+
+
+def test_record_usage_event_releases_the_failed_call_frame(mock_telemetry_client):
+    class Payload:
+        pass
+
+    payload_ref = None
+
+    @record_usage_event(TestEvent)
+    def fail_func():
+        nonlocal payload_ref
+        payload = Payload()
+        payload_ref = weakref.ref(payload)
+        raise ValueError("test")
+
+    with mock.patch(
+        "mlflow.telemetry.track.get_telemetry_client", return_value=mock_telemetry_client
+    ):
+        try:
+            fail_func()
+        except ValueError:
+            pass
+
+    assert payload_ref() is None

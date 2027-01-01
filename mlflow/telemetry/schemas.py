@@ -27,6 +27,9 @@ class Record:
     installation_id: str | None = None
     session_id: str | None = None
     server_installation_id: str | None = None
+    # Only sent when forwarding to a Databricks workspace, so `to_dict` leaves them out.
+    error_info: dict[str, str] | None = None
+    databricks_only: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         result = {

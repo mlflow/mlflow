@@ -1,9 +1,13 @@
+import inspect
+from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 from unittest.mock import Mock
 
 import pandas as pd
 import pytest
 
+import mlflow
 from mlflow.entities.evaluation_dataset import DatasetGranularity, EvaluationDataset
 from mlflow.entities.gateway_budget_policy import (
     BudgetAction,
@@ -42,6 +46,7 @@ from mlflow.telemetry.events import (
     GatewayUpdateEndpointEvent,
     GatewayUpdateGuardrailEvent,
     GenAIEvaluateEvent,
+    LoadModelEvent,
     LogAssessmentEvent,
     LogModelEvent,
     MakeJudgeEvent,
@@ -53,6 +58,7 @@ from mlflow.telemetry.events import (
     PromptOptimizationEvent,
     RegisterModelEvent,
     SimulateConversationEvent,
+    SparkUdfEvent,
     StartTraceEvent,
     TraceAttachmentsEvent,
     UpdateIssueEvent,
@@ -214,6 +220,112 @@ def test_log_model_parse_params(arguments, expected_params):
 def test_register_model_parse_params(arguments, expected_params):
     assert RegisterModelEvent.name == "register_model"
     assert RegisterModelEvent.parse(arguments) == expected_params
+
+
+@pytest.mark.parametrize(
+    ("model_uri", "registry_uri", "expected_params"),
+    [
+        (
+            "runs:/abc123/model",
+            "databricks-uc",
+            {"model_uri_scheme": "runs", "registry_type": "none"},
+        ),
+        (
+            Path("/tmp/model"),
+            "databricks-uc",
+            {"model_uri_scheme": "local", "registry_type": "none"},
+        ),
+        (
+            "C:\\models\\model",
+            "databricks-uc",
+            {"model_uri_scheme": "local", "registry_type": "none"},
+        ),
+        (
+            "customscheme://x/model",
+            "databricks",
+            {"model_uri_scheme": "other", "registry_type": "none"},
+        ),
+        (
+            "models:/catalog.schema.model/1",
+            "databricks-uc",
+            {"model_uri_scheme": "models", "registry_type": "unity_catalog"},
+        ),
+        (
+            "models:/model/1",
+            "uc:http://localhost:8080",
+            {"model_uri_scheme": "models", "registry_type": "unity_catalog"},
+        ),
+        (
+            "models:/model/1",
+            "databricks",
+            {"model_uri_scheme": "models", "registry_type": "workspace"},
+        ),
+        (
+            "models:/model/1",
+            "sqlite:///registry.db",
+            {"model_uri_scheme": "models", "registry_type": "oss"},
+        ),
+    ],
+)
+def test_load_model_parse_params(model_uri, registry_uri, expected_params):
+    with mock.patch(
+        "mlflow.tracking._model_registry.utils.get_registry_uri", return_value=registry_uri
+    ):
+        assert LoadModelEvent.parse({"model_uri": model_uri}) == expected_params
+
+
+@pytest.mark.parametrize(
+    ("loader_module", "expected_flavor"),
+    [
+        ("mlflow.sklearn", "sklearn"),
+        ("mlflow.pyfunc.model", "pyfunc"),
+        ("my_package.loader", "other"),
+        (None, None),
+    ],
+)
+def test_load_model_parse_result(loader_module, expected_flavor):
+    result = SimpleNamespace(loader_module=loader_module)
+    assert LoadModelEvent.parse_result(result) == {"flavor": expected_flavor}
+
+
+@pytest.mark.parametrize(
+    ("arguments", "expected_params"),
+    [
+        ({}, {"result_type_kind": "inferred", "env_manager": "local"}),
+        (
+            {"result_type": "double", "env_manager": "conda"},
+            {"result_type_kind": "primitive", "env_manager": "conda"},
+        ),
+        (
+            {"result_type": "decimal(10, 2)"},
+            {"result_type_kind": "primitive", "env_manager": "local"},
+        ),
+        ({"result_type": "array<double>"}, {"result_type_kind": "array", "env_manager": "local"}),
+        ({"result_type": "STRUCT<a: INT>"}, {"result_type_kind": "struct", "env_manager": "local"}),
+        (
+            {"result_type": "a int, b string"},
+            {"result_type_kind": "struct", "env_manager": "local"},
+        ),
+        ({"result_type": "a:int"}, {"result_type_kind": "struct", "env_manager": "local"}),
+        ({"result_type": "ARRAY <DOUBLE>"}, {"result_type_kind": "array", "env_manager": "local"}),
+        ({"result_type": "map<string, int>"}, {"result_type_kind": "map", "env_manager": "local"}),
+        (
+            {"result_type": type("ArrayType", (), {})()},
+            {"result_type_kind": "array", "env_manager": "local"},
+        ),
+        (
+            {"result_type": type("DoubleType", (), {})()},
+            {"result_type_kind": "primitive", "env_manager": "local"},
+        ),
+        (
+            {"prebuilt_env_uri": "dbfs:/env.tar.gz", "env_manager": None},
+            {"result_type_kind": "inferred", "env_manager": "virtualenv"},
+        ),
+        ({"env_manager": "made_up"}, {"result_type_kind": "inferred", "env_manager": "other"}),
+    ],
+)
+def test_spark_udf_parse_params(arguments, expected_params):
+    assert SparkUdfEvent.parse(arguments) == expected_params
 
 
 def test_event_name():
@@ -1181,3 +1293,30 @@ def test_mcp_registry_register_server_from_url_parse_params(arguments, expected_
 def test_mcp_registry_create_access_endpoint_parse_params(arguments, expected_params):
     assert McpRegistryCreateAccessEndpointEvent.name == "mcp_registry_create_access_endpoint"
     assert McpRegistryCreateAccessEndpointEvent.parse(arguments) == expected_params
+
+
+def test_load_model_and_spark_udf_are_databricks_only():
+    assert LoadModelEvent.name == "load_model"
+    assert LoadModelEvent.databricks_only
+    assert SparkUdfEvent.name == "spark_udf"
+    assert SparkUdfEvent.databricks_only
+
+
+def test_spark_udf_parse_uses_spark_udf_parameter_names():
+    bound = inspect.signature(mlflow.pyfunc.spark_udf).bind(
+        None, "runs:/abc/model", result_type="array<double>", env_manager="uv"
+    )
+    bound.apply_defaults()
+    assert SparkUdfEvent.parse(dict(bound.arguments)) == {
+        "result_type_kind": "array",
+        "env_manager": "uv",
+    }
+
+
+def test_load_model_parse_uses_load_model_parameter_names():
+    bound = inspect.signature(mlflow.pyfunc.load_model).bind("runs:/abc/model")
+    bound.apply_defaults()
+    assert LoadModelEvent.parse(dict(bound.arguments)) == {
+        "model_uri_scheme": "runs",
+        "registry_type": "none",
+    }

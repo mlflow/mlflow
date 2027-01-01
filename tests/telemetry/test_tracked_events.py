@@ -34,6 +34,7 @@ from mlflow.entities.gateway_endpoint import GatewayModelLinkageType
 from mlflow.entities.gateway_guardrail import GuardrailAction, GuardrailStage
 from mlflow.entities.trace import Trace
 from mlflow.entities.webhook import WebhookAction, WebhookEntity, WebhookEvent
+from mlflow.exceptions import MlflowException
 from mlflow.gateway.cli import start
 from mlflow.gateway.constants import MLFLOW_GATEWAY_CALLER_HEADER
 from mlflow.gateway.schemas import chat
@@ -119,6 +120,7 @@ from mlflow.telemetry.events import (
     TrackingServerStartEvent,
     UpdateIssueEvent,
 )
+from mlflow.telemetry.schemas import Status
 from mlflow.tracing.distributed import (
     get_tracing_context_headers_for_http_request,
     set_tracing_context_from_http_request_headers,
@@ -378,6 +380,53 @@ def test_register_model(mock_requests, mlflow_client, mock_telemetry_client: Tel
         "register_model",
         {"env_pack": None, "source_scheme": "models"},
     )
+
+
+def test_load_model(mock_requests, mock_telemetry_client: TelemetryClient, tmp_path):
+    mlflow.pyfunc.save_model(tmp_path / "model", python_model=TestModel())
+
+    with (
+        mock.patch("mlflow.telemetry.track._is_forwarding_to_databricks", return_value=True),
+        mock.patch.object(
+            mock_telemetry_client, "add_record", wraps=mock_telemetry_client.add_record
+        ) as add_record,
+    ):
+        mlflow.pyfunc.load_model(tmp_path / "model")
+
+    (record,) = [
+        call.args[0]
+        for call in add_record.call_args_list
+        if call.args[0].event_name == "load_model"
+    ]
+    assert record.status == Status.SUCCESS
+    assert record.databricks_only
+    assert record.params == {
+        "model_uri_scheme": "local",
+        "registry_type": "none",
+        "flavor": "pyfunc",
+    }
+    # The event is only forwarded to Databricks, never sent to the telemetry collector.
+    mock_telemetry_client.flush()
+    assert "load_model" not in [r["data"]["event_name"] for r in mock_requests]
+
+
+def test_load_model_failure(mock_telemetry_client: TelemetryClient, tmp_path):
+    with (
+        mock.patch("mlflow.telemetry.track._is_forwarding_to_databricks", return_value=True),
+        mock.patch.object(mock_telemetry_client, "add_record") as add_record,
+        pytest.raises(MlflowException, match="No such artifact"),
+    ):
+        mlflow.pyfunc.load_model(str(tmp_path / "missing"))
+
+    (record,) = [
+        call.args[0]
+        for call in add_record.call_args_list
+        if call.args[0].event_name == "load_model"
+    ]
+    assert record.status == Status.FAILURE
+    assert record.params == {"model_uri_scheme": "local", "registry_type": "none"}
+    assert record.error_info["exception_type"] == "MLFLOW_EXCEPTION"
+    assert "missing" not in str(record.error_info)
 
 
 def test_start_trace(mock_requests, mlflow_client, mock_telemetry_client: TelemetryClient):

@@ -1,4 +1,5 @@
 import inspect
+import re
 import sys
 from collections import Counter
 from enum import Enum
@@ -26,7 +27,13 @@ from mlflow.telemetry.issue_detection_utils import (
     get_issue_detection_trigger,
     normalize_issue_categories,
 )
+from mlflow.utils import env_manager as _EnvManager
 from mlflow.utils.skill_uris import parse_skill_uri
+from mlflow.utils.uri import (
+    is_databricks_unity_catalog_uri,
+    is_databricks_uri,
+    is_oss_unity_catalog_uri,
+)
 
 if TYPE_CHECKING:
     from mlflow.genai.scorers.base import Scorer
@@ -68,6 +75,15 @@ _KNOWN_MODEL_URI_SCHEMES = {
     "https",
     "mlflow-artifacts",
 }
+
+
+def _bound_model_uri_scheme(model_uri: Any) -> str:
+    # urlparse handles both `scheme:/path` (e.g. dbfs:/, runs:/) and `scheme://host/path`.
+    scheme = urlparse(str(model_uri or "")).scheme
+    # A one-letter scheme is a Windows drive letter, as in "C:\\models\\model".
+    if not scheme or len(scheme) == 1:
+        return "local"
+    return scheme if scheme in _KNOWN_MODEL_URI_SCHEMES else "other"
 
 
 def _get_scorer_class_name_for_tracking(scorer: "Scorer") -> str:
@@ -121,6 +137,9 @@ def _get_scorer_class_name_for_tracking(scorer: "Scorer") -> str:
 
 class Event:
     name: str
+    # Events that are only forwarded to a Databricks workspace, never to the MLflow
+    # telemetry collector.
+    databricks_only: bool = False
 
     @classmethod
     def parse(cls, arguments: dict[str, Any]) -> dict[str, Any] | None:
@@ -333,14 +352,84 @@ class RegisterModelEvent(Event):
             kind = env_pack if isinstance(env_pack, str) else getattr(env_pack, "name", None)
             env_pack_kind = kind if kind in get_args(EnvPackType) else "other"
 
-        # urlparse handles both `scheme:/path` (e.g. dbfs:/, runs:/) and `scheme://host/path`.
-        scheme = urlparse(arguments.get("model_uri") or "").scheme
-        if not scheme:
-            source_scheme = "local"
-        else:
-            source_scheme = scheme if scheme in _KNOWN_MODEL_URI_SCHEMES else "other"
+        return {
+            "env_pack": env_pack_kind,
+            "source_scheme": _bound_model_uri_scheme(arguments.get("model_uri")),
+        }
 
-        return {"env_pack": env_pack_kind, "source_scheme": source_scheme}
+
+class LoadModelEvent(Event):
+    name: str = "load_model"
+    databricks_only: bool = True
+
+    @classmethod
+    def parse(cls, arguments: dict[str, Any]) -> dict[str, Any] | None:
+        model_uri_scheme = _bound_model_uri_scheme(arguments.get("model_uri"))
+        return {
+            "model_uri_scheme": model_uri_scheme,
+            "registry_type": _get_registry_type() if model_uri_scheme == "models" else "none",
+        }
+
+    @classmethod
+    def parse_result(cls, result: Any) -> dict[str, Any] | None:
+        return {"flavor": _bound_flavor(result.loader_module)}
+
+
+def _get_registry_type() -> str:
+    # Lazy import to avoid an events -> tracking -> entities -> events import cycle.
+    from mlflow.tracking._model_registry.utils import get_registry_uri
+
+    registry_uri = get_registry_uri()
+    if is_databricks_unity_catalog_uri(registry_uri) or is_oss_unity_catalog_uri(registry_uri):
+        return "unity_catalog"
+    if is_databricks_uri(registry_uri):
+        return "workspace"
+    return "oss"
+
+
+class SparkUdfEvent(Event):
+    name: str = "spark_udf"
+    databricks_only: bool = True
+
+    @classmethod
+    def parse(cls, arguments: dict[str, Any]) -> dict[str, Any] | None:
+        # Mirrors how `spark_udf` resolves the environment manager.
+        if arguments.get("prebuilt_env_uri"):
+            env_manager = _EnvManager.VIRTUALENV
+        else:
+            env_manager = arguments.get("env_manager") or _EnvManager.LOCAL
+        known_env_managers = (
+            _EnvManager.LOCAL,
+            _EnvManager.CONDA,
+            _EnvManager.VIRTUALENV,
+            _EnvManager.UV,
+        )
+        return {
+            "result_type_kind": _get_result_type_kind(arguments.get("result_type")),
+            "env_manager": env_manager if env_manager in known_env_managers else "other",
+        }
+
+
+def _get_result_type_kind(result_type: Any) -> str:
+    if result_type is None:
+        return "inferred"
+    if isinstance(result_type, str):
+        # Drop parameters such as the precision in "decimal(10, 2)" before looking at the type.
+        type_string = re.sub(r"\(.*?\)", "", result_type).strip().lower()
+        if match := re.match(r"(array|struct|map)\s*<", type_string):
+            return match.group(1)
+        # A DDL schema such as "a int, b string" or "a:int" describes a struct.
+        return "struct" if re.search(r"[\s:]", type_string) else "primitive"
+    # Match on class names so that recording the event doesn't import pyspark.
+    match type(result_type).__name__:
+        case "ArrayType":
+            return "array"
+        case "StructType":
+            return "struct"
+        case "MapType":
+            return "map"
+        case _:
+            return "primitive"
 
 
 class EnvPackEvent(Event):

@@ -7,10 +7,10 @@ from concurrent.futures import CancelledError as FutureCancelledError
 from typing import Any, Callable, ParamSpec, TypeVar
 
 from mlflow.environment_variables import MLFLOW_EXPERIMENT_ID
-from mlflow.telemetry.client import get_telemetry_client
+from mlflow.telemetry.client import _is_forwarding_to_databricks, get_telemetry_client
 from mlflow.telemetry.events import Event
 from mlflow.telemetry.schemas import Record, Status
-from mlflow.telemetry.utils import _log_error, is_telemetry_disabled
+from mlflow.telemetry.utils import _get_error_info, _log_error, is_telemetry_disabled
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -27,6 +27,7 @@ def record_usage_event(event: type[Event]) -> Callable[[Callable[P, R]], Callabl
 
             status = Status.SUCCESS
             result = None
+            error = None
             start_time = time.time()
             try:
                 result = func(*args, **kwargs)
@@ -36,15 +37,21 @@ def record_usage_event(event: type[Event]) -> Callable[[Callable[P, R]], Callabl
                 # accepting the cancellation instead of this worker.
                 status = Status.CANCELED
                 raise
-            except BaseException:
+            except BaseException as e:
                 status = Status.FAILURE
+                error = e
                 raise
             finally:
                 try:
                     duration_ms = int((time.time() - start_time) * 1000)
-                    _add_telemetry_record(func, args, kwargs, status, duration_ms, event, result)
+                    _add_telemetry_record(
+                        func, args, kwargs, status, duration_ms, event, result, error
+                    )
                 except Exception as e:
                     _log_error(f"Failed to record telemetry event {event.name}: {e}")
+                # Break the exception -> traceback -> frame cycle so the failed call's
+                # locals can be freed right away.
+                error = None
 
         return wrapper
 
@@ -59,8 +66,11 @@ def _add_telemetry_record(
     duration_ms: int,
     event: type[Event],
     result: Any,
+    error: BaseException | None = None,
 ) -> None:
     try:
+        if event.databricks_only and not _is_forwarding_to_databricks():
+            return
         if client := get_telemetry_client():
             signature = inspect.signature(func)
             bound_args = signature.bind(*args, **kwargs)
@@ -69,7 +79,13 @@ def _add_telemetry_record(
             arguments = dict(bound_args.arguments)
             record_params = event.parse(arguments) or {}
             if hasattr(event, "parse_result"):
-                record_params.update(event.parse_result(result))
+                try:
+                    record_params.update(event.parse_result(result) or {})
+                except Exception:
+                    # A failed or canceled call has no result. Keep its record even if the
+                    # event can't parse a missing result.
+                    if status == Status.SUCCESS:
+                        raise
             if experiment_id := MLFLOW_EXPERIMENT_ID.get():
                 record_params["mlflow_experiment_id"] = experiment_id
             record = Record(
@@ -78,6 +94,8 @@ def _add_telemetry_record(
                 params=record_params or None,
                 status=status,
                 duration_ms=duration_ms,
+                error_info=_get_error_info(error) if error is not None else None,
+                databricks_only=event.databricks_only,
             )
             client.add_record(record)
     except Exception as e:
@@ -96,6 +114,8 @@ def _record_event(
     try:
         if _is_telemetry_disabled_for_event(event):
             return
+        if event.databricks_only and not _is_forwarding_to_databricks():
+            return
 
         if client := get_telemetry_client():
             record_params = params.copy()
@@ -110,6 +130,7 @@ def _record_event(
                     if status is not None
                     else (Status.SUCCESS if success else Status.FAILURE),
                     duration_ms=duration_ms,
+                    databricks_only=event.databricks_only,
                 )
             )
     except Exception as e:

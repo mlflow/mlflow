@@ -508,6 +508,8 @@ try:
     IS_RESPONSES_AGENT_AVAILABLE = True
 except ImportError:
     IS_RESPONSES_AGENT_AVAILABLE = False
+from mlflow.telemetry.events import LoadModelEvent, SparkUdfEvent
+from mlflow.telemetry.track import record_usage_event
 from mlflow.tracing.provider import trace_disabled
 from mlflow.tracing.utils import _try_get_prediction_context
 from mlflow.tracking._model_registry import DEFAULT_AWAIT_MAX_SLEEP_SECONDS
@@ -1090,6 +1092,7 @@ _PYFUNC_MODEL_LOADING_DISALLOWED_MESSAGE = (
 )
 
 
+@record_usage_event(LoadModelEvent)
 @trace_disabled  # Suppress traces while loading model
 def load_model(
     model_uri: str,
@@ -2081,6 +2084,7 @@ def build_model_env(model_uri, save_path, env_manager=_EnvManager.VIRTUALENV):
             os.remove(tmp_archive_path)
 
 
+@record_usage_event(SparkUdfEvent)
 def spark_udf(
     spark,
     model_uri,
@@ -2788,11 +2792,17 @@ e.g., struct<a:int, b:array<int>>.
                         # Use pid to avoid conflict when multiple spark UDF tasks
                         str(os.getpid()),
                     )
-                    try:
-                        loaded_model = mlflow.pyfunc.load_model(
-                            model_path, model_config=model_config
-                        )
-                    except Exception:
+                    loaded_model = None
+                    # Check for a cached copy first, so that a worker's first load isn't
+                    # reported as a failed `load_model` call.
+                    if os.path.exists(os.path.join(model_path, MLMODEL_FILE_NAME)):
+                        try:
+                            loaded_model = mlflow.pyfunc.load_model(
+                                model_path, model_config=model_config
+                            )
+                        except Exception:
+                            pass
+                    if loaded_model is None:
                         os.makedirs(model_path, exist_ok=True)
                         loaded_model = mlflow.pyfunc.load_model(
                             model_uri, dst_path=model_path, model_config=model_config

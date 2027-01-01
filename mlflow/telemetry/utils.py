@@ -1,6 +1,7 @@
 import logging
 import os
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,8 @@ from mlflow.environment_variables import (
     _MLFLOW_TESTING_TELEMETRY,
     MLFLOW_DISABLE_TELEMETRY,
 )
+from mlflow.error_classification import ErrorClass, SqlState
+from mlflow.exceptions import MlflowException
 from mlflow.telemetry.constant import (
     CONFIG_STAGING_URL,
     CONFIG_URL,
@@ -205,3 +208,112 @@ def fetch_ui_telemetry_config() -> dict[str, Any]:
     except Exception as e:
         _log_error(f"Failed to fetch UI telemetry config: {e}")
         return FALLBACK_UI_CONFIG
+
+
+# Exception classes reported by name when a tracked call fails: (defining package, class
+# name, reported value). The nearest listed class in the exception's MRO is reported, and
+# anything else is reported as "OTHER". Matching on names avoids importing these packages.
+_EXCEPTION_TYPES: tuple[tuple[str, str, str], ...] = (
+    ("mlflow", "MlflowException", "MLFLOW_EXCEPTION"),
+    ("mlflow", "RestException", "MLFLOW_REST_EXCEPTION"),
+    ("databricks.sdk", "DatabricksError", "DATABRICKS_SDK_DATABRICKS_ERROR"),
+    ("databricks.sdk", "PermissionDenied", "DATABRICKS_SDK_PERMISSION_DENIED"),
+    ("databricks.sdk", "NotFound", "DATABRICKS_SDK_NOT_FOUND"),
+    ("databricks.sdk", "Unauthenticated", "DATABRICKS_SDK_UNAUTHENTICATED"),
+    ("databricks.sdk", "ResourceDoesNotExist", "DATABRICKS_SDK_RESOURCE_DOES_NOT_EXIST"),
+    ("databricks.sdk", "TooManyRequests", "DATABRICKS_SDK_TOO_MANY_REQUESTS"),
+    ("botocore", "ClientError", "BOTOCORE_CLIENT_ERROR"),
+    ("azure.core", "HttpResponseError", "AZURE_CORE_HTTP_RESPONSE_ERROR"),
+    ("google.api_core", "Forbidden", "GOOGLE_API_CORE_FORBIDDEN"),
+    ("requests", "ConnectionError", "REQUESTS_CONNECTION_ERROR"),
+    ("requests", "Timeout", "REQUESTS_TIMEOUT"),
+    ("requests", "HTTPError", "REQUESTS_HTTP_ERROR"),
+    ("http.client", "IncompleteRead", "HTTP_CLIENT_INCOMPLETE_READ"),
+    ("packaging", "InvalidVersion", "PACKAGING_INVALID_VERSION"),
+    ("py4j", "Py4JJavaError", "PY4J_JAVA_ERROR"),
+    ("pyspark", "PySparkException", "PYSPARK_EXCEPTION"),
+    ("builtins", "ValueError", "VALUE_ERROR"),
+    ("builtins", "TypeError", "TYPE_ERROR"),
+    ("builtins", "KeyError", "KEY_ERROR"),
+    ("builtins", "AttributeError", "ATTRIBUTE_ERROR"),
+    ("builtins", "RuntimeError", "RUNTIME_ERROR"),
+    ("builtins", "MemoryError", "MEMORY_ERROR"),
+    ("builtins", "OSError", "OS_ERROR"),
+    ("builtins", "PermissionError", "PERMISSION_ERROR"),
+    ("builtins", "FileNotFoundError", "FILE_NOT_FOUND_ERROR"),
+    ("builtins", "TimeoutError", "TIMEOUT_ERROR"),
+    ("builtins", "ConnectionError", "CONNECTION_ERROR"),
+    ("builtins", "ImportError", "IMPORT_ERROR"),
+    ("builtins", "ModuleNotFoundError", "MODULE_NOT_FOUND_ERROR"),
+    ("builtins", "NotImplementedError", "NOT_IMPLEMENTED_ERROR"),
+    ("builtins", "AssertionError", "ASSERTION_ERROR"),
+    ("builtins", "IndexError", "INDEX_ERROR"),
+)
+
+
+_KNOWN_SQLSTATES = frozenset(state.value for state in SqlState)
+_KNOWN_ERROR_CLASSES = frozenset(error_class.value for error_class in ErrorClass)
+
+
+def _get_exception_type(error: BaseException) -> str:
+    for cls in type(error).__mro__:
+        module = cls.__module__
+        for package, name, value in _EXCEPTION_TYPES:
+            if cls.__name__ == name and (module == package or module.startswith(f"{package}.")):
+                return value
+    return "OTHER"
+
+
+def _get_error_info(error: BaseException) -> dict[str, str]:
+    """
+    Classify a failure without recording its message or traceback.
+    """
+    info = {"exception_type": _get_exception_type(error)}
+    if isinstance(error, MlflowException):
+        info["error_code"] = error.error_code
+        # A `RestException` copies these from the server's response, so only known values
+        # are sent.
+        if isinstance(error.sqlstate, str) and error.sqlstate in _KNOWN_SQLSTATES:
+            info["sqlstate"] = error.sqlstate
+        if isinstance(error.error_class, str) and error.error_class in _KNOWN_ERROR_CLASSES:
+            info["error_class"] = error.error_class
+    return info
+
+
+def _is_in_spark_task() -> bool:
+    # pyspark is always imported inside a Spark task. Reading it from `sys.modules` avoids
+    # an import on the telemetry consumer thread.
+    if (pyspark := sys.modules.get("pyspark")) is None:
+        return False
+    try:
+        return pyspark.TaskContext.get() is not None
+    except Exception:
+        return False
+
+
+def _get_databricks_context() -> dict[str, str]:
+    """
+    Describe the compute the client runs on. Only sent when forwarding to Databricks.
+    """
+    # Imported here, like the forwarding path's other Databricks helpers, to keep
+    # `mlflow.utils.databricks_utils` out of the telemetry import path.
+    from mlflow.utils.databricks_utils import (
+        get_databricks_runtime_version,
+        is_in_databricks_model_serving_environment,
+        is_in_databricks_serverless_runtime,
+    )
+
+    context = {"is_executor": "true" if _is_in_spark_task() else "false"}
+    runtime_version = get_databricks_runtime_version()
+    if runtime_version:
+        context["dbr_version"] = runtime_version
+
+    if is_in_databricks_model_serving_environment():
+        context["compute_type"] = "MODEL_SERVING"
+    elif runtime_version is None:
+        context["compute_type"] = "EXTERNAL"
+    elif is_in_databricks_serverless_runtime():
+        context["compute_type"] = "SERVERLESS"
+    else:
+        context["compute_type"] = "CLASSIC"
+    return context

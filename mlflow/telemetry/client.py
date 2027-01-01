@@ -37,6 +37,7 @@ from mlflow.telemetry.utils import (
     _detect_agent,
     _detect_environment,
     _get_config_url,
+    _get_databricks_context,
     _log_error,
     is_telemetry_disabled,
 )
@@ -126,6 +127,19 @@ def _get_tracking_uri_info() -> tuple[str | None, bool | None]:
         return None, None
 
 
+def _is_forwarding_to_databricks() -> bool:
+    """
+    Whether records are currently forwarded to a Databricks workspace.
+    """
+    # import here to avoid circular import
+    from mlflow.tracking._tracking_service.utils import get_tracking_uri
+
+    try:
+        return get_tracking_uri().split(":", 1)[0] in _DATABRICKS_SCHEMES
+    except Exception:
+        return False
+
+
 class TelemetryClient:
     def __init__(self):
         self.info = asdict(
@@ -154,6 +168,7 @@ class TelemetryClient:
         self._consumer_threads = []
         self._is_config_fetched = False
         self.config = None
+        self._databricks_context: dict[str, str] | None = None
 
     def __enter__(self):
         return self
@@ -300,6 +315,10 @@ class TelemetryClient:
             if self.config.ingestion_url is None:
                 return
 
+            records = [record for record in records if not record.databricks_only]
+            if not records:
+                return
+
             records = [
                 {
                     "data": self.info | record.to_dict(),
@@ -332,10 +351,20 @@ class TelemetryClient:
             _log_error(f"Failed to get Databricks credentials for telemetry: {e}")
             return
 
+        if self._databricks_context is None:
+            try:
+                self._databricks_context = _get_databricks_context()
+            except Exception as e:
+                _log_error(f"Failed to detect the Databricks context for telemetry: {e}")
+                self._databricks_context = {"compute_type": "UNKNOWN"}
+
         events = []
         for record in records:
             event = dict(self.info)
             event.update(record.to_dict())
+            event.update(self._databricks_context)
+            if record.error_info:
+                event.update(record.error_info)
             params_value = event.pop("params", None)
             if params_value is not None:
                 event["params_json"] = params_value
