@@ -35,6 +35,7 @@ from mlflow.types.type_hints import (
 )
 from mlflow.types.utils import (
     InvalidDataForSignatureInferenceError,
+    _infer_input_schema,
     _infer_param_schema,
     _infer_schema,
 )
@@ -251,9 +252,10 @@ def infer_signature(
     schemas = {"inputs": model_input, "outputs": model_output}
     for key, data in schemas.items():
         if data is not None:
+            infer = _infer_input_schema if key == "inputs" else _infer_schema
             try:
                 schemas[key] = (
-                    convert_dataclass_to_schema(data) if is_dataclass(data) else _infer_schema(data)
+                    convert_dataclass_to_schema(data) if is_dataclass(data) else infer(data)
                 )
             except InvalidDataForSignatureInferenceError:
                 raise
@@ -521,7 +523,7 @@ def _infer_signature_from_input_example(
         input_data = deepcopy(input_example.inference_data)
         params = input_example.inference_params
 
-        input_schema = _infer_schema(input_data)
+        input_schema = _infer_input_schema(input_data)
         params_schema = _infer_param_schema(params) if params else None
         # do the same validation as pyfunc predict to make sure the signature is correctly
         # applied to the model
