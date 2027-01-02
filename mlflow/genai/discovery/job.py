@@ -50,9 +50,6 @@ from mlflow.utils.validation import (
 
 _logger = logging.getLogger(__name__)
 
-# The `model` tag of a scheduled run whose model was rejected as a URL.
-_REJECTED_MODEL_TAG = "(rejected: model name was a URL)"
-
 # Variables beyond ``_CORE_PROVIDER_ENV_VARS`` that LiteLLM, or the SDK it calls, reads a
 # provider's credential or account from. A job that runs on a stored secret has these removed, so
 # the server's own values can't be used in place of, or alongside, the secret's.
@@ -288,6 +285,9 @@ def _detect_issues_into_run(
     differ only in how they arrived at ``trace_ids``.
     """
     try:
+        # Split like ``_parse_model_uri``, so this reads the same provider as the model call.
+        if model and not provider_credential_env_vars(model.split(":/", 1)[0]):
+            _validate_model_is_not_url(model, "The issue detection model", _MODEL_URL_REMEDY)
         # Cannot link more than MAX_TRACE_LINKS_PER_REQUEST traces to a run in a single request
         for i in range(0, len(trace_ids), MAX_TRACE_LINKS_PER_REQUEST):
             batch = trace_ids[i : i + MAX_TRACE_LINKS_PER_REQUEST]
@@ -397,13 +397,6 @@ def invoke_issue_detection_job(
     _identify_to_gateway(username)
 
     client = MlflowClient()
-    # Checked here as well as in the submitting handlers, so a job queued before they checked
-    # cannot call the model either.
-    try:
-        _validate_model_is_not_url(model, "The issue detection model", _MODEL_URL_REMEDY)
-    except MlflowException as error:
-        _record_failure(client, run_id, error)
-        raise
     if trace_ids is None:
         try:
             traces = sample_traces(
@@ -577,18 +570,6 @@ def run_scheduled_issue_detection_job(
             lower_bound_ms,
         )
     window = SampleWindow(lower_bound_ms=lower_bound_ms, now_ms=window_upper_bound_ms)
-    # The dispatcher already drops a URL model when it reads the schedule, but an occurrence
-    # queued before it did still carries one. It fails with a run that says why, like any other
-    # failed occurrence, and the watermark stays put, so a later occurrence covers this window.
-    # The run is tagged with a placeholder rather than the rejected URL.
-    try:
-        _validate_model_is_not_url(model, "The issue detection model", _MODEL_URL_REMEDY)
-    except MlflowException as error:
-        run_id = _create_scheduled_run(
-            client, experiment_id, categories, _REJECTED_MODEL_TAG, total_traces=0, window=window
-        )
-        _record_failure(client, run_id, error)
-        raise
     window_clause = window.to_filter_clause()
 
     # Deliberately the window alone, without the schedule's clauses: they scope what this

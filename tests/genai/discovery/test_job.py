@@ -1,6 +1,7 @@
 import os
 from unittest import mock
 
+import httpx
 import pytest
 
 from mlflow.entities.run_status import RunStatus
@@ -10,7 +11,9 @@ from mlflow.genai.discovery.job import (
     _fetch_provider_credentials,
     invoke_issue_detection_job,
 )
+from mlflow.genai.utils.llm_utils import _call_llm
 from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_ERROR
+from mlflow.utils.providers import _CORE_PROVIDER_ENV_VARS
 
 _OPENAI_REMOVED = {
     "OPENAI_ORGANIZATION": None,
@@ -733,38 +736,51 @@ def test_invoke_issue_detection_job_fails_the_run_when_sampling_fails():
     )
 
 
-@pytest.mark.parametrize("trace_ids", [["trace-1"], None])
-@pytest.mark.parametrize(
-    "model",
-    [
-        "oobabooga:/http://169.254.169.254/latest",
-        "huggingface:/https://example.com/model",
-        "openai:/https://example.com/v1",
-    ],
-)
-def test_invoke_issue_detection_job_rejects_a_url_model_before_analyzing(trace_ids, model):
-    mock_client = mock.MagicMock()
-
+def test_invoke_issue_detection_job_rejects_a_url_model_from_an_unlisted_provider():
     with (
-        mock.patch("mlflow.genai.discovery.job.MlflowClient", return_value=mock_client),
-        mock.patch("mlflow.genai.discovery.job.sample_traces") as mock_sample,
+        mock.patch("mlflow.genai.discovery.job.MlflowClient") as mock_client_class,
         mock.patch("mlflow.genai.discovery.job.discover_issues") as mock_discover,
         pytest.raises(MlflowException, match="must be a model name, not a URL"),
     ):
         invoke_issue_detection_job(
-            experiment_id="exp-123",
-            trace_ids=trace_ids,
-            run_id="run-123",
+            experiment_id="exp-1",
+            trace_ids=["trace-1"],
             categories=["correctness"],
-            model=model,
+            run_id="run-1",
+            model="oobabooga:/http://localhost:1234/v1",
         )
 
-    mock_sample.assert_not_called()
     mock_discover.assert_not_called()
-    mock_client.link_traces_to_run.assert_not_called()
-    error_tag = mock_client.set_tag.call_args.args
-    assert error_tag[:2] == ("run-123", MLFLOW_ISSUE_DETECTION_ERROR)
-    assert model not in error_tag[2]
-    mock_client.set_terminated.assert_called_once_with(
-        "run-123", RunStatus.to_string(RunStatus.FAILED)
+    mock_client_class.return_value.set_terminated.assert_called_once_with(
+        "run-1", RunStatus.to_string(RunStatus.FAILED)
     )
+
+
+@pytest.mark.parametrize("provider", _CORE_PROVIDER_ENV_VARS)
+def test_a_listed_provider_never_calls_a_url_in_the_model_name(provider, monkeypatch):
+    pytest.importorskip("litellm")
+    for config in _CORE_PROVIDER_ENV_VARS.values():
+        for env_var in config.values() if isinstance(config, dict) else [config]:
+            monkeypatch.setenv(env_var, "fake")
+    monkeypatch.setenv("AZURE_API_BASE", "https://azure.example.com")
+    monkeypatch.delenv("OPENAI_API_BASE")
+    monkeypatch.setenv("AWS_REGION_NAME", "us-east-1")
+    hosts = []
+
+    def refuse(self, request):
+        hosts.append(request.url.host)
+        raise httpx.ConnectError("blocked", request=request)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", refuse)
+
+    # "https" in the path matters: some LiteLLM versions only look for that substring.
+    with pytest.raises(Exception, match=r".+"):
+        _call_llm(
+            f"{provider}:/http://model-url.example.com/https",
+            [{"role": "user", "content": "hi"}],
+            num_retries=0,
+        )
+
+    assert "model-url.example.com" not in hosts
+    # LiteLLM refuses these before sending anything.
+    assert hosts or provider in {"togetherai", "typesafe", "bedrock"}

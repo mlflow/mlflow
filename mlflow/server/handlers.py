@@ -495,7 +495,6 @@ from mlflow.utils.uri import (
     validate_query_string,
 )
 from mlflow.utils.validation import (
-    _MODEL_URL_REMEDY,
     MAX_CUSTOM_VIEWS_PER_EXPERIMENT,
     MAX_DATASET_RECORDS_PER_UPSERT,
     _validate_batch_log_api_req,
@@ -505,7 +504,6 @@ from mlflow.utils.validation import (
     _validate_gateway_model_name,
     _validate_gateway_secret_auth_config,
     _validate_gateway_secret_value,
-    _validate_model_is_not_url,
     _validate_prompt_optimizer_config,
     _validate_scorer_destination_options,
     _validate_trace_archival_location,
@@ -6100,7 +6098,6 @@ def _resolve_issue_detection_model(
     request. The model always comes from the request: a run never borrows the model or the secret
     saved in the experiment's detection schedule, which belong to the scheduled runs.
     """
-    _validate_model_is_not_url(model, "`model`", _MODEL_URL_REMEDY)
     provider, model_name = _parse_detection_model(model)
     credentials = None
     if secret_id:

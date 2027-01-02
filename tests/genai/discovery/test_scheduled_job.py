@@ -37,6 +37,7 @@ from mlflow.utils.mlflow_tags import (
     MLFLOW_RUN_TYPE,
     MLFLOW_RUN_TYPE_ISSUE_DETECTION,
 )
+from mlflow.utils.providers import _CORE_PROVIDER_ENV_VARS
 
 WINDOW_LOWER_MS = 1_800_000_000_000
 WINDOW_UPPER_MS = 1_800_003_600_000
@@ -640,39 +641,6 @@ def test_a_failed_occurrence_records_why(occurrence):
     )
 
 
-@pytest.mark.parametrize(
-    "model",
-    [
-        "oobabooga:/http://169.254.169.254/latest",
-        "huggingface:/https://example.com/model",
-        "openai:/https://example.com/v1",
-    ],
-)
-def test_an_occurrence_queued_with_a_url_model_fails_before_analyzing(occurrence, model):
-    with pytest.raises(MlflowException, match="must be a model name, not a URL"):
-        occurrence.run(model=model)
-
-    occurrence.newest.assert_not_called()
-    occurrence.sample.assert_not_called()
-    occurrence.discover.assert_not_called()
-    occurrence.write_checkpoint.assert_not_called()
-    occurrence.client.link_traces_to_run.assert_not_called()
-    # It leaves a failed run saying why, as any other failed occurrence does, rather than
-    # falling back to the default model.
-    tags = _created_tags(occurrence.client)
-    assert tags[MLFLOW_ISSUE_DETECTION_TRIGGER] == "schedule"
-    # The run is tagged with a placeholder, so the rejected URL is not stored on it.
-    assert tags["model"] == "(rejected: model name was a URL)"
-    assert all(model not in str(value) for value in tags.values())
-    error_tag = occurrence.client.set_tag.call_args.args
-    assert error_tag[:2] == ("run-scheduled", MLFLOW_ISSUE_DETECTION_ERROR)
-    assert "must be a model name, not a URL" in error_tag[2]
-    assert model not in error_tag[2]
-    occurrence.client.set_terminated.assert_called_once_with(
-        "run-scheduled", RunStatus.to_string(RunStatus.FAILED)
-    )
-
-
 def test_a_failure_that_cannot_be_recorded_still_raises_the_original(occurrence):
     # The tag write is best-effort: a store that refuses it must not replace the failure an
     # operator needs to see with one about tagging.
@@ -781,3 +749,33 @@ def test_an_occurrence_that_needs_no_owner_runs_without_one(
     # Left as the server set them: no owner means nobody to identify as.
     assert os.environ["MLFLOW_TRACKING_USERNAME"] == "server-user"
     assert os.environ["MLFLOW_TRACKING_PASSWORD"] == password
+
+
+@pytest.mark.parametrize("provider", ["oobabooga", "Oobabooga", " oobabooga ", "openai/oobabooga"])
+@pytest.mark.parametrize("url", ["http://localhost:1234/v1", "HTTPS://models.example.com/v1"])
+def test_a_url_model_from_an_unlisted_provider_fails_its_run(occurrence, provider, url):
+    with pytest.raises(MlflowException, match="must be a model name, not a URL"):
+        occurrence.run(model=f"{provider}:/{url}")
+
+    occurrence.client.link_traces_to_run.assert_not_called()
+    occurrence.discover.assert_not_called()
+    occurrence.write_checkpoint.assert_not_called()
+    occurrence.client.set_terminated.assert_called_once_with(
+        "run-scheduled", RunStatus.to_string(RunStatus.FAILED)
+    )
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        None,
+        "oobabooga:/some-model",
+        "gateway:/my-endpoint",
+        *(f"{provider}:/https://models.example.com/v1" for provider in _CORE_PROVIDER_ENV_VARS),
+        "OpenAI:/https://models.example.com/v1",
+    ],
+)
+def test_other_models_are_still_analyzed(occurrence, model):
+    occurrence.run(model=model)
+
+    assert occurrence.discover.call_args.kwargs["model"] == model

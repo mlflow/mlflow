@@ -26,7 +26,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from mlflow.entities.experiment import Experiment
 from mlflow.entities.experiment_tag import ExperimentTag
-from mlflow.exceptions import MlflowException
 from mlflow.store.tracking.abstract_store import AbstractStore
 from mlflow.utils.mlflow_tags import (
     MLFLOW_ISSUE_DETECTION_SCHEDULE,
@@ -34,7 +33,6 @@ from mlflow.utils.mlflow_tags import (
     MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE,
     MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER,
 )
-from mlflow.utils.validation import _MODEL_URL_REMEDY, _validate_model_is_not_url
 
 _logger = logging.getLogger(__name__)
 
@@ -427,8 +425,7 @@ def _parse_model_identifier(value: object) -> str:
     One stored provider / model / endpoint name, or ``""`` when it is not usable.
 
     Interior whitespace and control characters are rejected rather than stripped: the value
-    becomes a model URI, and rewriting it could point a run at a different model. A URL is
-    rejected too; see ``_validate_model_is_not_url``.
+    becomes a model URI, and rewriting it could point a run at a different model.
     """
     if not isinstance(value, str):
         return ""
@@ -436,10 +433,6 @@ def _parse_model_identifier(value: object) -> str:
     if not stripped or len(stripped) > MAX_MODEL_IDENTIFIER_LENGTH:
         return ""
     if any(char.isspace() or ord(char) < 0x20 for char in stripped):
-        return ""
-    try:
-        _validate_model_is_not_url(stripped, "A scheduled model", _MODEL_URL_REMEDY)
-    except MlflowException:
         return ""
     return stripped
 
@@ -453,22 +446,8 @@ def _parse_model(entry: object) -> ScheduleModel | None:
     """
     if not isinstance(entry, dict):
         return None
-    raw_endpoint_name = entry.get("endpointName")
-    if endpoint_name := _parse_model_identifier(raw_endpoint_name):
+    if endpoint_name := _parse_model_identifier(entry.get("endpointName")):
         return ScheduleModel(endpoint_name=endpoint_name)
-    endpoint_chosen = (
-        bool(raw_endpoint_name.strip())
-        if isinstance(raw_endpoint_name, str)
-        else raw_endpoint_name is not None
-    )
-    if endpoint_chosen:
-        # An endpoint was chosen but can't be used. Falling through to a provider kept in the
-        # same envelope would run a model, and decrypt a secret, that the owner didn't pick.
-        _logger.warning(
-            "Ignoring an unusable endpoint on an issue-detection schedule; the scheduled run "
-            "will use this server's default detection model"
-        )
-        return None
     provider = _parse_model_identifier(entry.get("provider"))
     model = _parse_model_identifier(entry.get("model"))
     if not provider or not model:
