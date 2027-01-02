@@ -20,6 +20,7 @@ import {
   useRoleDetailQuery,
   useRoleUsersQuery,
   useUnassignRole,
+  useUpdatePermission,
   useUpdateRole,
   useUsersQuery,
 } from '../hooks';
@@ -34,13 +35,14 @@ export interface EditRoleModalProps {
   roleId: number;
 }
 
-const permTripleKey = (p: { resourceType: string; resourcePattern: string; permission: string }) =>
-  `${p.resourceType}::${p.resourcePattern}::${p.permission}`;
+const permResourceKey = (p: { resourceType: string; resourcePattern: string }) =>
+  JSON.stringify([p.resourceType, parseResourcePattern(p.resourcePattern)]);
 
 interface RoleDiff {
   nameChange: string | null;
   descriptionChange: string | null;
   permissionsToAdd: StagedRolePermission[];
+  permissionsToUpdate: (StagedRolePermission & { id: number })[];
   permissionIdsToRemove: number[];
   usersToAssign: string[];
   usersToUnassign: string[];
@@ -49,7 +51,7 @@ interface RoleDiff {
 /**
  * Edit-style modal for managing one role end-to-end. Pre-fills name,
  * description, current permissions, and current user assignments;
- * compute a diff on submit; surface every add/remove in the Review
+ * compute a diff on submit; surface every add/update/remove in the Review
  * step before applying. Mirrors ``EditAccessModal``'s shape.
  *
  * Workspace is *not* editable on existing roles — the backend
@@ -60,6 +62,7 @@ export const EditRoleModal = ({ open, onClose, roleId }: EditRoleModalProps) => 
   const { theme } = useDesignSystemTheme();
   const updateRole = useUpdateRole(roleId);
   const addPermission = useAddPermission(roleId);
+  const updatePermission = useUpdatePermission(roleId);
   const removePermission = useRemovePermission(roleId);
   const assignRole = useAssignRole(roleId);
   const unassignRole = useUnassignRole(roleId);
@@ -165,10 +168,17 @@ export const EditRoleModal = ({ open, onClose, roleId }: EditRoleModalProps) => 
     // Empty description is meaningful (clears it); only ``null`` means "no change".
     const descriptionChange = description !== currentDescription ? description : null;
 
-    const desiredKeys = new Set(permissions.map(permTripleKey));
-    const permissionsToAdd = permissions.filter((p) => p.id == null);
+    // The backend key excludes the permission level. Replacing a level must
+    // update the existing row, so a failed replacement cannot revoke the grant.
+    const currentByKey = new Map(currentPermissions.map((p) => [permResourceKey(p), p]));
+    const desiredKeys = new Set(permissions.map(permResourceKey));
+    const permissionsToAdd = permissions.filter((p) => !currentByKey.has(permResourceKey(p)));
+    const permissionsToUpdate = permissions.flatMap((p) => {
+      const current = currentByKey.get(permResourceKey(p));
+      return current?.id != null && current.permission !== p.permission ? [{ ...p, id: current.id }] : [];
+    });
     const permissionIdsToRemove = currentPermissions
-      .filter((p) => p.id != null && !desiredKeys.has(permTripleKey(p)))
+      .filter((p) => p.id != null && !desiredKeys.has(permResourceKey(p)))
       .map((p) => p.id as number);
 
     const desiredUsernameSet = new Set(usernames);
@@ -176,7 +186,15 @@ export const EditRoleModal = ({ open, onClose, roleId }: EditRoleModalProps) => 
     const usersToAssign = usernames.filter((u) => !currentUsernameSet.has(u));
     const usersToUnassign = currentUsernames.filter((u) => !desiredUsernameSet.has(u));
 
-    return { nameChange, descriptionChange, permissionsToAdd, permissionIdsToRemove, usersToAssign, usersToUnassign };
+    return {
+      nameChange,
+      descriptionChange,
+      permissionsToAdd,
+      permissionsToUpdate,
+      permissionIdsToRemove,
+      usersToAssign,
+      usersToUnassign,
+    };
   }, [
     name,
     description,
@@ -192,6 +210,7 @@ export const EditRoleModal = ({ open, onClose, roleId }: EditRoleModalProps) => 
     diff.nameChange !== null ||
     diff.descriptionChange !== null ||
     diff.permissionsToAdd.length > 0 ||
+    diff.permissionsToUpdate.length > 0 ||
     diff.permissionIdsToRemove.length > 0 ||
     diff.usersToAssign.length > 0 ||
     diff.usersToUnassign.length > 0;
@@ -246,7 +265,17 @@ export const EditRoleModal = ({ open, onClose, roleId }: EditRoleModalProps) => 
         );
       }
     }
-    // 3. Permissions remove.
+    // 3. Permissions update.
+    for (const p of diff.permissionsToUpdate) {
+      try {
+        await updatePermission.mutateAsync({ role_permission_id: p.id, permission: p.permission });
+      } catch (e: any) {
+        failures.push(
+          `Updating ${p.resourceType}:${p.resourcePattern} → ${p.permission} failed: ${e?.message ?? 'unknown error'}`,
+        );
+      }
+    }
+    // 4. Permissions remove.
     for (const id of diff.permissionIdsToRemove) {
       try {
         await removePermission.mutateAsync(id);
@@ -256,7 +285,7 @@ export const EditRoleModal = ({ open, onClose, roleId }: EditRoleModalProps) => 
       }
     }
 
-    // 4. Users assign.
+    // 5. Users assign.
     for (const u of diff.usersToAssign) {
       try {
         await assignRole.mutateAsync(u);
@@ -264,7 +293,7 @@ export const EditRoleModal = ({ open, onClose, roleId }: EditRoleModalProps) => 
         failures.push(`Assigning ${u} failed: ${e?.message ?? 'unknown error'}`);
       }
     }
-    // 5. Users unassign.
+    // 6. Users unassign.
     for (const u of diff.usersToUnassign) {
       try {
         await unassignRole.mutateAsync(u);
@@ -285,6 +314,7 @@ export const EditRoleModal = ({ open, onClose, roleId }: EditRoleModalProps) => 
     roleId,
     updateRole,
     addPermission,
+    updatePermission,
     removePermission,
     assignRole,
     unassignRole,
@@ -499,6 +529,12 @@ const ReviewSummary = ({ diff, permissionByIdLabel }: { diff: RoleDiff; permissi
         title="Permissions to add"
         items={diff.permissionsToAdd.map(renderPerm)}
         emptyLabel="No new permissions."
+        addColor
+      />
+      <DiffGroup
+        title="Permissions to update"
+        items={diff.permissionsToUpdate.map((p) => `${renderRemovedPermId(p.id)} → ${p.permission}`)}
+        emptyLabel="No permissions to update."
         addColor
       />
       <DiffGroup

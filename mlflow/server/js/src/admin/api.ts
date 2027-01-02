@@ -11,6 +11,7 @@ import type {
   RolePermissionResponse,
   RoleResponse,
   UpdateAdminRequest,
+  UpdatePermissionRequest,
   UpdateRoleRequest,
 } from './types';
 import type { UpdatePasswordRequest, UserResponse } from '../account/types';
@@ -105,6 +106,15 @@ export const AdminApi = {
     return fetchEndpoint({
       relativeUrl: 'ajax-api/3.0/mlflow/roles/permissions/add',
       method: 'POST',
+      body: JSON.stringify(request),
+      error: defaultErrorHandler,
+    }) as Promise<RolePermissionResponse>;
+  },
+
+  updatePermission: (request: UpdatePermissionRequest) => {
+    return fetchEndpoint({
+      relativeUrl: 'ajax-api/3.0/mlflow/roles/permissions/update',
+      method: 'PATCH',
       body: JSON.stringify(request),
       error: defaultErrorHandler,
     }) as Promise<RolePermissionResponse>;

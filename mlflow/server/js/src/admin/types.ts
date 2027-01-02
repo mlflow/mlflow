@@ -64,6 +64,11 @@ export interface AddPermissionRequest {
   permission: string;
 }
 
+export interface UpdatePermissionRequest {
+  role_permission_id: number;
+  permission: string;
+}
+
 export interface CreateUserRequest {
   username: string;
   password: string;

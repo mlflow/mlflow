@@ -13,6 +13,7 @@ import type {
   CreateUserRequest,
   ResourceOption,
   UpdateAdminRequest,
+  UpdatePermissionRequest,
   UpdateRoleRequest,
 } from './types';
 import { ALL_RESOURCE_PATTERN, DEFAULT_WORKSPACE_NAME } from './types';
@@ -193,6 +194,16 @@ export const useAddPermission = (roleId: number) => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (request: AddPermissionRequest) => AdminApi.addPermission(request),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: AdminQueryKeys.roleDetail(roleId) });
+    },
+  });
+};
+
+export const useUpdatePermission = (roleId: number) => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (request: UpdatePermissionRequest) => AdminApi.updatePermission(request),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: AdminQueryKeys.roleDetail(roleId) });
     },
