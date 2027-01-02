@@ -2,6 +2,7 @@ import copy
 import functools
 import inspect
 import logging
+import re
 from typing import Any
 
 import mlflow
@@ -10,6 +11,12 @@ from mlflow.entities import SpanEvent, SpanStatus, SpanStatusCode, SpanType
 from mlflow.entities.span import LiveSpan
 from mlflow.gemini.chat import (
     convert_gemini_func_to_mlflow_chat_tool,
+)
+from mlflow.gemini.interactions import (
+    construct_streaming_interaction,
+    convert_interaction_tools,
+    flatten_interaction_inputs,
+    parse_interaction_usage,
 )
 from mlflow.gemini.stream import (
     AsyncStreamWrapper,
@@ -59,9 +66,9 @@ def patched_class_call(original, self, *args, **kwargs):
     This method is used for patching class methods of gemini SDKs.
     This patch creates a span and set input and output of the original method to the span.
     """
-    with TracingSession(original, self, args, kwargs) as manager:
-        if manager.span and _is_genai_model_or_chat(self) and _should_inject_headers(original):
-            _inject_tracing_headers_genai(kwargs, manager.span)
+    with _create_tracing_session(original, self, args, kwargs) as manager:
+        if manager.span:
+            manager.inject_tracing_headers(kwargs)
         output = original(self, *args, **kwargs)
         if manager.span and hasattr(output, "__next__"):
             return manager.wrap_stream(output, is_async=False)
@@ -74,9 +81,9 @@ async def async_patched_class_call(original, self, *args, **kwargs):
     This method is used for patching async class methods of gemini SDKs.
     This patch creates a span and set input and output of the original method to the span.
     """
-    async with TracingSession(original, self, args, kwargs) as manager:
-        if manager.span and _is_genai_model_or_chat(self) and _should_inject_headers(original):
-            _inject_tracing_headers_genai(kwargs, manager.span)
+    async with _create_tracing_session(original, self, args, kwargs) as manager:
+        if manager.span:
+            manager.inject_tracing_headers(kwargs)
         output = await original(self, *args, **kwargs)
         if manager.span and hasattr(output, "__aiter__"):
             return manager.wrap_stream(output, is_async=True)
@@ -116,11 +123,26 @@ class TracingSession:
             return self
 
         self.span = mlflow.start_span_no_context(
-            name=f"{self.instance.__class__.__name__}.{self.original.__name__}",
+            name=self._get_span_name(),
             span_type=_get_span_type(self.original.__name__),
             inputs=self.inputs,
             attributes={SpanAttributeKey.MESSAGE_FORMAT: "gemini"},
         )
+        self._log_tool_definition()
+
+        # Attach the span to the current context. This is necessary because single Gemini
+        # SDK call might create multiple child spans.
+        self.token = set_span_in_context(self.span)
+        return self
+
+    def inject_tracing_headers(self, kwargs: dict[str, Any]) -> None:
+        if _is_genai_model_or_chat(self.instance) and _should_inject_headers(self.original):
+            _inject_tracing_headers_genai(kwargs, self.span)
+
+    def _get_span_name(self) -> str:
+        return f"{self.instance.__class__.__name__}.{self.original.__name__}"
+
+    def _log_tool_definition(self) -> None:
         generativeai = _get_generativeai()
         if generativeai and isinstance(self.instance, generativeai.GenerativeModel):
             _log_generativeai_tool_definition(self.instance, self.span)
@@ -128,10 +150,19 @@ class TracingSession:
         if _is_genai_model_or_chat(self.instance):
             _log_genai_tool_definition(self.instance, self.inputs, self.span)
 
-        # Attach the span to the current context. This is necessary because single Gemini
-        # SDK call might create multiple child spans.
-        self.token = set_span_in_context(self.span)
-        return self
+    def _get_provider_and_region(self) -> tuple[str, str | None]:
+        api_client = getattr(self.instance, "_api_client", None)
+        if api_client is None and (modules := getattr(self.instance, "_modules", None)):
+            api_client = getattr(modules, "_api_client", None)
+        if api_client is not None and api_client.vertexai:
+            return "vertex_ai", api_client.location
+        return "gemini", None
+
+    def _construct_streaming_response(self, chunks: list[Any]) -> Any:
+        return construct_streaming_response(chunks)
+
+    def _parse_usage(self) -> dict[str, int] | None:
+        return _parse_usage(self.output)
 
     def _exit_impl(self, exc_type, exc_val, exc_tb) -> None:
         if not self.span:
@@ -151,7 +182,7 @@ class TracingSession:
 
     def _on_stream_end(self, chunks, error):
         try:
-            self.output = construct_streaming_response(chunks)
+            self.output = self._construct_streaming_response(chunks)
         except Exception as e:
             _logger.warning(
                 f"Failed to reconstruct Gemini streaming response for span {self.span.name}: {e}",
@@ -173,20 +204,15 @@ class TracingSession:
             # Chat instances store model in _model attribute
             if model := (self.inputs.get("model") or getattr(self.instance, "_model", None)):
                 self.span.set_attribute(SpanAttributeKey.MODEL, model)
-                api_client = getattr(self.instance, "_api_client", None)
-                if api_client is None and (modules := getattr(self.instance, "_modules", None)):
-                    api_client = getattr(modules, "_api_client", None)
-                is_vertex = api_client is not None and api_client.vertexai
-                self.span.set_attribute(
-                    SpanAttributeKey.MODEL_PROVIDER, "vertex_ai" if is_vertex else "gemini"
-                )
-                if is_vertex and api_client.location:
-                    self.span.set_attribute(SpanAttributeKey.MODEL_REGION, api_client.location)
+                provider, region = self._get_provider_and_region()
+                self.span.set_attribute(SpanAttributeKey.MODEL_PROVIDER, provider)
+                if region:
+                    self.span.set_attribute(SpanAttributeKey.MODEL_REGION, region)
         except Exception as e:
             _logger.debug(f"Failed to extract model for span {self.span.name}: {e}", exc_info=True)
 
         try:
-            if usage := _parse_usage(self.output):
+            if usage := self._parse_usage():
                 self.span.set_attribute(SpanAttributeKey.CHAT_USAGE, usage)
         except Exception as e:
             _logger.warning(
@@ -196,6 +222,58 @@ class TracingSession:
         # need to convert the response of generate_content for better visualization
         outputs = self.output.to_dict() if hasattr(self.output, "to_dict") else self.output
         self.span.end(outputs=outputs)
+
+
+class InteractionsTracingSession(TracingSession):
+    """
+    Tracing session for `Interactions.create`, whose request and response schemas differ from those
+    of the `generate_content` family.
+    """
+
+    def __init__(self, original, instance, args, kwargs):
+        super().__init__(original, instance, args, kwargs)
+        self.inputs = flatten_interaction_inputs(self.inputs)
+
+    def inject_tracing_headers(self, kwargs: dict[str, Any]) -> None:
+        try:
+            if tracing_headers := _get_tracing_headers_from_span(self.span):
+                existing = kwargs.get("extra_headers") or {}
+                kwargs["extra_headers"] = tracing_headers | dict(existing)
+        except Exception:
+            _logger.debug("Failed to inject tracing headers for Gemini", exc_info=True)
+
+    def _get_span_name(self) -> str:
+        # The class name carries an SDK-internal codename, e.g. `AsyncGeminiNextGenInteractions`
+        return super()._get_span_name().replace("GeminiNextGen", "")
+
+    def _log_tool_definition(self) -> None:
+        try:
+            if tools := convert_interaction_tools(self.inputs.get("tools") or []):
+                set_span_chat_tools(self.span, tools)
+        except Exception as e:
+            _logger.warning(f"Failed to set tool definitions for {self.span}. Error: {e}")
+
+    def _get_provider_and_region(self) -> tuple[str, str | None]:
+        if hasattr(self.instance, "_api_client"):
+            return super()._get_provider_and_region()
+        # Older SDK versions don't keep the API client. Only Vertex AI requests have a location in
+        # the API version, e.g. `v1beta1/projects/my-project/locations/us-central1`.
+        api_version = self.instance.sdk_configuration.globals.api_version or ""
+        if match := re.search(r"/locations/([^/]+)$", api_version):
+            return "vertex_ai", match.group(1)
+        return "gemini", None
+
+    def _construct_streaming_response(self, chunks: list[Any]) -> dict[str, Any] | None:
+        return construct_streaming_interaction(chunks)
+
+    def _parse_usage(self) -> dict[str, int] | None:
+        return parse_interaction_usage(self.output)
+
+
+def _create_tracing_session(original, instance, args, kwargs) -> TracingSession:
+    # `Interactions.create` is the only patched method with this name
+    session_cls = InteractionsTracingSession if original.__name__ == "create" else TracingSession
+    return session_cls(original, instance, args, kwargs)
 
 
 def _is_genai_model_or_chat(instance) -> bool:
@@ -360,6 +438,7 @@ def _get_span_type(task_name: str) -> str:
         "send_message_stream": SpanType.CHAT_MODEL,
         "count_tokens": SpanType.LLM,
         "embed_content": SpanType.EMBEDDING,
+        "create": SpanType.CHAT_MODEL,
     }
     return span_type_mapping.get(task_name, SpanType.UNKNOWN)
 

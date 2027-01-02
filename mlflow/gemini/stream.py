@@ -113,6 +113,12 @@ class SyncStreamWrapper(BaseStreamWrapper):
         state.record_chunk(chunk)
         return chunk
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.close()
+
     def close(self):
         state = self._state
         state.finish_children()
@@ -146,10 +152,22 @@ class AsyncStreamWrapper(BaseStreamWrapper):
         state.record_chunk(chunk)
         return chunk
 
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
+        await self.aclose()
+
+    async def close(self):
+        await self.aclose()
+
     async def aclose(self):
         state = self._state
         state.finish_children()
-        if aclose := getattr(state.stream, "aclose", None):
+        # Async generators are closed with `aclose`, the `AsyncStream` of the Interactions API
+        # with `close`
+        stream = state.stream
+        if aclose := getattr(stream, "aclose", None) or getattr(stream, "close", None):
             try:
                 await aclose()
             except BaseException as e:
