@@ -14,10 +14,14 @@ import time
 from contextlib import nullcontext
 
 from mlflow.entities.experiment import Experiment
+from mlflow.entities.run_status import RunStatus
+from mlflow.entities.run_tag import RunTag
 from mlflow.entities.view_type import ViewType
 from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES
+from mlflow.exceptions import MlflowException
 from mlflow.genai.discovery.checkpoint import (
     FIRST_RUN_LOOKBACK_MS,
+    SampleWindow,
     read_detection_checkpoint,
     sample_window,
 )
@@ -38,7 +42,10 @@ from mlflow.genai.discovery.schedule import (
 from mlflow.genai.discovery.settings import read_detection_settings
 from mlflow.genai.discovery.utils import in_flight_scheduled_detection_run
 from mlflow.store.tracking.abstract_store import AbstractStore
-from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_SCHEDULE
+from mlflow.utils.mlflow_tags import (
+    MLFLOW_ISSUE_DETECTION_ERROR,
+    MLFLOW_ISSUE_DETECTION_SCHEDULE,
+)
 from mlflow.utils.workspace_context import ServerWorkspaceContext
 
 _logger = logging.getLogger(__name__)
@@ -54,6 +61,14 @@ _EXPERIMENTS_PAGE_SIZE = 100
 # Only experiments that carry a schedule tag at all are considered, so the cost of a pass tracks
 # the number of scheduled experiments rather than the size of the installation.
 _SCHEDULED_EXPERIMENTS_FILTER = f"tags.`{MLFLOW_ISSUE_DETECTION_SCHEDULE}` != ''"
+
+# What the run history says about an occurrence whose key could not be used. Fixed text, because
+# anyone who can read the experiment can read it, and the error it stands in for can name the
+# stored secret or say how the server encrypts it. That error goes to the server log.
+_UNUSABLE_KEY_REASON = (
+    "Issue detection was skipped because the API key configured for this schedule could not be "
+    "used. The schedule needs a usable key before issue detection can run again."
+)
 
 
 def _workspace_contexts():
@@ -128,6 +143,53 @@ def _provider_credentials(
     return _fetch_provider_credentials(store, model.provider.lower(), secret_id)
 
 
+def _record_unusable_key(
+    store: AbstractStore,
+    experiment_id: str,
+    categories: list[str],
+    model: str | None,
+    window: SampleWindow,
+) -> None:
+    """
+    Record an occurrence that was skipped because its key could not be used: a failed scheduled
+    run carrying the reason.
+
+    Without a run the experiment's history shows nothing, so a schedule that skips every
+    occurrence looks the same as one that never fires.
+
+    The run is finished before it is tagged. The dispatcher waits on a RUNNING run tagged as a
+    scheduled detection run, so tagging first would let a failure part-way through hold up the
+    schedule until the job timeout. Untagged, the run is neither waited on nor listed.
+    """
+    from mlflow.genai.discovery.job import _scheduled_run_tags
+
+    tags = _scheduled_run_tags(categories, model, total_traces=0, window=window)
+    tags[MLFLOW_ISSUE_DETECTION_ERROR] = _UNUSABLE_KEY_REASON
+    now_ms = int(time.time() * 1000)
+    # No user, as on the runs a scheduled job records.
+    run_id = store.create_run(
+        experiment_id, user_id="unknown", start_time=now_ms, tags=[], run_name=None
+    ).info.run_id
+    try:
+        store.update_run_info(run_id, RunStatus.FAILED, end_time=now_ms, run_name=None)
+        store.log_batch(
+            run_id, metrics=[], params=[], tags=[RunTag(key, value) for key, value in tags.items()]
+        )
+    except Exception:
+        # Left as it is, the run would sit in the experiment's run list explaining nothing.
+        try:
+            store.delete_run(run_id)
+        except Exception:
+            _logger.warning(
+                "Could not remove run %s, left incomplete while recording a skipped issue "
+                "detection occurrence for experiment %s",
+                run_id,
+                experiment_id,
+                exc_info=True,
+            )
+        raise
+
+
 def _submit_occurrence(
     store: AbstractStore,
     experiment: Experiment,
@@ -145,6 +207,24 @@ def _submit_occurrence(
         first_run_lookback_ms=FIRST_RUN_LOOKBACK_MS[schedule.cadence.value],
     )
     settings = read_detection_settings(experiment)
+    model = schedule.model.to_model_uri() if schedule.model else None
+    try:
+        credentials = _provider_credentials(store, schedule.model)
+    except MlflowException:
+        # Nothing is submitted, so the occurrence cannot run on another key or on the server's
+        # environment. Recording it is best-effort: what the caller must see is why the key could
+        # not be used, not why that could not be written down.
+        try:
+            _record_unusable_key(
+                store, experiment.experiment_id, list(settings.categories), model, window
+            )
+        except Exception:
+            _logger.warning(
+                "Could not record that issue detection for experiment %s was skipped",
+                experiment.experiment_id,
+                exc_info=True,
+            )
+        raise
     submitted = submit_job(
         function=run_scheduled_issue_detection_job,
         params={
@@ -154,13 +234,13 @@ def _submit_occurrence(
             "categories": list(settings.categories),
             "instructions": settings.instructions,
             "trace_filter": schedule.to_filter_string(),
-            "model": schedule.model.to_model_uri() if schedule.model else None,
+            "model": model,
             # Nobody is making a request when an occurrence fires, so on a server with
             # authentication the run calls an AI Gateway endpoint as the user recorded when the
             # schedule was saved.
             "username": scheduled_run_username(experiment, schedule),
         },
-        extra_envs=_provider_credentials(store, schedule.model),
+        extra_envs=credentials,
     )
     return submitted.job_id
 

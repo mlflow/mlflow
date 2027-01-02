@@ -441,6 +441,31 @@ def _describe_failure(error: BaseException) -> str:
     return described[: MAX_ERROR_TAG_LENGTH - 1] + "\u2026"
 
 
+def _scheduled_run_tags(
+    categories: list[str], model: str | None, total_traces: int, window: SampleWindow
+) -> dict[str, str]:
+    """
+    The tags every run recording a scheduled occurrence carries.
+
+    Shared with the dispatcher, which records an occurrence it could not submit, so that run
+    reads like any other scheduled run in the experiment's history.
+    """
+    return {
+        MLFLOW_RUN_TYPE: MLFLOW_RUN_TYPE_ISSUE_DETECTION,
+        MLFLOW_ISSUE_DETECTION_TRIGGER: MLFLOW_ISSUE_DETECTION_TRIGGER_SCHEDULE,
+        "categories": ",".join(categories),
+        "model": model or DEFAULT_MODEL,
+        # Stringified because create_run stores tag values verbatim, unlike the fluent
+        # start_run the manual path uses, which coerces them.
+        "total_traces": str(total_traces),
+        # The stretch of trace history this occurrence was entitled to cover. Recorded here
+        # because the checkpoint keeps only the newest watermark, so after the next occurrence
+        # advances it there is nothing left that says how far back this one reached.
+        MLFLOW_ISSUE_DETECTION_WINDOW_START: str(window.lower_bound_ms),
+        MLFLOW_ISSUE_DETECTION_WINDOW_END: str(window.now_ms),
+    }
+
+
 def _create_scheduled_run(
     client: MlflowClient,
     experiment_id: str,
@@ -456,20 +481,7 @@ def _create_scheduled_run(
     without a run there is no way for an experiment's owner to tell a schedule that fired over a
     quiet window from one that never fired at all.
     """
-    tags = {
-        MLFLOW_RUN_TYPE: MLFLOW_RUN_TYPE_ISSUE_DETECTION,
-        MLFLOW_ISSUE_DETECTION_TRIGGER: MLFLOW_ISSUE_DETECTION_TRIGGER_SCHEDULE,
-        "categories": ",".join(categories),
-        "model": model or DEFAULT_MODEL,
-        # Stringified because create_run stores tag values verbatim, unlike the fluent
-        # start_run the manual path uses, which coerces them.
-        "total_traces": str(total_traces),
-        # The stretch of trace history this occurrence was entitled to cover. Recorded here
-        # because the checkpoint keeps only the newest watermark, so after the next occurrence
-        # advances it there is nothing left that says how far back this one reached.
-        MLFLOW_ISSUE_DETECTION_WINDOW_START: str(window.lower_bound_ms),
-        MLFLOW_ISSUE_DETECTION_WINDOW_END: str(window.now_ms),
-    }
+    tags = _scheduled_run_tags(categories, model, total_traces, window)
     # The same tag the manual path sets from the submitting handler. Without it the Issues tab
     # cannot poll this run's job: it treats a RUNNING detection run carrying no job id as a
     # submission that never started, so a scheduled run would vanish from the tab after a couple
