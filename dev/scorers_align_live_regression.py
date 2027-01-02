@@ -25,17 +25,17 @@ judge, MemAlign's memory didn't change its constant-true answers. `--model` driv
 
 Databricks example (add `--uc-schema` to also run the UC trace storage check):
 
-  DATABRICKS_CONFIG_PROFILE=e2-dogfood \\
-  DATABRICKS_HOST=https://e2-dogfood.staging.cloud.databricks.com \\
-  MLFLOW_TRACKING_URI=databricks://e2-dogfood \\
+  DATABRICKS_CONFIG_PROFILE=<profile> \\
+  DATABRICKS_HOST=https://<workspace-host> \\
+  MLFLOW_TRACKING_URI=databricks://<profile> \\
   python dev/scorers_align_live_regression.py --uc-schema <catalog>.<schema>
 
 Local server example:
 
   mlflow server --backend-store-uri sqlite:////tmp/mlflow-live-test.db --host 127.0.0.1 --port 5000
   MLFLOW_TRACKING_URI=http://127.0.0.1:5000 \\
-  DATABRICKS_CONFIG_PROFILE=e2-dogfood \\
-  DATABRICKS_HOST=https://e2-dogfood.staging.cloud.databricks.com \\
+  DATABRICKS_CONFIG_PROFILE=<profile> \\
+  DATABRICKS_HOST=https://<workspace-host> \\
   python dev/scorers_align_live_regression.py
 
 Each run creates its own experiment, named with a timestamp, and never touches other experiments.
@@ -138,9 +138,9 @@ SAMPLES = [
 N_TRACES = len(SAMPLES)
 N_CORRECT = sum(correct for _, _, correct in SAMPLES)
 
-# The register_path setup from round 2 (which registered v2 on Databricks, 0.533 -> 0.967): the
-# first 15 correct and first 15 incorrect answers, interleaved, with labels equal to the truth.
-ROUND2_SAMPLES = [
+# 15 correct and 15 incorrect answers, interleaved, with labels equal to the truth, so a
+# constant-true scorer starts near 0.5 agreement and has room to improve.
+REGISTER_SAMPLES = [
     ("What is the capital of France?", "The capital of France is Paris.", True),
     ("What is the capital of Germany?", "The capital of Germany is Madrid.", False),
     ("What is 2+2?", "2 + 2 equals 4.", True),
@@ -503,12 +503,12 @@ def evaluate_repeats(opts: argparse.Namespace, exp: Exp) -> str:
 
 def register_path(opts: argparse.Namespace, _base: Exp) -> str:
     exp = create_experiment("scorers-align-live-test-register")
-    # Round 2's 30 traces, twice, so that the hash split leaves about 30 test traces.
-    create_traces(exp, ROUND2_SAMPLES * 2)
+    # The samples twice, so that the hash split leaves about 30 test traces.
+    create_traces(exp, REGISTER_SAMPLES * 2)
     register_scorer(exp, CONST_TRUE, CONST_JUDGE_MODEL, instructions=CONSTANT_INSTRUCTIONS)
     before = get_scorer(name=CONST_TRUE, experiment_id=exp.id)
     # Queue every trace, so that the labels cover all of them.
-    result = align(opts, exp, CONST_TRUE, "--max-traces", str(len(ROUND2_SAMPLES) * 2))
+    result = align(opts, exp, CONST_TRUE, "--max-traces", str(len(REGISTER_SAMPLES) * 2))
     expect(result["status"] == "awaiting_labels", f"first align status {result['status']!r}")
     label_via_review_queue(opts, exp, CONST_TRUE)
     result = align(opts, exp, CONST_TRUE, "--optimizer", "memalign", "--test-fraction", "0.5")
