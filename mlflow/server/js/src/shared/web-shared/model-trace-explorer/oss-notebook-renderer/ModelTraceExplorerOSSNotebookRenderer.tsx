@@ -49,6 +49,7 @@ export const ModelTraceExplorerOSSNotebookRenderer = () => {
       const data = await getTraceArtifact(activeTraceId);
 
       if (typeof data === 'string') {
+        setTraceData(null);
         setError(data);
       } else {
         setTraceData(data);
