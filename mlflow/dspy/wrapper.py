@@ -1,4 +1,6 @@
+import inspect
 import json
+import logging
 from dataclasses import asdict, is_dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -14,6 +16,8 @@ from mlflow.protos.databricks_pb2 import (
 from mlflow.pyfunc import PythonModel
 from mlflow.types.schema import DataType, Schema
 from mlflow.utils import get_installed_version
+
+_logger = logging.getLogger(__name__)
 
 _INVALID_SIZE_MESSAGE = (
     "Dspy model doesn't support batch inference or empty input. Please provide a single input."
@@ -45,6 +49,8 @@ class DspyModelWrapper(PythonModel):
         import dspy
 
         converted_inputs = self._get_model_input(inputs)
+        if isinstance(converted_inputs, dict):
+            converted_inputs = self._filter_keyword_inputs(converted_inputs)
 
         with dspy.context(**self.dspy_settings):
             if isinstance(converted_inputs, dict):
@@ -63,6 +69,8 @@ class DspyModelWrapper(PythonModel):
         import dspy
 
         converted_inputs = self._get_model_input(inputs)
+        if isinstance(converted_inputs, dict):
+            converted_inputs = self._filter_keyword_inputs(converted_inputs)
 
         self._validate_streaming()
 
@@ -133,6 +141,37 @@ class DspyModelWrapper(PythonModel):
             inputs = inputs[0]
 
         return inputs
+
+    def _filter_keyword_inputs(self, inputs: dict[str, Any]) -> dict[str, Any]:
+        """Keep only the keys that the DSPy program declares as inputs.
+
+        Modules such as `dspy.Predict` and `dspy.ChainOfThought` accept `**kwargs` in `forward`
+        and treat some keyword arguments (e.g. `config`, `lm`, `signature`, `demos`) as call
+        options rather than inputs. When `forward` accepts arbitrary keyword arguments, only keys
+        that are named parameters of `forward` or input fields of the program's predictors are
+        passed to the program.
+        """
+        try:
+            parameters = inspect.signature(self.model.forward).parameters.values()
+        except (TypeError, ValueError):
+            parameters = []
+        if not any(p.kind == inspect.Parameter.VAR_KEYWORD for p in parameters):
+            return inputs
+
+        allowed = {
+            p.name
+            for p in parameters
+            if p.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+        }
+        for predictor in self.model.predictors():
+            allowed.update(predictor.signature.input_fields)
+
+        if dropped := [key for key in inputs if key not in allowed]:
+            _logger.warning(
+                "Ignoring input keys that are not input fields of the DSPy program: %s",
+                dropped,
+            )
+        return {key: value for key, value in inputs.items() if key in allowed}
 
     def _validate_streaming(
         self,
