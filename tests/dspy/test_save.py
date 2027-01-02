@@ -8,6 +8,7 @@ from dspy.utils.dummies import DummyLM, dummy_rm
 from packaging.version import Version
 
 import mlflow
+from mlflow.dspy.wrapper import DspyChatModelWrapper
 from mlflow.exceptions import MlflowException
 from mlflow.models import Model, ModelSignature
 from mlflow.types.schema import ColSpec, Schema
@@ -384,6 +385,39 @@ def test_save_chat_model_with_string_output(dummy_model):
     assert "message" in response["choices"][0]
     # The content should just be a string.
     assert response["choices"][0]["message"]["content"] == "4"
+
+
+@pytest.mark.parametrize("save_and_load", [False, True])
+@pytest.mark.parametrize(
+    "output_types",
+    [(dict, dict), (dspy.Prediction, dspy.Prediction), (dict, dspy.Prediction)],
+    ids=["dict", "prediction", "mixed"],
+)
+def test_chat_model_with_list_output(tmp_path, output_types, save_and_load):
+    expected_outputs = [{"role": "system", "answer": "A"}, {"answer": "B"}]
+    outputs = [output_type(**value) for output_type, value in zip(output_types, expected_outputs)]
+    inputs = {"messages": [{"role": "user", "content": "synthetic"}]}
+
+    class ChatModel(dspy.Module):
+        def forward(self, messages):
+            assert messages == inputs["messages"]
+            return outputs
+
+    model = ChatModel()
+    if save_and_load:
+        path = tmp_path / "model"
+        mlflow.dspy.save_model(model, path, task="llm/v1/chat", pip_requirements=[])
+        wrapped_model = mlflow.pyfunc.load_model(path)
+    else:
+        wrapped_model = DspyChatModelWrapper(model, {})
+
+    choices = wrapped_model.predict(inputs)["choices"]
+
+    assert len(choices) == 2
+    assert [choice["index"] for choice in choices] == [0, 1]
+    assert [choice["message"]["role"] for choice in choices] == ["system", "assistant"]
+    assert [json.loads(choice["message"]["content"]) for choice in choices] == expected_outputs
+    assert [choice["finish_reason"] for choice in choices] == ["stop", "stop"]
 
 
 def test_save_model_with_invalid_task(tmp_path):
