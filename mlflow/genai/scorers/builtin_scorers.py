@@ -694,6 +694,9 @@ class RetrievalSufficiency(BuiltInScorer):
         expected_response = expectations.get("expected_response")
         if expected_facts is None or expected_response is None:
             for assessment in trace.info.assessments:
+                # valid=False means another assessment overrode this one.
+                if assessment.valid is False:
+                    continue
                 if assessment.name == "expected_facts" and expected_facts is None:
                     expected_facts = assessment.value
                 if assessment.name == "expected_response" and expected_response is None:

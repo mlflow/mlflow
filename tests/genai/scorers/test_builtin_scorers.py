@@ -9,7 +9,7 @@ import pydantic
 import pytest
 
 import mlflow
-from mlflow.entities.assessment import Feedback
+from mlflow.entities.assessment import Expectation, Feedback
 from mlflow.entities.assessment_error import AssessmentError
 from mlflow.entities.assessment_source import AssessmentSource, AssessmentSourceType
 from mlflow.entities.span import SpanType
@@ -302,6 +302,25 @@ def test_retrieval_relevance_invokes_typesafe():
     assert kwargs["extra_headers"] == extra_headers
     assert "json format" not in kwargs["instructions"].lower()
     assert "rationale" not in kwargs["instructions"].lower()
+
+
+def test_retrieval_sufficiency_skips_overridden_expectations(sample_rag_trace):
+    # Superseded labels come first, where a first-match lookup would pick them up.
+    sample_rag_trace.info.assessments = [
+        Expectation(name="expected_response", value="old answer", valid=False),
+        Expectation(name="expected_facts", value=["old fact"], valid=False),
+        *sample_rag_trace.info.assessments,
+    ]
+    with patch(
+        "mlflow.genai.judges.is_context_sufficient",
+        return_value=Feedback(name="retrieval_sufficiency", value=CategoricalRating.YES),
+    ) as mock_is_context_sufficient:
+        RetrievalSufficiency()(trace=sample_rag_trace)
+
+    for kwargs in (c.kwargs for c in mock_is_context_sufficient.call_args_list):
+        assert kwargs["expected_response"] == "expected answer"
+        assert kwargs["expected_facts"] == ["fact1", "fact2"]
+    assert mock_is_context_sufficient.call_count == 2
 
 
 def test_retrieval_sufficiency(sample_rag_trace):
