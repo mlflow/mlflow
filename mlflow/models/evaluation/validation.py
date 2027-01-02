@@ -367,7 +367,7 @@ def _validate(
             continue
 
         candidate_metric_value = candidate_metrics[metric_name]
-        baseline_metric_value = baseline_metrics[metric_name] if baseline_metrics else None
+        baseline_metric_value = baseline_metrics.get(metric_name)
 
         # If metric is greater is better, >= is used, otherwise <= is used
         # for thresholding metric value and model comparison
