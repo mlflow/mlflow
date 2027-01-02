@@ -289,7 +289,7 @@ class PolarsDataset(Dataset, PyFuncConvertibleDatasetMixin):
     def to_pyfunc(self) -> PyFuncInputsOutputs:
         """Convert dataset to a collection of pyfunc inputs and outputs for model evaluation."""
         if self._targets:
-            inputs = self._df.drop(*self._targets)
+            inputs = self._df.drop(self._targets)
             outputs = self._df.select(self._targets).to_series()
             return PyFuncInputsOutputs([inputs.to_pandas()], [outputs.to_pandas()])
         else:
