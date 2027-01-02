@@ -1249,9 +1249,10 @@ def _get_assessment_values(assessments: list[dict[str, Any]], run_id: str) -> di
                 result[f"{name}/rationale"] = rationale
             if (error := feedback.get("error")) and (msg := error.get("error_message")):
                 result[f"{name}/error_message"] = msg
-        elif expectation := a.get("expectation"):
-            # Feedback takes precedence over a same-name expectation. Otherwise keep
-            # last-wins, matching the expectations passed to scorers.
+        elif (expectation := a.get("expectation")) and a.get("valid") is not False:
+            # Skip overridden (valid=False) expectations and let feedback take precedence
+            # over a same-name expectation. Otherwise keep last-wins, matching the
+            # expectations passed to scorers.
             if name not in feedback_names:
                 result[f"{name}/value"] = ExpectationValue.from_dictionary(expectation).value
 
