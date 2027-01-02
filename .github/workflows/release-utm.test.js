@@ -24,6 +24,10 @@ test("appends to plain, query and fragment URLs", () => {
 test("leaves existing utm_ alone and is idempotent", () => {
   const md = "[a](https://mlflow.org/?utm_source=x)";
   assert.equal(tag(md), md);
+  for (const amp of ["&amp;", "&#38;", "&#x26;"]) {
+    const href = `<a href="https://mlflow.org/docs/?x=1${amp}utm_source=newsletter">a</a>`;
+    assert.equal(tag(href), href);
+  }
   const once = tag("[a](https://mlflow.org/docs/) [b](https://mlflow.org/#f)");
   assert.equal(tag(once), once);
 });

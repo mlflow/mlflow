@@ -14,7 +14,8 @@ function isMlflowUrl(url) {
 }
 
 function addUtmToUrl(url, utm) {
-  if (!isMlflowUrl(url) || /[?&]utm_/i.test(url)) {
+  const decodedUrl = url.replace(/&(?:amp|#0*38|#x0*26);/gi, "&");
+  if (!isMlflowUrl(url) || /[?&]utm_/i.test(decodedUrl)) {
     return url;
   }
   const hashIndex = url.indexOf("#");
