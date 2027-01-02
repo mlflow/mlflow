@@ -33,6 +33,7 @@ from mlflow.genai.discovery.pipeline import (
 from mlflow.genai.discovery.utils import get_session_id, verify_scorer
 from mlflow.genai.evaluation.context import NoneContext, _set_context
 from mlflow.genai.evaluation.entities import EvaluationResult
+from mlflow.genai.scorers import scorer
 from mlflow.genai.utils.message_utils import pydantic_to_response_format
 from mlflow.protos.databricks_pb2 import PERMISSION_DENIED
 from mlflow.utils.mlflow_tags import MLFLOW_RUN_TYPE, MLFLOW_RUN_TYPE_ISSUE_DETECTION
@@ -136,6 +137,31 @@ def test_discover_issues_all_traces_pass(make_trace):
     mock_extract.assert_called_once()
     assert result.issues == []
     assert "no issues found" in result.summary.lower()
+
+
+def test_discover_issues_failing_feedback_without_rationale(make_trace):
+    @scorer
+    def evidence_free(trace):
+        return Feedback(value=False)
+
+    trace = make_trace()
+
+    with patch(
+        "mlflow.genai.discovery.clustering._call_llm", return_value=_cluster_response([])
+    ) as mock_llm:
+        result = discover_issues(traces=[trace], scorers=[evidence_free], categories=["quality"])
+
+    (feedback,) = mlflow.get_trace(trace.info.trace_id).search_assessments(
+        "evidence_free", type="feedback"
+    )
+    assert feedback.value is False
+    assert feedback.rationale is None
+    assert feedback.error is None
+    assert result.issues == []
+    assert result.total_traces_analyzed == 1
+    assert "no issues found" in result.summary.lower()
+    assert mlflow.get_run(result.triage_run_id).info.status == "FINISHED"
+    mock_llm.assert_not_called()
 
 
 def test_discover_issues_full_pipeline(make_trace):
