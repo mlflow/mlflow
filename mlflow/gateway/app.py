@@ -408,6 +408,7 @@ def create_app_from_config(config: GatewayConfig) -> GatewayAPI:
         raise HTTPException(status_code=501, detail="The set_limits API is not available yet.")
 
     @app.post("/v1/chat/completions")
+    @translate_http_exception
     async def openai_chat_handler(
         request: Request, payload: chat.RequestPayload
     ) -> chat.ResponsePayload:
@@ -427,6 +428,7 @@ def create_app_from_config(config: GatewayConfig) -> GatewayAPI:
             return await prov.chat(payload)
 
     @app.post("/v1/completions")
+    @translate_http_exception
     async def openai_completions_handler(
         request: Request, payload: completions.RequestPayload
     ) -> completions.ResponsePayload:
@@ -446,6 +448,7 @@ def create_app_from_config(config: GatewayConfig) -> GatewayAPI:
             return await prov.completions(payload)
 
     @app.post("/v1/embeddings")
+    @translate_http_exception
     async def openai_embeddings_handler(
         request: Request, payload: embeddings.RequestPayload
     ) -> embeddings.ResponsePayload:
