@@ -46,6 +46,7 @@ from mlflow.utils.environment import (
 from mlflow.utils.file_utils import get_total_file_size, write_to
 from mlflow.utils.model_utils import (
     _add_code_from_conf_to_system_path,
+    _check_sentence_transformers_remote_code_allowed,
     _copy_extra_files,
     _download_artifact_from_uri,
     _get_flavor_configuration_from_uri,
@@ -442,6 +443,7 @@ def _load_pyfunc(path, model_config: dict[str, Any] | None = None):
     """
     import sentence_transformers
 
+    _check_sentence_transformers_remote_code_allowed(path)
     load_kwargs = _get_load_kwargs()
     model = sentence_transformers.SentenceTransformer(path, **load_kwargs)
     model_config = model_config or {}
@@ -486,6 +488,7 @@ def load_model(model_uri: str, dst_path: str | None = None):
 
     _add_code_from_conf_to_system_path(local_model_path, flavor_config)
 
+    _check_sentence_transformers_remote_code_allowed(local_model_dir)
     load_kwargs = _get_load_kwargs()
     return sentence_transformers.SentenceTransformer(str(local_model_dir), **load_kwargs)
 

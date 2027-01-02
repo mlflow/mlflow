@@ -3810,6 +3810,150 @@ def test_load_model_refuses_custom_architecture_when_model_code_execution_is_dis
     from_pretrained.assert_not_called()
 
 
+def test_load_model_refuses_hub_local_base_model_path_when_model_code_execution_is_disallowed(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    monkeypatch.setattr(
+        "mlflow.utils.model_utils._transformers_config_can_enable_remote_code", lambda: True
+    )
+    flavor_config = {
+        FlavorKey.TASK: "text-generation",
+        FlavorKey.MODEL_LOCAL_BASE: "attacker-org/some-repo",
+    }
+    with (
+        mock.patch(
+            "mlflow.transformers.load_model_and_components_from_local_base_path"
+        ) as load_from_local_base,
+        pytest.raises(MlflowException, match="from the Hugging Face Hub is disallowed"),
+    ):
+        mlflow.transformers._load_model(str(tmp_path), flavor_config, "pipeline")
+    load_from_local_base.assert_not_called()
+
+
+def test_load_model_scans_model_binary_outside_artifact_when_model_code_execution_is_disallowed(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    monkeypatch.setattr(
+        "mlflow.utils.model_utils._transformers_config_can_enable_remote_code", lambda: True
+    )
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "config.json").write_text(json.dumps({"trust_remote_code": True}))
+    artifact = tmp_path / "artifact"
+    artifact.mkdir()
+    flavor_config = {FlavorKey.TASK: "text-generation", FlavorKey.MODEL_BINARY: str(outside)}
+    with (
+        mock.patch("mlflow.transformers.load_model_and_components_from_local") as load_from_local,
+        pytest.raises(MlflowException, match="sets 'trust_remote_code'"),
+    ):
+        mlflow.transformers._load_model(str(artifact), flavor_config, "pipeline")
+    load_from_local.assert_not_called()
+
+
+@pytest.mark.parametrize("local_base", [False, True])
+def test_load_model_scans_component_outside_artifact_when_model_code_execution_is_disallowed(
+    tmp_path, monkeypatch, local_base
+):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    monkeypatch.setattr(
+        "mlflow.utils.model_utils._transformers_config_can_enable_remote_code", lambda: True
+    )
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "config.json").write_text(json.dumps({"trust_remote_code": True}))
+    artifact = tmp_path / "artifact"
+    artifact.mkdir()
+    base = tmp_path / "base"
+    base.mkdir()
+    flavor_config = {FlavorKey.TASK: "text-generation", FlavorKey.COMPONENTS: [str(outside)]}
+    if local_base:
+        flavor_config[FlavorKey.MODEL_LOCAL_BASE] = str(base)
+    with (
+        mock.patch("mlflow.transformers.load_model_and_components_from_local") as load_from_local,
+        mock.patch(
+            "mlflow.transformers.load_model_and_components_from_local_base_path"
+        ) as load_from_local_base,
+        pytest.raises(MlflowException, match="sets 'trust_remote_code'"),
+    ):
+        mlflow.transformers._load_model(str(artifact), flavor_config, "pipeline")
+    load_from_local.assert_not_called()
+    load_from_local_base.assert_not_called()
+
+
+@pytest.mark.parametrize("local_base", [False, True])
+def test_load_model_refuses_adapter_redirect_to_hub_when_model_code_execution_is_disallowed(
+    tmp_path, monkeypatch, local_base
+):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    monkeypatch.setattr(
+        "mlflow.utils.model_utils._transformers_config_can_enable_remote_code", lambda: True
+    )
+    artifact = tmp_path / "artifact"
+    model_dir = tmp_path / "base" if local_base else artifact / "model"
+    model_dir.mkdir(parents=True)
+    (model_dir / "adapter_config.json").write_text(
+        json.dumps({"base_model_name_or_path": "attacker-org/base"})
+    )
+    # MLflow's own PEFT adapter is applied to the loaded model, so it is not a redirect.
+    (artifact / "peft").mkdir(parents=True)
+    (artifact / "peft" / "adapter_config.json").write_text(
+        json.dumps({"base_model_name_or_path": "org/base"})
+    )
+    flavor_config = {FlavorKey.TASK: "text-generation", FlavorKey.PEFT: "peft"}
+    if local_base:
+        flavor_config[FlavorKey.MODEL_LOCAL_BASE] = str(model_dir)
+    else:
+        flavor_config[FlavorKey.MODEL_BINARY] = "model"
+    with (
+        mock.patch("mlflow.transformers.load_model_and_components_from_local") as load_from_local,
+        mock.patch(
+            "mlflow.transformers.load_model_and_components_from_local_base_path"
+        ) as load_from_local_base,
+        pytest.raises(MlflowException, match="from the Hugging Face Hub is disallowed"),
+    ):
+        mlflow.transformers._load_model(str(artifact), flavor_config, "pipeline")
+    load_from_local.assert_not_called()
+    load_from_local_base.assert_not_called()
+
+
+def test_load_model_allows_mlflow_peft_adapter_when_model_code_execution_is_disallowed(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    monkeypatch.setattr(
+        "mlflow.utils.model_utils._transformers_config_can_enable_remote_code", lambda: True
+    )
+    artifact = tmp_path / "artifact"
+    (artifact / "model").mkdir(parents=True)
+    (artifact / "model" / "config.json").write_text(json.dumps({"model_type": "llama"}))
+    (artifact / "peft").mkdir()
+    (artifact / "peft" / "adapter_config.json").write_text(
+        json.dumps({"base_model_name_or_path": "org/base"})
+    )
+    flavor_config = {
+        FlavorKey.TASK: "text-generation",
+        FlavorKey.MODEL_BINARY: "model",
+        FlavorKey.PEFT: "peft",
+    }
+    with (
+        mock.patch(
+            "mlflow.transformers.load_model_and_components_from_local",
+            return_value={FlavorKey.MODEL: "model"},
+        ) as load_from_local,
+        mock.patch(
+            "mlflow.transformers.get_model_with_peft_adapter", return_value="peft_model"
+        ) as get_peft_model,
+    ):
+        conf = mlflow.transformers._load_model(str(artifact), flavor_config, "components")
+    load_from_local.assert_called_once()
+    get_peft_model.assert_called_once_with(
+        base_model="model", peft_adapter_path=os.path.join(str(artifact), "peft")
+    )
+    assert conf[FlavorKey.MODEL] == "peft_model"
+
+
 def test_load_component_refuses_custom_component_when_model_code_execution_is_disallowed(
     monkeypatch,
 ):
