@@ -286,6 +286,9 @@ class EvaluationDataset(Dataset, PyFuncConvertibleDatasetMixin):
 
         with _databricks_profile_env():
             self._databricks_dataset.delete_records(record_ids)
+        self._df = None
+        self._latest_version = None
+        self._latest_version_resolved = False
 
     def list_versions(self) -> list[EvaluationDatasetVersion]:
         """List immutable versions for this dataset."""
