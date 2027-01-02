@@ -708,6 +708,13 @@ def test_from_entity_rejects_custom_code_scorer():
             {"model": "oci:/m", "inference_params": {"oci_key_file": "/made/up/oci_api_key.pem"}},
             "inference_params must not contain 'oci_key_file'",
         ),
+        (
+            {
+                "model": "chatgpt:/m",
+                "inference_params": {"chatgpt_auth_file": "/made/up/chatgpt/auth.json"},
+            },
+            "inference_params must not contain 'chatgpt_auth_file'",
+        ),
     ],
 )
 def test_from_entity_rejects_scorer_with_destination_options(options, reason, monkeypatch):

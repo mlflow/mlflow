@@ -1063,23 +1063,28 @@ async def test_stored_url_model_on_every_fallback_route_returns_502(store):
     mock_completion.assert_not_called()
 
 
-_OCI_KEY_FILE = "/made/up/oci_api_key.pem"
+# Option: the provider that reads it, a model of that provider, and a path.
+_CREDENTIAL_FILES = {
+    "oci_key_file": ("oci", "cohere.command-r-plus", "/made/up/oci_api_key.pem"),
+    "chatgpt_auth_file": ("chatgpt", "gpt-5.4", "/made/up/chatgpt/auth.json"),
+}
 
 
-def _create_endpoint_with_oci_key_file(store, where, fallback_model=None):
+def _create_endpoint_with_credential_file(store, key, where, fallback_model=None):
     # Written straight to the store, like rows saved before file paths were refused on write.
-    options = {"oci_user": "u", "oci_key_file": _OCI_KEY_FILE}
+    provider, model, path = _CREDENTIAL_FILES[key]
+    options = {"api_key": "k", key: path}
     secret = store.create_gateway_secret(
-        secret_name="oci-key",
-        secret_value=options if where == "secret_value" else {"oci_fingerprint": "f"},
-        provider="oci",
+        secret_name="file-key",
+        secret_value=options if where == "secret_value" else {"api_key": "k"},
+        provider=provider,
         auth_config=options if where == "auth_config" else None,
     )
     model_def = store.create_gateway_model_definition(
-        name="oci-model",
+        name="file-model",
         secret_id=secret.secret_id,
-        provider="oci",
-        model_name="cohere.command-r-plus",
+        provider=provider,
+        model_name=model,
     )
     model_configs = [
         GatewayEndpointModelConfig(
@@ -1111,15 +1116,19 @@ def _create_endpoint_with_oci_key_file(store, where, fallback_model=None):
             strategy=FallbackStrategy.SEQUENTIAL, max_attempts=1
         )
     return store.create_gateway_endpoint(
-        name="oci-endpoint", model_configs=model_configs, **endpoint_kwargs
+        name="file-endpoint", model_configs=model_configs, **endpoint_kwargs
     )
 
 
 @pytest.mark.parametrize("where", ["secret_value", "auth_config"])
+@pytest.mark.parametrize("key", _CREDENTIAL_FILES)
 @pytest.mark.asyncio
-async def test_stored_oci_key_file_is_passed_to_litellm_only_with_opt_in(store, where, monkeypatch):
+async def test_stored_credential_file_is_passed_to_litellm_only_with_opt_in(
+    store, key, where, monkeypatch
+):
     monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
-    endpoint = _create_endpoint_with_oci_key_file(store, where)
+    provider_name, model, path = _CREDENTIAL_FILES[key]
+    endpoint = _create_endpoint_with_credential_file(store, key, where)
     payload = chat.RequestPayload(messages=[{"role": "user", "content": "Hi"}])
 
     provider, _ = _create_provider_from_endpoint_name(
@@ -1127,11 +1136,11 @@ async def test_stored_oci_key_file_is_passed_to_litellm_only_with_opt_in(store, 
     )
     with mock.patch("litellm.acompletion") as mock_completion:
         with pytest.raises(
-            HTTPException, match="The endpoint's secret must not contain 'oci_key_file'"
+            HTTPException, match=f"The endpoint's secret must not contain '{key}'"
         ) as exc:
             await provider.chat(payload)
     assert exc.value.status_code == 502
-    assert _OCI_KEY_FILE not in exc.value.detail
+    assert path not in exc.value.detail
     mock_completion.assert_not_called()
 
     monkeypatch.setenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", "true")
@@ -1139,17 +1148,20 @@ async def test_stored_oci_key_file_is_passed_to_litellm_only_with_opt_in(store, 
         store, endpoint.name, EndpointType.LLM_V1_CHAT, enable_tracing=False
     )
     with mock.patch(
-        "litellm.acompletion", return_value=_litellm_chat_response("oci/cohere.command-r-plus")
+        "litellm.acompletion", return_value=_litellm_chat_response(f"{provider_name}/{model}")
     ) as mock_completion:
         await provider.chat(payload)
     mock_completion.assert_called_once()
-    assert mock_completion.call_args.kwargs["oci_key_file"] == _OCI_KEY_FILE
+    assert mock_completion.call_args.kwargs[key] == path
 
 
+@pytest.mark.parametrize("key", _CREDENTIAL_FILES)
 @pytest.mark.asyncio
-async def test_stored_oci_key_file_fails_only_its_own_fallback_route(store, monkeypatch):
+async def test_stored_credential_file_fails_only_its_own_fallback_route(store, key, monkeypatch):
     monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
-    endpoint = _create_endpoint_with_oci_key_file(store, "secret_value", fallback_model="llama")
+    endpoint = _create_endpoint_with_credential_file(
+        store, key, "secret_value", fallback_model="llama"
+    )
     provider, _ = _create_provider_from_endpoint_name(
         store, endpoint.name, EndpointType.LLM_V1_CHAT, enable_tracing=False
     )
@@ -1161,7 +1173,7 @@ async def test_stored_oci_key_file_fails_only_its_own_fallback_route(store, monk
 
     mock_completion.assert_called_once()
     assert mock_completion.call_args.kwargs["model"] == "oobabooga/llama"
-    assert "oci_key_file" not in mock_completion.call_args.kwargs
+    assert key not in mock_completion.call_args.kwargs
 
 
 @pytest.mark.asyncio

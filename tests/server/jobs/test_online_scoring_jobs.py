@@ -105,6 +105,20 @@ _SCORERS_WITH_DESTINATION_OPTIONS = [
         "/made/up/oci_api_key.pem",
         id="third_party_oci_key_file",
     ),
+    pytest.param(
+        _judge_json({"chatgpt_auth_file": "/made/up/chatgpt/auth.json"}, model="chatgpt:/m"),
+        "inference_params must not contain 'chatgpt_auth_file'",
+        "/made/up/chatgpt/auth.json",
+        id="judge_chatgpt_auth_file",
+    ),
+    pytest.param(
+        _third_party_json({
+            "completion_kwargs": {"chatgpt_auth_file": "/made/up/chatgpt/auth.json"}
+        }),
+        "kwargs must not contain 'chatgpt_auth_file'",
+        "/made/up/chatgpt/auth.json",
+        id="third_party_chatgpt_auth_file",
+    ),
 ]
 
 
