@@ -224,6 +224,26 @@ const tamperedView = makeView('tampered', {
   ],
 });
 
+const openUrlView = makeView('open-url', {
+  template: [
+    {
+      version: 'v0.9',
+      updateComponents: {
+        surfaceId: 'main',
+        components: [
+          { id: 'root', component: 'Column', children: ['link', 'after'] },
+          {
+            id: 'link',
+            component: 'Text',
+            text: { call: 'openUrl', returnType: 'void', args: { url: 'https://example.com' } },
+          },
+          { id: 'after', component: 'Text', text: 'after link' },
+        ],
+      },
+    },
+  ],
+});
+
 // A view saved while the TreeView / TreeNode primitives still existed. They were
 // removed from the catalog, so the closed allowlist now rejects the stored
 // template and the user rebuilds the view with the assistant.
@@ -1220,6 +1240,19 @@ describe('ModelTraceExplorerCustomView', () => {
 
     expect(await screen.findByText(/couldn't be read and can't be displayed/)).toBeInTheDocument();
     expect(screen.queryByText('Tool Performance')).not.toBeInTheDocument();
+  });
+
+  it('does not let a saved template call openUrl', async () => {
+    setBridge();
+    const openSpy = jest.spyOn(window, 'open').mockImplementation(() => null);
+    renderWithViews([openUrlView]);
+
+    await userEvent.click(screen.getByRole('button', { name: /Select a custom view/ }));
+    await userEvent.click(screen.getByRole('menuitemcheckbox', { name: /name-open-url/ }));
+
+    expect(await screen.findByText('after link')).toBeInTheDocument();
+    expect(openSpy).not.toHaveBeenCalled();
+    openSpy.mockRestore();
   });
 
   const captureAssessmentPosts = (): CreateAssessmentPayload['assessment'][] => {
