@@ -80,7 +80,7 @@ def test_invoke_scorer_job_restores_registered_version():
     [
         (
             {
-                "model": "openai:/gpt-4o-mini",
+                "model": "huggingface:/m",
                 "inference_params": {
                     "enable_json_schema_validation": True,
                     "response_format": {

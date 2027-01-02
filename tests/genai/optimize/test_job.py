@@ -348,7 +348,7 @@ def test_load_scorers_checks_registered_judge_inference_params(inference_params,
     make_judge(
         name="judge",
         instructions="Is {{ outputs }} polite?",
-        model="openai:/gpt-4o-mini",
+        model="huggingface:/m",
         inference_params=inference_params,
     ).register(experiment_id=experiment_id)
 

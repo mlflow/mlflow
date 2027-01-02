@@ -6,6 +6,7 @@ import re
 import socket
 import time
 from pathlib import Path
+from unittest import mock
 from unittest.mock import patch
 
 import pytest
@@ -13,6 +14,9 @@ import pytest
 from mlflow.entities import Metric, Param, RunTag
 from mlflow.environment_variables import MLFLOW_ARTIFACT_LOCATION_MAX_LENGTH
 from mlflow.exceptions import MlflowException
+from mlflow.gateway.config import Provider
+from mlflow.gateway.provider_registry import provider_registry
+from mlflow.genai.judges.adapters.gateway_adapter import GatewayAdapter
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, ErrorCode
 from mlflow.utils.os import is_windows
 from mlflow.utils.validation import (
@@ -2456,3 +2460,184 @@ def test_validate_scorer_destination_options_lets_a_judge_disable_litellm_settin
         else contextlib.nullcontext()
     ):
         _validate_scorer_destination_options(make_scorer(options))
+
+
+_LITELLM_JUDGE_OPTIONS = [
+    {"url": "http://127.0.0.1/x"},
+    {"extra_body": {"url": "http://127.0.0.1/x"}},
+    {"wx_credentials": {"url": "http://127.0.0.1/x"}},
+    {"watsonx_credentials": {"url": "http://127.0.0.1/x"}},
+    {"token_exchange_endpoint": "http://127.0.0.1/x"},
+    {"context_window_fallback_dict": {"m": "oobabooga/http://127.0.0.1/x"}},
+    {"api_key": json.dumps({"url": "http://127.0.0.1/x"})},
+    _json_schema_options(_EXTERNAL_REF_SCHEMA, enable_json_schema_validation=True),
+]
+
+
+def _judge(model, options=None):
+    data = {"instructions": "Is {{ outputs }} polite?", "inference_params": options}
+    return {"name": "judge", "instructions_judge_pydantic_data": data | model}
+
+
+def _ensemble(*scorers):
+    return {"name": "ensemble", "ensemble_scorer_data": {"scorers": list(scorers)}}
+
+
+def _knowledge_retention(model, inner):
+    return {
+        "name": "knowledge_retention",
+        "builtin_scorer_class": "KnowledgeRetention",
+        "builtin_scorer_pydantic_data": {"model": model, "last_turn_scorer": inner},
+    }
+
+
+def _memory_augmented_judge(base_judge, embedding_model="openai:/text-embedding-3-small"):
+    return {
+        "name": "memalign",
+        "memory_augmented_judge_data": {
+            "base_judge": base_judge,
+            "embedding_model": embedding_model,
+        },
+    }
+
+
+@pytest.mark.parametrize("provider", sorted(Provider.values() - {"litellm"}))
+@pytest.mark.parametrize(
+    "make_scorer",
+    [
+        _judge,
+        lambda model, options: {
+            "builtin_scorer_class": "Safety",
+            "builtin_scorer_pydantic_data": {**model, "inference_params": options},
+        },
+        lambda model, options: _ensemble(_judge(model), _judge(model, options)),
+        lambda model, options: _knowledge_retention(model["model"], _judge(model, options)),
+        lambda model, options: {
+            "builtin_scorer_class": "KnowledgeRetention",
+            "builtin_scorer_pydantic_data": {**model, "inference_params": options},
+        },
+        lambda model, options: _memory_augmented_judge(_judge(model, options)),
+    ],
+)
+def test_judges_that_mlflow_calls_itself_accept_litellm_options(provider, make_scorer):
+    for options in _LITELLM_JUDGE_OPTIONS:
+        _validate_scorer_destination_options(make_scorer({"model": f"{provider}:/m"}, options))
+    _validate_scorer_destination_options(
+        make_scorer({"model": f"{provider}:/https://example.com/m"}, None)
+    )
+
+
+@pytest.mark.parametrize("options", _LITELLM_JUDGE_OPTIONS)
+@pytest.mark.parametrize(
+    "make_scorer",
+    [
+        *(
+            lambda options, model=model: _judge({"model": model}, options)
+            for model in [
+                "huggingface:/m",
+                "my-plugin:/m",
+                "litellm:/m",
+                "gateway:/m",
+                "endpoints:/m",
+                "databricks",
+                "OpenAI:/m",
+                " openai:/m",
+                "openai/m",
+                "openai:/",
+                "",
+                None,
+                ["openai:/m"],
+            ]
+        ),
+        lambda options: _judge({}, options),
+        lambda options: _ensemble(
+            _judge({"model": "huggingface:/m"}), _judge({"model": "openai:/m"}, options)
+        ),
+        lambda options: _ensemble(
+            _judge({"model": "gateway:/m"}), _judge({"model": "openai:/m"}, options)
+        ),
+        lambda options: _ensemble(_trulens_scorer({}), _judge({"model": "openai:/m"}, options)),
+        lambda options: {
+            "builtin_scorer_class": "KnowledgeRetention",
+            "builtin_scorer_pydantic_data": {
+                "model": "huggingface:/m",
+                "inference_params": options,
+            },
+        },
+        lambda options: _knowledge_retention(
+            "huggingface:/m", _judge({"model": "openai:/m"}, options)
+        ),
+        lambda options: _knowledge_retention(
+            "openai:/m", _judge({"model": "huggingface:/m"}, options)
+        ),
+        lambda options: _memory_augmented_judge(_judge({"model": "huggingface:/m"}, options)),
+    ],
+)
+def test_judges_that_can_use_litellm_reject_litellm_options(make_scorer, options, monkeypatch):
+    monkeypatch.setitem(provider_registry._providers, "my-plugin", mock.Mock())
+    with pytest.raises(
+        MlflowException, match="must not contain|must not be a JSON object|Invalid JSON schema"
+    ):
+        _validate_scorer_destination_options(make_scorer(options))
+
+
+def test_scorer_validation_looks_up_the_client_for_chat_messages():
+    # Judges call "endpoints:/" models with LiteLLM only if the prompt is a list of messages.
+    with mock.patch.object(GatewayAdapter, "is_applicable", return_value=True) as is_applicable:
+        _validate_scorer_destination_options(_judge({"model": "openai:/m"}))
+    assert is_applicable.call_args_list
+    assert all(isinstance(call.kwargs["prompt"], list) for call in is_applicable.call_args_list)
+
+
+def test_judges_on_an_unregistered_provider_reject_litellm_options(monkeypatch):
+    _validate_scorer_destination_options(_judge({"model": "openai:/m"}, {"url": "x"}))
+    # Without an MLflow client for the provider, judges call it with LiteLLM.
+    monkeypatch.delitem(provider_registry._providers, Provider.OPENAI)
+    with pytest.raises(MlflowException, match="must not contain 'url'"):
+        _validate_scorer_destination_options(_judge({"model": "openai:/m"}, {"url": "x"}))
+
+
+@pytest.mark.parametrize(
+    "serialized_scorer",
+    [
+        *(
+            _judge({"model": f"{provider}:/https://example.com/m"})
+            for provider in ["huggingface", "my-plugin", "litellm", "gateway", "endpoints"]
+        ),
+        _ensemble(
+            _judge({"model": "openai:/https://example.com/m"}), _judge({"model": "huggingface:/m"})
+        ),
+        _ensemble(
+            _judge({"model": "openai:/m"}),
+            {"third_party_scorer_data": {"model": "openai:/https://example.com/m"}},
+        ),
+        _memory_augmented_judge(
+            _judge({"model": "openai:/m"}), embedding_model="openai:/https://example.com/m"
+        ),
+    ],
+)
+def test_scorers_that_can_use_litellm_reject_url_model(serialized_scorer, monkeypatch):
+    monkeypatch.setitem(provider_registry._providers, "my-plugin", mock.Mock())
+    with pytest.raises(MlflowException, match="must be a model name, not a URL"):
+        _validate_scorer_destination_options(serialized_scorer)
+
+
+@pytest.mark.parametrize("key", ["api_base", "base_url", "fallbacks", "aws_sts_endpoint"])
+def test_judges_that_mlflow_calls_itself_reject_other_destination_keys(key):
+    with pytest.raises(MlflowException, match=f"must not contain '{key}'"):
+        _validate_scorer_destination_options(
+            _judge({"model": "openai:/m"}, {"url": "x", key: "http://127.0.0.1/x"})
+        )
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"aws_region_name": "x.example.com/#"},
+        {"account_id": "x.example.com/#"},
+        {"vertex_credentials": "/path/to/key.json"},
+    ],
+)
+def test_judges_that_mlflow_calls_itself_reject_invalid_provider_options(options):
+    with pytest.raises(MlflowException, match="inference_params"):
+        _validate_scorer_destination_options(_judge({"model": "openai:/m"}, options))
