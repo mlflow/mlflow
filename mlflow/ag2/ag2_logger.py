@@ -1,5 +1,6 @@
 import functools
 import logging
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -28,6 +29,15 @@ _logger = logging.getLogger(__name__)
 
 
 FLAVOR_NAME = "ag2"
+
+# AG2 strips the OpenAI client kwargs (e.g. `api_key`) from the chat completion request, but
+# not the credentials other provider clients read from `llm_config`, such as Bedrock's
+# `aws_access_key` / `aws_secret_key` / `aws_session_token` or Vertex AI's `gcp_auth_token`.
+# Credential keys end with `token`, so `max_tokens` and similar fields are kept.
+_SENSITIVE_REQUEST_KEY_PATTERN = re.compile(
+    r"(?i:api_?key|access_?key|secret|password|authorization|credential)"
+    r"|(?<![A-Za-z])(?i:token)$"
+)
 
 
 @dataclass
@@ -264,7 +274,11 @@ class MlflowAg2Logger(BaseLogger):
         span = self._start_span_in_session(
             name="chat_completion",
             span_type=SpanType.LLM,
-            inputs=request,
+            inputs={
+                k: v
+                for k, v in request.items()
+                if not (isinstance(k, str) and _SENSITIVE_REQUEST_KEY_PATTERN.search(k))
+            },
             attributes={
                 "source": source,
                 "client_id": client_id,
