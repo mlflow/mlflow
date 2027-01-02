@@ -122,6 +122,14 @@ MLFLOW_ENABLE_WORKSPACES = _BooleanEnvironmentVariable("MLFLOW_ENABLE_WORKSPACES
 MLFLOW_ENABLE_AI_GATEWAY = _BooleanEnvironmentVariable("MLFLOW_ENABLE_AI_GATEWAY", True)
 
 #: **Experimental** — subject to change or removal in a future release.
+#: Enables review queue features that are still in development, in the server and in the SDK.
+#: Review queue features that are already released are not affected.
+#: (default: ``False``)
+MLFLOW_ENABLE_REVIEW_QUEUE_PARITY = _BooleanEnvironmentVariable(
+    "MLFLOW_ENABLE_REVIEW_QUEUE_PARITY", False
+)
+
+#: **Experimental** — subject to change or removal in a future release.
 #: Controls whether the MLflow Assistant API is reachable from non-localhost clients. When true,
 #: the server runs the work the assistant would otherwise run on the host — the ``Bash`` tool and
 #: the coding-agent CLI providers — inside a hardened Docker container instead (automatically,
