@@ -302,6 +302,8 @@ _UC_RESULT_END = "\n</uc_function_result>\n"
 
 
 def parse_uc_functions(content) -> ParseResult | None:
+    # join_uc_functions strips the newlines surrounding the first and last markers.
+    content = f"\n{content}\n"
     tool_calls = []
     tool_messages = []
     position = 0
