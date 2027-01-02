@@ -442,3 +442,15 @@ def test_tool_call_response_part_uses_semconv_response_field(message_format, inp
     assert len(tool_parts) == 1
     assert "response" in tool_parts[0]
     assert "result" not in tool_parts[0]
+
+
+def test_conversation_id_emitted_when_provided():
+    span = _make_span(attributes={SpanAttributeKey.SPAN_TYPE: json.dumps("CHAT_MODEL")})
+    result = translate_span_to_genai(span, conversation_id="session-1")
+    assert result.attributes[GenAiSemconvKey.CONVERSATION_ID] == "session-1"
+
+
+def test_conversation_id_omitted_without_session():
+    span = _make_span(attributes={SpanAttributeKey.SPAN_TYPE: json.dumps("CHAT_MODEL")})
+    result = translate_span_to_genai(span)
+    assert GenAiSemconvKey.CONVERSATION_ID not in result.attributes

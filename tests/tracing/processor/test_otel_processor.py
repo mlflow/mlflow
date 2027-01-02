@@ -6,7 +6,12 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 
 import mlflow
 from mlflow.entities.trace_info import TraceInfo, TraceLocation, TraceState
-from mlflow.tracing.constant import TRACE_SCHEMA_VERSION_KEY, SpanAttributeKey
+from mlflow.tracing.constant import (
+    TRACE_SCHEMA_VERSION_KEY,
+    GenAiSemconvKey,
+    SpanAttributeKey,
+    TraceMetadataKey,
+)
 from mlflow.tracing.processor.otel import OtelSpanProcessor
 from mlflow.tracing.provider import provider
 from mlflow.tracing.trace_manager import ManagerTrace
@@ -229,3 +234,44 @@ def test_on_end_filters_mlflow_prefixed_tags():
         and k != SpanAttributeKey.TRACE_TAG_PREFIX + "user_tag"
     ]
     assert mlflow_tag_attrs == []
+
+
+def _export_spans_with_genai_semconv(monkeypatch, func):
+    monkeypatch.setenv("MLFLOW_ENABLE_OTEL_GENAI_SEMCONV", "true")
+    exporter = InMemorySpanExporter()
+    with (
+        mock.patch("mlflow.tracing.provider.should_use_otlp_exporter", return_value=True),
+        mock.patch("mlflow.tracing.provider.get_otlp_exporter", return_value=exporter),
+    ):
+        mlflow.tracing.reset()
+        func()
+        provider.get().force_flush(5000)
+    return exporter.get_finished_spans()
+
+
+def test_genai_semconv_export_emits_conversation_id_on_all_spans(monkeypatch):
+    @mlflow.trace(name="child", span_type="CHAT_MODEL")
+    def child():
+        return "hi"
+
+    @mlflow.trace(name="root", span_type="AGENT")
+    def root():
+        mlflow.update_current_trace(metadata={TraceMetadataKey.TRACE_SESSION: "session-42"})
+        return child()
+
+    spans = _export_spans_with_genai_semconv(monkeypatch, root)
+
+    assert len(spans) == 2
+    for span in spans:
+        assert span.attributes[GenAiSemconvKey.CONVERSATION_ID] == "session-42"
+
+
+def test_genai_semconv_export_omits_conversation_id_without_session(monkeypatch):
+    @mlflow.trace(name="root", span_type="AGENT")
+    def root():
+        return "hi"
+
+    spans = _export_spans_with_genai_semconv(monkeypatch, root)
+
+    assert len(spans) == 1
+    assert GenAiSemconvKey.CONVERSATION_ID not in spans[0].attributes
