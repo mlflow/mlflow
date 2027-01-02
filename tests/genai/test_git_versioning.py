@@ -7,6 +7,7 @@ import pytest
 import mlflow
 from mlflow.genai import disable_git_model_versioning, enable_git_model_versioning
 from mlflow.genai.git_versioning import _get_active_git_context
+from mlflow.tracing.constant import TraceMetadataKey
 from mlflow.utils.mlflow_tags import MLFLOW_GIT_DIFF
 
 
@@ -66,6 +67,36 @@ def test_disable_git_model_versioning_in_non_git_repo(
     assert "Git model versioning is disabled" in warning_message
     assert context.info is None
     assert context.active_model is None
+
+
+@pytest.mark.parametrize("git_error", ["detached_head", "non_git_repo"])
+def test_enable_git_model_versioning_clears_active_model_on_git_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_git_repo: Path, git_error: str
+):
+    context = enable_git_model_versioning()
+    model_id = context.active_model.model_id
+    assert mlflow.get_active_model_id() == model_id
+
+    with mlflow.start_span(name="before_git_error") as span:
+        pass
+    trace = mlflow.get_trace(span.trace_id)
+    assert trace.info.trace_metadata[TraceMetadataKey.MODEL_ID] == model_id
+
+    if git_error == "detached_head":
+        subprocess.check_call(["git", "commit", "--allow-empty", "-m", "commit"], cwd=tmp_git_repo)
+        subprocess.check_call(["git", "checkout", "--detach", "HEAD"], cwd=tmp_git_repo)
+    else:
+        monkeypatch.chdir(tmp_git_repo.parent)
+
+    context = enable_git_model_versioning()
+    assert context.info is None
+    assert context.active_model is None
+    assert mlflow.get_active_model_id() is None
+
+    with mlflow.start_span(name="after_git_error") as span:
+        pass
+    trace = mlflow.get_trace(span.trace_id)
+    assert TraceMetadataKey.MODEL_ID not in trace.info.trace_metadata
 
 
 def test_enable_git_model_versioning_context_manager(tmp_git_repo: Path):
