@@ -31,7 +31,9 @@ export const sortValuesAlphanumerically = (values: string[]): string[] =>
 export const shouldCreateHistogramBuckets = (values: string[], uniqueThreshold = 5): boolean => {
   if (values.length === 0) return false;
 
-  const numericValues = values.map((v) => parseFloat(v)).filter((n) => !isNaN(n));
+  const numericValues = values.map((v) => parseFloat(v));
+  if (numericValues.some((n) => isNaN(n))) return false;
+
   const uniqueValues = new Set(numericValues);
   const hasDecimals = numericValues.some((n) => !Number.isInteger(n));
 
