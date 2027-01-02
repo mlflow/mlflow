@@ -1,6 +1,6 @@
 import logging
 import os
-from urllib.parse import urlsplit, urlunsplit
+import re
 
 _logger = logging.getLogger(__name__)
 
@@ -14,11 +14,8 @@ def _strip_credentials_from_url(url: str) -> str:
     displayed to users, so we drop the userinfo before exposing them. URLs without a scheme
     (e.g. SSH-style ``git@github.com:org/repo.git``) or without userinfo are returned unchanged.
     """
-    parsed = urlsplit(url)
-    if not parsed.scheme or "@" not in parsed.netloc:
-        return url
-    _, _, host_port = parsed.netloc.rpartition("@")
-    return urlunsplit((parsed.scheme, host_port, parsed.path, parsed.query, parsed.fragment))
+    # Avoid `urlsplit`, which raises `ValueError` when the userinfo contains `[` or `]`.
+    return re.sub(r"^([a-zA-Z][a-zA-Z0-9+.-]*://)[^/?#]*@", r"\1", url)
 
 
 def get_git_repo_url(path: str) -> str | None:

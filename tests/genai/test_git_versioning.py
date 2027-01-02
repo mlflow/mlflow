@@ -7,7 +7,7 @@ import pytest
 import mlflow
 from mlflow.genai import disable_git_model_versioning, enable_git_model_versioning
 from mlflow.genai.git_versioning import _get_active_git_context
-from mlflow.utils.mlflow_tags import MLFLOW_GIT_DIFF
+from mlflow.utils.mlflow_tags import MLFLOW_GIT_DIFF, MLFLOW_GIT_REPO_URL
 
 
 @pytest.fixture(autouse=True)
@@ -197,6 +197,25 @@ def test_enable_git_model_versioning_custom_remote_name(tmp_git_repo: Path):
     )
     context = enable_git_model_versioning(remote_name="upstream")
     assert context.info.repo_url == "https://github.com/upstream/repo.git"
+
+
+@pytest.mark.parametrize(
+    ("remote_url", "expected"),
+    [
+        ("https://user:token@github.com/test/repo.git", "https://github.com/test/repo.git"),
+        ("https://token@github.com/test/repo.git", "https://github.com/test/repo.git"),
+        ("https://user:to[ken@github.com/test/repo.git", "https://github.com/test/repo.git"),
+        ("git@github.com:test/repo.git", "git@github.com:test/repo.git"),
+    ],
+)
+def test_enable_git_model_versioning_strips_credentials_from_repo_url(
+    tmp_git_repo: Path, remote_url: str, expected: str
+):
+    subprocess.check_call(["git", "remote", "add", "origin", remote_url], cwd=tmp_git_repo)
+    context = enable_git_model_versioning()
+    assert context.info.repo_url == expected
+    model = mlflow.get_logged_model(context.active_model.model_id)
+    assert model.tags[MLFLOW_GIT_REPO_URL] == expected
 
 
 def test_enable_git_model_versioning_no_remote(tmp_git_repo: Path):

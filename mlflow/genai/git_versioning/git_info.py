@@ -2,6 +2,7 @@ import logging
 from dataclasses import dataclass
 from typing import Self
 
+from mlflow.utils.git_utils import _strip_credentials_from_url
 from mlflow.utils.mlflow_tags import (
     MLFLOW_GIT_BRANCH,
     MLFLOW_GIT_COMMIT,
@@ -66,6 +67,8 @@ class GitInfo:
                 _logger.warning(
                     f"No remote named '{remote_name}' found. Repository URL will not be set."
                 )
+            else:
+                repo_url = _strip_credentials_from_url(repo_url)
             return cls(branch=branch, commit=commit, dirty=dirty, repo_url=repo_url, diff=diff)
 
         except git.GitError as e:
