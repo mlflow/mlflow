@@ -11,6 +11,8 @@ MLFLOW_EXPERIMENT_SOURCE_ID = "mlflow.experiment.sourceId"
 MLFLOW_EXPERIMENT_SOURCE_TYPE = "mlflow.experiment.sourceType"
 MLFLOW_EXPERIMENT_IS_GATEWAY = "mlflow.experiment.isGateway"
 MLFLOW_EXPERIMENT_KIND = "mlflow.experimentKind"
+# ID of the agent whose MLflow data the experiment holds.
+MLFLOW_AGENT_ID = "mlflow.agent.id"
 
 
 # Values of the `MLFLOW_EXPERIMENT_KIND` tag. Mirrors `ExperimentKind` in

@@ -1,5 +1,5 @@
 import uuid
-from unittest.mock import ANY, Mock
+from unittest.mock import ANY, Mock, patch
 
 import pytest
 
@@ -378,3 +378,50 @@ def test_issue_detection_needs_a_tracking_server(tmp_sqlite_uri, call):
         mlflow.set_experiment("issue-detection-local")
         with pytest.raises(MlflowNotImplementedException, match="MLflow tracking server"):
             call()
+
+
+@pytest.mark.parametrize(
+    ("api", "client_method", "args", "kwargs"),
+    [
+        (
+            mlflow.genai.create_issue,
+            "_create_issue",
+            ("Latency",),
+            {"severity": IssueSeverity.HIGH, "description": "Slow requests"},
+        ),
+        (mlflow.genai.get_issue, "_get_issue", (ISSUE_ID,), {}),
+        (mlflow.genai.update_issue, "_update_issue", (ISSUE_ID,), {}),
+        (mlflow.genai.search_issues, "_search_issues", (), {}),
+        (mlflow.genai.detect_issues, "_detect_issues", (), {}),
+        (mlflow.genai.get_issue_detection_run, "_get_issue_detection_run", ("run",), {}),
+        (mlflow.genai.cancel_issue_detection_run, "_cancel_issue_detection_run", ("run",), {}),
+    ],
+)
+def test_agent_id_resolves_to_experiment_id(tracing_client, api, client_method, args, kwargs):
+    with patch(
+        "mlflow.tracking.fluent._get_experiment_id_from_agent_id", return_value="exp"
+    ) as mock_lookup:
+        api(*args, agent_id="agent", **kwargs)
+
+    mock_lookup.assert_called_once_with("agent")
+    call = getattr(tracing_client, client_method).call_args
+    # `_detect_issues` takes the experiment ID positionally
+    assert call.kwargs.get("experiment_id") == "exp" or call.args[0] == "exp"
+
+
+def test_agent_id_and_experiment_id_are_mutually_exclusive(tracing_client):
+    with pytest.raises(MlflowException, match="both `experiment_id` and `agent_id`"):
+        mlflow.genai.get_issue(ISSUE_ID, experiment_id="1", agent_id="1")
+
+    tracing_client._get_issue.assert_not_called()
+
+
+def test_unknown_agent_id_raises(tracing_client):
+    with patch(
+        "mlflow.tracking.fluent._get_experiment_id_from_agent_id", return_value=None
+    ) as mock_lookup:
+        with pytest.raises(MlflowException, match="Agent with ID 'missing' does not exist"):
+            mlflow.genai.get_issue(ISSUE_ID, agent_id="missing")
+
+    mock_lookup.assert_called_once_with("missing")
+    tracing_client._get_issue.assert_not_called()
