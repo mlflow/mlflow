@@ -1068,6 +1068,43 @@ def test_list_traces_missing_queue_raises(store):
 
 
 # --------------------------------------------------------------------------
+# Get one item
+# --------------------------------------------------------------------------
+
+
+def test_get_review_queue_item_matches_list_entry(store):
+    exp_id = _create_experiments(store, "get_item_matches_list")
+    queue = store.create_review_queue(exp_id, name="q", queue_type="custom", users=["bob"])
+    store.add_items_to_review_queue(queue.queue_id, item_ids=["tr-1", "tr-2"])
+    store.set_review_queue_item_assignees(queue.queue_id, item_id="tr-1", assignees=["bob"])
+    store.set_review_queue_item_status(
+        queue.queue_id, item_id="tr-2", status="complete", completed_by="bob"
+    )
+    listed = store.list_review_queue_items(queue.queue_id)
+    assert len(listed) == 2
+    for item in listed:
+        assert store.get_review_queue_item(queue.queue_id, item_id=item.item_id) == item
+    assert store.get_review_queue_item(queue.queue_id, item_id="tr-1").assignees == ["bob"]
+
+
+def test_get_review_queue_item_not_attached_raises(store):
+    exp_id = _create_experiments(store, "get_item_not_attached")
+    queue = store.create_review_queue(exp_id, name="q1", queue_type="custom")
+    other = store.create_review_queue(exp_id, name="q2", queue_type="custom")
+    store.add_items_to_review_queue(other.queue_id, item_ids=["tr-1"])
+    assert store.get_review_queue_item(other.queue_id, item_id="tr-1").queue_id == other.queue_id
+    with pytest.raises(MlflowException, match="not attached") as exc:
+        store.get_review_queue_item(queue.queue_id, item_id="tr-1")
+    _assert_error_code(exc, RESOURCE_DOES_NOT_EXIST)
+
+
+def test_get_review_queue_item_missing_queue_raises(store):
+    with pytest.raises(MlflowException, match="not found") as exc:
+        store.get_review_queue_item("rq-missing", item_id="tr-1")
+    _assert_error_code(exc, RESOURCE_DOES_NOT_EXIST)
+
+
+# --------------------------------------------------------------------------
 # Status transitions (shared-pool semantics)
 # --------------------------------------------------------------------------
 

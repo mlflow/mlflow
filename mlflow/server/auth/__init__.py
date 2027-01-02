@@ -142,6 +142,7 @@ from mlflow.protos.review_queues_pb2 import (
     GetOrCreateUserQueue,
     GetReviewQueue,
     GetReviewQueueByName,
+    GetReviewQueueItem,
     ListReviewQueueItems,
     ListReviewQueues,
     RemoveItemsFromReviewQueue,
@@ -6192,6 +6193,7 @@ BEFORE_REQUEST_HANDLERS = {
     DeleteReviewQueue: validate_can_delete_review_queue,
     AddItemsToReviewQueue: validate_can_add_items_to_review_queue,
     RemoveItemsFromReviewQueue: validate_can_remove_items_from_review_queue,
+    GetReviewQueueItem: validate_can_view_review_queue,
     ListReviewQueueItems: validate_can_view_review_queue,
     SetReviewQueueItemStatus: validate_can_review_queue_item,
     # Routes for label schemas (review questions)

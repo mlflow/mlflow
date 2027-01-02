@@ -3,11 +3,22 @@ from unittest import mock
 
 import pytest
 
+from mlflow.environment_variables import MLFLOW_TRACKING_URI
 from mlflow.exceptions import MlflowException
+from mlflow.genai.review_queues import (
+    ReviewStatus,
+    add_items_to_review_queue,
+    create_review_queue,
+    get_review_queue_item,
+    list_review_queue_items,
+)
 from mlflow.protos import review_queues_pb2 as pb
 from mlflow.store.tracking.rest_store import RestStore
+from mlflow.tracking import MlflowClient
 from mlflow.utils.proto_json_utils import message_to_dict
 from mlflow.utils.rest_utils import MlflowHostCreds
+
+from tests.tracking.integration_test_utils import _init_server
 
 _CALL = "mlflow.store.tracking.rest_store.call_endpoint"
 
@@ -245,6 +256,52 @@ def test_remove_items_endpoint():
     assert captured["endpoint"] == "/api/3.0/mlflow/review-queues/items/remove"
     assert captured["body"]["queue_id"] == "rq-1"
     assert captured["body"]["item_ids"] == ["tr-1", "tr-2"]
+
+
+@pytest.mark.parametrize("assignees", [None, [], ["bob"]])
+def test_get_item_sends_include_assignees(assignees):
+    resp = pb.GetReviewQueueItem.Response(
+        item=pb.ReviewQueueItem(
+            queue_id="rq-1", item_id="tr-1", item_type=pb.TRACE, status=pb.COMPLETE
+        )
+    )
+    body = message_to_dict(resp)
+    if assignees is not None:
+        body["item"]["assignees"] = assignees
+    with mock.patch("mlflow.store.tracking.rest_store.http_request_safe") as request:
+        request.return_value.json.return_value = body
+        item = _store().get_review_queue_item("rq-1", item_id="tr-1")
+    assert request.call_args.kwargs["endpoint"] == "/api/3.0/mlflow/review-queues/items/get"
+    assert request.call_args.kwargs["method"] == "GET"
+    assert request.call_args.kwargs["params"] == {
+        "queue_id": "rq-1",
+        "item_id": "tr-1",
+        "include_assignees": "true",
+    }
+    assert item.item_id == "tr-1"
+    assert item.status == ReviewStatus.COMPLETE
+    assert item.assignees == assignees
+
+
+@pytest.fixture
+def live_server_url(tmp_path, db_uri, monkeypatch):
+    with _init_server(backend_uri=db_uri, root_artifact_uri=str(tmp_path / "artifacts")) as url:
+        monkeypatch.setenv(MLFLOW_TRACKING_URI.name, url)
+        yield url
+
+
+def test_get_review_queue_item_round_trips_through_live_server(live_server_url):
+    client = MlflowClient(live_server_url)
+    experiment_id = client.create_experiment("review-queue-get-item")
+    span = client.start_trace("root", experiment_id=experiment_id)
+    client.end_trace(span.trace_id)
+    queue = create_review_queue("triage", queue_type="custom", experiment_id=experiment_id)
+    add_items_to_review_queue(queue.queue_id, item_ids=[span.trace_id])
+
+    [listed] = list_review_queue_items(queue.queue_id)
+    assert get_review_queue_item(queue.queue_id, item_id=span.trace_id) == listed
+    with pytest.raises(MlflowException, match="not attached"):
+        get_review_queue_item(queue.queue_id, item_id="tr-missing")
 
 
 # Unknown enum strings are rejected with a clear MlflowException before the RPC,

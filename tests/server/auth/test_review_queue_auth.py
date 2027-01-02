@@ -6,11 +6,17 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from flask import Flask
+from werkzeug.datastructures import Authorization
 
 from mlflow.exceptions import MlflowException
 from mlflow.genai.review_queues import ReviewQueueType
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, ErrorCode
-from mlflow.protos.review_queues_pb2 import ListReviewQueues
+from mlflow.protos.review_queues_pb2 import (
+    GetReviewQueueItem,
+    ListReviewQueueItems,
+    ListReviewQueues,
+)
 from mlflow.utils.proto_json_utils import message_to_json, parse_dict
 
 # flask-wtf (the auth extra) is required to import the auth app.
@@ -498,6 +504,30 @@ def test_view_review_queue_manage_owner_or_membership(monkeypatch):
         monkeypatch, permission="READ", queue_users=["bob"], created_by="alice", username="alice"
     )
     assert auth.validate_can_view_review_queue() is False
+
+
+@pytest.mark.parametrize(
+    ("permission", "queue_users", "status_code"),
+    [("MANAGE", ["bob"], None), ("READ", ["alice"], None), ("READ", ["bob"], 403)],
+    ids=["manager", "member", "non_member"],
+)
+def test_get_item_uses_list_items_gate(monkeypatch, permission, queue_users, status_code):
+    assert (
+        auth.BEFORE_REQUEST_HANDLERS[GetReviewQueueItem]
+        is auth.BEFORE_REQUEST_HANDLERS[ListReviewQueueItems]
+    )
+    _setup(monkeypatch, permission=permission, queue_users=queue_users, username="alice")
+    monkeypatch.setattr(
+        auth,
+        "authenticate_request",
+        lambda: Authorization("basic", data={"username": "alice", "password": ""}),
+    )
+    monkeypatch.setattr(auth, "sender_is_admin", lambda: False)
+    path = "/api/3.0/mlflow/review-queues/items/get"
+    monkeypatch.setattr(auth, "request", SimpleNamespace(path=path, method="GET"))
+    with Flask(__name__).test_request_context(path):
+        response = auth._before_request()
+    assert getattr(response, "status_code", None) == status_code
 
 
 def test_view_review_queue_by_name_manage_or_membership(monkeypatch):

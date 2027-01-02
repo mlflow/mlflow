@@ -53,6 +53,7 @@ __all__ = [
     "delete_review_queue",
     "get_or_create_user_queue",
     "get_review_queue",
+    "get_review_queue_item",
     "list_review_queue_items",
     "list_review_queues",
     "remove_items_from_review_queue",
@@ -253,6 +254,22 @@ def add_items_to_review_queue(queue_id: str, *, item_ids: list[str]) -> list[Rev
 def remove_items_from_review_queue(queue_id: str, *, item_ids: list[str]) -> None:
     """Detach items from a queue. No-op for items not attached."""
     TracingClient()._remove_items_from_review_queue(queue_id, item_ids=item_ids)
+
+
+@experimental(version="3.20.0")
+@databricks_api_disabled("get_review_queue_item", _REVIEWS_UI_ALTERNATIVE)
+def get_review_queue_item(queue_id: str, *, item_id: str) -> ReviewQueueItem:
+    """
+    Fetch one item attached to a queue, with its shared-pool status.
+
+    Raises:
+        mlflow.MlflowException: With error code ``RESOURCE_DOES_NOT_EXIST`` if the queue
+            doesn't exist or the item isn't attached to it.
+
+    Returns:
+        The :py:class:`ReviewQueueItem` for ``item_id`` in the queue.
+    """
+    return TracingClient()._get_review_queue_item(queue_id, item_id=item_id)
 
 
 @experimental(version="3.14.0")

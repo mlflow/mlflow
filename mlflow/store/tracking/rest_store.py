@@ -80,6 +80,7 @@ from mlflow.protos.review_queues_pb2 import (
     GetOrCreateUserQueue,
     GetReviewQueue,
     GetReviewQueueByName,
+    GetReviewQueueItem,
     ListReviewQueueItems,
     ListReviewQueues,
     RemoveItemsFromReviewQueue,
@@ -1491,6 +1492,26 @@ class RestStore(
         for item, entry in zip(items, body.get("items") or [], strict=True):
             item.assignees = entry.get("assignees")
         return PagedList(items, response_proto.next_page_token or None)
+
+    def get_review_queue_item(self, queue_id, *, item_id):
+        from mlflow.genai.review_queues import ReviewQueueItem
+
+        req = GetReviewQueueItem(queue_id=queue_id, item_id=item_id)
+        self._validate_workspace_support_if_specified()
+        # Assignees are the same opt-in JSON extension as list, so the two return equal items.
+        response = http_request_safe(
+            host_creds=self.get_host_creds(),
+            endpoint=f"{_V3_REVIEW_QUEUES_REST_API_PATH_PREFIX}/items/get",
+            method="GET",
+            params={**message_to_dict(req), "include_assignees": "true"},
+            raise_on_status=False,
+        )
+        body = response.json()
+        response_proto = GetReviewQueueItem.Response()
+        parse_dict(body, response_proto)
+        item = ReviewQueueItem.from_proto(response_proto.item)
+        item.assignees = body.get("item", {}).get("assignees")
+        return item
 
     def set_review_queue_item_status(self, queue_id, *, item_id, status, completed_by=None):
         from mlflow.genai.review_queues import ReviewQueueItem
