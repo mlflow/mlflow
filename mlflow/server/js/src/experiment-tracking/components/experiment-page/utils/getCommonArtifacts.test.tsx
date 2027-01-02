@@ -61,6 +61,19 @@ describe('getCommonArtifacts', () => {
     expect(result).toEqual([]);
   });
 
+  it.each([true, false])('returns an empty array when files is omitted (empty run first: %s)', (emptyRunFirst) => {
+    const populatedRun = {
+      files: [{ path: 'artifact1' }],
+    } as ArtifactListFilesResponse;
+    const emptyRun = {} as ArtifactListFilesResponse;
+
+    const artifactsKeyedByRun = emptyRunFirst
+      ? { run1: emptyRun, run2: populatedRun }
+      : { run1: populatedRun, run2: emptyRun };
+
+    expect(getCommonArtifacts(artifactsKeyedByRun)).toEqual([]);
+  });
+
   it('filters out directories', () => {
     const artifactsKeyedByRun = {
       run1: {

@@ -17,7 +17,7 @@ export const getCommonArtifacts = (artifactsKeyedByRun: Record<string, ArtifactL
   if (!commonArtifacts || commonArtifacts.length === 0) return [];
 
   for (let i = 1; i < runUuids.length; i++) {
-    const currentRunArtifacts = artifactsKeyedByRun[runUuids[i]]?.files?.map((file: any) => file.path);
+    const currentRunArtifacts = artifactsKeyedByRun[runUuids[i]]?.files?.map((file: any) => file.path) ?? [];
     commonArtifacts = commonArtifacts?.filter((path: any) => currentRunArtifacts.includes(path));
     if (commonArtifacts.length === 0) {
       break;
