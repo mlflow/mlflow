@@ -99,7 +99,7 @@ export const GuardrailDetailModal = ({
       setModelEndpoint(initialModelEndpoint);
       setError(null);
     }
-  }, [open, guardrail, initialPrompt, initialModelEndpoint, endpoints]);
+  }, [open, guardrail, initialPrompt, initialModelEndpoint]);
 
   const hasChanges =
     guardrail &&
