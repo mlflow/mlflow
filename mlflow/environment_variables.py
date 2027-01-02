@@ -1666,6 +1666,7 @@ MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES = _EnvironmentVariable(
 #: ``--artifacts-destination``. The artifact repositories for these schemes connect to the host
 #: named in the URI, so inside a server process (and its job subprocesses) locations on other
 #: hosts are rejected, both when a client submits them and when a stored location is used.
+#: On Windows, ``unc`` stands for UNC paths (``\\host\share``, ``file://host/share``).
 #: Locations on the server's own storage hosts are always accepted. Set to e.g. ``hdfs`` or
 #: ``http,https`` when clients legitimately store artifacts on another host. (default: none)
 MLFLOW_ALLOWED_HOST_ADDRESSED_ARTIFACT_SCHEMES = _EnvironmentVariable(

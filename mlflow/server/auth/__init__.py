@@ -530,7 +530,10 @@ from mlflow.server.workspace_helpers import (
     _get_workspace_store,
     resolve_workspace_for_request_if_enabled,
 )
-from mlflow.store.artifact.host_policy import validate_artifact_uri_host
+from mlflow.store.artifact.host_policy import (
+    rejected_host_addressed_scheme,
+    validate_artifact_uri_host,
+)
 from mlflow.store.artifact.runs_artifact_repo import RunsArtifactRepository
 from mlflow.store.artifact.utils.models import _parse_model_uri
 from mlflow.store.entities import PagedList
@@ -3026,6 +3029,9 @@ def _is_uri_within_artifact_root(uri: str, root: str) -> bool:
     if is_local_uri(uri) != is_local_uri(root):
         return False
     if is_local_uri(uri):
+        # On Windows, resolving a UNC path connects to the host it names.
+        if rejected_host_addressed_scheme(uri) or rejected_host_addressed_scheme(root):
+            return False
         path = pathlib.Path(local_file_uri_to_path(uri)).resolve()
         return path.is_relative_to(pathlib.Path(local_file_uri_to_path(root)).resolve())
     parsed = urllib.parse.urlsplit(uri)

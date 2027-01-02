@@ -207,7 +207,6 @@ from mlflow.utils.search_utils import (
     SearchTraceUtils,
     SearchUtils,
 )
-from mlflow.utils.string_utils import is_string_type
 from mlflow.utils.time import get_current_time_millis
 from mlflow.utils.uri import (
     append_to_uri_path,
@@ -754,20 +753,14 @@ class SqlAlchemyStore(
             SqlExperiment.workspace.name: DEFAULT_WORKSPACE_NAME,
         }
 
-        def decorate(s):
-            if is_string_type(s):
-                return repr(s)
-            else:
-                return str(s)
-
-        # Get a list of keys to ensure we have a deterministic ordering
-        columns = list(default_experiment.keys())
-        values = ", ".join([decorate(default_experiment.get(c)) for c in columns])
+        columns = ", ".join(default_experiment)
+        values = ", ".join(f":{c}" for c in default_experiment)
 
         try:
             self._set_zero_value_insertion_for_autoincrement_column(session)
             session.execute(
-                sql.text(f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({values});")
+                sql.text(f"INSERT INTO {table} ({columns}) VALUES ({values});"),
+                default_experiment,
             )
         except IntegrityError as e:
             # Tolerate experiment 0 already existing so this method is idempotent
