@@ -108,6 +108,7 @@ export const RunsContourPlot = React.memo(
       const xValues: (number | string)[] = [];
       const yValues: (number | string)[] = [];
       const zValues: (number | string)[] = [];
+      const labels: string[] = [];
       const colors: (number | string)[] = [];
       const tooltipData: Datum[] = [];
 
@@ -126,6 +127,7 @@ export const RunsContourPlot = React.memo(
           xValues.push(x);
           yValues.push(y);
           zValues.push(z);
+          labels.push(displayName);
           colors.push(color || theme.colors.primary);
           tooltipData.push([uuid, displayName || uuid, z] as any);
         }
@@ -138,7 +140,7 @@ export const RunsContourPlot = React.memo(
           x: xValues,
           y: yValues,
           customdata: tooltipData,
-          text: runsData.map(({ displayName }) => displayName),
+          text: labels,
           hovertemplate: useDefaultHoverBox ? createTooltipTemplate(zAxis.key) : undefined,
           hoverinfo: useDefaultHoverBox ? undefined : 'none',
           hoverlabel: useDefaultHoverBox ? runsChartHoverlabel : undefined,

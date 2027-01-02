@@ -78,6 +78,7 @@ export const RunsScatterPlot = React.memo(
       // Prepare empty values
       const xValues: (number | string)[] = [];
       const yValues: (number | string)[] = [];
+      const labels: string[] = [];
       const colors: (number | string)[] = [];
       const tooltipData: Datum[] = [];
 
@@ -94,6 +95,7 @@ export const RunsScatterPlot = React.memo(
         if (!isNil(x) && !isNil(y)) {
           xValues.push(x);
           yValues.push(y);
+          labels.push(displayName);
           colors.push(color || theme.colors.primary);
           if (runUuid) {
             tooltipData.push([runUuid, runName || runUuid] as any);
@@ -108,7 +110,7 @@ export const RunsScatterPlot = React.memo(
           x: xValues,
           y: yValues,
           customdata: tooltipData,
-          text: runsData.map(({ displayName }) => displayName),
+          text: labels,
           hovertemplate: useDefaultHoverBox ? createTooltipTemplate() : undefined,
           hoverinfo: useDefaultHoverBox ? undefined : 'none',
           hoverlabel: useDefaultHoverBox ? runsChartHoverlabel : undefined,
