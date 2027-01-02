@@ -406,6 +406,11 @@ def run_in_sandbox(
     volumes = {}
     working_dir = None
     if workdir is not None:
+        # workdir is typically validated well before this call (e.g. when an operator
+        # configures a project directory), so re-check it here rather than trust that a
+        # directory checked once is still a directory now.
+        if not workdir.is_dir():
+            raise SandboxUnavailableError(f"Sandbox workdir does not exist: {workdir}")
         volumes[str(workdir)] = {"bind": _WORKSPACE_MOUNT, "mode": "rw"}
         working_dir = _WORKSPACE_MOUNT
 

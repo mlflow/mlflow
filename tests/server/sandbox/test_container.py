@@ -131,6 +131,27 @@ def test_run_in_sandbox_mounts_workdir(tmp_path):
     assert kwargs["working_dir"] == "/workspace"
 
 
+def test_run_in_sandbox_raises_when_workdir_missing(tmp_path):
+    missing = tmp_path / "gone"
+    client, _ = _mock_client()
+    with mock.patch("docker.from_env", return_value=client):
+        with pytest.raises(SandboxUnavailableError, match="does not exist"):
+            run_in_sandbox(["mlflow", "--version"], workdir=missing)
+
+    client.containers.run.assert_not_called()
+
+
+def test_run_in_sandbox_raises_when_workdir_is_a_file(tmp_path):
+    not_a_dir = tmp_path / "file.txt"
+    not_a_dir.write_text("not a directory")
+    client, _ = _mock_client()
+    with mock.patch("docker.from_env", return_value=client):
+        with pytest.raises(SandboxUnavailableError, match="does not exist"):
+            run_in_sandbox(["mlflow", "--version"], workdir=not_a_dir)
+
+    client.containers.run.assert_not_called()
+
+
 def test_run_in_sandbox_no_workdir_has_no_mount():
     client, _ = _mock_client()
     with mock.patch("docker.from_env", return_value=client):
