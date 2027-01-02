@@ -874,7 +874,7 @@ def test_a_schedule_naming_a_deleted_secret_fails_rather_than_substituting(store
 
 _UNUSABLE_KEY_REASON = (
     "Issue detection was skipped because the API key configured for this schedule could not be "
-    "used. Open the schedule, select a valid key, and save it."
+    "used. The schedule needs a usable key before issue detection can run again."
 )
 
 

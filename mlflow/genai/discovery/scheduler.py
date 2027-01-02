@@ -67,7 +67,7 @@ _SCHEDULED_EXPERIMENTS_FILTER = f"tags.`{MLFLOW_ISSUE_DETECTION_SCHEDULE}` != ''
 # stored secret or say how the server encrypts it. That error goes to the server log.
 _UNUSABLE_KEY_REASON = (
     "Issue detection was skipped because the API key configured for this schedule could not be "
-    "used. Open the schedule, select a valid key, and save it."
+    "used. The schedule needs a usable key before issue detection can run again."
 )
 
 
