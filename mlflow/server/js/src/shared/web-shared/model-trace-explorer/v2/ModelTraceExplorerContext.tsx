@@ -19,6 +19,7 @@ export interface RenderAddToReviewQueueDropdownParams {
   children: React.ReactNode;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  onDialogOpenChange?: (open: boolean) => void;
   popoverAlign?: 'start' | 'end';
 }
 

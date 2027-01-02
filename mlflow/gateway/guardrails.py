@@ -2,13 +2,17 @@ from __future__ import annotations
 
 import abc
 import asyncio
+import dataclasses
+import functools
 import json
 import logging
+import math
 import urllib.parse
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from typing import TYPE_CHECKING, Any
 
 import aiohttp
+import anyio
 from fastapi import HTTPException
 from packaging.version import Version
 
@@ -21,10 +25,12 @@ from mlflow.entities.gateway_guardrail import (
     GuardrailStage,
 )
 from mlflow.exceptions import MlflowException
-from mlflow.gateway.providers.utils import send_request
+from mlflow.gateway.constants import MLFLOW_GATEWAY_GUARDRAIL_DEPTH_HEADER
+from mlflow.gateway.providers.utils import run_tracked_call_in_thread, send_request
 from mlflow.genai.judges.utils import CategoricalRating
 from mlflow.genai.utils.gateway_utils import server_gateway_uri
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, INVALID_STATE
+from mlflow.utils.validation import _validate_scorer_destination_options
 from mlflow.utils.workspace_context import get_request_workspace
 from mlflow.utils.workspace_utils import WORKSPACE_HEADER_NAME
 
@@ -36,6 +42,16 @@ _logger = logging.getLogger(__name__)
 # In practice scorers return bool or str (e.g. "yes"/"no"), but Feedback and
 # list[Feedback] are also supported for richer structured output.
 ScorerResult = bool | str | Feedback | list[Feedback]
+
+
+# A ``gateway:/`` judge blocks its thread on an HTTP call back into this server, and serving
+# that call can need asyncio's default thread pool (authentication, DNS). A judge whose
+# endpoint has a guardrail of its own waits for another judge thread, so any cap on judge
+# threads can deadlock the worker; the cost is one thread per in-flight guarded request.
+@functools.cache
+def _judge_threads() -> anyio.CapacityLimiter:
+    return anyio.CapacityLimiter(math.inf)
+
 
 # Header added to internal sanitization requests so the gateway can skip guardrails
 # on the call, preventing recursive guardrail execution loops.
@@ -66,6 +82,17 @@ Input payload:
 {payload_json}"""
 
 
+@contextmanager
+def _guardrail_span(name: str, span_type: str):
+    with mlflow.start_span(name=name, span_type=span_type) as span:
+        try:
+            yield span
+        except asyncio.CancelledError:
+            # Cancellation bypasses start_span's Exception handler.
+            span.set_status("ERROR")
+            raise
+
+
 class GuardrailViolation(MlflowException):
     """Raised when a guardrail blocks a request or response."""
 
@@ -86,13 +113,13 @@ class UnsupportedGuardrailScorerError(MlflowException):
     guardrail, so an endpoint never serves traffic without a guardrail it is configured to run.
     """
 
-    def __init__(self, guardrail_name: str) -> None:
-        super().__init__(
-            f"Guardrail '{guardrail_name}' uses a custom scorer defined with the @scorer "
-            "decorator, which gateway guardrails do not support. Replace it with a built-in "
-            "scorer or a judge created with make_judge, or remove it from this endpoint.",
-            error_code=INVALID_STATE,
+    def __init__(self, guardrail_name: str, reason: str | None = None) -> None:
+        reason = reason or (
+            "uses a custom scorer defined with the @scorer decorator, which gateway guardrails do "
+            "not support. Replace it with a built-in scorer or a judge created with make_judge, "
+            "or remove it from this endpoint."
         )
+        super().__init__(f"Guardrail '{guardrail_name}' {reason}", error_code=INVALID_STATE)
 
 
 class Guardrail(abc.ABC):
@@ -114,7 +141,7 @@ class Guardrail(abc.ABC):
         Args:
             request: The chat request payload as a dict.
             auth_headers: Optional HTTP headers to forward when making
-                internal calls (e.g. sanitization via the gateway).
+                internal calls (a ``gateway:/`` judge, or sanitization).
             usage_tracking: If True, emit MLflow tracing spans for this
                 guardrail execution.
 
@@ -139,7 +166,7 @@ class Guardrail(abc.ABC):
             request: The original request payload.
             response: The chat response payload as a dict.
             auth_headers: Optional HTTP headers to forward when making
-                internal calls (e.g. sanitization via the gateway).
+                internal calls (a ``gateway:/`` judge, or sanitization).
             usage_tracking: If True, emit MLflow tracing spans for this
                 guardrail execution.
 
@@ -171,6 +198,7 @@ class JudgeGuardrail(Guardrail):
         host_header: ``Host`` header of the request being guarded, sent on the sanitization
             call so the server's Host allowlist and TLS certificate apply as they did to that
             request.
+        depth: Number of guardrail judges above the request being guarded.
     """
 
     def __init__(
@@ -183,6 +211,7 @@ class JudgeGuardrail(Guardrail):
         action_endpoint_name: str | None = None,
         gateway_uri: str | None = None,
         host_header: str | None = None,
+        depth: int = 0,
     ) -> None:
         self.scorer = scorer
         self.stage = stage
@@ -192,12 +221,14 @@ class JudgeGuardrail(Guardrail):
         self.action_endpoint_name = action_endpoint_name
         self.gateway_uri = gateway_uri
         self.host_header = host_header
+        self.depth = depth
 
     def _invoke_judge(
         self,
         *,
         inputs: dict[str, Any] | None = None,
         outputs: dict[str, Any] | None = None,
+        auth_headers: dict[str, str] | None = None,
     ) -> ScorerResult:
         kwargs: dict[str, Any] = {}
         if inputs is not None:
@@ -206,8 +237,38 @@ class JudgeGuardrail(Guardrail):
             kwargs["outputs"] = outputs
         # A judge on a gateway:/ model calls that endpoint over HTTP, which traces the call
         # under its own tracing mode (see `_sanitize` for why exclusion isn't propagated).
-        with server_gateway_uri(self.gateway_uri):
+        with server_gateway_uri(self.gateway_uri, auth_headers, guardrail_depth=self.depth + 1):
             return self.scorer(**kwargs)
+
+    async def _invoke_untraced_judge(
+        self,
+        inputs: dict[str, Any],
+        outputs: dict[str, Any] | None = None,
+        auth_headers: dict[str, str] | None = None,
+    ) -> ScorerResult:
+        call = functools.partial(
+            self._invoke_judge, inputs=inputs, outputs=outputs, auth_headers=auth_headers
+        )
+        # AnyIO shields a direct await in a cancel scope until the thread finishes (seen on
+        # 3.6.2, 4.0.0 and 4.16); the wrapping task returns at once, as asyncio.to_thread did.
+        return await asyncio.create_task(anyio.to_thread.run_sync(call, limiter=_judge_threads()))
+
+    async def _invoke_traced_judge(
+        self,
+        inputs: dict[str, Any],
+        outputs: dict[str, Any] | None = None,
+        auth_headers: dict[str, str] | None = None,
+    ) -> ScorerResult:
+        with _guardrail_span("judge", SpanType.EVALUATOR) as span:
+            result = await run_tracked_call_in_thread(
+                lambda: self._invoke_judge(
+                    inputs=inputs, outputs=outputs, auth_headers=auth_headers
+                ),
+                limiter=_judge_threads(),
+            )
+            passed = self._is_passing(result)
+            span.set_outputs({"passed": passed, "rationale": self._get_rationale(result)})
+            return result
 
     def _is_passing(self, result: ScorerResult) -> bool:
         """Determine whether the judge result indicates a pass.
@@ -335,6 +396,7 @@ class JudgeGuardrail(Guardrail):
         )
         # Bypass guardrails on the sanitization call to prevent recursive loops.
         headers[_SANITIZE_BYPASS_HEADER] = "1"
+        headers[MLFLOW_GATEWAY_GUARDRAIL_DEPTH_HEADER] = str(self.depth + 1)
         # Resolve the action endpoint in the guarded request's workspace. Without the header,
         # the server resolves the name in the default workspace.
         if ws := get_request_workspace():
@@ -344,9 +406,7 @@ class JudgeGuardrail(Guardrail):
         server_hostname = self._tls_server_hostname(url)
 
         span_ctx = (
-            mlflow.start_span(name="sanitization", span_type=SpanType.LLM)
-            if usage_tracking
-            else nullcontext()
+            _guardrail_span("sanitization", SpanType.LLM) if usage_tracking else nullcontext()
         )
         with span_ctx as san_span:
             if san_span is not None:
@@ -437,17 +497,12 @@ class JudgeGuardrail(Guardrail):
             return request
 
         if not usage_tracking:
-            result = await asyncio.to_thread(self._invoke_judge, inputs=request)
+            result = await self._invoke_untraced_judge(request, auth_headers=auth_headers)
             return await self._enforce(request, result, auth_headers, payload_schema=payload_schema)
 
-        with mlflow.start_span(
-            name=f"guardrail/{self.name}", span_type=SpanType.GUARDRAIL
-        ) as gspan:
+        with _guardrail_span(f"guardrail/{self.name}", SpanType.GUARDRAIL) as gspan:
             gspan.set_inputs(request)
-            with mlflow.start_span(name="judge", span_type=SpanType.EVALUATOR) as jspan:
-                result = await asyncio.to_thread(self._invoke_judge, inputs=request)
-                passed = self._is_passing(result)
-                jspan.set_outputs({"passed": passed, "rationale": self._get_rationale(result)})
+            result = await self._invoke_traced_judge(request, auth_headers=auth_headers)
             output = await self._enforce(
                 request,
                 result,
@@ -470,21 +525,14 @@ class JudgeGuardrail(Guardrail):
             return response
 
         if not usage_tracking:
-            result = await asyncio.to_thread(self._invoke_judge, inputs=request, outputs=response)
+            result = await self._invoke_untraced_judge(request, response, auth_headers=auth_headers)
             return await self._enforce(
                 response, result, auth_headers, payload_schema=payload_schema
             )
 
-        with mlflow.start_span(
-            name=f"guardrail/{self.name}", span_type=SpanType.GUARDRAIL
-        ) as gspan:
+        with _guardrail_span(f"guardrail/{self.name}", SpanType.GUARDRAIL) as gspan:
             gspan.set_inputs({"request": request, "response": response})
-            with mlflow.start_span(name="judge", span_type=SpanType.EVALUATOR) as jspan:
-                result = await asyncio.to_thread(
-                    self._invoke_judge, inputs=request, outputs=response
-                )
-                passed = self._is_passing(result)
-                jspan.set_outputs({"passed": passed, "rationale": self._get_rationale(result)})
+            result = await self._invoke_traced_judge(request, response, auth_headers=auth_headers)
             output = await self._enforce(
                 response,
                 result,
@@ -502,6 +550,7 @@ class JudgeGuardrail(Guardrail):
         *,
         gateway_uri: str | None = None,
         host_header: str | None = None,
+        depth: int = 0,
     ) -> JudgeGuardrail:
         """Convert a ``GatewayGuardrail`` entity into a callable ``JudgeGuardrail``.
 
@@ -514,6 +563,7 @@ class JudgeGuardrail(Guardrail):
                 judge models and, with ``entity.action_endpoint_name``, by sanitization.
             host_header: ``Host`` header of the request being guarded, sent on the
                 sanitization call.
+            depth: Number of guardrail judges above the request being guarded.
 
         Returns:
             A ``JudgeGuardrail`` ready to process requests/responses.
@@ -529,6 +579,19 @@ class JudgeGuardrail(Guardrail):
         if _serialized_scorer_is_custom_code(entity.scorer.serialized_scorer):
             raise UnsupportedGuardrailScorerError(entity.name)
 
+        # A scorer registered before the server checked its options can still carry them.
+        serialized_data = entity.scorer.serialized_scorer
+        if dataclasses.is_dataclass(serialized_data):
+            serialized_data = dataclasses.asdict(serialized_data)
+        try:
+            _validate_scorer_destination_options(serialized_data, show_value=False)
+        except MlflowException as e:
+            raise UnsupportedGuardrailScorerError(
+                entity.name,
+                f"cannot run its scorer: {e.message} Register a new version of the scorer and "
+                "recreate the guardrail with it, or remove the guardrail from this endpoint.",
+            ) from None
+
         return cls(
             scorer=Scorer.model_validate(entity.scorer.serialized_scorer),
             stage=entity.stage,
@@ -538,4 +601,5 @@ class JudgeGuardrail(Guardrail):
             action_endpoint_name=entity.action_endpoint_name,
             gateway_uri=gateway_uri,
             host_header=host_header,
+            depth=depth,
         )

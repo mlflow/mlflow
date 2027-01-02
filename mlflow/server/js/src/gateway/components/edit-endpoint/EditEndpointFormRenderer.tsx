@@ -38,7 +38,18 @@ import { TracesV3Logs } from '../../../experiment-tracking/components/experiment
 import { MonitoringConfigProvider } from '../../../experiment-tracking/hooks/useMonitoringConfig';
 import { useMonitoringFiltersTimeRange } from '../../../experiment-tracking/hooks/useMonitoringFilters';
 import { TracesV3DateSelector } from '../../../experiment-tracking/components/experiment-page/components/traces-v3/TracesV3DateSelector';
-import { ExperimentViewTracesStatusLabels } from '@databricks/web-shared/genai-traces-table';
+import type { TracesTableColumn } from '@databricks/web-shared/genai-traces-table';
+import {
+  createCustomMetadataColumnId,
+  EXECUTION_DURATION_COLUMN_ID,
+  ExperimentViewTracesStatusLabels,
+  REQUEST_TIME_COLUMN_ID,
+  STATE_COLUMN_ID,
+  TRACE_ID_COLUMN_ID,
+  TRACE_NAME_COLUMN_ID,
+  TracesTableColumnGroup,
+  TracesTableColumnType,
+} from '@databricks/web-shared/genai-traces-table';
 import { MetricsFilter } from '../../../common/components/MetricsFilter';
 import {
   translateToMetricsFilters,
@@ -66,7 +77,52 @@ export const getStarterCodeProvider = (modelMappings: EndpointModelMapping[]): s
 
 const LogsTabContent = ({ experimentId }: { experimentId: string }) => {
   const { theme } = useDesignSystemTheme();
+  const intl = useIntl();
   const timeRange = useMonitoringFiltersTimeRange();
+  const columns = useMemo<TracesTableColumn[]>(
+    () =>
+      [
+        {
+          id: REQUEST_TIME_COLUMN_ID,
+          label: intl.formatMessage({ defaultMessage: 'Time', description: 'Gateway trace request time column' }),
+        },
+        {
+          id: TRACE_ID_COLUMN_ID,
+          label: intl.formatMessage({ defaultMessage: 'Trace ID', description: 'Column label for trace ID' }),
+        },
+        {
+          id: createCustomMetadataColumnId('mlflow.gateway.spanId'),
+          label: intl.formatMessage({ defaultMessage: 'Span ID', description: 'Gateway trace root span column' }),
+        },
+        {
+          id: TRACE_NAME_COLUMN_ID,
+          label: intl.formatMessage({ defaultMessage: 'Service', description: 'Gateway trace service name column' }),
+        },
+        {
+          id: STATE_COLUMN_ID,
+          label: intl.formatMessage({ defaultMessage: 'State', description: 'Column label for state' }),
+        },
+        {
+          id: createCustomMetadataColumnId('mlflow.auth.username'),
+          label: intl.formatMessage({
+            defaultMessage: 'Principal',
+            description: 'Authenticated caller column for gateway traces',
+          }),
+        },
+        {
+          id: EXECUTION_DURATION_COLUMN_ID,
+          label: intl.formatMessage({
+            defaultMessage: 'Execution time',
+            description: 'Column label for execution time',
+          }),
+          filterLabel: intl.formatMessage({
+            defaultMessage: 'Execution time (ms)',
+            description: 'Filter label for execution time with the unit suffix',
+          }),
+        },
+      ].map((column) => ({ ...column, group: TracesTableColumnGroup.BASE, type: TracesTableColumnType.TRACE_INFO })),
+    [intl],
+  );
 
   return (
     <>
@@ -94,7 +150,7 @@ const LogsTabContent = ({ experimentId }: { experimentId: string }) => {
           />
         </Link>
       </div>
-      <TracesV3Logs experimentIds={[experimentId]} disableActions timeRange={timeRange} />
+      <TracesV3Logs experimentIds={[experimentId]} disableActions timeRange={timeRange} defaultColumns={columns} />
     </>
   );
 };

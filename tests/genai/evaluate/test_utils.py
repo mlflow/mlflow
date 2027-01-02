@@ -374,6 +374,34 @@ def test_convert_to_eval_set_with_missing_root_span():
     assert transformed_data["outputs"].iloc[1] is None
 
 
+@pytest.mark.parametrize("missing_trace", [None, float("nan")])
+@pytest.mark.parametrize("extra", [{}, {"outputs": "x"}])
+def test_convert_to_eval_set_with_missing_trace(missing_trace, extra):
+    row = {"inputs": {"question": "q"}, **extra}
+
+    data = _convert_to_eval_set(pd.DataFrame([{**row, "trace": missing_trace}]))
+
+    assert data["inputs"].iloc[0] == {"question": "q"}
+    assert data["outputs"].iloc[0] == extra.get("outputs")
+    assert "expectations" not in data.columns
+
+
+def test_convert_to_eval_set_does_not_warn_about_root_span_for_missing_trace():
+    with patch("mlflow.genai.evaluation.utils._logger.warning") as mock_warning:
+        _convert_to_eval_set([{"inputs": {"question": "q"}, "trace": None}])
+
+    mock_warning.assert_not_called()
+
+
+def test_convert_to_eval_set_keeps_explicit_values_over_trace():
+    [trace_row] = get_test_traces(type="list")
+    explicit = {"inputs": {"question": "q"}, "outputs": "x", "expectations": {}}
+
+    data = _convert_to_eval_set([trace_row | explicit])
+
+    assert data[list(explicit)].to_dict(orient="records") == [explicit]
+
+
 def test_convert_to_legacy_eval_raise_for_invalid_json_columns(spark):
     # Data with invalid `inputs` column
     df = spark.createDataFrame([
@@ -553,6 +581,37 @@ def test_scorer_receives_correct_data_with_trace_data(input_type, monkeypatch: p
         "my_custom_expectation": "custom expectation for the first question",
     }
     assert isinstance(trace, Trace)
+
+
+@pytest.mark.parametrize("extra", [{}, {"expectations": {"expected_response": "y"}}])
+@pytest.mark.parametrize("trace_first", [True, False])
+def test_scorer_receives_correct_data_with_mixed_trace_and_non_trace_rows(extra, trace_first):
+    row = {"inputs": {"question": "q"}, "outputs": "x", **extra}
+    sample_data = [*get_test_traces(type="list"), row]
+    if not trace_first:
+        sample_data.reverse()
+    received_args = {}
+
+    @scorer
+    def dummy_scorer(inputs, outputs, expectations):
+        received_args[inputs["question"]] = (outputs, expectations)
+        return bool(outputs)
+
+    result = mlflow.genai.evaluate(data=sample_data, scorers=[dummy_scorer])
+
+    assert received_args == {
+        "What is MLflow?": (
+            "I don't know",
+            {
+                "expected_response": "expected response for first question",
+                "expected_facts": ["fact1", "fact2"],
+                "guidelines": ["Be polite", "Be kind"],
+                "my_custom_expectation": "custom expectation for the first question",
+            },
+        ),
+        "q": ("x", extra.get("expectations", {})),
+    }
+    assert result.metrics["dummy_scorer/mean"] == 1.0
 
 
 @pytest.mark.parametrize("data_fixture", _ALL_DATA_FIXTURES)

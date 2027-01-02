@@ -1105,7 +1105,7 @@ class GeminiProvider(BaseProvider):
                 )
 
     def _extract_passthrough_token_usage(
-        self, action: PassthroughAction, result: dict[str, Any]
+        self, action: PassthroughAction | None, result: dict[str, Any]
     ) -> dict[str, int] | None:
         """
         Extract token usage from Gemini passthrough response.
@@ -1193,7 +1193,7 @@ class GeminiProvider(BaseProvider):
         gen = send_proxy_request(self._get_headers(None, headers), api_root, path, payload)
         meta = await gen.__anext__()
         if meta["is_streaming"]:
-            return gen
+            return self._stream_passthrough_with_usage(gen)
         body = await gen.__anext__()
         await gen.aclose()
         return body

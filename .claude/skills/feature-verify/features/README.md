@@ -92,9 +92,13 @@ maintenance pass and are never removed without a maintainer's approval.
 
 ## Features
 
-- [Evaluation datasets](./evaluation-datasets.md): dataset tags through the SDK and REST, and the record side panel's YAML view.
+- [AI Gateway administration](./ai-gateway.md): endpoints, masked API keys, and budget policies on the Gateway pages and through REST.
+- [Evaluation datasets](./evaluation-datasets.md): dataset tags through the SDK and REST, the record side panel's YAML view, and adding records from traces.
+- [Evaluation runs](./evaluation-runs.md): `mlflow.genai.evaluate` runs, their quality criteria, and `mlflow runs list --filter-string`.
+- [Experiment issues](./issues.md): listing, searching, resolving, and reopening issues on the Issues page and through REST.
 - [Experiment rename](./experiment-rename.md): renaming an experiment in the Settings tab or through `experiments/update`.
 - [Experiment tags](./experiment-tags.md): the "Manage experiment tags" button, the Settings page's tag editor, and `set-experiment-tag` / `delete-experiment-tag`.
-- [Registered judge tags](./judge-tags.md): judge tag pills, editing and filtering on the Judges page, and `scorers/update-tags`.
+- [Registered judge tags](./judge-tags.md): judge tag pills, editing and filtering on the Judges page, `scorers/update-tags`, older judge versions, and bulk delete.
+- [Review queues](./review-queues.md): queue items, per-item assignees, and focused review on the Review page.
 - [Run tags](./run-tags.md): setting and deleting run tags in the Overview tab's Tags box, and through `runs/set-tag` and `runs/delete-tag`.
-- [Trace search](./trace-search.md): the Traces tab list and its `IN` filter, and `mlflow traces search` JSON Lines output and paging.
+- [Trace search](./trace-search.md): the Traces tab list with its `IN` and regex filters, and `mlflow traces search` JSON Lines output and paging.

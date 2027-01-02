@@ -457,9 +457,9 @@ def dbfs_hdfs_uri_to_fuse_path(dbfs_uri: str) -> str:
     """
     if _is_uc_volumes_path(dbfs_uri):
         return dbfs_uri  # UC Volumes paths do not need conversion
-    if not is_valid_dbfs_uri(dbfs_uri) and dbfs_uri == posixpath.abspath(dbfs_uri):
+    if posixpath.isabs(dbfs_uri):
         # Convert posixpaths (e.g. "/tmp/mlflow") to DBFS URIs by adding "dbfs:/" as a prefix
-        dbfs_uri = "dbfs:" + dbfs_uri
+        dbfs_uri = "dbfs:" + posixpath.abspath(dbfs_uri)
     if not dbfs_uri.startswith(_DBFS_HDFS_URI_PREFIX):
         raise MlflowException(
             f"Path '{dbfs_uri}' did not start with expected DBFS URI "

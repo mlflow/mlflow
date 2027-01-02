@@ -29,8 +29,9 @@ from mlflow.telemetry.track import record_usage_event
 from mlflow.tracking.client import MlflowClient
 from mlflow.tracking.fluent import set_experiment, start_run
 from mlflow.utils.validation import (
-    _validate_judge_inference_params,
-    _validate_third_party_scorer_data,
+    _validate_model_is_not_url,
+    _validate_prompt_optimizer_config,
+    _validate_scorer_destination_options,
 )
 
 _logger = logging.getLogger(__name__)
@@ -59,6 +60,31 @@ def _validate_dataset_inputs(df: Any) -> None:
     # records into scored output strings instead of failing the job.
     for inputs in df.get("inputs", []):
         _validate_no_format_options(inputs)
+
+
+# The `gepa.optimize` options that a job may set through `gepa_kwargs`.
+_ALLOWED_JOB_GEPA_KWARGS = frozenset({
+    "acceptance_criterion",
+    "batch_sampler",
+    "cache_evaluation",
+    "candidate_selection_strategy",
+    "frontier_type",
+    "max_merge_invocations",
+    "max_reflection_cost",
+    "merge_val_overlap_floor",
+    "module_selector",
+    "perfect_score",
+    "raise_on_exception",
+    "reflection_lm_kwargs",
+    "reflection_minibatch_size",
+    "reflection_prompt_template",
+    "seed",
+    "skip_perfect_score",
+    "track_best_outputs",
+    "use_merge",
+    "val_evaluation_policy",
+    "valset",
+})
 
 
 class OptimizerType(str, Enum):
@@ -142,8 +168,9 @@ def _create_optimizer(
         An instantiated optimizer.
 
     Raises:
-        MlflowException: If optimizer type is not supported.
+        MlflowException: If the optimizer type or one of its options is not supported.
     """
+    _validate_prompt_optimizer_config(optimizer_config)
     config = optimizer_config or {}
     optimizer_type_lower = optimizer_type.lower() if optimizer_type else ""
 
@@ -154,11 +181,17 @@ def _create_optimizer(
                 "Missing required optimizer configuration: 'reflection_model' must be specified "
                 "in optimizer_config for the GEPA optimizer (e.g., 'openai:/gpt-4o')."
             )
+        gepa_kwargs = config.get("gepa_kwargs")
+        if unsupported := sorted(set(gepa_kwargs or ()) - _ALLOWED_JOB_GEPA_KWARGS):
+            raise MlflowException.invalid_parameter_value(
+                f"Unsupported gepa_kwargs: {unsupported}. "
+                f"Supported keys: {sorted(_ALLOWED_JOB_GEPA_KWARGS)}"
+            )
         return GepaPromptOptimizer(
             reflection_model=reflection_model,
             max_metric_calls=config.get("max_metric_calls", 100),
             display_progress_bar=config.get("display_progress_bar", False),
-            gepa_kwargs=config.get("gepa_kwargs"),
+            gepa_kwargs=gepa_kwargs,
         )
     elif optimizer_type_lower == OptimizerType.METAPROMPT:
         reflection_model = config.get("reflection_model")
@@ -226,8 +259,7 @@ def _load_scorers(scorer_names: list[str], experiment_id: str) -> list[Scorer]:
         # Scorers registered before the server checked scorer payloads can carry options the
         # server now rejects, so the same checks run on the stored form here.
         serialized = scorer.model_dump()
-        _validate_third_party_scorer_data(serialized)
-        _validate_judge_inference_params(serialized)
+        _validate_scorer_destination_options(serialized)
         scorers.append(scorer)
 
     return scorers
@@ -270,6 +302,11 @@ def _build_predict_fn(prompt_uri: str) -> Callable[..., Any]:
         ) from e
 
     litellm_model = f"{provider}/{model_name}"
+    _validate_model_is_not_url(
+        litellm_model,
+        f"The model configuration of prompt {prompt_uri}",
+        "Set the provider's base URL in the optimization job's environment instead.",
+    )
 
     def predict_fn(**kwargs: Any) -> Any:
         _validate_no_format_options(kwargs)
@@ -323,17 +360,17 @@ def optimize_prompts_job(
     """
     set_experiment(experiment_id=experiment_id)
 
-    dataset = get_dataset(dataset_id=dataset_id) if dataset_id else None
-    predict_fn = _build_predict_fn(prompt_uri)
-    optimizer = _create_optimizer(optimizer_type, optimizer_config)
-    loaded_scorers = _load_scorers(scorer_names, experiment_id)
-    source_prompt = load_prompt(prompt_uri)
-
-    # Resume the given run ID. Params have already been logged by the handler
+    # Resume the given run ID. Params have already been logged by the handler. The setup steps
+    # run inside the run so that it is marked as failed if any of them raises.
     with start_run(run_id=run_id):
+        dataset = get_dataset(dataset_id=dataset_id) if dataset_id else None
+        predict_fn = _build_predict_fn(prompt_uri)
+        optimizer = _create_optimizer(optimizer_type, optimizer_config)
+        loaded_scorers = _load_scorers(scorer_names, experiment_id)
+        source_prompt = load_prompt(prompt_uri)
+
         # Convert once and pass the DataFrame as training data; `to_df()` loads and hashes
-        # every record for MLflow-backed datasets. Doing it inside the run marks the run as
-        # failed if loading or validation raises.
+        # every record for MLflow-backed datasets.
         train_data = dataset.to_df() if dataset is not None else None
         if train_data is not None:
             _validate_dataset_inputs(train_data)

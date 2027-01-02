@@ -13,6 +13,7 @@ import { defineMessages, FormattedMessage } from 'react-intl';
 import {
   AssessmentSchemaContextProvider,
   createTraceV4LongIdentifier,
+  getModelTraceId,
   isV3ModelTraceInfo,
   ModelTraceExplorer,
   ModelTraceExplorerDrawer,
@@ -22,11 +23,11 @@ import {
   ModelTraceExplorerUpdateTraceContextProvider,
   shouldEnableModelTraceComparisonV2,
   useUnifiedTraceTagsModal,
+  type ModelTrace,
   type ModelTraceInfoV3,
 } from '@databricks/web-shared/model-trace-explorer';
-import { getTraceSpanOutline } from '@databricks/web-shared/model-trace-explorer/api';
 import { shouldEnableRedesignedTraceExplorer } from '@databricks/web-shared/model-trace-explorer/shouldEnableRedesignedTraceExplorer';
-import { useQuery, useQueryClient } from '@databricks/web-shared/query-client';
+import { useQueryClient } from '@databricks/web-shared/query-client';
 import {
   convertTraceInfoV3ToRunEvalEntry,
   doesTraceSupportV4API,
@@ -39,7 +40,15 @@ import { useRegisterAssistantContext } from '@mlflow/mlflow/src/assistant';
 // Not re-exported from the genai-traces-table barrel in OSS — import from its module.
 import { EvaluationsReviewDetailsHeader } from '@databricks/web-shared/genai-traces-table/components/EvaluationsReviewDetails';
 import { useSearchParams } from '@mlflow/mlflow/src/common/utils/RoutingUtils';
-import { pruneTraceCache, subscribeToTraceCachePruning, useGetTrace } from '../hooks/useGetTrace';
+import {
+  DRAWER_TRACE_OUTLINE_QUERY_KEY,
+  getDrawerTraceQueryKey,
+  pruneTraceCache,
+  subscribeToTraceCachePruning,
+  useGetTrace,
+  useGetTraceOutline,
+} from '../hooks/useGetTrace';
+import { useProgressiveTrace } from '../hooks/useProgressiveTrace';
 import { useTracesV4SessionTurns } from '../hooks/useTracesV4SessionTurns';
 import type { TracesV4TraceActions } from '../hooks/useTracesV4TraceActions';
 import {
@@ -121,6 +130,18 @@ const previewMessages = defineMessages({
 const idOf = (trace: ModelTraceInfoV3): string =>
   doesTraceSupportV4API(trace) ? createTraceV4LongIdentifier(trace) : trace.trace_id;
 
+const useWaitForInvalidatedTraceOnOpen = (traceId?: string) => {
+  const queryClient = useQueryClient();
+  const invalidated = Boolean(queryClient.getQueryState(getDrawerTraceQueryKey(traceId ?? ''))?.isInvalidated);
+  const [opening, setOpening] = useState(() => ({ traceId, invalidated }));
+  // Keep an already open drawer mounted during refresh, but do not reopen with stale assessments.
+  if (opening.traceId !== traceId || (opening.invalidated && !invalidated)) {
+    setOpening({ traceId, invalidated });
+    return invalidated;
+  }
+  return opening.invalidated;
+};
+
 /**
  * Detail drawer for the v4 Traces tab. Renders the shared `ModelTraceExplorerDrawer` (replacing the
  * bare `TraceModal`) so v4 gets next/back navigation, Share, "Add to dataset", "Flag for review",
@@ -152,9 +173,56 @@ export const TracesV4TraceDrawer = ({
   const currentIndex = traces.findIndex((trace) => idOf(trace) === traceId);
   const currentInfo = currentIndex >= 0 ? traces[currentIndex] : undefined;
 
+  // With the new eval runs UI, `baselineTraceId` + `candidateTraceId` in the URL open the drawer as a
+  // comparison of the two traces; the open trace is one side and its counterpart is loaded alongside it.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const baselineTraceId = searchParams.get(BASELINE_TRACE_ID_PARAM) ?? undefined;
+  const candidateTraceId = searchParams.get(CANDIDATE_TRACE_ID_PARAM) ?? undefined;
+  const isComparisonMode = Boolean(
+    shouldEnableModelTraceComparisonV2() &&
+    baselineTraceId &&
+    candidateTraceId &&
+    (traceId === baselineTraceId || traceId === candidateTraceId),
+  );
+  const queryClient = useQueryClient();
+  const cachedTrace = queryClient.getQueryData<ModelTrace>(getDrawerTraceQueryKey(traceId ?? ''));
+  const waitingForTraceOnOpen = useWaitForInvalidatedTraceOnOpen(traceId);
+  const loadOutline =
+    !cachedTrace &&
+    !waitingForTraceOnOpen &&
+    !session &&
+    !isComparisonMode &&
+    shouldEnableRedesignedTraceExplorer() &&
+    (currentInfo?.state === 'OK' || currentInfo?.state === 'ERROR') &&
+    getSpansLocation(currentInfo) === TRACKING_STORE_SPANS_LOCATION &&
+    Number(currentInfo.trace_metadata?.['mlflow.trace.sizeBytes']) >= MIN_OUTLINE_TRACE_BYTES;
+  const { spans: outlineSpans, failed: outlineFailed } = useGetTraceOutline(currentInfo?.trace_id, loadOutline);
+  const {
+    spans: progressiveSpans,
+    hasSpanContent,
+    prioritizeSpan,
+    failed: contentFailed,
+  } = useProgressiveTrace(
+    traceId ?? '',
+    currentInfo,
+    loadOutline ? outlineSpans : undefined,
+    searchParams.get('spanId') ?? undefined,
+  );
+  const fetchFullTrace = !loadOutline || outlineFailed || outlineSpans?.length === 0 || contentFailed;
   // `useGetTrace` parses the `trace:/…` long id itself, so it also serves deep-links where the row
   // isn't on the current page. Passing the row's info lets it derive BatchGetTraces time hints.
-  const { data: traceData, isLoading, error } = useGetTrace(traceId ?? '', undefined, currentInfo);
+  const {
+    data: traceData,
+    isLoading: isFullTraceLoading,
+    error,
+  } = useGetTrace(traceId ?? '', undefined, currentInfo, fetchFullTrace);
+  useEffect(() => {
+    // A deep link can start the full request before its row becomes available.
+    if (!fetchFullTrace && outlineSpans?.length) {
+      void queryClient.cancelQueries({ queryKey: getDrawerTraceQueryKey(traceId ?? ''), exact: true });
+    }
+  }, [fetchFullTrace, outlineSpans, queryClient, traceId]);
+  const isLoading = isFullTraceLoading || !fetchFullTrace || (waitingForTraceOnOpen && !error);
   const traceInfo = traceData?.info;
   const assessments = useMemo(() => {
     if (!traceId) {
@@ -176,40 +244,18 @@ export const TracesV4TraceDrawer = ({
   }
   const sessionAnchorTime = sessionAnchor.sessionKey === sessionKey ? (sessionAnchor.time ?? traceTime) : traceTime;
 
-  // With the new eval runs UI, `baselineTraceId` + `candidateTraceId` in the URL open the drawer as a
-  // comparison of the two traces; the open trace is one side and its counterpart is loaded alongside it.
-  const [searchParams, setSearchParams] = useSearchParams();
-  const baselineTraceId = searchParams.get(BASELINE_TRACE_ID_PARAM) ?? undefined;
-  const candidateTraceId = searchParams.get(CANDIDATE_TRACE_ID_PARAM) ?? undefined;
-  const isComparisonMode = Boolean(
-    shouldEnableModelTraceComparisonV2() &&
-    baselineTraceId &&
-    candidateTraceId &&
-    (traceId === baselineTraceId || traceId === candidateTraceId),
-  );
-  const loadOutline =
-    isLoading &&
-    !session &&
-    !isComparisonMode &&
-    shouldEnableRedesignedTraceExplorer() &&
-    (currentInfo?.state === 'OK' || currentInfo?.state === 'ERROR') &&
-    getSpansLocation(currentInfo) === TRACKING_STORE_SPANS_LOCATION &&
-    Number(currentInfo.trace_metadata?.['mlflow.trace.sizeBytes']) >= MIN_OUTLINE_TRACE_BYTES;
-  const { data: outlineSpans } = useQuery({
-    queryKey: ['traceSpanOutline', currentInfo?.trace_id],
-    queryFn: ({ signal }) => getTraceSpanOutline(currentInfo?.trace_id ?? '', signal),
-    enabled: loadOutline,
-    cacheTime: 0,
-    retry: false,
-  });
   const outlineTrace = useMemo(
     () =>
-      loadOutline && currentInfo && outlineSpans?.length
-        ? { info: currentInfo, data: { spans: outlineSpans } }
+      loadOutline && currentInfo && progressiveSpans?.length
+        ? { info: currentInfo, data: { spans: progressiveSpans } }
         : undefined,
-    [currentInfo, loadOutline, outlineSpans],
+    [currentInfo, loadOutline, progressiveSpans],
   );
   const traceForExplorer = traceData ?? outlineTrace;
+  const handleSelectSpan = (spanId?: string) => {
+    prioritizeSpan(spanId);
+    onSelectSpan?.(spanId);
+  };
   const navigationSession =
     sessionAnchorTime && !isComparisonMode && session?.viewMode === 'trace' ? session : undefined;
   const {
@@ -238,14 +284,21 @@ export const TracesV4TraceDrawer = ({
       : baselineTraceId
     : undefined;
   const counterpartInfo = traces.find((trace) => idOf(trace) === counterpartTraceId);
+  const waitingForCounterpartOnOpen = useWaitForInvalidatedTraceOnOpen(counterpartTraceId);
   // Disabled (no request) while `counterpartTraceId` is empty, i.e. outside comparison mode.
   const {
     data: counterpartTraceData,
     isLoading: isCounterpartLoading,
     error: counterpartError,
   } = useGetTrace(counterpartTraceId ?? '', undefined, counterpartInfo);
+  const invalidateDrawerTrace = (id?: string) => {
+    const writtenTraceId =
+      counterpartTraceData && getModelTraceId(counterpartTraceData) === id ? counterpartTraceId : traceId;
+    if (writtenTraceId) {
+      void queryClient.invalidateQueries({ queryKey: getDrawerTraceQueryKey(writtenTraceId), exact: true });
+    }
+  };
 
-  const queryClient = useQueryClient();
   useEffect(() => subscribeToTraceCachePruning(queryClient), [queryClient]);
   // Both useGetTrace observers have switched keys before this effect runs, so navigation targets stay active.
   useEffect(() => pruneTraceCache(queryClient), [queryClient, traceId, counterpartTraceId]);
@@ -268,6 +321,7 @@ export const TracesV4TraceDrawer = ({
       }
       // Matches `useGetTrace`'s query key so the drawer's own view reflects the edit.
       queryClient.invalidateQueries({ queryKey: ['getTrace'] });
+      queryClient.invalidateQueries({ queryKey: [DRAWER_TRACE_OUTLINE_QUERY_KEY, currentInfo?.trace_id] });
     },
   });
 
@@ -443,6 +497,12 @@ export const TracesV4TraceDrawer = ({
     Boolean(currentInfo?.request_preview || currentInfo?.response_preview);
 
   const renderBody = () => {
+    if (error) {
+      return <TraceLoadError traceId={traceId} />;
+    }
+    if (isComparisonMode && counterpartError) {
+      return <TraceLoadError traceId={counterpartTraceId ?? ''} />;
+    }
     if (showLoadingPreview && currentInfo) {
       return (
         <ModelTraceExplorerSkeleton
@@ -474,11 +534,8 @@ export const TracesV4TraceDrawer = ({
         />
       );
     }
-    if (error) {
-      return <TraceLoadError traceId={traceId} />;
-    }
-    if (isComparisonMode && counterpartError) {
-      return <TraceLoadError traceId={counterpartTraceId ?? ''} />;
+    if (waitingForTraceOnOpen || waitingForCounterpartOnOpen) {
+      return <ModelTraceExplorerSkeleton />;
     }
     if (isPairwiseReviewMode && traceData && counterpartTraceData && baselineTraceId && candidateTraceId) {
       const baselineTrace = comparisonRole === 'baseline' ? traceData : counterpartTraceData;
@@ -514,6 +571,7 @@ export const TracesV4TraceDrawer = ({
           <ModelTraceExplorerPreferencesProvider>
             <ModelTraceExplorerUpdateTraceContextProvider
               modelTraceInfo={traceForExplorer.info}
+              invalidateTraceQuery={invalidateDrawerTrace}
               // Surfaces the Edit/Add-tags button next to the header's Tags field. `showTagAssignmentModal`
               // takes `ModelTrace['info']`, so the header's own trace info flows straight to the modal —
               // the modal edits exactly the trace shown. Gate on the shown trace being editable V3 info
@@ -523,9 +581,9 @@ export const TracesV4TraceDrawer = ({
               {/* A session's trace opens with its assessments showing, as on the session page. */}
               <ModelTraceExplorer
                 modelTrace={traceForExplorer}
-                isSpanContentLoading={Boolean(outlineTrace)}
+                isSpanContentLoading={outlineTrace ? (spanId) => !hasSpanContent(spanId) : undefined}
                 selectedSpanId={searchParams.get('spanId') ?? undefined}
-                onSelectSpan={onSelectSpan}
+                onSelectSpan={outlineTrace ? handleSelectSpan : onSelectSpan}
                 {...(session ? { collapseAssessmentPane: 'force-open' as const } : {})}
                 comparisonModelTrace={isComparisonMode ? counterpartTraceData : undefined}
                 comparisonRole={isComparisonMode ? comparisonRole : undefined}
@@ -612,7 +670,11 @@ export const TracesV4TraceDrawer = ({
         isPreviousAvailable={isPreviousAvailable}
         isNextAvailable={isNextAvailable}
         renderModalTitle={renderModalTitle}
-        isLoading={!outlineTrace && !showLoadingPreview && (isLoading || (isComparisonMode && isCounterpartLoading))}
+        isLoading={
+          !outlineTrace &&
+          !showLoadingPreview &&
+          (isLoading || isCounterpartLoading || (waitingForCounterpartOnOpen && !counterpartError))
+        }
         experimentId={experimentId}
         traceInfo={currentInfo}
         traceComparison={

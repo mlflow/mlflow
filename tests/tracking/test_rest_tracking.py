@@ -28,6 +28,7 @@ from mlflow.data.pandas_dataset import from_pandas
 from mlflow.entities import (
     Dataset,
     DatasetInput,
+    Expectation,
     FallbackConfig,
     FallbackStrategy,
     Feedback,
@@ -3408,6 +3409,10 @@ def test_log_logged_model_params(mlflow_client: MlflowClient):
     loaded_model = mlflow_client.get_logged_model(model.model_id)
     assert loaded_model.params == {"param": "value"}
 
+    mlflow_client.log_model_params(model.model_id, {"param": "new_value"})
+    loaded_model = mlflow_client.get_logged_model(model.model_id)
+    assert loaded_model.params == {"param": "new_value"}
+
 
 def test_finalize_logged_model(mlflow_client: MlflowClient):
     exp_id = mlflow_client.create_experiment("create_logged_model")
@@ -3496,6 +3501,15 @@ def test_search_logged_models(mlflow_client: MlflowClient):
     )
 
     assert [m.name for m in models] == [model_1.name]
+
+    # datasets without the optional digest
+    for filter_string in (None, "metrics.metric > 0"):
+        models = mlflow_client.search_logged_models(
+            experiment_ids=[exp_id],
+            filter_string=filter_string,
+            datasets=[{"dataset_name": "dataset"}],
+        )
+        assert [m.name for m in models] == [model_1.name]
 
     # order_by
     models = mlflow_client.search_logged_models(
@@ -3726,6 +3740,33 @@ def test_assessments_end_to_end(mlflow_client):
         assert delete_resp.status_code == 200
 
 
+@pytest.mark.parametrize("value", [42, 2**53 + 1])
+def test_int_expectation_keeps_its_value_through_tracking_server(mlflow_client, value):
+    mlflow.set_tracking_uri(mlflow_client.tracking_uri)
+    experiment_id = mlflow_client.create_experiment("int_expectation_test")
+    trace_info = mlflow_client.start_trace(name="test_trace", experiment_id=experiment_id)
+    mlflow_client.end_trace(request_id=trace_info.request_id)
+    mlflow.flush_trace_async_logging()
+    trace_id = trace_info.request_id
+
+    logged = mlflow.log_expectation(trace_id=trace_id, name="expected_count", value=value)
+    assert logged.value == value
+    assert isinstance(logged.value, int)
+
+    [assessment] = mlflow.get_trace(trace_id).info.assessments
+    assert assessment.value == value
+    assert isinstance(assessment.value, int)
+
+    mlflow.update_assessment(
+        trace_id=trace_id,
+        assessment_id=logged.assessment_id,
+        assessment=Expectation(name="expected_count", value=value + 1),
+    )
+    [assessment] = mlflow.get_trace(trace_id).info.assessments
+    assert assessment.value == value + 1
+    assert isinstance(assessment.value, int)
+
+
 def test_int_feedback_keeps_its_value_through_tracking_server(mlflow_client):
     mlflow.set_tracking_uri(mlflow_client.tracking_uri)
     experiment_id = mlflow_client.create_experiment("int_feedback_test")
@@ -3952,6 +3993,25 @@ def test_evaluation_dataset_tag_operations(mlflow_client, store_type, key):
     assert final.tags["env"] == "staging"  # Other tags preserved
 
 
+def test_set_evaluation_dataset_tags_none_removes_tag(mlflow_client, store_type):
+    if store_type == "file":
+        pytest.skip("Evaluation datasets not supported for FileStore")
+
+    experiment_id = mlflow_client.create_experiment("eval_tags_none_test")
+    dataset = mlflow_client.create_dataset(
+        name="tag_none_dataset",
+        experiment_id=experiment_id,
+        tags={"initial": "value", "env": "dev"},
+    )
+
+    mlflow_client.set_dataset_tags(dataset.dataset_id, {"env": None, "team": "ml"})
+
+    updated = mlflow_client.get_dataset(dataset.dataset_id)
+    assert "env" not in updated.tags
+    assert updated.tags["initial"] == "value"
+    assert updated.tags["team"] == "ml"
+
+
 def test_evaluation_dataset_tag_deletion_preserves_distinct_keys(mlflow_client, store_type):
     if store_type == "file":
         pytest.skip("Evaluation datasets not supported for FileStore")
@@ -4087,6 +4147,28 @@ def test_evaluation_dataset_merge_records_in_chunks(mlflow_client, store_type):
     assert dataset.schema == fetched.schema
     assert dataset.profile == fetched.profile
     assert json.loads(fetched.profile)["num_records"] == 2500
+
+
+@pytest.mark.parametrize("bad_inputs", [[{"role": "user", "content": "hi-secret"}], "hi-secret"])
+def test_evaluation_dataset_upsert_records_non_dict_inputs_returns_400(
+    mlflow_client, store_type, bad_inputs
+):
+    if store_type == "file":
+        pytest.skip("Evaluation datasets not supported for FileStore")
+
+    experiment_id = mlflow_client.create_experiment("upsert_non_dict_inputs_test")
+    dataset = mlflow_client.create_dataset(name="test_non_dict_inputs", experiment_id=experiment_id)
+
+    response = requests.post(
+        f"{mlflow_client.tracking_uri}/api/3.0/mlflow/datasets/{dataset.dataset_id}/records",
+        json={"records": json.dumps([{"inputs": bad_inputs}])},
+    )
+
+    assert response.status_code == 400
+    body = response.json()
+    assert body["error_code"] == "INVALID_PARAMETER_VALUE"
+    assert "expected a dict" in body["message"]
+    assert "hi-secret" not in body["message"]
 
 
 def test_add_dataset_to_experiments_rest_tracking(mlflow_client, store_type):

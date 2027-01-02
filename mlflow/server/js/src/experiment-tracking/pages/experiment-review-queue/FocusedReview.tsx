@@ -1,4 +1,4 @@
-import React, { lazy, useMemo, useState } from 'react';
+import React, { lazy, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import {
   Alert,
@@ -11,6 +11,7 @@ import {
   DesignSystemEventProviderComponentTypes,
   Drawer,
   Empty,
+  FormUI,
   Input,
   TableSkeleton,
   Tooltip,
@@ -26,12 +27,20 @@ import {
 import { GenAIMarkdownRenderer } from '../../../shared/web-shared/genai-markdown-renderer';
 import { FormattedMessage, useIntl } from 'react-intl';
 
+import { shouldEnableReviewQueueManagedParity } from '../../../common/utils/FeatureUtils';
 import Utils from '../../../common/utils/Utils';
 import { LabelSchemaInputRenderer } from '../../components/label-schemas';
 import type { LabelSchema, LabelSchemaValue } from '../../components/label-schemas';
 import { useCreateReviewAssessmentMutation } from './hooks/useCreateReviewAssessmentMutation';
 import { useTraceAssessmentsQuery } from './hooks/useTraceAssessmentsQuery';
-import { buildPrefilledAnswers, buildPrefilledRationales, buildPriorAssessmentIds, isAnswered } from './reviewAnswers';
+import {
+  buildPrefilledAnswers,
+  buildPrefilledRationales,
+  buildPriorAssessmentIds,
+  isAnswered,
+  validateAnswer,
+  type AnswerViolation,
+} from './reviewAnswers';
 import { StatusTag } from './ReviewQueueList';
 import { SegmentedProgressBar } from './SegmentedProgressBar';
 import type { ReviewQueueItem, ReviewStatus } from './types';
@@ -151,6 +160,8 @@ export const FocusedReview = ({
   completedBy,
   isSettingStatus,
   canReview,
+  assignedToAnotherReviewer,
+  isAvailableForReview,
   traceViewDisplayMode = 'default',
   onTraceViewDisplayModeChange,
   onCreateCustomView,
@@ -181,6 +192,8 @@ export const FocusedReview = ({
   onCreateCustomView?: () => void;
   /** Self-assign action; shown to a manager viewing a queue they aren't in. */
   onAssignSelf?: () => void;
+  assignedToAnotherReviewer?: boolean;
+  isAvailableForReview?: (item: ReviewQueueItem) => boolean;
   isAssigningSelf?: boolean;
   onBack: () => void;
   onSelect: (itemId: string) => void;
@@ -195,7 +208,7 @@ export const FocusedReview = ({
   resolveNextPendingItem?: (candidates: ReviewQueueItem[]) => Promise<{ nextItemKey?: string }>;
 }) => {
   const intl = useIntl();
-  const { createReviewAssessmentAsync, isCreatingAssessment } = useCreateReviewAssessmentMutation();
+  const { createReviewAssessmentAsync } = useCreateReviewAssessmentMutation();
 
   // Telemetry: count reviews (feedback) submitted from the UI. Fired after the
   // assessment writes succeed, so failed submits don't inflate the metric.
@@ -211,6 +224,24 @@ export const FocusedReview = ({
   const { data: traceData, isLoading: traceLoading } = useGetTracesById([item.item_id]);
   const trace = traceData[0];
   const [showFullTrace, setShowFullTrace] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submitInFlight = useRef(false);
+  const hasLeftReview = useRef(false);
+  useLayoutEffect(() => {
+    hasLeftReview.current = false;
+    return () => {
+      hasLeftReview.current = true;
+    };
+  }, []);
+
+  const navigateFromReview = (itemKey?: string) => {
+    hasLeftReview.current = true;
+    if (itemKey) {
+      onSelect(itemKey);
+    } else {
+      onBack();
+    }
+  };
   const requestPreview = trace?.info?.request_preview;
   const responsePreview = trace?.info?.response_preview;
   const hasIO = Boolean(requestPreview || responsePreview);
@@ -239,6 +270,51 @@ export const FocusedReview = ({
   const rationaleFor = (name: string): string =>
     name in editedRationales ? editedRationales[name] : (prefilledRationales[name] ?? '');
   const setRationale = (name: string, value: string) => setEditedRationales((prev) => ({ ...prev, [name]: value }));
+
+  const isManagedParityEnabled = shouldEnableReviewQueueManagedParity();
+  const violationFor = (schema: LabelSchema, value: LabelSchemaValue) =>
+    isManagedParityEnabled ? validateAnswer(schema.input, value) : undefined;
+  // Submit stays disabled while any answer breaks its question's constraints.
+  const hasViolation = schemas.some((s) => violationFor(s, valueFor(s.name)) !== undefined);
+  const violationMessage = (violation: AnswerViolation) => {
+    if (violation.kind === 'min') {
+      return intl.formatMessage(
+        {
+          defaultMessage: 'Must be at least {min}.',
+          description: 'Review focused view: a numeric answer is below the question minimum',
+        },
+        { min: violation.min },
+      );
+    }
+    if (violation.kind === 'max') {
+      return intl.formatMessage(
+        {
+          defaultMessage: 'Must be at most {max}.',
+          description: 'Review focused view: a numeric answer is above the question maximum',
+        },
+        { max: violation.max },
+      );
+    }
+    if (violation.kind === 'maxLength') {
+      return intl.formatMessage(
+        {
+          defaultMessage: 'Must be at most {maxLength} characters.',
+          description: 'Review focused view: a text answer is longer than the question allows',
+        },
+        { maxLength: violation.maxLength },
+      );
+    }
+    if (violation.kind === 'invalidType') {
+      return intl.formatMessage({
+        defaultMessage: 'Enter a valid answer.',
+        description: 'Review focused view: an answer does not match the question type',
+      });
+    }
+    return intl.formatMessage({
+      defaultMessage: 'Select a valid option.',
+      description: 'Review focused view: a categorical answer is not one of the question options',
+    });
+  };
 
   // A completed trace stays editable: the reviewer can revise their answers and
   // re-save without the trace leaving the "done" bucket (mirrors the review app,
@@ -313,7 +389,12 @@ export const FocusedReview = ({
   const pendingCandidates = items
     .slice(currentIndex + 1)
     .concat(items.slice(0, Math.max(currentIndex, 0)))
-    .filter((candidate) => getItemKey(candidate) !== currentKey && candidate.status === 'PENDING');
+    .filter(
+      (candidate) =>
+        getItemKey(candidate) !== currentKey &&
+        candidate.status === 'PENDING' &&
+        (isAvailableForReview?.(candidate) ?? true),
+    );
   const nextPendingItemId = pendingCandidates[0] ? getItemKey(pendingCandidates[0]) : undefined;
 
   const showSubmitError = (e: unknown) =>
@@ -332,7 +413,7 @@ export const FocusedReview = ({
     // against a still-refetching snapshot (e.g. reopen-and-resubmit before the
     // post-write refetch lands) could miss the prior and leave two live
     // assessments for one question. Wait for the query to settle first.
-    if (priorAnswersFetching) {
+    if (priorAnswersFetching || submitInFlight.current) {
       return;
     }
     // Auto-submit passes the just-picked value directly, since the answer state
@@ -351,6 +432,10 @@ export const FocusedReview = ({
     if (schemas.some((s) => isAnswered(prefilled[s.name]) && !isAnswered(effectiveValue(s.name)))) {
       return;
     }
+    // Defense in depth, like the guard above: never write an answer that breaks its question's constraints.
+    if (schemas.some((s) => violationFor(s, effectiveValue(s.name)) !== undefined)) {
+      return;
+    }
     // Every answered question is (re)written here; an unchanged answer
     // re-supersedes its prior rather than being skipped.
     const answered = schemas.filter((s) => isAnswered(effectiveValue(s.name)));
@@ -359,10 +444,11 @@ export const FocusedReview = ({
     if (answered.length === 0) {
       return;
     }
+    submitInFlight.current = true;
+    setIsSubmitting(true);
     try {
-      // Write the answers, then mark complete. Status is advanced only if every
-      // write succeeds, so a partial failure leaves the trace pending for retry.
-      await Promise.all(
+      // Keep the review locked until every write settles, including on partial failure.
+      const results = await Promise.allSettled(
         answered.map((s) =>
           createReviewAssessmentAsync({
             traceId: item.item_id,
@@ -375,6 +461,10 @@ export const FocusedReview = ({
           }),
         ),
       );
+      const failure = results.find((result) => result.status === 'rejected');
+      if (failure?.status === 'rejected') {
+        throw failure.reason;
+      }
       // Telemetry: a review (feedback) was submitted from the UI. Covers the
       // explicit Submit, the single Pass/Fail auto-submit, and the edit-in-place
       // re-save — all of which land here after the writes succeed.
@@ -395,6 +485,9 @@ export const FocusedReview = ({
       }
       await onSetStatus('COMPLETE');
       const checked = await resolveNextPendingItem?.(pendingCandidates).catch(() => undefined);
+      if (hasLeftReview.current) {
+        return;
+      }
       // Keep the reviewer moving: jump to the next still-pending trace, or
       // return to the queue list once everything has been reviewed.
       const nextItemKey = checked ? checked.nextItemKey : nextPendingItemId;
@@ -412,6 +505,9 @@ export const FocusedReview = ({
       }
     } catch (e) {
       showSubmitError(e);
+    } finally {
+      submitInFlight.current = false;
+      setIsSubmitting(false);
     }
   };
 
@@ -468,7 +564,7 @@ export const FocusedReview = ({
                 defaultMessage: 'Previous trace',
                 description: 'Review focused view: previous-trace button',
               })}
-              onClick={() => prevItemId && onSelect(prevItemId)}
+              onClick={() => prevItemId && navigateFromReview(prevItemId)}
             />
             <Button
               componentId={`${CID}.next`}
@@ -478,12 +574,12 @@ export const FocusedReview = ({
                 defaultMessage: 'Next trace',
                 description: 'Review focused view: next-trace button',
               })}
-              onClick={() => nextItemId && onSelect(nextItemId)}
+              onClick={() => nextItemId && navigateFromReview(nextItemId)}
             />
             <Button
               componentId={`${CID}.next-unreviewed`}
               disabled={!nextPendingItemId}
-              onClick={() => nextPendingItemId && onSelect(nextPendingItemId)}
+              onClick={() => nextPendingItemId && navigateFromReview(nextPendingItemId)}
               endIcon={<ChevronRightIcon />}
             >
               <FormattedMessage
@@ -491,24 +587,33 @@ export const FocusedReview = ({
                 description="Review focused view: jump to the next pending trace"
               />
             </Button>
-            <Tooltip
-              componentId={`${CID}.exit-tooltip`}
-              content={intl.formatMessage({
-                defaultMessage: 'Exit review',
-                description: 'Review focused view: exit review button',
-              })}
-            >
-              <Button
-                componentId={`${CID}.back`}
-                type="tertiary"
-                icon={<CloseSmallIcon />}
-                aria-label={intl.formatMessage({
+            {isManagedParityEnabled ? (
+              <Button componentId={`${CID}.close`} onClick={() => navigateFromReview()}>
+                <FormattedMessage
+                  defaultMessage="Close review"
+                  description="Review focused view: close the review and return to the queue list"
+                />
+              </Button>
+            ) : (
+              <Tooltip
+                componentId={`${CID}.exit-tooltip`}
+                content={intl.formatMessage({
                   defaultMessage: 'Exit review',
                   description: 'Review focused view: exit review button',
                 })}
-                onClick={onBack}
-              />
-            </Tooltip>
+              >
+                <Button
+                  componentId={`${CID}.back`}
+                  type="tertiary"
+                  icon={<CloseSmallIcon />}
+                  aria-label={intl.formatMessage({
+                    defaultMessage: 'Exit review',
+                    description: 'Review focused view: exit review button',
+                  })}
+                  onClick={() => navigateFromReview()}
+                />
+              </Tooltip>
+            )}
           </div>
         </div>
       </div>
@@ -652,6 +757,7 @@ export const FocusedReview = ({
               schemas.map((schema) => {
                 const v = valueFor(schema.name);
                 const answered = isAnswered(v);
+                const violation = violationFor(schema, v);
                 const unansweredColor = priorAnswersFetching ? 'var(--db-border-base)' : 'var(--db-caution-text)';
                 return (
                   <div key={schema.schema_id} css={{ display: 'flex', gap: 'var(--db-space-2)' }}>
@@ -693,30 +799,39 @@ export const FocusedReview = ({
                       <LabelSchemaInputRenderer
                         input={schema.input}
                         value={valueFor(schema.name)}
-                        onChange={(value) => {
+                        onChange={(changed) => {
+                          // The multi-select widget keeps selections it has no option for, so a
+                          // prior answer with a removed option could never be deselected.
+                          const categorical = schema.input.categorical;
+                          const value =
+                            isManagedParityEnabled && categorical?.multi_select && Array.isArray(changed)
+                              ? changed.filter((option) => categorical.options.includes(option))
+                              : changed;
                           setAnswer(schema.name, value);
                           if (
                             canReview &&
                             autoSubmitSchema?.schema_id === schema.schema_id &&
                             !isTerminal &&
-                            !isCreatingAssessment &&
                             !isSettingStatus
                           ) {
                             submitAnswersAndComplete({ [schema.name]: value });
                           }
                         }}
-                        disabled={isDeclined || !canReview}
+                        disabled={isDeclined || !canReview || isSubmitting}
                         componentId={`${CID}.question`}
                         label={schema.name}
                         instruction={schema.instruction}
                       />
+                      {violation && !isDeclined && canReview && (
+                        <FormUI.Message type="error" message={violationMessage(violation)} />
+                      )}
                       {schema.enable_comment && (
                         <Input.TextArea
                           componentId={`${CID}.rationale`}
                           rows={2}
                           value={rationaleFor(schema.name)}
                           onChange={(e) => setRationale(schema.name, e.target.value)}
-                          disabled={isDeclined || !canReview}
+                          disabled={isDeclined || !canReview || isSubmitting}
                           placeholder={intl.formatMessage({
                             defaultMessage: 'Rationale (optional)',
                             description: 'Review focused view: free-form rationale placeholder',
@@ -749,10 +864,17 @@ export const FocusedReview = ({
                   componentId={`${CID}.not-assigned`}
                   type="info"
                   closable={false}
-                  message={intl.formatMessage({
-                    defaultMessage: "You're not assigned to this queue, so you can't submit reviews here.",
-                    description: 'Review focused view: viewing a queue the reviewer is not assigned to',
-                  })}
+                  message={
+                    assignedToAnotherReviewer
+                      ? intl.formatMessage({
+                          defaultMessage: 'This item is assigned to another reviewer.',
+                          description: 'Review focused view: item is assigned to someone else',
+                        })
+                      : intl.formatMessage({
+                          defaultMessage: "You're not assigned to this queue, so you can't submit reviews here.",
+                          description: 'Review focused view: viewing a queue the reviewer is not assigned to',
+                        })
+                  }
                 />
                 {onAssignSelf && (
                   <Button
@@ -787,7 +909,7 @@ export const FocusedReview = ({
               {isTerminal && (
                 <Button
                   componentId={`${CID}.reopen`}
-                  disabled={isSettingStatus || !canReview}
+                  disabled={isSubmitting || isSettingStatus || !canReview}
                   onClick={() => handleSetStatus('PENDING')}
                 >
                   <FormattedMessage
@@ -801,15 +923,16 @@ export const FocusedReview = ({
                   componentId={`${CID}.complete`}
                   type="primary"
                   disabled={
-                    isCreatingAssessment ||
+                    isSubmitting ||
                     isSettingStatus ||
                     !canReview ||
                     answeredCount === 0 ||
                     priorAnswersFetching ||
                     hasClearedPriorAnswer ||
+                    hasViolation ||
                     (isComplete && !hasEdits)
                   }
-                  loading={isCreatingAssessment || isSettingStatus}
+                  loading={isSubmitting || isSettingStatus}
                   onClick={() => submitAnswersAndComplete()}
                 >
                   {isComplete ? (

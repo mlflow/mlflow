@@ -86,7 +86,7 @@ export const ExperimentTrashGate = ({ experimentId, children }: React.PropsWithC
   });
 
   if (experimentId && data?.lifecycleStage === 'deleted') {
-    return <ExperimentTrashedState experimentId={experimentId} refetch={refetch} />;
+    return <ExperimentTrashedState key={experimentId} experimentId={experimentId} refetch={refetch} />;
   }
 
   return <>{children}</>;

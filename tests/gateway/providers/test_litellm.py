@@ -7,12 +7,12 @@ from pydantic import ValidationError
 
 from mlflow.exceptions import MlflowException
 from mlflow.gateway.config import EndpointConfig, LiteLLMConfig
-from mlflow.gateway.exceptions import AIGatewayRequestRefusedException
 from mlflow.gateway.providers.base import PassthroughAction
 from mlflow.gateway.providers.litellm import LiteLLMAdapter, LiteLLMProvider
 from mlflow.gateway.schemas import chat, embeddings
-from mlflow.gateway.ssrf import upstream_ssrf_protection
+from mlflow.gateway.ssrf import stored_model_check, upstream_ssrf_protection
 from mlflow.utils.validation import (
+    GATEWAY_REGION_KEYS,
     GATEWAY_VERTEX_CREDENTIAL_KEYS,
     _validate_gateway_secret_auth_config,
     _validate_gateway_secret_value,
@@ -125,17 +125,13 @@ def mock_litellm_embeddings_response():
     return response
 
 
-@pytest.mark.parametrize(
-    "key", ["aws_region_name", "vertex_location", "vertex_ai_location", "oci_region"]
-)
+@pytest.mark.parametrize("key", sorted(GATEWAY_REGION_KEYS))
 def test_litellm_config_accepts_region_names(key):
     config = LiteLLMConfig(litellm_provider="sagemaker", litellm_auth_config={key: "us-east-1"})
     assert config.litellm_auth_config[key] == "us-east-1"
 
 
-@pytest.mark.parametrize(
-    "key", ["aws_region_name", "vertex_location", "vertex_ai_location", "oci_region"]
-)
+@pytest.mark.parametrize("key", sorted(GATEWAY_REGION_KEYS))
 @pytest.mark.parametrize("value", ["evil.example", "evil.example/#", "US-EAST-1", 1, 0, False, []])
 def test_litellm_config_rejects_non_region_names(key, value):
     with pytest.raises(ValidationError, match=f"{key} must contain only") as exc:
@@ -148,9 +144,7 @@ def test_litellm_config_rejects_non_region_names(key, value):
         assert value not in str(exc.value)
 
 
-@pytest.mark.parametrize(
-    "key", ["aws_region_name", "vertex_location", "vertex_ai_location", "oci_region"]
-)
+@pytest.mark.parametrize("key", sorted(GATEWAY_REGION_KEYS))
 def test_endpoint_config_hides_litellm_secrets_in_region_errors(key):
     config = {
         "name": "chat",
@@ -170,6 +164,26 @@ def test_endpoint_config_hides_litellm_secrets_in_region_errors(key):
     with pytest.raises(ValidationError, match=f"{key} must contain only") as exc:
         EndpointConfig(**config)
     assert "TOPSECRET" not in str(exc.value)
+
+
+@pytest.mark.parametrize("value", ["myorg-myaccount", "xy12345.us-east-1.aws"])
+def test_litellm_config_accepts_snowflake_account_ids(value):
+    config = LiteLLMConfig(
+        litellm_provider="snowflake", litellm_auth_config={"account_id": value, "api_key": "k"}
+    )
+    assert config.litellm_auth_config["account_id"] == value
+
+
+@pytest.mark.parametrize("value", ["127.0.0.1:8443/x#", "user@example.com", "xy12345\n", 1])
+def test_litellm_config_rejects_invalid_snowflake_account_ids(value):
+    with pytest.raises(ValidationError, match="account_id must contain only") as exc:
+        LiteLLMConfig(
+            litellm_provider="snowflake",
+            litellm_auth_config={"account_id": value, "api_key": "TOPSECRET"},
+        )
+    assert "TOPSECRET" not in str(exc.value)
+    if isinstance(value, str):
+        assert value not in str(exc.value)
 
 
 def test_litellm_not_installed():
@@ -684,6 +698,67 @@ async def test_passthrough_anthropic_messages_streaming():
         call_kwargs = mock_acreate.call_args[1]
         assert call_kwargs["stream"] is True
         assert call_kwargs["model"] == "anthropic/claude-3-5-sonnet-20241022"
+
+
+_ADVISOR_TOOL = {"type": "advisor_20260301", "name": "advisor", "model": "claude-opus-4-6"}
+_FUNCTION_TOOL = {"name": "advisor", "input_schema": {"type": "object"}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("tools", [[_ADVISOR_TOOL], [_FUNCTION_TOOL, _ADVISOR_TOOL]])
+async def test_passthrough_anthropic_messages_refuses_advisor_tool_by_default(tools, stream):
+    provider = LiteLLMProvider(EndpointConfig(**chat_config_with_provider()))
+    payload = {"messages": [], "max_tokens": 100, "tools": tools, "stream": stream}
+
+    with mock.patch("litellm.anthropic.messages.acreate") as mock_acreate:
+        with pytest.raises(
+            HTTPException, match="set MLFLOW_GATEWAY_ALLOW_LITELLM_ADVISOR_TOOL=true"
+        ) as exc:
+            await provider.passthrough(PassthroughAction.ANTHROPIC_MESSAGES, payload, headers=None)
+
+    assert exc.value.status_code == 400
+    mock_acreate.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("action", "target", "tools", "allow_advisor_tool"),
+    [
+        (
+            PassthroughAction.ANTHROPIC_MESSAGES,
+            "litellm.anthropic.messages.acreate",
+            [_FUNCTION_TOOL, _ADVISOR_TOOL],
+            True,
+        ),
+        (
+            PassthroughAction.ANTHROPIC_MESSAGES,
+            "litellm.anthropic.messages.acreate",
+            [_FUNCTION_TOOL],
+            False,
+        ),
+        (PassthroughAction.OPENAI_CHAT, "litellm.acompletion", [_ADVISOR_TOOL], False),
+        (PassthroughAction.OPENAI_RESPONSES, "litellm.aresponses", [_ADVISOR_TOOL], False),
+        (
+            PassthroughAction.GEMINI_GENERATE_CONTENT,
+            "litellm.google_genai.agenerate_content",
+            [_ADVISOR_TOOL],
+            False,
+        ),
+    ],
+)
+async def test_passthrough_forwards_other_tools_and_routes(
+    monkeypatch, action, target, tools, allow_advisor_tool
+):
+    monkeypatch.setenv("MLFLOW_GATEWAY_ALLOW_LITELLM_ADVISOR_TOOL", str(allow_advisor_tool))
+    provider = LiteLLMProvider(EndpointConfig(**chat_config_with_provider()))
+    mock_response = mock.MagicMock()
+    mock_response.model_dump.return_value = {}
+
+    with mock.patch(target, return_value=mock_response) as mock_call:
+        await provider.passthrough(action, {"tools": tools}, headers=None)
+
+    assert mock_call.call_args.kwargs["tools"] == tools
 
 
 @pytest.mark.asyncio
@@ -1208,11 +1283,19 @@ def chat_config_with_base_url_alias():
         ("sagemaker_base_url", "http://127.0.0.1:11434/invocations"),
         ("gigachat_auth_url", "https://oauth.example.com/token"),
         ("oauth_token_url", "http://127.0.0.1:8080/token"),
+        ("anthropic_keycloak_token_url", "https://127.0.0.1:8443/token"),
+        ("token_exchange_endpoint", "http://127.0.0.1:8080/token"),
+        ("url", "http://127.0.0.1:8080"),
+        ("wx_credentials", {"url": "http://127.0.0.1:8080", "api_key": "k"}),
+        ("watsonx_credentials", {"url": "http://127.0.0.1:8080", "api_key": "k"}),
+        ("context_window_fallback_dict", {"m": "big"}),
         ("aws_region_name", "evil.example/invocations?x="),
         ("vertex_location", "evil.example/#"),
         ("vertex_ai_location", "evil.example/#"),
         ("aws_region_name", "us-east-1"),
-        ("oci_region", "eu-frankfurt-1"),
+        ("oci_region", "x@127.0.0.1:8443/y#"),
+        ("account_id", "127.0.0.1:8443/x#"),
+        ("account_id", "myorg-myaccount"),
     ],
 )
 @pytest.mark.asyncio
@@ -1223,9 +1306,7 @@ async def test_chat_rejects_destination_override_in_request_payload(key, value):
     with mock.patch("litellm.acompletion") as mock_completion:
         provider = LiteLLMProvider(EndpointConfig(**chat_config()))
         payload = {"messages": [{"role": "user", "content": TEST_MESSAGE}], key: value}
-        with pytest.raises(
-            AIGatewayRequestRefusedException, match=f"The request must not set '{key}'"
-        ) as exc:
+        with pytest.raises(HTTPException, match=f"The request must not set '{key}'") as exc:
             await provider.chat(chat.RequestPayload(**payload))
 
     assert exc.value.status_code == 400
@@ -1238,9 +1319,7 @@ async def test_embeddings_reject_destination_override_in_request_payload():
     config["endpoint_type"] = "llm/v1/embeddings"
     with mock.patch("litellm.aembedding") as mock_embedding:
         provider = LiteLLMProvider(EndpointConfig(**config))
-        with pytest.raises(
-            AIGatewayRequestRefusedException, match="The request must not set 'api_base'"
-        ):
+        with pytest.raises(HTTPException, match="The request must not set 'api_base'"):
             await provider.embeddings(
                 embeddings.RequestPayload(input="hello", api_base="http://127.0.0.1:11434/v1")
             )
@@ -1256,13 +1335,86 @@ async def test_passthrough_rejects_destination_override_in_request_payload():
             "messages": [{"role": "user", "content": "Hello"}],
             "base_url": "http://169.254.169.254/latest/meta-data/",
         }
-        with pytest.raises(
-            AIGatewayRequestRefusedException, match="The request must not set 'base_url'"
-        ) as exc:
+        with pytest.raises(HTTPException, match="The request must not set 'base_url'") as exc:
             await provider.passthrough(PassthroughAction.OPENAI_CHAT, payload, headers=None)
 
     assert exc.value.status_code == 400
     mock_completion.assert_not_called()
+
+
+@pytest.fixture
+def stored_endpoint_request():
+    # Simulates a request to an endpoint stored through the tracking server's API.
+    token = stored_model_check.set(True)
+    try:
+        yield
+    finally:
+        stored_model_check.reset(token)
+
+
+@pytest.mark.parametrize("operation", ["chat", "chat_stream", "embeddings", "passthrough"])
+@pytest.mark.parametrize(
+    ("provider_name", "name", "secret", "error"),
+    [
+        ("oobabooga", "http://127.0.0.1:9999/a", {}, "must be a model name, not a URL"),
+        ("huggingface", "HTTPS://127.0.0.1:9999/a", {}, "must be a model name, not a URL"),
+        # LiteLLM reads the two halves as one string.
+        ("http:", "/127.0.0.1:9999/a", {}, "must be a model name, not a URL"),
+        ("openai", "m", {"model": "oobabooga/http://127.0.0.1:9999/a"}, "secret sets 'model'"),
+        ("openai", "m", {"model": "gpt-4o"}, "secret sets 'model'"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_provider_rejects_stored_model_that_replaces_the_upstream(
+    stored_endpoint_request, operation, provider_name, name, secret, error
+):
+    config = chat_config()
+    config["model"]["name"] = name
+    config["model"]["config"]["litellm_provider"] = provider_name
+    config["model"]["config"]["litellm_auth_config"] = {"api_key": "k", **secret}
+    if operation == "embeddings":
+        config["endpoint_type"] = "llm/v1/embeddings"
+    messages = [{"role": "user", "content": TEST_MESSAGE}]
+    with (
+        mock.patch("litellm.acompletion") as mock_completion,
+        mock.patch("litellm.aembedding") as mock_embedding,
+    ):
+        provider = LiteLLMProvider(EndpointConfig(**config))
+        match operation:
+            case "chat":
+                call = provider.chat(chat.RequestPayload(messages=messages))
+            case "chat_stream":
+                call = anext(provider.chat_stream(chat.RequestPayload(messages=messages)))
+            case "embeddings":
+                call = provider.embeddings(embeddings.RequestPayload(input="hello"))
+            case "passthrough":
+                call = provider.passthrough(
+                    PassthroughAction.OPENAI_CHAT, {"messages": messages}, headers=None
+                )
+        with pytest.raises(HTTPException, match=error) as exc:
+            await call
+
+    assert exc.value.status_code == 502
+    assert "127.0.0.1" not in exc.value.detail
+    mock_completion.assert_not_called()
+    mock_embedding.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_provider_keeps_url_model_name_from_operator_config():
+    # A YAML gateway config belongs to the operator, who may point a model at a URL.
+    assert stored_model_check.get() is False
+    config = chat_config()
+    config["model"]["name"] = "http://127.0.0.1:9999/a"
+    config["model"]["config"]["litellm_provider"] = "oobabooga"
+    with mock.patch(
+        "litellm.acompletion", return_value=mock_litellm_chat_response()
+    ) as mock_completion:
+        provider = LiteLLMProvider(EndpointConfig(**config))
+        payload = {"messages": [{"role": "user", "content": TEST_MESSAGE}]}
+        await provider.chat(chat.RequestPayload(**payload))
+
+    assert mock_completion.call_args[1]["model"] == "oobabooga/http://127.0.0.1:9999/a"
 
 
 @pytest.mark.parametrize("operation", ["chat", "chat_stream", "embeddings", "passthrough"])
@@ -1273,7 +1425,9 @@ async def test_passthrough_rejects_destination_override_in_request_payload():
         "vertex_credentials",
         "oauth_client_credentials",
         "oauth_scope",
-        "oci_key_file",
+        "anthropic_keycloak_client_secret_ref",
+        "anthropic_identity_token_file",
+        "openai_identity_token_file",
     ],
 )
 @pytest.mark.asyncio
@@ -1305,9 +1459,7 @@ async def test_provider_rejects_credential_overrides(operation, key):
             call = provider.chat(
                 chat.RequestPayload(messages=[{"role": "user", "content": "Hello"}], **extra)
             )
-        with pytest.raises(
-            AIGatewayRequestRefusedException, match=f"The request must not set '{key}'"
-        ) as exc:
+        with pytest.raises(HTTPException, match=f"The request must not set '{key}'") as exc:
             await call
     assert exc.value.status_code == 400
     completion.assert_not_called()
@@ -1330,11 +1482,41 @@ async def test_chat_rejects_oauth_client_credentials_in_request_payload(protecte
     with mock.patch("litellm.acompletion") as mock_completion:
         provider = LiteLLMProvider(EndpointConfig(**config))
         with pytest.raises(
-            AIGatewayRequestRefusedException, match="The request must not set 'oauth_token_url'"
+            HTTPException, match="The request must not set 'oauth_token_url'"
         ) as exc:
             await provider.chat(chat.RequestPayload(**payload))
 
     assert exc.value.status_code == 400
+    mock_completion.assert_not_called()
+
+
+@pytest.mark.parametrize("protected", [False, True])
+@pytest.mark.asyncio
+async def test_chat_rejects_anthropic_workload_identity_options_in_request_payload(protected):
+    # litellm's Anthropic workload identity federation reads the Keycloak client secret from
+    # the server and posts it to the token endpoint before the model call.
+    config = chat_config()
+    config["model"]["config"]["litellm_provider"] = "anthropic"
+    payload = {
+        "messages": [{"role": "user", "content": TEST_MESSAGE}],
+        "anthropic_federation_rule_id": "fdrl_test",
+        "anthropic_organization_id": "org_test",
+        "anthropic_identity_source": "keycloak",
+        "anthropic_keycloak_client_id": "id",
+        "anthropic_keycloak_auth_method": "client_secret_post",
+        "anthropic_keycloak_client_secret_ref": "os.environ/SOME_VAR",
+    }
+    token = upstream_ssrf_protection.set(protected)
+    try:
+        with mock.patch("litellm.acompletion") as mock_completion:
+            provider = LiteLLMProvider(EndpointConfig(**config))
+            with pytest.raises(HTTPException, match="provider credentials are fixed") as exc:
+                await provider.chat(chat.RequestPayload(**payload))
+    finally:
+        upstream_ssrf_protection.reset(token)
+
+    assert exc.value.status_code == 400
+    assert "SOME_VAR" not in exc.value.detail
     mock_completion.assert_not_called()
 
 
@@ -1392,6 +1574,12 @@ async def test_chat_folds_public_base_url_alias_into_api_base_when_upstream_prot
         ("sagemaker_base_url", "http://10.0.0.1/invocations"),
         ("gigachat_auth_url", "https://oauth.example.com/token"),
         ("oauth_token_url", "https://oauth.example.com/token"),
+        ("anthropic_keycloak_token_url", "https://oauth.example.com/token"),
+        ("token_exchange_endpoint", "https://oauth.example.com/token"),
+        ("url", "http://10.0.0.1/"),
+        ("wx_credentials", {"url": "http://10.0.0.1/", "api_key": "k"}),
+        ("watsonx_credentials", {"url": "http://10.0.0.1/", "api_key": "k"}),
+        ("context_window_fallback_dict", {"m": "big"}),
     ],
 )
 async def test_chat_rejects_stored_destination_keys_when_upstream_protection_is_on(
@@ -1450,19 +1638,16 @@ def _prepare_litellm_kwargs(payload, auth_config, protected):
         "aws_session_tags",
         "vertex_credentials",
         "vertex_ai_credentials",
-        "oci_user",
-        "oci_fingerprint",
-        "oci_tenancy",
-        "oci_key",
         "oci_key_file",
-        "oci_compartment_id",
-        "oci_signer",
+        "chatgpt_auth_file",
+        "anthropic_federation_rule_id",
+        "anthropic_keycloak_client_secret_ref",
+        "anthropic_issuer_signing_key_ref",
+        "openai_identity_token_file",
     ],
 )
 def test_credential_request_guard(key, value, protected):
-    with pytest.raises(
-        AIGatewayRequestRefusedException, match=f"The request must not set '{key}'"
-    ) as exc:
+    with pytest.raises(HTTPException, match=f"The request must not set '{key}'") as exc:
         _prepare_litellm_kwargs({key: value}, {key: "configured-value"}, protected)
     assert exc.value.status_code == 400
     assert "caller-value" not in exc.value.detail
@@ -1482,9 +1667,7 @@ def test_credential_request_guard(key, value, protected):
     ],
 )
 def test_credential_selector_guard_precedes_configuration_merge(payload, auth_config, protected):
-    with pytest.raises(
-        AIGatewayRequestRefusedException, match="provider credentials are fixed"
-    ) as exc:
+    with pytest.raises(HTTPException, match="provider credentials are fixed") as exc:
         _prepare_litellm_kwargs(payload, auth_config, protected)
     assert exc.value.status_code == 400
 
@@ -1501,6 +1684,11 @@ def test_credential_selector_guard_precedes_configuration_merge(payload, auth_co
         {"aws_session_tags": [{"Key": "team", "Value": "configured-team"}]},
         {"vertex_credentials": service_account_key()},
         {"vertex_ai_credentials": service_account_key()},
+        {
+            "anthropic_federation_rule_id": "fdrl_configured",
+            "anthropic_organization_id": "org_configured",
+            "anthropic_identity_token_file": "/var/run/secrets/token",
+        },
     ],
 )
 def test_credential_guard_preserves_stored_configuration(auth_config, protected):
@@ -1513,37 +1701,9 @@ def test_credential_guard_preserves_stored_configuration(auth_config, protected)
     assert payload == {"messages": [], "temperature": 0.5, "top_k": 2}
 
 
-@pytest.mark.parametrize("protected", [False, True])
-def test_stored_credential_file_path_requires_opt_in(monkeypatch, protected):
-    monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
-    auth_config = {"oci_user": "user", "oci_key_file": "/path/to/key.pem"}
-    with pytest.raises(HTTPException, match="must not contain 'oci_key_file'") as exc:
-        _prepare_litellm_kwargs({"messages": []}, auth_config, protected)
-    assert exc.value.status_code == 502
-
-
-@pytest.mark.parametrize("protected", [False, True])
-def test_stored_credential_file_path_with_opt_in(monkeypatch, protected):
-    monkeypatch.setenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", "true")
-    auth_config = {"oci_user": "user", "oci_key_file": "/path/to/key.pem"}
-    payload = {"messages": []}
-    assert _prepare_litellm_kwargs(payload, auth_config, protected) == payload | auth_config
-
-
-@pytest.mark.parametrize("protected", [False, True])
-def test_stored_inline_oci_key_is_preserved(monkeypatch, protected):
-    monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
-    auth_config = {"oci_user": "user", "oci_tenancy": "tenancy", "oci_key": "pem-content"}
-    _validate_gateway_secret_value(auth_config)
-    payload = {"messages": []}
-    assert _prepare_litellm_kwargs(payload, auth_config, protected) == payload | auth_config
-
-
 def test_credential_request_guard_with_private_upstream_opt_out(monkeypatch):
     monkeypatch.setenv("MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS", "true")
-    with pytest.raises(
-        AIGatewayRequestRefusedException, match="The request must not set 'aws_profile_name'"
-    ) as exc:
+    with pytest.raises(HTTPException, match="The request must not set 'aws_profile_name'") as exc:
         _prepare_litellm_kwargs({"aws_profile_name": "caller-profile"}, None, protected=True)
     assert exc.value.status_code == 400
 

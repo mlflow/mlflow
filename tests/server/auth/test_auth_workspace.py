@@ -327,7 +327,13 @@ class _TrackingStore:
         )
 
     def get_run(self, run_id: str):
-        return SimpleNamespace(info=SimpleNamespace(experiment_id=self._run_experiments[run_id]))
+        return SimpleNamespace(
+            info=SimpleNamespace(
+                run_id=run_id,
+                experiment_id=self._run_experiments[run_id],
+                artifact_uri=f"s3://bucket/{run_id}/artifacts",
+            )
+        )
 
     def get_trace_info(self, request_id: str):
         return SimpleNamespace(experiment_id=self._trace_experiments[request_id])
@@ -481,6 +487,10 @@ class _RegistryStore:
             workspace=self._model_workspaces[name],
             _is_prompt=lambda: is_prompt,
         )
+
+    def _get_model_version_and_location(self, name: str, version: str):
+        source = "s3://bucket/run-1/artifacts/model"
+        return SimpleNamespace(source=source, run_id="run-1", model_id=None), source
 
 
 @pytest.fixture
@@ -1838,6 +1848,7 @@ def test_filter_experiment_ids_respects_workspace_permissions(
     store = workspace_permission_setup["store"]
     username = workspace_permission_setup["username"]
     monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
+    monkeypatch.setattr(auth_module, "_auth_initialized", True)
 
     experiment_ids = ["exp-1", "exp-2"]
     assert auth_module.filter_experiment_ids(experiment_ids) == experiment_ids
@@ -1852,6 +1863,7 @@ def test_filter_experiment_ids_role_wildcard_grant(workspace_permission_setup, m
     username = workspace_permission_setup["username"]
     user_id = store.get_user(username).id
     monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
+    monkeypatch.setattr(auth_module, "_auth_initialized", True)
     # Start from NO_PERMISSIONS: workspace fallback would exclude everything.
     _set_workspace_permission(store, username, NO_PERMISSIONS.name)
 
@@ -1872,6 +1884,7 @@ def test_filter_experiment_ids_role_specific_grant(workspace_permission_setup, m
     username = workspace_permission_setup["username"]
     user_id = store.get_user(username).id
     monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
+    monkeypatch.setattr(auth_module, "_auth_initialized", True)
     _set_workspace_permission(store, username, NO_PERMISSIONS.name)
 
     role = store.create_role(name="exp-1-reader", workspace="team-a")
@@ -1894,6 +1907,7 @@ def test_filter_experiment_ids_workspace_scope_role(
     username = workspace_permission_setup["username"]
     user_id = store.get_user(username).id
     monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
+    monkeypatch.setattr(auth_module, "_auth_initialized", True)
     _set_workspace_permission(store, username, NO_PERMISSIONS.name)
 
     role = store.create_role(name="ws-user", workspace="team-a")
@@ -3599,7 +3613,7 @@ def test_create_promptlab_run_validator_denied_without_workspace_permission(
 
 
 @pytest.mark.parametrize("path", [GET_TRACE_ARTIFACT, GET_TRACE_ARTIFACT_V3])
-@pytest.mark.parametrize("span_projection", ["", "outline"])
+@pytest.mark.parametrize("span_projection", ["", "outline", "content"])
 def test_trace_artifact_validator_denied_without_workspace_permission(
     workspace_permission_setup, path, span_projection
 ):
@@ -8960,7 +8974,7 @@ def _run_queue_by_name(monkeypatch, experiment_id, queue_users):
         monkeypatch.setattr(
             auth_module._get_tracking_store(),
             "get_review_queue_by_name",
-            lambda _exp, name: queue,
+            lambda _exp, name, with_item_counts=True: queue,
             raising=False,
         )
         return auth_module.validate_can_view_review_queue_by_name()
@@ -9116,7 +9130,7 @@ def _run_scorer_list_scope(rows):
 
 
 @pytest.mark.parametrize("parent_grant", [False, True])
-def test_scorer_scope_preserves_workspace_use_list_point_divergence(
+def test_scorer_scope_matches_point_routes_for_workspace_use(
     workspace_permission_setup, parent_grant
 ):
     store = workspace_permission_setup["store"]
@@ -9127,13 +9141,41 @@ def test_scorer_scope_preserves_workspace_use_list_point_divergence(
     with auth_module.app.test_request_context("/?experiment_id=1&name=a"):
         gate = auth_module._scorer_listing_gate(user)
         scope = auth_module._compile_scorer_list_scope(gate)
-        assert scope is None or scope.permits("1", "a")
+        assert scope is not None
+        assert not scope.permits("1", "a")
         assert not auth_module._get_permission_from_scorer_name().can_read
         assert auth_module.validate_can_read_scorer_list() is parent_grant
     with auth_module.app.test_request_context("/?experiment_ids=1"):
         assert auth_module.validate_can_read_scorer_list()
     with auth_module.app.test_request_context("/"):
         assert auth_module.validate_can_read_scorer_list()
+
+
+def test_scorer_list_scope_keeps_rows_readable_through_grants(workspace_permission_setup):
+    store = workspace_permission_setup["store"]
+    user = workspace_permission_setup["username"]
+    _set_workspace_permission(store, user, USE.name)
+    _grant(
+        store,
+        user,
+        "team-a",
+        [("experiment", "1", READ.name), ("scorer", "1/a", READ.name)],
+    )
+
+    rows = [
+        {"experiment_id": 1, "scorer_name": "a"},
+        {"experiment_id": 1, "scorer_name": "b"},
+        {"experiment_id": 2, "scorer_name": "a"},
+    ]
+    assert _run_scorer_list_scope(rows) == ["a"]
+
+
+def test_scorer_list_scope_lists_everything_for_workspace_manage(workspace_permission_setup):
+    rows = [
+        {"experiment_id": 1, "scorer_name": "a"},
+        {"experiment_id": 2, "scorer_name": "b"},
+    ]
+    assert _run_scorer_list_scope(rows) == ["a", "b"]
 
 
 def test_scorer_list_scope_honors_a_scorer_deny(workspace_permission_setup):

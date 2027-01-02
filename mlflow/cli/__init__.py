@@ -1332,7 +1332,8 @@ def _resolve_gc_workspaces(
     default=None,
     help="Optional comma separated list of job IDs to be permanently deleted."
     " Can be used with or without --jobs flag."
-    " If --older-than is also specified, only jobs matching both filters are deleted.",
+    " If --older-than is also specified, only jobs matching both filters are deleted."
+    " If no other ID option is specified, only jobs are deleted.",
 )
 @click.option(
     "--tracking-uri",
@@ -1398,8 +1399,8 @@ def gc(
     - **Logged models**: Logged models in the `deleted` lifecycle stage or in a deleted
       experiment, with their artifacts. Logged models whose artifacts are still used by a
       registered model version are kept and reported.
-    - **Job records**: When using the --jobs flag, removes historical job records from the
-      jobs table
+    - **Job records**: When using the --jobs flag or --job-ids, removes historical job records
+      from the jobs table. If --job-ids is the only ID option, nothing else is deleted.
 
     .. note::
 
@@ -1430,7 +1431,7 @@ def gc(
         # Delete all finalized jobs older than 7 days (requires --jobs flag)
         mlflow gc --jobs --older-than 7d
 
-        # Delete specific jobs by ID
+        # Delete specific jobs by ID (runs, experiments, and logged models are not deleted)
         mlflow gc --job-ids 'job1,job2,job3'
 
     """
@@ -1516,8 +1517,14 @@ def gc(
         try:
             store_builder = JobStoreRegistry().get_store_builder(store_uri)
         except MlflowException:
-            # No job store for this backend - skip job cleanup silently
-            pass
+            # No job store for this backend - skip job cleanup
+            if job_ids:
+                click.echo(
+                    click.style(
+                        "No jobs were deleted because the backend store does not support jobs.",
+                        fg="yellow",
+                    )
+                )
         else:
             job_store = store_builder(store_uri)
             if MLFLOW_ENABLE_WORKSPACES.get():
@@ -1525,6 +1532,9 @@ def gc(
 
                 _verify_job_store_workspace_support(job_store)
             job_ids_list = job_ids.split(",") if job_ids else None
+
+    # Naming only jobs must not purge every deleted run, experiment, and logged model.
+    only_job_ids = job_ids and not (run_ids or experiment_ids or logged_model_ids)
 
     for workspace_name in _resolve_gc_workspaces(
         backend_store=backend_store,
@@ -1538,20 +1548,21 @@ def gc(
             else contextlib.nullcontext()
         )
         with workspace_ctx:
-            _gc_tracking_resources(
-                backend_store=backend_store,
-                run_ids=run_ids_list,
-                experiment_ids=experiment_ids_list,
-                logged_model_ids=logged_model_ids_list,
-                older_than=older_than,
-                time_delta=time_delta,
-                skip_experiments=skip_experiments,
-                skip_logged_models=skip_logged_models,
-                ignore_not_found=all_workspaces,
-                registry_store_uri=(
-                    registry_store_uri or MLFLOW_REGISTRY_URI.get() or backend_store_uri
-                ),
-            )
+            if not only_job_ids:
+                _gc_tracking_resources(
+                    backend_store=backend_store,
+                    run_ids=run_ids_list,
+                    experiment_ids=experiment_ids_list,
+                    logged_model_ids=logged_model_ids_list,
+                    older_than=older_than,
+                    time_delta=time_delta,
+                    skip_experiments=skip_experiments,
+                    skip_logged_models=skip_logged_models,
+                    ignore_not_found=all_workspaces,
+                    registry_store_uri=(
+                        registry_store_uri or MLFLOW_REGISTRY_URI.get() or backend_store_uri
+                    ),
+                )
 
             # Clean up jobs within the same workspace context
             if job_store is not None:

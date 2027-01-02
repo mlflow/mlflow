@@ -19,7 +19,7 @@ import { useIsAuthAvailable } from '../../../account/hooks';
 import { buildReviewQueueItemsQuery } from './hooks/useListReviewQueueItemsQuery';
 import { MY_REVIEWS_QUEUE_ID } from './hooks/useReviewQueueSearchParams';
 import { displayUser } from './hooks/useReviewer';
-import { canInspectQueue, isQueueMember, isQueueOwner, sameUser } from './queuePermissions';
+import { canInspectQueue, isQueueMember, isQueueOwner, isReviewItemAvailable, sameUser } from './queuePermissions';
 import type { ReviewQueueItem, ReviewQueue } from './types';
 
 const CID = 'mlflow.experiment-review-queue.sidebar';
@@ -210,11 +210,17 @@ export const ReviewQueueSidebar = ({
     })),
   });
   const pendingByQueueId = new Map<string, number>();
+  const personalPendingByQueueId = new Map<string, number>();
   queues.forEach((q, idx) => {
     const result = traceQueries[idx];
     if (result && !result.isLoading && result.data) {
       const items = (result.data.items ?? []) as ReviewQueueItem[];
-      pendingByQueueId.set(q.queue_id, items.filter((i) => i.status === 'PENDING').length);
+      const pending = items.filter((item) => item.status === 'PENDING');
+      pendingByQueueId.set(q.queue_id, pending.length);
+      personalPendingByQueueId.set(
+        q.queue_id,
+        pending.filter((item) => isReviewItemAvailable(item, reviewer, authAvailable)).length,
+      );
     }
   });
 
@@ -234,7 +240,7 @@ export const ReviewQueueSidebar = ({
         last_update_time_ms: Math.max(...personalQueues.map((queue) => queue.last_update_time_ms)),
       }
     : undefined;
-  const personalPending = personalQueues.map((queue) => pendingByQueueId.get(queue.queue_id));
+  const personalPending = personalQueues.map((queue) => personalPendingByQueueId.get(queue.queue_id));
   if (virtualPersonalQueue && personalPending.every((count) => count !== undefined)) {
     pendingByQueueId.set(
       MY_REVIEWS_QUEUE_ID,

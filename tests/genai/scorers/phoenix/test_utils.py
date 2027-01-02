@@ -6,6 +6,7 @@ from unittest.mock import patch
 import pytest
 from opentelemetry.sdk.trace import ReadableSpan as OTelReadableSpan
 
+import mlflow
 from mlflow.entities.span import Span
 from mlflow.entities.trace import Trace, TraceData, TraceInfo
 from mlflow.entities.trace_location import TraceLocation
@@ -79,6 +80,16 @@ def test_map_scorer_inputs_basic():
     assert record["input"] == "What is MLflow?"
     assert record["output"] == "MLflow is a platform"
     assert "reference" not in record
+
+
+def test_map_scorer_inputs_uses_empty_response_when_trace_has_none():
+    with mlflow.start_span() as span:
+        span.set_inputs("What is MLflow?")
+        span.set_outputs(None)
+
+    record = map_scorer_inputs_to_phoenix_record(trace=mlflow.get_trace(span.trace_id))
+
+    assert record == {"input": "What is MLflow?", "output": " "}
 
 
 def test_map_scorer_inputs_with_expected_response():

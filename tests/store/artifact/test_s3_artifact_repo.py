@@ -7,6 +7,7 @@ import posixpath
 import tarfile
 import threading
 import urllib.parse
+import zlib
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
@@ -31,7 +32,7 @@ from mlflow.store.artifact.s3_artifact_repo import (
     _attachment_content_disposition,
     _cached_get_s3_client,
 )
-from mlflow.tracing.otel.otel_archival import TRACE_ARCHIVAL_FILENAME
+from mlflow.tracing.otel.otel_archival import TRACE_ARCHIVAL_FILENAME, spans_to_traces_data_pb
 from mlflow.tracing.utils import build_otel_context
 
 from tests.helper_functions import set_boto_credentials  # noqa: F401
@@ -789,6 +790,49 @@ def test_upload_archived_trace_data_bytes_uses_in_memory_s3_upload():
     assert call_kwargs["Fileobj"].read() == b"protobuf-bytes"
 
 
+def test_upload_archived_trace_data_file_streams_from_disk(tmp_path):
+    repo = S3ArtifactRepository("s3://test-bucket/some/path")
+    archive_file = tmp_path / TRACE_ARCHIVAL_FILENAME
+    archive_file.write_bytes(b"protobuf-bytes")
+    uploads = []
+
+    def upload_fileobj(*, Fileobj, Bucket, Key, ExtraArgs):
+        uploads.append((Fileobj.name, Fileobj.read(), Bucket, Key, ExtraArgs["ContentType"]))
+
+    mock_s3 = mock.Mock(upload_fileobj=upload_fileobj)
+    with mock.patch.object(repo, "_get_s3_client", return_value=mock_s3) as mock_get_client:
+        repo._upload_archived_trace_data_file(archive_file)
+
+    mock_get_client.assert_called_once()
+    assert uploads == [
+        (
+            str(archive_file),
+            b"protobuf-bytes",
+            "test-bucket",
+            f"some/path/{TRACE_ARCHIVAL_FILENAME}",
+            "application/octet-stream",
+        )
+    ]
+
+
+def test_upload_archived_trace_data_file_honors_subclass_bytes_override(tmp_path):
+    class PrefixingRepository(S3ArtifactRepository):
+        def upload_archived_trace_data_bytes(self, data):
+            super().upload_archived_trace_data_bytes(b"ENC" + data)
+
+    repo = PrefixingRepository("s3://test-bucket/some/path")
+    archive_file = tmp_path / TRACE_ARCHIVAL_FILENAME
+    archive_file.write_bytes(b"protobuf-bytes")
+    mock_s3 = mock.Mock()
+
+    with mock.patch.object(repo, "_get_s3_client", return_value=mock_s3) as mock_get_client:
+        repo._upload_archived_trace_data_file(archive_file)
+
+    mock_get_client.assert_called_once()
+    mock_s3.upload_fileobj.assert_called_once()
+    assert mock_s3.upload_fileobj.call_args.kwargs["Fileobj"].read() == b"ENCprotobuf-bytes"
+
+
 def test_archived_trace_data_round_trip():
     repo = S3ArtifactRepository("s3://test-bucket/some/path")
     trace_data = TraceData(spans=[_make_span()])
@@ -816,6 +860,56 @@ def test_archived_trace_data_round_trip():
         restored = repo.download_archived_trace_data()
 
     assert restored.to_dict() == trace_data.to_dict()
+
+
+def test_archived_trace_data_checksum_failure_warning(tmp_path, monkeypatch):
+    payload = spans_to_traces_data_pb([_make_span()])
+    stored_checksum = base64.b64encode(zlib.crc32(payload).to_bytes(4, "big")).decode()
+    corrupted = payload.replace(b"hello", b"Hello", 1)
+    assert corrupted != payload
+
+    # Moto does not return the stored checksum on GetObject, so serve the object over HTTP
+    # to exercise botocore's own checksum validation.
+    class StorageHandler(BaseHTTPRequestHandler):
+        def do_HEAD(self):
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(corrupted)))
+            self.send_header("ETag", '"etag"')
+            self.send_header("x-amz-checksum-crc32", stored_checksum)
+            self.end_headers()
+
+        def do_GET(self):
+            self.do_HEAD()
+            self.wfile.write(corrupted)
+
+        def log_message(self, *args):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), StorageHandler) as server:
+        thread = threading.Thread(
+            target=server.serve_forever, daemon=True, name="checksum-mismatch-storage"
+        )
+        thread.start()
+        try:
+            monkeypatch.setenv("MLFLOW_S3_ENDPOINT_URL", f"http://127.0.0.1:{server.server_port}")
+            monkeypatch.setenv("MLFLOW_BOTO_CLIENT_ADDRESSING_STYLE", "path")
+            repo = S3ArtifactRepository("s3://test-bucket/some/path")
+
+            with pytest.raises(botocore.exceptions.FlexibleChecksumError, match="did not match"):
+                repo._download_file(TRACE_ARCHIVAL_FILENAME, tmp_path / TRACE_ARCHIVAL_FILENAME)
+
+            with mock.patch("mlflow.store.artifact.artifact_repo._logger.warning") as mock_warning:
+                assert repo.download_archived_trace_data().spans == []
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+
+    mock_warning.assert_called_once()
+    message, *args = mock_warning.call_args.args
+    assert message % tuple(args) == (
+        "Failed to download archived trace payload for path=traces.pb (FlexibleChecksumError); "
+        "returning empty spans."
+    )
 
 
 def test_bucket_ownership_verification_with_env_var(s3_artifact_repo, tmp_path, monkeypatch):

@@ -1505,7 +1505,14 @@ def test_get_assessment(sql_warehouse_id):
         assert res.value is True
 
 
-def test_update_assessment(sql_warehouse_id):
+@pytest.mark.parametrize(
+    ("metadata", "expected_metadata"),
+    [
+        ({"model": "gpt-4o-mini"}, {"model": "gpt-4o-mini"}),
+        ({"confidence": 0.99}, {"confidence": "0.99"}),
+    ],
+)
+def test_update_assessment(metadata, expected_metadata, sql_warehouse_id):
     creds = MlflowHostCreds("https://hello")
     store = DatabricksTracingRestStore(lambda: creds)
     response = mock.MagicMock()
@@ -1530,7 +1537,7 @@ def test_update_assessment(sql_warehouse_id):
         "last_update_time": "2025-02-20T05:47:23Z",
         "feedback": {"value": False},
         "rationale": "updated_rationale",
-        "metadata": {"model": "gpt-4o-mini"},
+        "metadata": expected_metadata,
         "error": None,
         "span_id": None,
     })
@@ -1549,7 +1556,7 @@ def test_update_assessment(sql_warehouse_id):
         "trace_id": "1234",
         "feedback": {"value": False},
         "rationale": "updated_rationale",
-        "metadata": {"model": "gpt-4o-mini"},
+        "metadata": expected_metadata,
     }
     with mock.patch("mlflow.utils.rest_utils.http_request", return_value=response) as mock_http:
         res = store.update_assessment(
@@ -1557,7 +1564,7 @@ def test_update_assessment(sql_warehouse_id):
             assessment_id="1234",
             feedback=FeedbackValue(value=False),
             rationale="updated_rationale",
-            metadata={"model": "gpt-4o-mini"},
+            metadata=metadata,
         )
 
         _verify_requests(

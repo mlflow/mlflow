@@ -21,7 +21,9 @@ import pytest
 import mlflow
 from mlflow.entities import Document
 from mlflow.entities.assessment import Expectation, Feedback
+from mlflow.entities.assessment_error import AssessmentError
 from mlflow.entities.assessment_source import AssessmentSource, AssessmentSourceType
+from mlflow.entities.dataset_record_source import DatasetRecordSource
 from mlflow.entities.span import SpanType
 from mlflow.entities.trace import Trace
 from mlflow.entities.trace_data import TraceData
@@ -48,12 +50,14 @@ from mlflow.genai.scorers import get_scorer, make_scorer_ensemble
 from mlflow.genai.scorers.base import SCORER_BACKEND_TRACKING, scorer
 from mlflow.genai.scorers.builtin_scorers import (
     ConversationCompleteness,
+    Guidelines,
     RelevanceToQuery,
     RetrievalGroundedness,
     RetrievalRelevance,
 )
 from mlflow.genai.scorers.scorer_utils import get_scorer_definition_digest
 from mlflow.genai.simulators import ConversationSimulator
+from mlflow.genai.utils.trace_utils import create_minimal_trace
 from mlflow.server import handlers
 from mlflow.server.fastapi_app import app
 from mlflow.server.handlers import initialize_backend_stores
@@ -343,6 +347,87 @@ def test_evaluate_with_static_dataset(server_config):
     assert run.inputs.dataset_inputs[0].dataset.source_type == "code"
 
 
+@pytest.mark.parametrize("answer", ["MLflow is a tool for ML", 1.5])
+def test_evaluate_passes_none_to_scorers_for_rows_without_outputs(answer):
+    @scorer
+    def has_output(outputs):
+        return outputs is not None
+
+    data = [
+        {"inputs": {"question": "answered"}, "outputs": answer},
+        {"inputs": {"question": "none"}, "outputs": None},
+        {"inputs": {"question": "missing"}},
+    ]
+
+    result = mlflow.genai.evaluate(data=data, scorers=[has_output])
+
+    values = {
+        request["question"]: value
+        for request, value in zip(result.result_df["request"], result.result_df["has_output/value"])
+    }
+    assert values == {"answered": True, "none": False, "missing": False}
+    assert result.metrics["has_output/mean"] == pytest.approx(1 / 3)
+
+
+def test_evaluate_builtin_judges_score_rows_without_outputs_as_empty_response():
+    def judge_response(model_uri, prompt, assessment_name, **kwargs):
+        value = "yes" if "MLflow is a tool" in str(prompt) else "no"
+        return Feedback(name=assessment_name, value=value)
+
+    data = [
+        {"inputs": {"question": "answered"}, "outputs": "MLflow is a tool for ML"},
+        {"inputs": {"question": "none"}, "outputs": None},
+        {"inputs": {"question": "missing"}},
+    ]
+
+    with (
+        mock.patch(
+            "mlflow.genai.judges.builtin.invoke_judge_model", side_effect=judge_response
+        ) as mock_judge,
+        mock.patch(
+            "mlflow.genai.scorers.builtin_scorers.get_chat_completions_with_structured_output"
+        ) as mock_extract,
+    ):
+        result = mlflow.genai.evaluate(
+            data=data,
+            scorers=[
+                Guidelines(
+                    guidelines="The response must answer the question.", model="openai:/gpt-4"
+                ),
+                RelevanceToQuery(model="openai:/gpt-4"),
+            ],
+        )
+
+    mock_extract.assert_not_called()
+    assert mock_judge.call_count == 6
+    assert result.metrics == {
+        "guidelines/mean": pytest.approx(1 / 3),
+        "relevance_to_query/mean": pytest.approx(1 / 3),
+    }
+
+
+def test_evaluate_instructions_judge_scores_row_without_outputs_as_empty_response():
+    judge = make_judge(
+        name="answers_question",
+        instructions="Does {{ outputs }} answer {{ inputs }}?",
+        feedback_value_type=bool,
+        model="openai:/gpt-4",
+    )
+
+    with mock.patch(
+        "mlflow.genai.judges.instructions_judge.invoke_judge_model",
+        return_value=Feedback(name="answers_question", value=False),
+    ) as mock_judge:
+        result = mlflow.genai.evaluate(
+            data=[{"inputs": {"question": "What is MLflow?"}}], scorers=[judge]
+        )
+
+    mock_judge.assert_called_once()
+    # The judge only gets the trace when it has to search it for the response.
+    assert mock_judge.call_args.kwargs["trace"] is None
+    assert result.metrics == {"answers_question/mean": 0.0}
+
+
 def test_evaluate_with_empty_scorers_logs_expectations(server_config):
     """Regression test for #23746.
 
@@ -503,6 +588,41 @@ def test_evaluate_passed_checks_quality_criteria(quality_criteria, expected_reas
     assert result.reason == expected_reason
 
 
+@pytest.mark.parametrize(
+    ("own_value", "expected_metric", "expected_reason"),
+    [
+        (0.6, 0.6, "quality criteria relevance/mean >= 0.75: got 0.6"),
+        (
+            None,
+            None,
+            "quality criteria relevance/mean >= 0.75: this evaluation produced no such metric",
+        ),
+    ],
+)
+def test_evaluate_quality_criteria_ignores_same_name_feedback_from_another_scorer(
+    own_value, expected_metric, expected_reason
+):
+    @scorer(pass_if=lambda v: v >= 0.5)
+    def relevance(outputs):
+        return own_value
+
+    @scorer(pass_if=lambda v: v >= 0.5)
+    def rubric(outputs):
+        return [Feedback(name="relevance", value=1.0), Feedback(name="clarity", value=1.0)]
+
+    result = mlflow.genai.evaluate(
+        data=[{"inputs": {"q": "x"}, "outputs": "y"}],
+        scorers=[relevance, rubric],
+        quality_criteria="relevance >= 0.75",
+    )
+
+    assert result.metrics.get("relevance/mean") == expected_metric
+    assert mlflow.get_run(result.run_id).data.metrics == result.metrics
+    assert result.metrics["clarity/mean"] == 1.0
+    assert not result.passed
+    assert result.reason == expected_reason
+
+
 def test_evaluate_logs_quality_criteria_run_tag(server_config):
     @scorer
     def is_good(outputs) -> bool:
@@ -637,6 +757,40 @@ def test_evaluate_errored_scorer_fails_not_silently_passes(server_config):
     assert not result.passed
     assert "boom" in result.reason
     assert "kaboom" in result.reason
+
+
+def _raise_error_without_message():
+    raise TimeoutError
+
+
+def _return_error_without_message():
+    return Feedback(error=AssessmentError(error_code="JUDGE_TIMEOUT"))
+
+
+@pytest.mark.parametrize(
+    ("fail", "expected_reason"),
+    [
+        (_raise_error_without_message, "flaky: SCORER_ERROR"),
+        (_return_error_without_message, "flaky: JUDGE_TIMEOUT"),
+    ],
+)
+def test_evaluate_scorer_error_without_message_on_one_row_does_not_pass(
+    server_config, fail, expected_reason
+):
+    @scorer
+    def flaky(outputs):
+        return True if outputs == "good" else fail()
+
+    result = mlflow.genai.evaluate(
+        data=[
+            {"inputs": {"q": "x"}, "outputs": "good"},
+            {"inputs": {"q": "y"}, "outputs": "slow"},
+        ],
+        scorers=[flaky],
+    )
+    assert result.metrics["flaky/error_count"] == 1
+    assert not result.passed
+    assert result.reason == expected_reason
 
 
 @pytest.mark.parametrize("unscored_value", [None, float("nan")])
@@ -1205,6 +1359,30 @@ def test_evaluate_keeps_untagged_run_traces_when_eval_request_id_is_missing(serv
     assert agent_questions == set(questions)
     assert all(trace.info.tags.get(TraceTagKey.EVAL_REQUEST_ID) is None for trace in traces)
     assert all(not trace.info.assessments for trace in traces)
+
+
+def test_evaluate_cleans_up_scorer_traces_with_async_trace_logging(
+    monkeypatch: pytest.MonkeyPatch, server_config
+):
+    monkeypatch.setenv("MLFLOW_ENABLE_ASYNC_TRACE_LOGGING", "true")
+    # Keep spans queued until an explicit flush, so the scorer traces are still pending when
+    # the evaluation finishes.
+    monkeypatch.setenv("MLFLOW_ASYNC_TRACE_LOGGING_MAX_INTERVAL_MILLIS", "60000")
+    monkeypatch.setenv("MLFLOW_ASYNC_TRACE_LOGGING_MAX_SPAN_BATCH_SIZE", "512")
+
+    @mlflow.trace
+    def predict_fn(question: str) -> str:
+        return f"answer: {question}"
+
+    result = mlflow.genai.evaluate(
+        predict_fn=predict_fn,
+        data=[{"inputs": {"question": q}} for q in ["What is MLflow?", "What is Spark?"]],
+        scorers=[has_trace],
+    )
+    mlflow.flush_trace_async_logging(terminate=True)
+
+    traces = mlflow.search_traces(run_id=result.run_id, return_type="list")
+    assert [trace.data.spans[0].name for trace in traces] == ["predict_fn", "predict_fn"]
 
 
 @pytest.mark.parametrize("return_type", ["pandas", "list"])
@@ -3220,6 +3398,36 @@ def test_evaluate_no_warning_when_all_scorers_succeed():
         assert not any(
             "Some scorer invocations failed during evaluation" in msg for msg in warning_calls
         )
+
+
+def test_evaluate_session_scorer_receives_static_rows_in_dataset_order():
+    received = []
+
+    @scorer
+    def record_turns(session):
+        received.extend(trace.data.spans[0].inputs["turn"] for trace in session)
+        return True
+
+    def create_trace_in_reverse_time_order(eval_item):
+        trace = create_minimal_trace(eval_item)
+        # Simulate worker threads picking up later turns first
+        trace.info.request_time = 1000 - eval_item.inputs["turn"]
+        return trace
+
+    source = DatasetRecordSource(source_type="CODE", source_data={"session_id": "session-1"})
+    data = pd.DataFrame([
+        {"inputs": {"turn": turn}, "outputs": f"answer {turn}", "source": source}
+        for turn in range(3)
+    ])
+
+    with mock.patch(
+        "mlflow.genai.evaluation.harness.create_minimal_trace",
+        side_effect=create_trace_in_reverse_time_order,
+    ) as mock_create:
+        mlflow.genai.evaluate(data=data, scorers=[record_turns])
+
+    assert mock_create.call_count == 3
+    assert received == [0, 1, 2]
 
 
 def test_evaluate_logs_scorer_failure_summary_with_multi_turn_scorers():

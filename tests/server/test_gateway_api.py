@@ -1,13 +1,23 @@
+import asyncio
 import contextlib
+import io
 import json
+import re
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import anyio
+import httpx
+import litellm
 import numpy as np
 import pytest
+import yarl
 import zstandard
 from databricks.sdk.oauth import OidcEndpoints
 from fastapi import FastAPI, HTTPException
@@ -24,15 +34,18 @@ from mlflow.entities import (
     GatewayEndpointModelConfig,
     GatewayModelLinkageType,
     RoutingStrategy,
+    SpanStatusCode,
     SpanType,
 )
 from mlflow.entities.gateway_guardrail import GuardrailAction, GuardrailStage
 from mlflow.entities.trace_state import TraceState
 from mlflow.environment_variables import (
     _MLFLOW_SERVER_TLS_LISTENER,
+    MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS,
     MLFLOW_GATEWAY_MAX_DECOMPRESSED_REQUEST_SIZE,
 )
 from mlflow.exceptions import MlflowException
+from mlflow.gateway.budget_tracker import get_budget_tracker
 from mlflow.gateway.config import (
     EndpointType,
     GatewayRequestType,
@@ -46,12 +59,14 @@ from mlflow.gateway.config import (
     VertexAIConfig,
 )
 from mlflow.gateway.constants import MLFLOW_GATEWAY_DURATION_HEADER, MLFLOW_GATEWAY_OVERHEAD_HEADER
+from mlflow.gateway.exceptions import AIGatewayException
 from mlflow.gateway.guardrails import _SANITIZE_BYPASS_HEADER, JudgeGuardrail
 from mlflow.gateway.providers.anthropic import AnthropicProvider
 from mlflow.gateway.providers.base import (
     FallbackProvider,
     TrafficRouteProvider,
 )
+from mlflow.gateway.providers.bedrock import AmazonBedrockProvider
 from mlflow.gateway.providers.databricks import DatabricksConfig, DatabricksProvider
 from mlflow.gateway.providers.gemini import GeminiProvider
 from mlflow.gateway.providers.litellm import LiteLLMProvider
@@ -60,7 +75,11 @@ from mlflow.gateway.providers.openai import OpenAIProvider
 from mlflow.gateway.providers.portkey import PortkeyProvider
 from mlflow.gateway.providers.utils import provider_call_duration_ms
 from mlflow.gateway.schemas import chat, embeddings
-from mlflow.gateway.ssrf import assert_public_upstream_url, upstream_ssrf_protection
+from mlflow.gateway.ssrf import (
+    assert_public_upstream_url,
+    stored_model_check,
+    upstream_ssrf_protection,
+)
 from mlflow.server.fastapi_app import add_gateway_timing_middleware
 from mlflow.server.gateway_api import (
     _build_endpoint_config,
@@ -85,12 +104,15 @@ from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig, Gatewa
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.tracing.client import TracingClient
 from mlflow.tracing.constant import (
+    CostKey,
     SpanAttributeKey,
     TokenUsageKey,
     TraceMetadataKey,
 )
+from mlflow.types.chat import ChatCompletionRequest
+from mlflow.utils.uri import append_to_uri_path
 
-from tests.helper_functions import service_account_key
+from tests.helper_functions import service_account_key, start_context_window_error_server
 
 pytestmark = pytest.mark.notrackingurimock
 
@@ -118,6 +140,7 @@ def create_mock_request(
 ) -> MagicMock:
     """Create a mock request with proper state attributes for gateway tests."""
     mock_request = MagicMock()
+    mock_request.receive = asyncio.Queue().get
     mock_request.state.cached_body = cached_body
     mock_request.state.username = username
     mock_request.state.user_id = user_id
@@ -374,10 +397,12 @@ def test_build_endpoint_config_gemini_api_base(auth_config, expected_base):
     assert GeminiProvider(config).get_endpoint_url("llm/v1/chat").startswith(expected_base + "/")
 
 
-def test_build_endpoint_config_sap():
+# LiteLLM reads the provider up to the first "/", so "sap/<model>" is SAP too.
+@pytest.mark.parametrize("provider", ["sap", "sap/gpt-4o"])
+def test_build_endpoint_config_sap(provider):
     model_config = GatewayModelConfig(
         model_definition_id="md-test",
-        provider="sap",
+        provider=provider,
         model_name="gpt-4o-mini",
         secret_value={"client_secret": "sap-client-secret"},
         auth_config={
@@ -393,7 +418,7 @@ def test_build_endpoint_config_sap():
     assert config.model.name == "gpt-4o-mini"
     provider_config = config.model.config
     assert isinstance(provider_config, LiteLLMConfig)
-    assert provider_config.litellm_provider == "sap"
+    assert provider_config.litellm_provider == provider
     assert json.loads(provider_config.litellm_auth_config["api_key"]) == {
         "clientid": "sap-client-id",
         "clientsecret": "sap-client-secret",
@@ -777,9 +802,10 @@ def test_create_provider_from_endpoint_name_litellm_with_api_base(store: SqlAlch
 
 @pytest.fixture(autouse=True)
 def reset_upstream_ssrf_protection():
-    # Provider creation sets the request-scoped flag; tests share one context, so clear it.
+    # Provider creation sets the request-scoped flags; tests share one context, so clear them.
     yield
     upstream_ssrf_protection.set(False)
+    stored_model_check.set(False)
 
 
 def _create_endpoint(
@@ -844,7 +870,10 @@ def test_upstream_ssrf_protection_enabled_for_stored_base_url_alias(store: SqlAl
     [
         ("gigachat", {"gigachat_auth_url": "https://oauth.example.com/token"}),
         ("custom_openai", {"oauth_token_url": "https://oauth.example.com/token"}),
+        ("anthropic", {"anthropic_keycloak_token_url": "https://oauth.example.com/token"}),
         ("sagemaker", {"sagemaker_base_url": "http://10.0.0.1/invocations"}),
+        ("watsonx", {"url": "http://10.0.0.1/"}),
+        ("sap", {"auth_url": "http://10.0.0.1/oauth/token"}),
     ],
 )
 def test_upstream_ssrf_protection_enabled_for_stored_provider_destination(
@@ -865,6 +894,286 @@ def test_upstream_ssrf_protection_enabled_for_stored_provider_destination(
     _enable_upstream_ssrf_protection(endpoint_config)
 
     assert upstream_ssrf_protection.get() is True
+
+
+_SAP_PUBLIC = {
+    "auth_url": "https://auth.example.com/oauth/token",
+    "api_base": "https://api.example.com/v2",
+}
+_SAP_PRIVATE = {
+    "auth_url": "https://auth.internal.example/oauth/token",
+    "api_base": "https://api.internal.example/v2",
+}
+
+
+async def _call_stored_sap_endpoint(store, provider, auth_config):
+    endpoint = _create_endpoint(
+        store,
+        "sap",
+        provider,
+        auth_config={"client_id": "id", **auth_config},
+        secret_value={"client_secret": "secret"},
+    )
+
+    async def resolve(hostname):
+        return [(None, None, None, None, ("10.0.0.1" if "internal" in hostname else "8.8.8.8", 0))]
+
+    with (
+        mock.patch(
+            "litellm.acompletion", return_value=_litellm_chat_response("sap/m")
+        ) as mock_completion,
+        mock.patch("mlflow.gateway.ssrf._getaddrinfo", side_effect=resolve),
+    ):
+        litellm_provider, _ = _create_provider_from_endpoint_name(
+            store, endpoint.name, EndpointType.LLM_V1_CHAT, enable_tracing=False
+        )
+        try:
+            await litellm_provider.chat(
+                chat.RequestPayload(messages=[{"role": "user", "content": "Hi"}])
+            )
+        except HTTPException as e:
+            return e, mock_completion
+    return None, mock_completion
+
+
+@pytest.mark.parametrize("provider", ["sap", "sap/gpt-4o"])
+@pytest.mark.parametrize(
+    "auth_config",
+    [
+        {**_SAP_PUBLIC, "auth_url": _SAP_PRIVATE["auth_url"]},
+        {**_SAP_PUBLIC, "api_base": _SAP_PRIVATE["api_base"]},
+        {"auth_url": _SAP_PRIVATE["auth_url"]},
+        {"api_base": _SAP_PRIVATE["api_base"]},
+    ],
+)
+@pytest.mark.asyncio
+async def test_stored_sap_connection_with_private_host_returns_502(store, provider, auth_config):
+    # LiteLLM calls the hosts in the service key built from the secret, not api_base. They were
+    # public when the secret was saved, so they are checked again on each call.
+    error, mock_completion = await _call_stored_sap_endpoint(store, provider, auth_config)
+
+    assert error.status_code == 502
+    assert "not a public IP address" in error.detail
+    mock_completion.assert_not_called()
+
+
+@pytest.mark.parametrize("provider", ["sap", "sap/gpt-4o"])
+@pytest.mark.parametrize(
+    ("auth_config", "allow_private_ips"), [(_SAP_PUBLIC, "false"), (_SAP_PRIVATE, "true")]
+)
+@pytest.mark.asyncio
+async def test_stored_sap_connection_with_allowed_hosts_is_called(
+    store, provider, auth_config, allow_private_ips, monkeypatch
+):
+    monkeypatch.setenv(MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS.name, allow_private_ips)
+
+    error, mock_completion = await _call_stored_sap_endpoint(store, provider, auth_config)
+
+    assert error is None
+    mock_completion.assert_called_once()
+    assert mock_completion.call_args.kwargs["model"] == f"{provider}/m"
+    assert json.loads(mock_completion.call_args.kwargs["api_key"]) == {
+        "clientid": "id",
+        "clientsecret": "secret",
+        "url": auth_config["auth_url"],
+        "serviceurls": {"AI_API_URL": auth_config["api_base"]},
+    }
+
+
+def _litellm_chat_response(model):
+    message = mock.MagicMock(role="assistant", content="hi", tool_calls=None)
+    choice = mock.MagicMock(index=0, message=message, finish_reason="stop")
+    usage = mock.MagicMock(
+        prompt_tokens=1, completion_tokens=1, total_tokens=2, prompt_tokens_details=None
+    )
+    return mock.MagicMock(
+        id="id", object="chat.completion", created=0, model=model, choices=[choice], usage=usage
+    )
+
+
+def _create_endpoint_with_models(store, model_names, linkage_types, **endpoint_kwargs):
+    # Written straight to the store, like rows saved before model names were checked.
+    secret = store.create_gateway_secret(
+        secret_name="url-key", secret_value={"api_key": "k"}, provider="oobabooga"
+    )
+    model_configs = []
+    for i, (model_name, linkage_type) in enumerate(zip(model_names, linkage_types, strict=True)):
+        model_def = store.create_gateway_model_definition(
+            name=f"url-model-{i}",
+            secret_id=secret.secret_id,
+            provider="oobabooga",
+            model_name=model_name,
+        )
+        model_configs.append(
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=linkage_type,
+                weight=1.0,
+                fallback_order=i if linkage_type == GatewayModelLinkageType.FALLBACK else None,
+            )
+        )
+    return store.create_gateway_endpoint(
+        name="url-endpoint", model_configs=model_configs, **endpoint_kwargs
+    )
+
+
+_URL_MODEL = "http://127.0.0.1:9999/internal"
+_WITH_FALLBACK = [GatewayModelLinkageType.PRIMARY, GatewayModelLinkageType.FALLBACK]
+
+
+@pytest.mark.parametrize("model_names", [("llama", _URL_MODEL), (_URL_MODEL, "llama")])
+@pytest.mark.asyncio
+async def test_stored_url_model_fails_only_its_own_fallback_route(store, model_names):
+    endpoint = _create_endpoint_with_models(
+        store,
+        model_names,
+        _WITH_FALLBACK,
+        fallback_config=FallbackConfig(strategy=FallbackStrategy.SEQUENTIAL, max_attempts=1),
+    )
+    provider, _ = _create_provider_from_endpoint_name(
+        store, endpoint.name, EndpointType.LLM_V1_CHAT, enable_tracing=False
+    )
+
+    with mock.patch(
+        "litellm.acompletion", return_value=_litellm_chat_response("oobabooga/llama")
+    ) as mock_completion:
+        await provider.chat(chat.RequestPayload(messages=[{"role": "user", "content": "Hi"}]))
+
+    mock_completion.assert_called_once()
+    assert mock_completion.call_args.kwargs["model"] == "oobabooga/llama"
+
+
+@pytest.mark.asyncio
+async def test_stored_url_model_on_every_fallback_route_returns_502(store):
+    endpoint = _create_endpoint_with_models(
+        store,
+        [_URL_MODEL, _URL_MODEL],
+        _WITH_FALLBACK,
+        fallback_config=FallbackConfig(strategy=FallbackStrategy.SEQUENTIAL, max_attempts=1),
+    )
+    provider, _ = _create_provider_from_endpoint_name(
+        store, endpoint.name, EndpointType.LLM_V1_CHAT, enable_tracing=False
+    )
+
+    with mock.patch("litellm.acompletion") as mock_completion:
+        with pytest.raises(AIGatewayException, match="must be a model name, not a URL") as exc:
+            await provider.chat(chat.RequestPayload(messages=[{"role": "user", "content": "Hi"}]))
+
+    assert exc.value.status_code == 502
+    mock_completion.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_stored_url_model_fails_only_its_own_traffic_split_route(store):
+    endpoint = _create_endpoint_with_models(
+        store,
+        ["llama", _URL_MODEL],
+        [GatewayModelLinkageType.PRIMARY] * 2,
+        routing_strategy=RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT,
+    )
+    provider, _ = _create_provider_from_endpoint_name(
+        store, endpoint.name, EndpointType.LLM_V1_CHAT, enable_tracing=False
+    )
+    assert isinstance(provider, TrafficRouteProvider)
+
+    payload = chat.RequestPayload(messages=[{"role": "user", "content": "Hi"}])
+    good, bad = provider._providers
+    with mock.patch(
+        "litellm.acompletion", return_value=_litellm_chat_response("oobabooga/llama")
+    ) as mock_completion:
+        await good.chat(payload)
+        mock_completion.assert_called_once()
+        with pytest.raises(HTTPException, match="must be a model name, not a URL"):
+            await bad.chat(payload)
+        mock_completion.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_stored_url_model_is_checked_once_it_reaches_litellm(store):
+    secret = store.create_gateway_secret(
+        secret_name="key",
+        secret_value={"api_key": "k"},
+        provider="openai",
+        auth_config={"api_base": "https://example.com/v1"},
+    )
+    model_def = store.create_gateway_model_definition(
+        name="model", secret_id=secret.secret_id, provider="openai", model_name=_URL_MODEL
+    )
+    endpoint = store.create_gateway_endpoint(
+        name="endpoint",
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            )
+        ],
+    )
+    payload = chat.RequestPayload(messages=[{"role": "user", "content": "Hi"}])
+
+    def create_provider():
+        return _create_provider_from_endpoint_name(
+            store, endpoint.name, EndpointType.LLM_V1_CHAT, enable_tracing=False
+        )[0]
+
+    response = {
+        "id": "id",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "m",
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": "hi"},
+                "finish_reason": "stop",
+            }
+        ],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+    }
+    with mock.patch(
+        "mlflow.gateway.providers.openai.send_request", return_value=response
+    ) as mock_send:
+        await create_provider().chat(payload)
+    assert mock_send.call_args.kwargs["base_url"] == "https://example.com/v1"
+    assert mock_send.call_args.kwargs["path"] == "chat/completions"
+    assert mock_send.call_args.kwargs["payload"]["model"] == _URL_MODEL
+
+    # Written straight to the store, which doesn't check the resulting model.
+    store.update_gateway_model_definition(
+        model_definition_id=model_def.model_definition_id, provider="huggingface"
+    )
+    with mock.patch("litellm.acompletion") as mock_completion:
+        with pytest.raises(HTTPException, match="must be a model name, not a URL") as exc:
+            await create_provider().chat(payload)
+    assert exc.value.status_code == 502
+    mock_completion.assert_not_called()
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_chat_completions_with_stored_url_model_over_http(store, stream):
+    _create_endpoint_with_models(store, [_URL_MODEL], [GatewayModelLinkageType.PRIMARY])
+    app = FastAPI()
+    app.include_router(gateway_router)
+    with (
+        patch("mlflow.server.gateway_api._get_store", return_value=store),
+        patch("mlflow.server.gateway_api.get_request_workspace", return_value=None),
+        patch("mlflow.server.gateway_api.load_guardrails", return_value=[]),
+        patch("litellm.acompletion") as mock_completion,
+    ):
+        response = TestClient(app).post(
+            "/gateway/mlflow/v1/chat/completions",
+            json={
+                "model": "url-endpoint",
+                "messages": [{"role": "user", "content": "Hi"}],
+                "stream": stream,
+            },
+        )
+
+    # A streaming response sends its headers first, so the error arrives as an SSE chunk.
+    assert response.status_code == (200 if stream else 502)
+    assert "must be a model name, not a URL" in response.text
+    assert "127.0.0.1" not in response.text
+    mock_completion.assert_not_called()
 
 
 def test_upstream_ssrf_protection_not_enabled_for_provider_default_on_typed_routes(
@@ -918,6 +1227,91 @@ def test_raw_proxy_rejects_encoded_dot_segments_over_http(path):
     assert "segments are not allowed" in response.json()["detail"]
     mock_create.assert_not_called()
     mock_guardrails.assert_not_called()
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("path", ["my-endpoint/mlflow/invocations", "mlflow/v1/chat/completions"])
+@pytest.mark.parametrize(
+    ("stage", "expected_builds"),
+    [(None, 0), (GuardrailStage.AFTER, 0), (GuardrailStage.BEFORE, 1)],
+)
+def test_chat_builds_request_schema_only_for_before_guardrails(
+    path: str, stream: bool, stage: GuardrailStage | None, expected_builds: int
+):
+    choice = {"index": 0, "finish_reason": "stop"}
+    message = {"role": "assistant", "content": "Hello"}
+    base = {"id": "test-id", "created": 1, "model": "gpt-4"}
+    response = chat.ResponsePayload(
+        **base,
+        object="chat.completion",
+        choices=[choice | {"message": message}],
+        usage={"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+    )
+    chunk = chat.StreamResponsePayload(
+        **base, object="chat.completion.chunk", choices=[choice | {"delta": message}]
+    )
+
+    async def chat_stream(payload):
+        yield chunk
+
+    provider = MagicMock(chat=AsyncMock(return_value=response), chat_stream=chat_stream)
+    endpoint_config = GatewayEndpointConfig(
+        endpoint_id="test-endpoint-id", endpoint_name="my-endpoint", models=[]
+    )
+    guardrail = MagicMock(
+        stage=stage,
+        process_request=AsyncMock(side_effect=lambda payload, **kwargs: payload),
+        process_response=AsyncMock(side_effect=lambda request, response, **kwargs: response),
+    )
+    schema = {"title": "ChatCompletionRequest"}
+    app = FastAPI()
+    app.include_router(gateway_router)
+    with (
+        patch("mlflow.server.gateway_api._get_store") as mock_get_store,
+        patch("mlflow.server.gateway_api._validate_store") as mock_validate_store,
+        patch("mlflow.server.gateway_api._check_budget_limit") as mock_check_budget,
+        patch(
+            "mlflow.server.gateway_api.get_endpoint_config", return_value=endpoint_config
+        ) as mock_get_config,
+        patch(
+            "mlflow.server.gateway_api._create_provider_from_endpoint_name",
+            return_value=(provider, endpoint_config),
+        ) as mock_create_provider,
+        patch(
+            "mlflow.server.gateway_api.load_guardrails", return_value=[guardrail] if stage else []
+        ) as mock_load_guardrails,
+        patch.object(
+            ChatCompletionRequest, "model_json_schema", return_value=schema
+        ) as mock_schema,
+        TestClient(app) as client,
+    ):
+        result = client.post(
+            f"/gateway/{path}",
+            json={
+                "model": "my-endpoint",
+                "messages": [{"role": "user", "content": "Hi"}],
+                "stream": stream,
+            },
+        )
+
+    assert result.status_code == 200
+    assert "Hello" in result.text
+    mock_get_store.assert_called_once()
+    mock_validate_store.assert_called_once()
+    mock_check_budget.assert_called_once()
+    mock_create_provider.assert_called_once()
+    mock_load_guardrails.assert_called_once()
+    # The chat completions route resolves the config while creating the provider.
+    assert mock_get_config.call_count == int(path == "my-endpoint/mlflow/invocations")
+    assert provider.chat.await_count == int(not stream)
+    # Post-LLM guardrails are skipped for streaming responses.
+    assert guardrail.process_response.await_count == int(
+        stage == GuardrailStage.AFTER and not stream
+    )
+    assert mock_schema.call_count == expected_builds
+    assert guardrail.process_request.await_count == expected_builds
+    if expected_builds:
+        assert guardrail.process_request.call_args.kwargs["payload_schema"] == schema
 
 
 def test_create_provider_from_endpoint_name_litellm_ignores_api_base_in_secret_value(
@@ -1732,7 +2126,8 @@ def test_create_provider_from_endpoint_name_no_models(store: SqlAlchemyStore):
 
 
 @pytest.mark.asyncio
-async def test_chat_completions_endpoint(store: SqlAlchemyStore):
+@pytest.mark.parametrize("streaming_preference", [None, "guarded", "unsupported"])
+async def test_chat_completions_endpoint(store: SqlAlchemyStore, streaming_preference: str | None):
     secret = store.create_gateway_secret(
         secret_name="openai-compat-key",
         secret_value={"api_key": "sk-test"},
@@ -1782,14 +2177,26 @@ async def test_chat_completions_endpoint(store: SqlAlchemyStore):
         }
     )
 
+    guardrails = []
+    if streaming_preference:
+        mock_request.headers = {"prefer": "mlflow-chat-streaming"}
+    if streaming_preference == "guarded":
+        guardrails = [
+            MagicMock(
+                stage=GuardrailStage.AFTER,
+                process_response=AsyncMock(return_value=mock_response.model_dump()),
+            )
+        ]
+
     # Patch the provider creation to return a mocked provider
     with (
         patch(
             "mlflow.server.gateway_api._create_provider_from_endpoint_name"
         ) as mock_create_provider,
-        patch("mlflow.server.gateway_api.load_guardrails", return_value=[]),
+        patch("mlflow.server.gateway_api.load_guardrails", return_value=guardrails),
     ):
         mock_provider = MagicMock()
+        mock_provider.supports_chat_streaming = streaming_preference != "unsupported"
         mock_provider.chat = AsyncMock(return_value=mock_response)
         mock_endpoint_config = GatewayEndpointConfig(
             endpoint_id="test-endpoint-id", endpoint_name="my-chat-endpoint", models=[]
@@ -1802,7 +2209,217 @@ async def test_chat_completions_endpoint(store: SqlAlchemyStore):
         # Verify
         assert response.id == "test-id"
         assert response.choices[0].message.content == "Hello from OpenAI!"
-        assert mock_provider.chat.called
+        mock_provider.chat.assert_awaited_once()
+        mock_provider.chat_stream.assert_not_called()
+        if guardrails:
+            guardrails[0].process_response.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("usage_tracking", [True, False], ids=["tracked", "untracked"])
+@pytest.mark.parametrize(
+    ("path", "provider", "payload"),
+    [
+        (
+            "mlflow/v1/chat/completions",
+            "openai",
+            {"model": "test", "messages": [{"role": "user", "content": "Hi"}]},
+        ),
+        ("test/mlflow/invocations", "openai", {"messages": [{"role": "user", "content": "Hi"}]}),
+        ("test/mlflow/invocations", "openai", {"input": "Hi"}),
+        ("openai/v1/chat/completions", "openai", {"model": "test"}),
+        ("openai/v1/embeddings", "openai", {"model": "test", "input": "Hi"}),
+        ("openai/v1/responses", "openai", {"model": "test", "input": "Hi"}),
+        ("openai/v1/responses/compact", "openai", {"model": "test", "input": "Hi"}),
+        ("anthropic/v1/messages", "anthropic", {"model": "test"}),
+        ("gemini/v1beta/models/test:generateContent", "gemini", {}),
+        ("typesafe/v1/systemone", "typesafe", {"model": "test"}),
+        ("proxy/test/chat/completions", "openai", {"model": "gpt-4o"}),
+    ],
+)
+async def test_gateway_cancels_provider_on_disconnect(
+    store: SqlAlchemyStore, path, provider, payload, usage_tracking
+):
+    endpoint = _create_endpoint(store, "test", provider)
+    if not usage_tracking:
+        store.update_gateway_endpoint(endpoint.endpoint_id, usage_tracking=False)
+    app = FastAPI()
+    app.include_router(gateway_router)
+    add_gateway_timing_middleware(app)
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": f"/gateway/{path}",
+        "headers": [],
+        "query_string": b"",
+    }
+    messages = asyncio.Queue()
+    messages.put_nowait({"type": "http.request", "body": json.dumps(payload).encode()})
+    send = AsyncMock()
+    upstream = asyncio.get_running_loop().create_future()
+
+    @contextlib.asynccontextmanager
+    async def slow_provider(*args, **kwargs):
+        messages.put_nowait({"type": "http.disconnect"})
+        yield await upstream
+
+    with (
+        patch("mlflow.gateway.providers.utils._aiohttp_post", new=slow_provider),
+        patch("mlflow.server.gateway_api.make_budget_on_complete") as budget,
+    ):
+        await asyncio.wait_for(app(scope, messages.get, send), timeout=5)
+
+    assert upstream.cancelled()
+    assert send.await_args_list[0].args[0]["status"] == 499
+    if not usage_tracking:
+        budget.return_value.assert_not_called()
+        locations = [exp.experiment_id for exp in store.search_experiments()]
+        assert not TracingClient().search_traces(locations=locations)
+        return
+
+    budget.return_value.assert_called_once_with()
+    [trace] = TracingClient().search_traces(locations=[endpoint.experiment_id])
+    assert trace.info.state == TraceState.ERROR
+    [provider_span] = trace.search_spans(span_type=SpanType.LLM)
+    assert provider_span.status.status_code == SpanStatusCode.ERROR
+    assert provider_span.attributes[SpanAttributeKey.MODEL_PROVIDER] == provider
+    # The raw proxy forwards the requested model instead of replacing it with the endpoint's.
+    expected_model = payload["model"] if path.startswith("proxy/") else "m"
+    assert provider_span.attributes[SpanAttributeKey.MODEL] == expected_model
+    assert TraceMetadataKey.TOKEN_USAGE not in trace.info.trace_metadata
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("payload", "expected_calls", "late_error", "total_tokens"),
+    [
+        ({"messages": [{"role": "user", "content": "Hi"}]}, 1, False, 30),
+        ({"input": ["first", "second", "third"]}, 2, False, 10),
+        ({"input": ["first", "second", "third"]}, 2, True, 5),
+    ],
+    ids=["chat", "embeddings", "embeddings-late-error"],
+)
+async def test_bedrock_records_usage_after_disconnect(
+    store: SqlAlchemyStore, payload, expected_calls, late_error, total_tokens
+):
+    endpoint = _create_endpoint(
+        store,
+        "bedrock",
+        "bedrock",
+        auth_config={"auth_mode": "default_chain", "aws_region_name": "us-east-1"},
+        secret_value={},
+    )
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    finish = threading.Event()
+
+    def respond(**kwargs):
+        # Disconnect during the second embedding so the third should never be sent.
+        if invoke.call_count == expected_calls:
+            loop.call_soon_threadsafe(started.set)
+            assert finish.wait(timeout=5)
+            if late_error:
+                raise RuntimeError("Bedrock call failed after disconnect")
+        if "messages" in kwargs:
+            return {
+                "output": {"message": {"content": [{"text": "Hi"}]}},
+                "usage": {"inputTokens": 10, "outputTokens": 20},
+            }
+        return {"body": io.BytesIO(b'{"embedding": [0.1], "inputTextTokenCount": 5}')}
+
+    async def receive():
+        await started.wait()
+        loop.call_soon(finish.set)
+        return {"type": "http.disconnect"}
+
+    request = create_mock_request(cached_body=payload)
+    request.receive = receive
+    invoke = mock.Mock(side_effect=respond)
+    client = SimpleNamespace(converse=invoke, invoke_model=invoke)
+    with (
+        patch.object(AmazonBedrockProvider, "get_bedrock_client", return_value=client) as factory,
+        patch(
+            "mlflow.gateway.budget.calculate_cost_by_model_and_token_usage",
+            return_value={CostKey.TOTAL_COST: 1.8},
+        ) as calculate_cost,
+        patch.object(get_budget_tracker(), "record_cost", return_value=[]) as record_cost,
+        pytest.raises(HTTPException, match="Client disconnected") as exc,
+    ):
+        await asyncio.wait_for(invocations(endpoint.name, request), timeout=5)
+
+    assert exc.value.status_code == 499
+    factory.assert_called()
+    assert invoke.call_count == expected_calls
+    calculate_cost.assert_called_once()
+    assert calculate_cost.call_args.args[1][TokenUsageKey.TOTAL_TOKENS] == total_tokens
+    record_cost.assert_called_once_with(
+        1.8, workspace=None, endpoint_id=endpoint.endpoint_id, username=None
+    )
+    [trace] = TracingClient().search_traces(locations=[endpoint.experiment_id])
+    assert trace.info.state == TraceState.ERROR
+    usage = json.loads(trace.info.trace_metadata[TraceMetadataKey.TOKEN_USAGE])
+    assert usage[TokenUsageKey.TOTAL_TOKENS] == total_tokens
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("use_judge", [False, True], ids=["bedrock", "judge"])
+async def test_disconnect_skips_queued_calls(store: SqlAlchemyStore, use_judge):
+    endpoint = _create_endpoint(
+        store,
+        "bedrock",
+        "bedrock",
+        auth_config={"auth_mode": "default_chain", "aws_region_name": "us-east-1"},
+        secret_value={},
+    )
+    guard = _make_guardrail_judge("BEFORE")
+    request = create_mock_request(cached_body={"messages": [{"role": "user", "content": "Hi"}]})
+    messages = asyncio.Queue()
+    request.receive = messages.get
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+    run_in_executor = loop.run_in_executor
+    judge_threads = anyio.CapacityLimiter(1)
+
+    def submit(executor, func, *args):
+        future = run_in_executor(pool, func, *args)
+        messages.put_nowait({"type": "http.disconnect"})
+        return future
+
+    @contextlib.asynccontextmanager
+    async def queued_judge_thread():
+        messages.put_nowait({"type": "http.disconnect"})
+        async with judge_threads:
+            yield
+
+    with (
+        ThreadPoolExecutor(max_workers=1, thread_name_prefix="gateway-test") as pool,
+        patch.object(loop, "run_in_executor", new=submit),
+        patch("mlflow.gateway.guardrails._judge_threads", return_value=queued_judge_thread()),
+        patch(
+            "mlflow.server.gateway_api.load_guardrails", return_value=[guard] if use_judge else []
+        ),
+        patch.object(AmazonBedrockProvider, "get_bedrock_client") as client,
+    ):
+        # The gateway must handle the disconnect while the only worker is still busy.
+        pool.submit(release.wait)
+        judge_threads.acquire_on_behalf_of_nowait(release)
+        task = asyncio.create_task(invocations(endpoint.name, request))
+        try:
+            done, _ = await asyncio.wait({task}, timeout=5)
+        finally:
+            release.set()
+            judge_threads.release_on_behalf_of(release)
+        with pytest.raises(HTTPException, match="Client disconnected") as exc:
+            await task
+
+    assert task in done
+    assert exc.value.status_code == 499
+    client.assert_not_called()
+    assert guard.scorer.call_count == 0
+    [trace] = TracingClient().search_traces(locations=[endpoint.experiment_id])
+    [queued] = trace.search_spans(span_type=SpanType.EVALUATOR if use_judge else SpanType.LLM)
+    assert queued.status.status_code == SpanStatusCode.ERROR
 
 
 def test_response_timing_headers(store: SqlAlchemyStore):
@@ -1913,6 +2530,33 @@ def test_response_timing_headers_streaming(store: SqlAlchemyStore):
     assert MLFLOW_GATEWAY_OVERHEAD_HEADER not in response.headers
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("explicit", [True, False])
+async def test_gateway_preserves_provider_error_chain(store: SqlAlchemyStore, explicit):
+    endpoint = _create_endpoint(store, "test", "openai")
+    request = create_mock_request(cached_body={"messages": [{"role": "user", "content": "Hi"}]})
+    cause = ConnectionRefusedError("Connection refused")
+
+    async def fail(payload):
+        try:
+            raise cause
+        except ConnectionRefusedError:
+            if explicit:
+                raise RuntimeError("Provider unavailable") from cause
+            raise RuntimeError("Provider unavailable")
+
+    with (
+        patch.object(OpenAIProvider, "chat", side_effect=fail) as chat_call,
+        pytest.raises(RuntimeError, match="Provider unavailable") as exc,
+    ):
+        await invocations(endpoint.name, request)
+
+    chat_call.assert_awaited_once()
+    assert exc.value.__context__ is cause
+    assert exc.value.__cause__ is (cause if explicit else None)
+    assert exc.value.__suppress_context__ is explicit
+
+
 def test_response_timing_headers_error(store: SqlAlchemyStore):
     app = FastAPI()
     app.include_router(gateway_router)
@@ -1955,7 +2599,8 @@ def test_response_timing_headers_error(store: SqlAlchemyStore):
 
 
 @pytest.mark.asyncio
-async def test_chat_completions_endpoint_streaming(store: SqlAlchemyStore):
+@pytest.mark.parametrize("prefer_streaming", [False, True])
+async def test_chat_completions_endpoint_streaming(store: SqlAlchemyStore, prefer_streaming: bool):
     secret = store.create_gateway_secret(
         secret_name="stream-key",
         secret_value={"api_key": "sk-test"},
@@ -1980,11 +2625,13 @@ async def test_chat_completions_endpoint_streaming(store: SqlAlchemyStore):
 
     # Create streaming request
     mock_request = create_mock_request()
+    if prefer_streaming:
+        mock_request.headers = {"prefer": "mlflow-chat-streaming"}
     mock_request.json = AsyncMock(
         return_value={
             "model": "stream-endpoint",
             "messages": [{"role": "user", "content": "Hi"}],
-            "stream": True,
+            "stream": not prefer_streaming,
         }
     )
 
@@ -2011,6 +2658,7 @@ async def test_chat_completions_endpoint_streaming(store: SqlAlchemyStore):
         patch("mlflow.server.gateway_api.load_guardrails", return_value=[]),
     ):
         mock_provider = MagicMock()
+        mock_provider.supports_chat_streaming = True
         mock_provider.chat_stream = MagicMock(return_value=mock_stream())
         mock_endpoint_config = GatewayEndpointConfig(
             endpoint_id="test-endpoint-id", endpoint_name="stream-endpoint", models=[]
@@ -2425,6 +3073,416 @@ async def test_openai_passthrough_responses_compact_rejects_stream():
 
     assert exc_info.value.status_code == 400
     assert not mock_send.called
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider", "handler", "target"),
+    [
+        ("openai", openai_passthrough_chat, "mlflow.gateway.providers.openai.send_stream_request"),
+        (
+            "groq",
+            openai_passthrough_chat,
+            "mlflow.gateway.providers.openai_compatible.send_stream_request",
+        ),
+        ("hosted_vllm", chat_completions, "litellm.acompletion"),
+        ("hosted_vllm", openai_passthrough_chat, "litellm.acompletion"),
+        ("hosted_vllm", openai_passthrough_responses, "litellm.aresponses"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        (None, {"include_usage": True}),
+        ({"include_usage": False}, {"include_usage": False}),
+        ({"include_obfuscation": False}, {"include_obfuscation": False, "include_usage": True}),
+    ],
+)
+async def test_stream_usage_without_tracking(store, provider, handler, target, options, expected):
+    endpoint = _create_endpoint(store, "untracked", provider)
+    store.update_gateway_endpoint(endpoint.endpoint_id, usage_tracking=False)
+    body = {"model": endpoint.name, "stream": True}
+    if handler is openai_passthrough_responses:
+        body["input"] = "hello"
+    else:
+        body["messages"] = [{"role": "user", "content": "hello"}]
+    if options is not None:
+        body["stream_options"] = options
+
+    async def stream(**kwargs):
+        payload = kwargs.get("payload", kwargs)
+        if not payload.get("stream_options", {}).get("include_usage"):
+            return
+        if handler is chat_completions:
+            yield SimpleNamespace(
+                id="chunk",
+                object="chat.completion.chunk",
+                created=123,
+                model="m",
+                choices=[],
+                usage=SimpleNamespace(prompt_tokens=1, completion_tokens=2, total_tokens=3),
+            )
+        else:
+            yield b'data: {"usage":{"total_tokens":3}}\n\n'
+
+    with mock.patch(target, side_effect=stream) as send:
+        response = await handler(create_mock_request(cached_body=body))
+        chunks = [
+            json.loads(chunk[len("data: ") :])
+            async for chunk in response.body_iterator
+            if chunk not in ("data: [DONE]\n\n", b"data: [DONE]\n\n")
+        ]
+
+    send.assert_called_once()
+    kwargs = send.call_args.kwargs
+    assert kwargs.get("payload", kwargs)["stream_options"] == expected
+    assert [chunk["usage"]["total_tokens"] for chunk in chunks] == (
+        [3] if expected["include_usage"] else []
+    )
+    locations = [exp.experiment_id for exp in store.search_experiments()]
+    assert not TracingClient().search_traces(locations=locations)
+
+
+def _response_schema(ref):
+    return {
+        "type": "object",
+        "properties": {"name": {"$ref": ref}},
+        "$defs": {"Name": {"type": "string"}},
+    }
+
+
+_MESSAGES = {"messages": [{"role": "user", "content": "hello"}]}
+_CONTENTS = {"contents": [{"role": "user", "parts": [{"text": "hello"}]}]}
+
+
+def _completion_with_request_setting(model, messages, enable_json_schema_validation=None, **kwargs):
+    """LiteLLM's signature since 1.82.1, which lets a request turn the global setting off."""
+
+
+def _chat_body(schema):
+    json_schema = {"name": "s", "schema": schema}
+    return _MESSAGES | {"response_format": {"type": "json_schema", "json_schema": json_schema}}
+
+
+def _responses_body(schema):
+    return {
+        "input": "hello",
+        "text": {"format": {"type": "json_schema", "name": "s", "schema": schema}},
+    }
+
+
+def _messages_body(schema):
+    return _MESSAGES | {"output_format": {"type": "json_schema", "schema": schema}}
+
+
+def _gemini_body(schema):
+    return _CONTENTS | {"generationConfig": {"responseJsonSchema": schema}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("litellm_setting", "request_setting"), [(False, True), (True, None), (True, False)]
+)
+@pytest.mark.parametrize(
+    ("handler", "make_body"),
+    [
+        (chat_completions, _chat_body),
+        (invocations, _chat_body),
+        (openai_passthrough_chat, _chat_body),
+        (openai_passthrough_responses, _responses_body),
+        (anthropic_passthrough_messages, _messages_body),
+        (
+            anthropic_passthrough_messages,
+            lambda s: (
+                _MESSAGES | {"output_config": {"format": {"type": "json_schema", "schema": s}}}
+            ),
+        ),
+        (
+            gemini_passthrough_generate_content,
+            lambda s: _CONTENTS | {"generationConfig": {"responseSchema": s}},
+        ),
+        (gemini_passthrough_generate_content, _gemini_body),
+    ],
+)
+async def test_litellm_routes_require_local_schema_references(
+    store, monkeypatch, handler, make_body, litellm_setting, request_setting
+):
+    endpoint = _create_endpoint(store, "schema", "hosted_vllm")
+    monkeypatch.setattr("litellm.enable_json_schema_validation", litellm_setting)
+    monkeypatch.setattr("litellm.completion", _completion_with_request_setting)
+
+    class ProviderCalled(Exception):
+        pass
+
+    async def call(ref):
+        body = make_body(_response_schema(ref))
+        if request_setting is not None:
+            body["enable_json_schema_validation"] = request_setting
+        request = create_mock_request(cached_body=body)
+        if handler in (invocations, gemini_passthrough_generate_content):
+            await handler(endpoint.name, request)
+        else:
+            body["model"] = endpoint.name
+            await handler(request)
+
+    with (
+        mock.patch(
+            "litellm.acompletion", side_effect=ProviderCalled("provider called")
+        ) as completion,
+        mock.patch(
+            "litellm.aresponses", side_effect=ProviderCalled("provider called")
+        ) as responses,
+        mock.patch(
+            "litellm.anthropic.messages.acreate", side_effect=ProviderCalled("provider called")
+        ) as messages,
+        mock.patch(
+            "litellm.google_genai.agenerate_content",
+            side_effect=ProviderCalled("provider called"),
+        ) as generate_content,
+    ):
+        provider_calls = (completion, responses, messages, generate_content)
+        # LiteLLM's Gemini route ignores the request's setting.
+        if request_setting is False and handler is not gemini_passthrough_generate_content:
+            with pytest.raises(ProviderCalled, match="provider called"):
+                await call("definitions.json#/$defs/Name")
+            return
+
+        with pytest.raises(HTTPException, match="Invalid JSON schema in") as exc:
+            await call("definitions.json#/$defs/Name")
+        assert exc.value.status_code == 400
+        assert sum(m.call_count for m in provider_calls) == 0
+
+        with pytest.raises(ProviderCalled, match="provider called"):
+            await call("#/$defs/Name")
+        assert sum(m.call_count for m in provider_calls) == 1
+
+
+_STREAMING_ROUTES = [
+    (chat_completions, _chat_body),
+    (invocations, _chat_body),
+    (openai_passthrough_chat, _chat_body),
+    (openai_passthrough_responses, _responses_body),
+    (anthropic_passthrough_messages, _messages_body),
+    (gemini_passthrough_stream_generate_content, _gemini_body),
+]
+
+
+async def _stream(handler, endpoint_name, body):
+    if handler is not gemini_passthrough_stream_generate_content:
+        body = {"stream": True} | body
+    if handler in (invocations, gemini_passthrough_stream_generate_content):
+        response = await handler(endpoint_name, create_mock_request(cached_body=body))
+    else:
+        response = await handler(create_mock_request(cached_body=body | {"model": endpoint_name}))
+    assert isinstance(response, StreamingResponse)
+    chunks = [chunk async for chunk in response.body_iterator]
+    return "".join(c if isinstance(c, str) else c.decode() for c in chunks)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("litellm_setting", "request_setting"), [(False, True), (True, None)])
+@pytest.mark.parametrize(("handler", "make_body"), _STREAMING_ROUTES)
+@pytest.mark.parametrize(
+    ("options", "is_accepted"),
+    [
+        ({}, True),
+        ({"complete_response": True}, False),
+        ({"extra_body": {"stream": False}}, False),
+    ],
+)
+async def test_streaming_litellm_routes_allow_any_schema_references(
+    store, monkeypatch, handler, make_body, litellm_setting, request_setting, options, is_accepted
+):
+    endpoint = _create_endpoint(store, "schema", "hosted_vllm")
+    monkeypatch.setattr("litellm.enable_json_schema_validation", litellm_setting)
+    body = make_body(_response_schema("definitions.json#/$defs/Name")) | options
+    if request_setting is not None:
+        body["enable_json_schema_validation"] = request_setting
+
+    async def empty_stream(**kwargs):
+        for chunk in ():
+            yield chunk
+
+    with (
+        mock.patch("litellm.acompletion", return_value=empty_stream()) as completion,
+        mock.patch("litellm.aresponses", return_value=empty_stream()) as responses,
+        mock.patch("litellm.anthropic.messages.acreate", return_value=empty_stream()) as messages,
+        mock.patch(
+            "litellm.google_genai.agenerate_content", return_value=empty_stream()
+        ) as generate_content,
+    ):
+        output = await _stream(handler, endpoint.name, body)
+        assert ("Invalid JSON schema in" in output) is not is_accepted
+        calls = [
+            call
+            for m in (completion, responses, messages, generate_content)
+            for call in m.call_args_list
+        ]
+        assert [call.kwargs["stream"] for call in calls] == ([True] if is_accepted else [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("handler", "make_body", "tool"),
+    [
+        (openai_passthrough_chat, _chat_body, {"type": "mcp", "server_label": "s"}),
+        (
+            openai_passthrough_responses,
+            _responses_body,
+            {"type": "file_search", "vector_store_ids": ["v"]},
+        ),
+        (
+            anthropic_passthrough_messages,
+            _messages_body,
+            {"type": "advisor_20260301", "name": "advisor", "model": "m"},
+        ),
+    ],
+)
+async def test_streaming_litellm_routes_require_local_schema_references_with_hosted_tools(
+    store, handler, make_body, tool
+):
+    endpoint = _create_endpoint(store, "schema", "hosted_vllm")
+    body = make_body(_response_schema("definitions.json#/$defs/Name"))
+    body |= {"tools": [tool], "enable_json_schema_validation": True}
+    assert "Invalid JSON schema in" in await _stream(handler, endpoint.name, body)
+
+
+@pytest.mark.asyncio
+async def test_litellm_anthropic_messages_route_refuses_advisor_tool_by_default(store, monkeypatch):
+    endpoint = _create_endpoint(store, "advisor", "hosted_vllm")
+    tool = {"type": "advisor_20260301", "name": "advisor", "model": "m"}
+    body = _MESSAGES | {"max_tokens": 1, "tools": [tool]}
+    error = "set MLFLOW_GATEWAY_ALLOW_LITELLM_ADVISOR_TOOL=true"
+
+    class ProviderCalled(Exception):
+        pass
+
+    async def call():
+        request = create_mock_request(cached_body=body | {"model": endpoint.name})
+        await anthropic_passthrough_messages(request)
+
+    with mock.patch(
+        "litellm.anthropic.messages.acreate", side_effect=ProviderCalled("provider called")
+    ) as messages:
+        with pytest.raises(HTTPException, match=error) as exc:
+            await call()
+        assert exc.value.status_code == 400
+        assert error in await _stream(anthropic_passthrough_messages, endpoint.name, body)
+        messages.assert_not_called()
+
+        monkeypatch.setenv("MLFLOW_GATEWAY_ALLOW_LITELLM_ADVISOR_TOOL", "true")
+        with pytest.raises(ProviderCalled, match="provider called"):
+            await call()
+        assert messages.call_args.kwargs["tools"] == [tool]
+
+
+@pytest.fixture
+def chat_completions_server():
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            message = {"role": "assistant", "content": '{"name": "Ada"}'}
+            response = {"id": "1", "created": 1, "model": "m"}
+            if body.get("stream"):
+                content_type = "text/event-stream"
+                choices = [
+                    {"index": 0, "delta": message, "finish_reason": None},
+                    {"index": 0, "delta": {}, "finish_reason": "stop"},
+                ]
+                chunks = [
+                    json.dumps(response | {"object": "chat.completion.chunk", "choices": [c]})
+                    for c in choices
+                ]
+                data = "".join(f"data: {chunk}\n\n" for chunk in [*chunks, "[DONE]"])
+            else:
+                content_type = "application/json"
+                data = json.dumps(
+                    response
+                    | {
+                        "object": "chat.completion",
+                        "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
+                        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                    }
+                )
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data.encode())
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = threading.Thread(
+            target=server.serve_forever, name="chat-completions-server", daemon=True
+        )
+        thread.start()
+        yield f"http://127.0.0.1:{server.server_port}/v1"
+        server.shutdown()
+        thread.join()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("handler", "make_body"),
+    [*_STREAMING_ROUTES, (anthropic_passthrough_messages, _chat_body)],
+)
+async def test_litellm_does_not_validate_streamed_responses(
+    store, monkeypatch, chat_completions_server, handler, make_body
+):
+    monkeypatch.setenv("MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS", "true")
+    monkeypatch.setenv("MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES", "http")
+    monkeypatch.setattr("litellm.enable_json_schema_validation", True)
+    # LiteLLM sends every route's request for this provider to its chat completions API.
+    endpoint = _create_endpoint(
+        store, "schema", "lm_studio", auth_config={"api_base": chat_completions_server}
+    )
+    schema = _response_schema("#/$defs/Name")
+    function = {"name": "f", "parameters": {"type": "object"}}
+    if handler is gemini_passthrough_stream_generate_content:
+        tools = [{"functionDeclarations": [function]}]
+    elif handler is anthropic_passthrough_messages:
+        tools = [{"name": "f", "input_schema": {"type": "object"}}]
+    else:
+        tools = [{"type": "function", "function": function} | function]
+
+    with (
+        mock.patch(
+            "litellm.litellm_core_utils.json_validation_rule.validate_schema"
+        ) as validate_schema,
+        # LiteLLM 1.80's background log worker can keep the event loop from closing.
+        mock.patch(
+            "litellm.litellm_core_utils.logging_worker.GLOBAL_LOGGING_WORKER"
+            ".ensure_initialized_and_enqueue",
+            side_effect=lambda async_coroutine, **kwargs: async_coroutine.close(),
+        ),
+    ):
+        for options in ({}, {"tools": tools}):
+            body = make_body(schema) | options | {"max_tokens": 10}
+            output = await _stream(handler, endpoint.name, body)
+            validate_schema.assert_not_called()
+            assert "Ada" in output
+
+        # The same schema is validated if the response isn't streamed.
+        body = _chat_body(schema) | {"model": endpoint.name}
+        await openai_passthrough_chat(create_mock_request(cached_body=body))
+        validate_schema.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_chat_request_cannot_choose_the_context_window_fallback_model(store, monkeypatch):
+    endpoint = _create_endpoint(store, "chat", "hosted_vllm")
+    with start_context_window_error_server() as (url, models):
+        monkeypatch.setenv("HOSTED_VLLM_API_BASE", url)
+        with pytest.raises(litellm.ContextWindowExceededError, match="maximum context length"):
+            await invocations(endpoint.name, create_mock_request(cached_body=_MESSAGES))
+        assert models == ["m"]
+
+        option = {"context_window_fallback_dict": {"hosted_vllm/m": "hosted_vllm/big"}}
+        with pytest.raises(HTTPException, match="must not set 'context_window_fallback_dict'"):
+            await invocations(endpoint.name, create_mock_request(cached_body=_MESSAGES | option))
+        assert models == ["m"]
 
 
 @pytest.mark.asyncio
@@ -2861,6 +3919,87 @@ async def test_anthropic_passthrough_messages_streaming_error_is_a_named_event(
 # =============================================================================
 # Gemini generateContent/streamGenerateContent passthrough endpoint tests
 # =============================================================================
+
+
+@pytest.mark.parametrize(
+    ("source_path", "gemini_case"),
+    [
+        ("edit-endpoint/StarterCodeCard.tsx", "gemini-generate"),
+        ("endpoints/EndpointUsageModal.tsx", "gemini"),
+    ],
+)
+def test_gemini_python_starter_code(monkeypatch, capsys, source_path, gemini_case):
+    genai = pytest.importorskip("google.genai")
+    monkeypatch.delenv("GOOGLE_GENAI_API_VERSION", raising=False)
+    source = (
+        Path(mlflow.__file__).parent / "server/js/src/gateway/components" / source_path
+    ).read_text()
+    code_examples = source.split("const getCodeExamples = ", 1)[1]
+    gemini_source = code_examples.split(f"case '{gemini_case}':", 1)[1]
+    snippet = re.search(r"python: `([^`]+)`", gemini_source).group(1)
+    snippet = snippet.replace("${base}", "http://127.0.0.1:20000").replace(
+        "${endpointName}", "synthetic-endpoint"
+    )
+    provider = MagicMock()
+    provider.passthrough = AsyncMock(
+        return_value={
+            "candidates": [
+                {
+                    "content": {"role": "model", "parts": [{"text": "synthetic-response"}]},
+                    "finishReason": "STOP",
+                }
+            ],
+        }
+    )
+    endpoint_config = GatewayEndpointConfig(
+        endpoint_id="synthetic-id", endpoint_name="synthetic-endpoint", usage_tracking=False
+    )
+    app = FastAPI()
+    app.include_router(gateway_router)
+    sdk_client = genai.Client
+    requests = []
+
+    with (
+        TestClient(app) as local_client,
+        mock.patch(
+            "mlflow.server.gateway_api._get_store", return_value=MagicMock(spec=SqlAlchemyStore)
+        ),
+        mock.patch(
+            "mlflow.server.gateway_api._create_provider_from_endpoint_name",
+            return_value=(provider, endpoint_config),
+        ) as create_provider,
+        mock.patch("mlflow.server.gateway_api._check_budget_limit"),
+        mock.patch("mlflow.server.gateway_api._get_guardrails_and_auth", return_value=([], {})),
+        mock.patch("mlflow.server.gateway_api.make_budget_on_complete", return_value=None),
+    ):
+
+        def relay(request):
+            response = local_client.post(
+                request.url.path,
+                content=request.content,
+                headers={"content-type": "application/json"},
+            )
+            requests.append((request.url.path, response.status_code))
+            return httpx.Response(response.status_code, content=response.content)
+
+        with httpx.Client(transport=httpx.MockTransport(relay)) as http_client:
+
+            def create_client(**kwargs):
+                kwargs["http_options"]["httpx_client"] = http_client
+                return sdk_client(**kwargs)
+
+            namespace = {}
+            with mock.patch.object(genai, "Client", side_effect=create_client):
+                try:
+                    exec(compile(snippet, "gemini_starter.py", "exec"), namespace)  # noqa: S102
+                finally:
+                    if client := namespace.get("client"):
+                        client.close()
+
+    assert requests == [("/gateway/gemini/v1beta/models/synthetic-endpoint:generateContent", 200)]
+    create_provider.assert_called_once()
+    provider.passthrough.assert_awaited_once()
+    assert capsys.readouterr().out == "synthetic-response\n"
 
 
 @pytest.mark.asyncio
@@ -4206,10 +5345,7 @@ def _make_guardrail_chat_response(content: str = "Hello!") -> chat.ResponsePaylo
 
 
 def _make_guardrail_mock_request(body: dict[str, Any], headers: dict[str, str] | None = None):
-    req = MagicMock()
-    req.state.cached_body = None
-    req.state.username = None
-    req.state.user_id = None
+    req = create_mock_request()
     req.json = AsyncMock(return_value=body)
     req.headers = headers or {}
     req.scope = {"server": ("127.0.0.1", 5000)}
@@ -4675,6 +5811,287 @@ async def test_guardrails_run_in_execution_order(store: SqlAlchemyStore):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["BEFORE", "AFTER"])
+async def test_raw_proxy_cancels_sanitization_on_disconnect(store: SqlAlchemyStore, stage):
+    endpoint = _create_endpoint(store, "test", "openai")
+    guardrail = JudgeGuardrail(
+        scorer=_SimpleScorer(passing=False),
+        stage=GuardrailStage(stage),
+        action=GuardrailAction.SANITIZATION,
+        name="sanitize",
+        action_llm_url="http://localhost:5000",
+        action_endpoint_name="sanitizer",
+    )
+    request = create_mock_request(cached_body={"model": "gpt-4o"})
+    request.url.query = ""
+    messages = asyncio.Queue()
+    request.receive = messages.get
+    upstream = asyncio.get_running_loop().create_future()
+
+    async def sanitize(**kwargs):
+        messages.put_nowait({"type": "http.disconnect"})
+        return await upstream
+
+    with (
+        patch("mlflow.server.gateway_api.load_guardrails", return_value=[guardrail]),
+        patch.object(OpenAIProvider, "proxy", return_value={"choices": []}) as proxy,
+        patch("mlflow.gateway.guardrails.send_request", side_effect=sanitize) as send,
+        pytest.raises(HTTPException, match="Client disconnected") as exc,
+    ):
+        await asyncio.wait_for(raw_proxy(endpoint.name, "chat/completions", request), timeout=5)
+
+    assert exc.value.status_code == 499
+    send.assert_awaited_once()
+    assert upstream.cancelled()
+    assert proxy.await_count == (0 if stage == "BEFORE" else 1)
+    [trace] = TracingClient().search_traces(locations=[endpoint.experiment_id])
+    assert trace.info.state == TraceState.ERROR
+    spans = {span.name: span for span in trace.data.spans}
+    assert spans["guardrail/sanitize"].status.status_code == SpanStatusCode.ERROR
+    assert spans["sanitization"].status.status_code == SpanStatusCode.ERROR
+    assert spans["judge"].status.status_code == SpanStatusCode.OK
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize(
+    ("provider", "path", "model", "response", "events"),
+    [
+        (
+            "anthropic",
+            "v1/messages",
+            "claude-haiku-4-5",
+            {"usage": {"input_tokens": 20, "output_tokens": 10}},
+            [
+                {"type": "message_start", "message": {"usage": {"input_tokens": 20}}},
+                {"type": "message_delta", "usage": {"output_tokens": 10}},
+            ],
+        ),
+        (
+            "openai",
+            "v1/responses",
+            "gpt-5-mini",
+            {"usage": {"input_tokens": 20, "output_tokens": 10, "total_tokens": 30}},
+            [
+                {"type": "response.created", "response": {"usage": None}},
+                {
+                    "type": "response.completed",
+                    "response": {"usage": {"input_tokens": 20, "output_tokens": 10}},
+                },
+            ],
+        ),
+        (
+            "openai",
+            "v1/chat/completions",
+            "gpt-5-mini",
+            {"usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30}},
+            [
+                {"choices": [], "usage": None},
+                {"choices": [], "usage": {"prompt_tokens": 20, "completion_tokens": 10}},
+            ],
+        ),
+        (
+            "deepseek",
+            "v1/chat/completions",
+            "deepseek-chat",
+            {"usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30}},
+            [{"choices": [], "usage": {"prompt_tokens": 20, "completion_tokens": 10}}],
+        ),
+        (
+            "groq",
+            "v1/chat/completions",
+            "llama-3.1-8b-instant",
+            {"usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30}},
+            [
+                {"choices": [], "x_groq": {"id": "req_test"}},
+                {
+                    "choices": [],
+                    "x_groq": {
+                        "id": "req_test",
+                        "usage": {"prompt_tokens": 20, "completion_tokens": 10},
+                    },
+                },
+            ],
+        ),
+        (
+            "gemini",
+            "v1beta/models/gemini-2.5-flash:generateContent",
+            "gemini-2.5-flash",
+            {"usageMetadata": {"promptTokenCount": 20, "candidatesTokenCount": 10}},
+            [{"usageMetadata": {"promptTokenCount": 20, "candidatesTokenCount": 10}}],
+        ),
+    ],
+    ids=["anthropic", "openai-responses", "openai-chat", "openai-compatible", "groq", "gemini"],
+)
+async def test_raw_proxy_records_usage_and_budget_cost(
+    store: SqlAlchemyStore, provider, path, model, response, events, stream
+):
+    endpoint = _create_endpoint(store, "test", provider)
+    # Only Gemini names the model in the path.
+    body = {} if model in path else {"model": model}
+    request = create_mock_request(cached_body=body)
+    request.url.query = ""
+    chunks = [f"data: {json.dumps(event)}\n\n".encode() for event in events]
+    content_type = "text/event-stream" if stream else "application/json"
+    upstream = MagicMock(
+        headers={"Content-Type": content_type}, json=AsyncMock(return_value=response)
+    )
+    upstream.content.__aiter__.return_value = chunks
+
+    with (
+        patch(
+            "mlflow.gateway.providers.utils._aiohttp_post",
+            return_value=contextlib.nullcontext(upstream),
+        ) as post,
+        patch(
+            "mlflow.gateway.budget.calculate_cost_by_model_and_token_usage",
+            return_value={CostKey.TOTAL_COST: 1.8},
+        ) as calculate_cost,
+        patch.object(get_budget_tracker(), "record_cost", return_value=[]) as record_cost,
+    ):
+        result = await raw_proxy(endpoint.name, path, request)
+        if stream:
+            assert [chunk async for chunk in result.body_iterator] == chunks
+        else:
+            assert result == response
+
+    post.assert_called_once()
+    calculate_cost.assert_called_once()
+    record_cost.assert_called_once_with(
+        1.8, workspace=None, endpoint_id=endpoint.endpoint_id, username=None
+    )
+    [trace] = TracingClient().search_traces(locations=[endpoint.experiment_id])
+    assert trace.info.state == TraceState.OK
+    [root, provider_span] = trace.data.spans
+    assert root.name == "gateway/test"
+    # The endpoint is configured with model "m", but the raw proxy calls the requested one.
+    assert provider_span.attributes[SpanAttributeKey.MODEL] == model
+    usage = provider_span.attributes[SpanAttributeKey.CHAT_USAGE]
+    assert usage == {
+        TokenUsageKey.INPUT_TOKENS: 20,
+        TokenUsageKey.OUTPUT_TOKENS: 10,
+        TokenUsageKey.TOTAL_TOKENS: 30,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider", "path", "query", "body", "expected_model"),
+    [
+        (
+            "openai",
+            "v1/responses",
+            "metadata=/models/unpriced:generateContent",
+            {"model": "gpt-5-mini"},
+            "gpt-5-mini",
+        ),
+        (
+            "openai",
+            "v1/responses#/models/unpriced:generateContent",
+            "",
+            {"model": "gpt-5-mini"},
+            "gpt-5-mini",
+        ),
+        (
+            "gemini",
+            "v1beta/models/gemini-2.5-flash:streamGenerateContent",
+            "alt=sse&x=/models/unpriced:generateContent",
+            {},
+            "gemini-2.5-flash",
+        ),
+    ],
+    ids=["query", "fragment", "gemini-query"],
+)
+async def test_raw_proxy_ignores_model_in_query_and_fragment(
+    store: SqlAlchemyStore, provider, path, query, body, expected_model
+):
+    endpoint = _create_endpoint(store, "test", provider)
+    request = create_mock_request(cached_body=body)
+    request.url.query = query
+    upstream = MagicMock(
+        headers={"Content-Type": "application/json"}, json=AsyncMock(return_value={"ok": True})
+    )
+
+    with patch(
+        "mlflow.gateway.providers.utils._aiohttp_post",
+        return_value=contextlib.nullcontext(upstream),
+    ) as post:
+        assert await raw_proxy(endpoint.name, path, request) == {"ok": True}
+
+    post.assert_called_once()
+    [trace] = TracingClient().search_traces(locations=[endpoint.experiment_id])
+    [_, provider_span] = trace.data.spans
+    assert provider_span.attributes[SpanAttributeKey.MODEL] == expected_model
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path",
+    [
+        "v1beta/models/gemini%2D2.5-pro:generateContent",
+        "v1beta/models/gemini-2.5-pro%3AgenerateContent",
+        "v1beta/models/gemini-2.5\t-pro:generateContent",
+    ],
+    ids=["encoded-model", "encoded-colon", "tab"],
+)
+async def test_raw_proxy_records_gemini_model_the_upstream_receives(store: SqlAlchemyStore, path):
+    endpoint = _create_endpoint(store, "test", "gemini")
+    request = create_mock_request(cached_body={})
+    request.url.query = ""
+    upstream = MagicMock(
+        headers={"Content-Type": "application/json"}, json=AsyncMock(return_value={"ok": True})
+    )
+
+    with patch(
+        "mlflow.gateway.providers.utils._aiohttp_post",
+        return_value=contextlib.nullcontext(upstream),
+    ) as post:
+        assert await raw_proxy(endpoint.name, path, request) == {"ok": True}
+
+    [_, base_url, sent_path, _] = post.call_args.args
+    sent_url = yarl.URL(append_to_uri_path(base_url, sent_path))
+    assert sent_url.raw_path.endswith("/models/gemini-2.5-pro:generateContent")
+    [trace] = TracingClient().search_traces(locations=[endpoint.experiment_id])
+    [_, provider_span] = trace.data.spans
+    assert provider_span.attributes[SpanAttributeKey.MODEL] == "gemini-2.5-pro"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("response", [[{"usage": {}}], {"usage": "none"}, {"usage": [1]}])
+async def test_raw_proxy_returns_response_with_unknown_usage_format(
+    store: SqlAlchemyStore, response
+):
+    endpoint = _create_endpoint(store, "test", "openai")
+    request = create_mock_request(cached_body={"model": "gpt-4o"})
+    request.url.query = ""
+
+    with patch.object(OpenAIProvider, "_proxy", return_value=response) as proxy:
+        assert await raw_proxy(endpoint.name, "v1/other", request) == response
+
+    proxy.assert_awaited_once()
+    [trace] = TracingClient().search_traces(locations=[endpoint.experiment_id])
+    assert trace.info.state == TraceState.OK
+    assert trace.info.token_usage is None
+
+
+@pytest.mark.asyncio
+async def test_raw_proxy_forwards_non_object_body(store: SqlAlchemyStore):
+    endpoint = _create_endpoint(store, "test", "openai")
+    request = create_mock_request()
+    request.json = AsyncMock(return_value=[1])
+    request.url.query = ""
+
+    with patch.object(OpenAIProvider, "_proxy", return_value={"ok": True}) as proxy:
+        assert await raw_proxy(endpoint.name, "v1/other", request) == {"ok": True}
+        proxy.side_effect = HTTPException(status_code=400, detail="body must be an object")
+        with pytest.raises(HTTPException, match="body must be an object") as exc:
+            await raw_proxy(endpoint.name, "v1/other", request)
+
+    assert exc.value.status_code == 400
+    assert [call.args[1] for call in proxy.await_args_list] == [[1], [1]]
+
+
+@pytest.mark.asyncio
 async def test_guardrail_spans_created_when_usage_tracking_on(store: SqlAlchemyStore):
     endpoint_name = "ep-guardrail-tracing"
     experiment_id = store.create_experiment(f"gateway/{endpoint_name}")
@@ -4794,6 +6211,144 @@ async def test_embeddings_guardrail_spans_follow_exclude_content(store: SqlAlche
     [root] = [s for s in trace.data.spans if s.parent_id is None]
     assert span_map["guardrail/safety-check"].parent_id == root.span_id
     assert span_map["judge"].parent_id == span_map["guardrail/safety-check"].span_id
+
+
+def _setup_embeddings_guardrail_endpoint(
+    store: SqlAlchemyStore,
+    name: str,
+    stage: str,
+    action: str = "VALIDATION",
+    action_endpoint_name: str | None = None,
+):
+    secret = store.create_gateway_secret(
+        secret_name=f"key-{name}",
+        secret_value={"api_key": "sk-test"},
+        provider="openai",
+    )
+    model_def = store.create_gateway_model_definition(
+        name=f"model-{name}",
+        secret_id=secret.secret_id,
+        provider="openai",
+        model_name="text-embedding-3-small",
+    )
+    endpoint = store.create_gateway_endpoint(
+        name=name,
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            )
+        ],
+    )
+    _setup_db_guardrail(store, name, stage, action, action_endpoint_name=action_endpoint_name)
+    return endpoint
+
+
+_EMBEDDINGS_RESPONSE = {
+    "object": "list",
+    "data": [{"object": "embedding", "index": 0, "embedding": [0.1, 0.2, 0.3]}],
+    "model": "text-embedding-3-small",
+    "usage": {"prompt_tokens": 5, "total_tokens": 5},
+}
+
+
+@pytest.mark.asyncio
+async def test_invocations_embeddings_pre_llm_guardrail_blocks(store: SqlAlchemyStore):
+    endpoint = _setup_embeddings_guardrail_endpoint(store, "ep-embed-pre-block", "BEFORE")
+    mock_request = _make_guardrail_mock_request({"input": "bad input"})
+    blocking_scorer = _SimpleScorer(passing=False)
+
+    with (
+        patch("mlflow.genai.scorers.base.Scorer.model_validate", return_value=blocking_scorer),
+        mock.patch(
+            "mlflow.gateway.providers.openai.send_request", return_value=_EMBEDDINGS_RESPONSE
+        ) as mock_send,
+        pytest.raises(HTTPException, match="400") as exc_info,
+    ):
+        await invocations(endpoint.name, mock_request)
+
+    assert exc_info.value.status_code == 400
+    assert blocking_scorer.call_count == 1
+    mock_send.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_invocations_embeddings_pre_llm_guardrail_passes(store: SqlAlchemyStore):
+    endpoint = _setup_embeddings_guardrail_endpoint(store, "ep-embed-pre-pass", "BEFORE")
+    mock_request = _make_guardrail_mock_request({"input": "hello", "dimensions": 3})
+    passing_scorer = _SimpleScorer(passing=True)
+
+    with (
+        patch("mlflow.genai.scorers.base.Scorer.model_validate", return_value=passing_scorer),
+        mock.patch(
+            "mlflow.gateway.providers.openai.send_request", return_value=_EMBEDDINGS_RESPONSE
+        ) as mock_send,
+    ):
+        response = await invocations(endpoint.name, mock_request)
+
+    assert response.data[0].embedding == [0.1, 0.2, 0.3]
+    assert passing_scorer.call_count == 1
+    mock_send.assert_called_once()
+    assert mock_send.call_args.kwargs["payload"]["input"] == "hello"
+    assert mock_send.call_args.kwargs["payload"]["dimensions"] == 3
+
+
+@pytest.mark.asyncio
+async def test_invocations_embeddings_pre_llm_sanitize_rewrites_request(store: SqlAlchemyStore):
+    sanitizer = _setup_guardrail_endpoint(store, "ep-embed-sanitizer")
+    endpoint = _setup_embeddings_guardrail_endpoint(
+        store,
+        "ep-embed-sanitize",
+        "BEFORE",
+        action="SANITIZATION",
+        action_endpoint_name=sanitizer.name,
+    )
+    mock_request = _make_guardrail_mock_request({"input": "bad input", "dimensions": 3})
+    failing_scorer = _SimpleScorer(passing=False)
+    sanitized_body = {"input": "cleaned input", "dimensions": 3}
+    mock_sanitize = AsyncMock(
+        return_value={"choices": [{"message": {"content": json.dumps(sanitized_body)}}]}
+    )
+
+    with (
+        patch("mlflow.genai.scorers.base.Scorer.model_validate", return_value=failing_scorer),
+        patch("mlflow.gateway.guardrails.send_request", mock_sanitize),
+        mock.patch(
+            "mlflow.gateway.providers.openai.send_request", return_value=_EMBEDDINGS_RESPONSE
+        ) as mock_send,
+    ):
+        response = await invocations(endpoint.name, mock_request)
+
+    assert response.data[0].embedding == [0.1, 0.2, 0.3]
+    assert failing_scorer.call_count == 1
+    mock_sanitize.assert_called_once()
+    mock_send.assert_called_once()
+    assert mock_send.call_args.kwargs["payload"]["input"] == "cleaned input"
+    assert mock_send.call_args.kwargs["payload"]["dimensions"] == 3
+
+
+@pytest.mark.asyncio
+async def test_invocations_embeddings_skips_post_llm_guardrails(store: SqlAlchemyStore):
+    endpoint = _setup_embeddings_guardrail_endpoint(store, "ep-embed-post", "AFTER")
+    mock_request = _make_guardrail_mock_request({"input": "hello"})
+    blocking_scorer = _SimpleScorer(passing=False)
+
+    with (
+        patch(
+            "mlflow.genai.scorers.base.Scorer.model_validate", return_value=blocking_scorer
+        ) as mock_validate,
+        mock.patch(
+            "mlflow.gateway.providers.openai.send_request", return_value=_EMBEDDINGS_RESPONSE
+        ) as mock_send,
+    ):
+        response = await invocations(endpoint.name, mock_request)
+
+    assert response.data[0].embedding == [0.1, 0.2, 0.3]
+    # The guardrail was loaded, so a zero call count means it was skipped, not missing.
+    mock_validate.assert_called_once()
+    assert blocking_scorer.call_count == 0
+    mock_send.assert_called_once()
 
 
 # ==================== Per-user budget: username derivation ====================

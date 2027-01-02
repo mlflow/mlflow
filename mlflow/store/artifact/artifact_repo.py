@@ -533,8 +533,8 @@ class ArtifactRepository:
         Download archived trace data from ``traces.pb``.
 
         Returns:
-            The archived trace data. If the archived payload is missing, returns an empty
-            ``TraceData`` so callers can continue surfacing trace metadata.
+            The archived trace data. If the archived payload cannot be downloaded, returns an
+            empty ``TraceData`` so callers can continue surfacing trace metadata.
         """
         from mlflow.tracing.otel.otel_archival import TRACE_ARCHIVAL_FILENAME
 
@@ -542,10 +542,12 @@ class ArtifactRepository:
             temp_file = Path(temp_dir, TRACE_ARCHIVAL_FILENAME)
             try:
                 self._download_file(TRACE_ARCHIVAL_FILENAME, temp_file)
-            except Exception:
+            except Exception as e:
                 _logger.warning(
-                    "Archived trace payload is missing for path=%s; returning empty spans.",
+                    "Failed to download archived trace payload for path=%s (%s); "
+                    "returning empty spans.",
                     TRACE_ARCHIVAL_FILENAME,
+                    type(e).__name__,
                     exc_info=_logger.isEnabledFor(logging.DEBUG),
                 )
                 return TraceData(spans=[])
@@ -614,6 +616,21 @@ class ArtifactRepository:
         """
         with _write_local_temp_trace_data_pb_file(data) as temp_file:
             self.log_artifact(temp_file)
+
+    def _upload_archived_trace_data_file(self, local_file: Path) -> None:
+        """
+        Upload a local ``traces.pb`` file without loading it into memory.
+
+        Repositories that only override ``upload_archived_trace_data_bytes`` keep receiving the
+        payload through that hook.
+        """
+        if (
+            type(self).upload_archived_trace_data_bytes
+            is not ArtifactRepository.upload_archived_trace_data_bytes
+        ):
+            self.upload_archived_trace_data_bytes(local_file.read_bytes())
+        else:
+            self.log_artifact(str(local_file))
 
     def upload_attachment(self, attachment_id: str, content_bytes: bytes) -> None:
         _validate_attachment_path(attachment_id)

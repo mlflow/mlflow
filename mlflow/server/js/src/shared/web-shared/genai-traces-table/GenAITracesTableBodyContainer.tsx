@@ -56,6 +56,7 @@ interface GenAITracesTableBodyContainerProps {
 
   // Configuration
   enableRowSelection?: boolean;
+  preserveColumnOrder?: boolean;
 
   /**
    * Whether to display a loading overlay over the table
@@ -106,6 +107,7 @@ const GenAITracesTableBodyContainerImpl: React.FC<React.PropsWithChildren<GenAIT
       allColumns,
       getRunColor,
       enableRowSelection = true,
+      preserveColumnOrder,
       isTableLoading = false,
       isGroupedBySession,
       searchQuery,
@@ -283,6 +285,7 @@ const GenAITracesTableBodyContainerImpl: React.FC<React.PropsWithChildren<GenAIT
                 getTrace={getTrace}
                 onTraceTagsEdit={onTraceTagsEdit}
                 enableGrouping={shouldEnableTagGrouping()}
+                preserveColumnOrder={preserveColumnOrder}
                 isTableLoading={isTableLoading}
                 isGroupedBySession={isGroupedBySession}
                 searchQuery={searchQuery}

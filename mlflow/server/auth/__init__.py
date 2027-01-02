@@ -20,6 +20,7 @@ import itertools
 import json
 import logging
 import os
+import pathlib
 import re
 import secrets
 import threading
@@ -372,6 +373,7 @@ from mlflow.server.auth.routes import (
     ADD_ROLE_PERMISSION,
     AJAX_ADD_ROLE_PERMISSION,
     AJAX_ASSIGN_ROLE,
+    AJAX_AUTO_ASSIGN_REVIEW_QUEUE_ITEMS,
     AJAX_CREATE_ROLE,
     AJAX_CREATE_USER,
     AJAX_DELETE_ROLE,
@@ -400,6 +402,7 @@ from mlflow.server.auth.routes import (
     AJAX_UPDATE_USER_ADMIN,
     AJAX_UPDATE_USER_PASSWORD,
     ASSIGN_ROLE,
+    AUTO_ASSIGN_REVIEW_QUEUE_ITEMS,
     CREATE_PROMPTLAB_RUN,
     CREATE_ROLE,
     CREATE_USER,
@@ -476,6 +479,8 @@ from mlflow.server.handlers import (
     _get_scorer_tag_update,
     _get_tracking_store,
     _get_validated_flask_request_json,
+    _is_mlflow_artifact_source,
+    _iteratively_unquote,
     _raw_request_has_field,
     catch_mlflow_exception,
     get_endpoints,
@@ -525,6 +530,8 @@ from mlflow.server.workspace_helpers import (
     _get_workspace_store,
     resolve_workspace_for_request_if_enabled,
 )
+from mlflow.store.artifact.host_policy import validate_artifact_uri_host
+from mlflow.store.artifact.runs_artifact_repo import RunsArtifactRepository
 from mlflow.store.artifact.utils.models import _parse_model_uri
 from mlflow.store.entities import PagedList
 from mlflow.store.model_registry import SEARCH_REGISTERED_MODEL_MAX_RESULTS_THRESHOLD
@@ -554,6 +561,7 @@ from mlflow.utils.crypto import (
     _encrypt_with_aes_gcm,
     decrypt_with_aes_gcm,
 )
+from mlflow.utils.file_utils import local_file_uri_to_path
 from mlflow.utils.mlflow_tags import (
     MLFLOW_ISSUE_DETECTION_SCHEDULE,
     MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER,
@@ -567,7 +575,14 @@ from mlflow.utils.search_utils import (
     SearchMCPServerUtils,
     SearchModelUtils,
 )
-from mlflow.utils.uri import _decode, get_uri_scheme, is_models_uri, validate_path_is_safe
+from mlflow.utils.uri import (
+    _decode,
+    append_to_uri_path,
+    get_uri_scheme,
+    is_local_uri,
+    is_models_uri,
+    validate_path_is_safe,
+)
 from mlflow.utils.validation import (
     _MAX_BULK_REGISTER_SKILLS,
     _parse_experiment_id,
@@ -2992,7 +3007,120 @@ def validate_can_create_model_version():
     source_model_id = _model_id_from_source_uri(msg.source)
     if source_model_id and not _authorize_logged_model_id(source_model_id, "read"):
         return False
+    # With only a model_id, the store records that model's source run on the version. Require READ
+    # on that run if it, and not the model, is what would make the source downloadable.
+    if msg.model_id and not msg.run_id and not is_models_uri(msg.source):
+        store = _get_tracking_store()
+        model = store.get_logged_model(msg.model_id)
+        run = _fetch_or_none(store.get_run, model.source_run_id) if model.source_run_id else None
+        if (
+            model.source_run_id
+            and not _is_uri_within_artifact_root(msg.source, model.artifact_location)
+            and _locate_in_run(model.source_run_id, run, msg.source)
+        ):
+            return _authorize_run_id(model.source_run_id, "read")
     return True
+
+
+def _is_uri_within_artifact_root(uri: str, root: str) -> bool:
+    if is_local_uri(uri) != is_local_uri(root):
+        return False
+    if is_local_uri(uri):
+        path = pathlib.Path(local_file_uri_to_path(uri)).resolve()
+        return path.is_relative_to(pathlib.Path(local_file_uri_to_path(root)).resolve())
+    parsed = urllib.parse.urlsplit(uri)
+    parsed_root = urllib.parse.urlsplit(root)
+    host = parsed.netloc
+    root_host = parsed_root.netloc
+    if _is_mlflow_artifact_source(uri):
+        # A bucket name is literal, but the host of an artifact server ignores case.
+        host = host.lower()
+        root_host = root_host.lower()
+    # Object keys are literal, also behind an artifact server: `%31` and `1` name different
+    # objects, so compare undecoded paths.
+    root_path = parsed_root.path.rstrip("/")
+    return (
+        bool(root_path)
+        and (parsed.scheme, host) == (parsed_root.scheme, root_host)
+        and f"{parsed.path}/".startswith(f"{root_path}/")
+        and ".." not in _iteratively_unquote(parsed.path).split("/")
+    )
+
+
+def _locate_in_run(run_id: str, run, uri: str, presigned: bool = False):
+    """
+    The location `uri` names and the logged model holding it, if any. None when that is outside both
+    `run`'s artifact root and the logged models the run produced in its own experiment. `run` is
+    None if it was permanently deleted, and then any logged model naming it as its source counts.
+    """
+    store = _get_tracking_store()
+    if run and RunsArtifactRepository.is_runs_uri(uri):
+        source_run_id, path = RunsArtifactRepository.parse_runs_uri(uri)
+        if source_run_id != run_id or urllib.parse.urlsplit(uri).netloc:
+            return None
+        # Signing decodes this path, while the byte stream reads it as written.
+        path = validate_path_is_safe(path or "") if presigned else path or ""
+        uri = append_to_uri_path(run.info.artifact_uri, path)
+    if run and _is_uri_within_artifact_root(uri, run.info.artifact_uri):
+        return uri, None
+    # The server puts the model ID in every logged model's artifact location.
+    get_model = functools.partial(store.get_logged_model, allow_deleted=True)
+    for model_id in re.findall(r"m-[0-9a-f]{32}", _iteratively_unquote(uri)):
+        model = _fetch_or_none(get_model, model_id)
+        if (
+            model
+            and model.source_run_id == run_id
+            and (run is None or model.experiment_id == run.info.experiment_id)
+            and _is_uri_within_artifact_root(uri, model.artifact_location)
+        ):
+            return uri, model
+    return None
+
+
+def _authorized_model_version_uri(name: str, version: str, presigned: bool) -> str | None:
+    """
+    The location to serve for a model version, or None unless it is inside the artifact root of the
+    run or logged model recorded on the version. Everything comes from one read of the version, so a
+    concurrent rename cannot swap in another version's location.
+    """
+    store = _get_tracking_store()
+    mv, source = _get_model_registry_store()._get_model_version_and_location(name, version)
+    if not source:
+        return None
+
+    source_model_id = _model_id_from_source_uri(mv.source)
+    if model_id := source_model_id or mv.model_id:
+        get_model = functools.partial(store.get_logged_model, allow_deleted=True)
+        if model := _fetch_or_none(get_model, model_id):
+            uri = model.artifact_location if source_model_id else source
+            if _is_uri_within_artifact_root(uri, model.artifact_location):
+                # Registering a version with this source and model requires READ on the model.
+                return uri
+    if source_model_id or not mv.run_id:
+        return None
+
+    run = _fetch_or_none(store.get_run, mv.run_id)
+    if (located := _locate_in_run(mv.run_id, run, source, presigned)) is None:
+        return None
+    uri, model = located
+    if RunsArtifactRepository.is_runs_uri(source):
+        # The handler checks the host of a `runs:/` source only when it resolves the source itself.
+        validate_artifact_uri_host(uri)
+    if model is None and (presigned or not RunsArtifactRepository.is_runs_uri(source)):
+        return uri
+
+    # READ on a run doesn't cover its logged models, so a denial of logged models still applies.
+    experiment_id = model.experiment_id if model else run.info.experiment_id
+    not_denied = authorize(
+        authenticate_request().username,
+        (RESOURCE_TYPE_EXPERIMENT, experiment_id),
+        [Requirement(RESOURCE_TYPE_LOGGED_MODEL, "*", ACTION_NOT_DENIED)],
+    )
+    if model:
+        return uri if not_denied else None
+    # The byte stream of a `runs:/` source reads the run's folder, checked above, and the logged
+    # models that run produced in its experiment. Without those, only the folder is left.
+    return source if not_denied else uri
 
 
 def _create_not_denied(username: str, created_type: str, resource_id: str = "*") -> bool:
@@ -4485,7 +4613,9 @@ def filter_experiment_ids(experiment_ids: list[str]) -> list[str]:
     Returns:
         Filtered list of experiment IDs the user can read
     """
-    if not auth_config:
+    # The auth module is importable on servers that run without the basic-auth app, and
+    # ``search_runs_impl`` calls this filter there as well.
+    if not auth_config or not is_auth_enabled():
         return experiment_ids
 
     try:
@@ -4498,8 +4628,8 @@ def filter_experiment_ids(experiment_ids: list[str]) -> list[str]:
         )
         return [exp_id for exp_id in experiment_ids if predicate(exp_id)]
     except (RuntimeError, AttributeError):
-        # Auth system not fully initialized, skip filtering
-        return experiment_ids
+        _logger.exception("Failed to resolve readable experiments for run search; denying access")
+        return []
 
 
 def username_is_sender():
@@ -4980,7 +5110,7 @@ def validate_can_read_model_version_artifact():
         else RESOURCE_TYPE_REGISTERED_MODEL_VERSION
     )
     container = (container_type, name)
-    return authorize(
+    if not authorize(
         authenticate_request().username,
         container,
         [
@@ -4991,7 +5121,14 @@ def validate_can_read_model_version_artifact():
                 fallback_if_no_grant=(container,),
             )
         ],
+    ):
+        return False
+    g.authorized_model_version_uri = _authorized_model_version_uri(
+        request.args["name"],
+        request.args.get("version"),
+        presigned=request.args.get("presigned") == "true",
     )
+    return g.authorized_model_version_uri is not None
 
 
 def validate_can_read_trace_artifact():
@@ -5594,7 +5731,9 @@ def _review_queue_permission(queue, username: str) -> Permission:
 
 
 def _get_permission_from_review_queue_id() -> Permission:
-    queue = _get_tracking_store().get_review_queue(_get_request_param("queue_id"))
+    queue = _get_tracking_store().get_review_queue(
+        _get_request_param("queue_id"), with_item_counts=False
+    )
     return _review_queue_permission(queue, authenticate_request().username)
 
 
@@ -5729,7 +5868,9 @@ def validate_can_update_review_queue():
     # the owning EDIT user. Reassigning the owner (``new_owner``) is MANAGE-only —
     # an owner cannot transfer their own queue.
     username = authenticate_request().username
-    queue = _get_tracking_store().get_review_queue(_get_request_param("queue_id"))
+    queue = _get_tracking_store().get_review_queue(
+        _get_request_param("queue_id"), with_item_counts=False
+    )
     message = _parse_update_review_queue_request()
     if message.HasField("new_owner"):
         permission = _review_queue_permission(queue, username).can_manage
@@ -5756,7 +5897,9 @@ def enforce_review_queue_name_not_username():
     if validator is validate_can_create_review_queue:
         _reject_create_review_queue_shadowing_user()
     elif validator is validate_can_update_review_queue:
-        queue = _get_tracking_store().get_review_queue(_get_request_param("queue_id"))
+        queue = _get_tracking_store().get_review_queue(
+            _get_request_param("queue_id"), with_item_counts=False
+        )
         _reject_rename_review_queue_shadowing_user(queue, _parse_update_review_queue_request())
 
 
@@ -5775,13 +5918,17 @@ def enforce_model_name_rules():
 
 def validate_can_remove_items_from_review_queue():
     username = authenticate_request().username
-    queue = _get_tracking_store().get_review_queue(_get_request_param("queue_id"))
+    queue = _get_tracking_store().get_review_queue(
+        _get_request_param("queue_id"), with_item_counts=False
+    )
     return _can_delete_or_prune_review_queue(queue, username)
 
 
 def validate_can_delete_review_queue():
     username = authenticate_request().username
-    queue = _get_tracking_store().get_review_queue(_get_request_param("queue_id"))
+    queue = _get_tracking_store().get_review_queue(
+        _get_request_param("queue_id"), with_item_counts=False
+    )
     return _can_delete_or_prune_review_queue(queue, username)
 
 
@@ -5798,7 +5945,9 @@ def validate_can_get_or_create_user_queue():
 
 def validate_can_view_review_queue():
     username = authenticate_request().username
-    queue = _get_tracking_store().get_review_queue(_get_request_param("queue_id"))
+    queue = _get_tracking_store().get_review_queue(
+        _get_request_param("queue_id"), with_item_counts=False
+    )
     perm = _review_queue_permission(queue, username)
     if not perm.can_read:
         return False
@@ -5816,7 +5965,7 @@ def validate_can_view_review_queue_by_name():
     if perm.can_manage:
         return True
     queue = _get_tracking_store().get_review_queue_by_name(
-        experiment_id, name=_get_request_param("name")
+        experiment_id, name=_get_request_param("name"), with_item_counts=False
     )
     return _review_queue_has_member(queue, username) or (
         perm.can_update and _is_review_queue_owner(queue, username)
@@ -5825,7 +5974,9 @@ def validate_can_view_review_queue_by_name():
 
 def validate_can_set_review_queue_item_assignees():
     username = authenticate_request().username
-    queue = _get_tracking_store().get_review_queue(_get_request_param("queue_id"))
+    queue = _get_tracking_store().get_review_queue(
+        _get_request_param("queue_id"), with_item_counts=False
+    )
     return _can_own_or_manage_review_queue(queue, username)
 
 
@@ -5833,7 +5984,9 @@ def validate_can_review_queue_item():
     # Submitting / reopening review work: EDIT on the queue plus membership in its
     # assigned-user pool (even a manager must assign themselves first).
     username = authenticate_request().username
-    queue = _get_tracking_store().get_review_queue(_get_request_param("queue_id"))
+    queue = _get_tracking_store().get_review_queue(
+        _get_request_param("queue_id"), with_item_counts=False
+    )
     perm = _review_queue_permission(queue, username)
     return perm.can_update and _review_queue_has_member(queue, username)
 
@@ -5855,9 +6008,9 @@ def filter_list_review_queues(resp: Response) -> None:
 
     A server admin, or any caller whose governing permission carries EDIT (or MANAGE), sees every
     queue. The list tier is deliberately BROADER than the detail tier -- a row exposes only a
-    queue's name, type, owner, timestamps, assigned users and schema ids, while opening one is
-    separately gated by ``validate_can_view_review_queue``. A READ-only caller sees only queues
-    they are assigned to.
+    queue's name, type, owner, timestamps, assigned users, schema ids and item counts, while
+    opening one is separately gated by ``validate_can_view_review_queue``. A READ-only caller sees
+    only queues they are assigned to.
 
     That deliberate breadth means the two are NOT mirrors: an experiment EDITor is listed queues
     they can neither manage, own, nor belong to, and opening those 403s. Upstream behaves the same
@@ -6210,6 +6363,8 @@ BEFORE_REQUEST_VALIDATORS.update({
     (INVOKE_SCORER, "POST"): validate_can_invoke_scorer,
     (UPDATE_SCORER_TAGS, "POST"): validate_can_update_scorer_tags,
     (AJAX_UPDATE_SCORER_TAGS, "POST"): validate_can_update_scorer_tags,
+    (AUTO_ASSIGN_REVIEW_QUEUE_ITEMS, "POST"): validate_can_set_review_queue_item_assignees,
+    (AJAX_AUTO_ASSIGN_REVIEW_QUEUE_ITEMS, "POST"): validate_can_set_review_queue_item_assignees,
     (SET_REVIEW_QUEUE_ITEM_ASSIGNEES, "POST"): validate_can_set_review_queue_item_assignees,
     (AJAX_SET_REVIEW_QUEUE_ITEM_ASSIGNEES, "POST"): validate_can_set_review_queue_item_assignees,
     # The schedule dialog calls this right after writing the schedule as experiment tags, and
@@ -7978,16 +8133,15 @@ def redact_guardrail_config_scorer(resp: Response) -> None:
 
 
 def _scorer_listing_gate(username: str) -> RetentionGate:
-    workspace_fallback = ((RESOURCE_TYPE_WORKSPACE, "*"),)
+    # No workspace fallback, matching the point routes: a workspace grant reaches a row only at
+    # MANAGE (applied by retention_gate), so (workspace, "*", USE) lists no scorer it cannot read.
     return retention_gate(
         username,
         (RESOURCE_TYPE_WORKSPACE, "*"),
         [
             Requirement(RESOURCE_TYPE_SCORER_VERSION, "*", ACTION_NOT_DENIED),
-            Requirement(
-                RESOURCE_TYPE_EXPERIMENT, "*", "read", fallback_if_no_grant=workspace_fallback
-            ),
-            Requirement(RESOURCE_TYPE_SCORER, "*", "read", fallback_if_no_grant=workspace_fallback),
+            Requirement(RESOURCE_TYPE_EXPERIMENT, "*", "read"),
+            Requirement(RESOURCE_TYPE_SCORER, "*", "read"),
         ],
     )
 
@@ -10314,6 +10468,13 @@ def _get_mcp_server_validator(
             # baseline and the version tier carries the action. Gating the server at the action
             # level here as well would let a version grant narrow but never widen, which is not
             # the tier override the rest of the model implements.
+            if request.method == "PATCH":
+                # `deleted` is a terminal status, so setting it is a delete, not an update. The
+                # handler makes this check on the body it parsed: parsing it here as well could
+                # disagree with the handler (e.g. on deep nesting) and let the delete through.
+                request.state.mcp_server_version_can_delete_recheck = lambda: (
+                    _mcp_server_version_action_allowed(username, name, "delete")
+                )
             return _mcp_server_version_action_allowed(
                 username, name, _mcp_version_action(parts, request.method)
             )

@@ -1250,6 +1250,38 @@ def test_log_spans_rejects_experiment_in_another_workspace(workspace_tracking_st
             workspace_tracking_store.get_trace_info(trace_id)
 
 
+def test_log_spans_rejects_batch_with_trace_in_another_workspace(workspace_tracking_store):
+    foreign_trace_id = f"tr-{uuid.uuid4().hex}"
+    new_trace_id = f"tr-{uuid.uuid4().hex}"
+
+    with WorkspaceContext("team-a"):
+        exp_a = workspace_tracking_store.create_experiment("span-owner-a")
+        workspace_tracking_store.log_spans(
+            exp_a, [create_test_span(trace_id=foreign_trace_id, span_id=1)]
+        )
+
+    with WorkspaceContext("team-b"):
+        exp_b = workspace_tracking_store.create_experiment("span-owner-b")
+        with pytest.raises(
+            MlflowException, match=f"Could not create trace with ID '{foreign_trace_id}'"
+        ) as excinfo:
+            workspace_tracking_store.log_spans(
+                exp_b,
+                [
+                    create_test_span(trace_id=new_trace_id, span_id=2, trace_num=2),
+                    create_test_span(trace_id=foreign_trace_id, span_id=3),
+                ],
+            )
+        # The client retries each trace separately on this error code.
+        assert excinfo.value.error_code == "INVALID_PARAMETER_VALUE"
+        with pytest.raises(MlflowException, match=f"Trace with ID '{new_trace_id}' not found"):
+            workspace_tracking_store.get_trace_info(new_trace_id)
+
+    with WorkspaceContext("team-a"):
+        trace = workspace_tracking_store.get_trace(foreign_trace_id)
+        assert len(trace.data.spans) == 1
+
+
 def test_get_trace_is_workspace_scoped(workspace_tracking_store):
     trace_id = f"tr-{uuid.uuid4().hex}"
     span = create_test_span(trace_id=trace_id)
@@ -1259,8 +1291,11 @@ def test_get_trace_is_workspace_scoped(workspace_tracking_store):
         workspace_tracking_store.log_spans(exp_id, [span])
         trace = workspace_tracking_store.get_trace(trace_id)
         assert trace.info.trace_id == trace_id
+        content = workspace_tracking_store.get_trace_span_content(trace_id, [span.span_id])
+        assert [loaded.span_id for loaded in content.spans] == [span.span_id]
 
     with WorkspaceContext("team-b"):
+        assert not workspace_tracking_store.get_trace_span_content(trace_id, [span.span_id]).spans
         with pytest.raises(
             MlflowException, match=f"Trace with ID {trace_id} is not found."
         ) as excinfo:
@@ -1681,7 +1716,9 @@ def test_logged_model_operations_are_workspace_scoped(workspace_tracking_store):
     with WorkspaceContext("team-model-a"):
         exp_a = workspace_tracking_store.create_experiment("exp-model-a")
         run_a = workspace_tracking_store.create_run(exp_a, "alice", _now_ms(), [], "run-a")
-        model_a = workspace_tracking_store.create_logged_model(exp_a, "model-a", run_a.info.run_id)
+        model_a = workspace_tracking_store.create_logged_model(
+            exp_a, "model-a", run_a.info.run_id, params=[LoggedModelParameter("key", "original")]
+        )
 
     with WorkspaceContext("team-model-b"):
         workspace_tracking_store.create_experiment("exp-model-b")
@@ -1710,6 +1747,17 @@ def test_logged_model_operations_are_workspace_scoped(workspace_tracking_store):
 
         with pytest.raises(MlflowException, match="not found"):
             workspace_tracking_store.delete_logged_model_tag(model_a.model_id, "key")
+
+    with WorkspaceContext("team-model-a"):
+        assert workspace_tracking_store.get_logged_model(model_a.model_id).params == {
+            "key": "original"
+        }
+        workspace_tracking_store.log_logged_model_params(
+            model_a.model_id, [LoggedModelParameter("key", "updated")]
+        )
+        assert workspace_tracking_store.get_logged_model(model_a.model_id).params == {
+            "key": "updated"
+        }
 
 
 def test_experiment_lifecycle_of_logged_models_is_workspace_scoped(workspace_tracking_store):
@@ -2331,6 +2379,11 @@ def test_dataset_tag_operations_are_workspace_scoped(workspace_tracking_store):
         updated = workspace_tracking_store.get_dataset(dataset_a.dataset_id)
         assert "initial" not in updated.tags
 
+        workspace_tracking_store.set_dataset_tags(dataset_a.dataset_id, {"key2": "value2"})
+        workspace_tracking_store.set_dataset_tags(dataset_a.dataset_id, {"key2": None})
+        updated = workspace_tracking_store.get_dataset(dataset_a.dataset_id)
+        assert "key2" not in updated.tags
+
     with WorkspaceContext("team-tag-b"):
         workspace_tracking_store.create_experiment("exp-tag-b")
 
@@ -2339,7 +2392,9 @@ def test_dataset_tag_operations_are_workspace_scoped(workspace_tracking_store):
             MlflowException,
             match=f"Could not find evaluation dataset with ID {dataset_a.dataset_id}",
         ) as excinfo:
-            workspace_tracking_store.set_dataset_tags(dataset_a.dataset_id, {"cross": "fail"})
+            workspace_tracking_store.set_dataset_tags(
+                dataset_a.dataset_id, {"cross": "fail", "key1": None}
+            )
         assert excinfo.value.error_code == "RESOURCE_DOES_NOT_EXIST"
 
         # Cross-workspace delete_dataset_tag is a no-op (idempotent, doesn't affect other workspace)
@@ -2387,6 +2442,27 @@ def test_upsert_dataset_records_is_workspace_scoped(workspace_tracking_store):
         records, _ = workspace_tracking_store._load_dataset_records(dataset_a.dataset_id)
         assert len(records) == 1
         assert records[0].inputs == {"x": 1}
+
+
+def test_upsert_dataset_records_rejects_non_dict_inputs_within_workspace(
+    workspace_tracking_store,
+):
+    with WorkspaceContext("team-records-shape"):
+        exp = workspace_tracking_store.create_experiment("exp-records-shape")
+        dataset = workspace_tracking_store.create_dataset(
+            name="dataset-records-shape",
+            experiment_ids=[exp],
+        )
+
+        with pytest.raises(MlflowException, match="expected a dict, but got list") as excinfo:
+            workspace_tracking_store.upsert_dataset_records(
+                dataset.dataset_id,
+                [{"inputs": [1, 2, 3]}],
+            )
+        assert excinfo.value.error_code == "INVALID_PARAMETER_VALUE"
+
+        records, _ = workspace_tracking_store._load_dataset_records(dataset.dataset_id)
+        assert records == []
 
 
 def test_load_dataset_records_is_workspace_scoped(workspace_tracking_store):
@@ -2633,6 +2709,42 @@ def test_endpoint_exclude_content_is_workspace_scoped(gateway_workspace_store):
             endpoint_id=endpoint_a.endpoint_id, exclude_content=False
         )
         assert updated.exclude_content is False
+
+
+# Short ranges filter metadata with EXISTS and long ranges with joins.
+@pytest.mark.parametrize("end_time_ms", [2000, 1000 + 2 * 60 * 60 * 1000])
+def test_sum_gateway_trace_cost_combines_workspace_and_metadata_filters(
+    workspace_tracking_store, end_time_ms
+):
+    store = workspace_tracking_store
+    for workspace, endpoint, username, cost in [
+        ("ws-a", "ep-1", "alice", 1.0),
+        ("ws-b", "ep-1", "alice", 2.0),
+        ("ws-a", "ep-2", "alice", 4.0),
+        ("ws-a", "ep-1", "bob", 8.0),
+        ("ws-a", None, "alice", 16.0),
+    ]:
+        with WorkspaceContext(workspace):
+            _create_trace(
+                store,
+                trace_id=generate_request_id_v2(),
+                experiment_id=store.create_experiment(f"{endpoint}-{username}"),
+                request_time=1000,
+                trace_metadata={
+                    **({TraceMetadataKey.GATEWAY_ENDPOINT_ID: endpoint} if endpoint else {}),
+                    TraceMetadataKey.AUTH_USERNAME: username,
+                    TraceMetadataKey.COST: json.dumps({"total_cost": cost}),
+                },
+            )
+
+    with WorkspaceContext("ws-b"):
+        assert (
+            store.sum_gateway_trace_cost(
+                1000, end_time_ms, workspace="ws-a", endpoint_id="ep-1", username="alice"
+            )
+            == 1.0
+        )
+        assert store.sum_gateway_trace_cost(1000, end_time_ms) == 15.0
 
 
 def test_budget_policies_are_workspace_scoped(gateway_workspace_store):
@@ -3719,7 +3831,9 @@ def test_review_queues_are_workspace_scoped(workspace_tracking_store):
         queue_a = workspace_tracking_store.create_review_queue(
             exp_a_id, name="triage", queue_type="custom", users=["alice"]
         )
-        workspace_tracking_store.add_items_to_review_queue(queue_a.queue_id, item_ids=["tr-a"])
+        workspace_tracking_store.add_items_to_review_queue(
+            queue_a.queue_id, item_ids=["tr-a", "tr-pending"]
+        )
         workspace_tracking_store.set_review_queue_item_assignees(
             queue_a.queue_id, item_id="tr-a", assignees=["alice"]
         )
@@ -3751,6 +3865,24 @@ def test_review_queues_are_workspace_scoped(workspace_tracking_store):
             workspace_tracking_store.set_review_queue_item_assignees(
                 queue_a.queue_id, item_id="tr-a", assignees=[]
             )
+        for operation in ("add", "remove"):
+            with pytest.raises(MlflowException, match="not found") as exc:
+                workspace_tracking_store.modify_review_queue_item_assignees(
+                    queue_a.queue_id,
+                    item_ids=["tr-a", "tr-pending"],
+                    assignees=["alice"],
+                    operation=operation,
+                )
+            assert exc.value.error_code == "RESOURCE_DOES_NOT_EXIST"
+        for validate_only in (True, False):
+            with pytest.raises(MlflowException, match="not found") as exc:
+                workspace_tracking_store.auto_assign_review_queue_items(
+                    queue_a.queue_id,
+                    strategy="round_robin",
+                    assignees_per_item=1,
+                    validate_only=validate_only,
+                )
+            assert exc.value.error_code == "RESOURCE_DOES_NOT_EXIST"
         with workspace_tracking_store.ManagedSessionMaker() as session:
             assignments = workspace_tracking_store._get_query(session, SqlReviewQueueItemAssignee)
             assert not assignments.all()
@@ -3764,7 +3896,10 @@ def test_review_queues_are_workspace_scoped(workspace_tracking_store):
         assert intact.queue_id == queue_a.queue_id
         assert intact.users == ["alice"]
         items = workspace_tracking_store.list_review_queue_items(queue_a.queue_id)
-        assert {item.item_id: item.assignees for item in items} == {"tr-a": ["alice"]}
+        assert {item.item_id: item.assignees for item in items} == {
+            "tr-a": ["alice"],
+            "tr-pending": [],
+        }
 
         # Within-workspace list resolves queue A via the experiment join only.
         listed = workspace_tracking_store.list_review_queues(exp_a_id)

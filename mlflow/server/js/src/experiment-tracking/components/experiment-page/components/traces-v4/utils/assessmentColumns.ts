@@ -1,5 +1,5 @@
 import {
-  INTERNAL_ASSESSMENT_ISSUE_DISCOVERY_JUDGE,
+  isInternalAssessmentName,
   isSessionLevelAssessment,
   type Assessment,
   type IssueReferenceAssessment,
@@ -31,7 +31,7 @@ const isDisplayableTraceAssessment = (assessment: Assessment): boolean =>
   !isSessionLevelAssessment(assessment) &&
   !isIssueReferenceAssessment(assessment) &&
   assessment.assessment_name !== NOTES_ASSESSMENT_NAME &&
-  assessment.assessment_name !== INTERNAL_ASSESSMENT_ISSUE_DISCOVERY_JUDGE;
+  !isInternalAssessmentName(assessment.assessment_name);
 
 // A session-level assessment worth a column for tables that show session feedback (the evaluation run
 // view): the same rules as a trace-level one, but attached to the session through its metadata.
@@ -40,7 +40,7 @@ const isDisplayableSessionAssessment = (assessment: Assessment): boolean =>
   isSessionLevelAssessment(assessment) &&
   !isIssueReferenceAssessment(assessment) &&
   assessment.assessment_name !== NOTES_ASSESSMENT_NAME &&
-  assessment.assessment_name !== INTERNAL_ASSESSMENT_ISSUE_DISCOVERY_JUDGE;
+  !isInternalAssessmentName(assessment.assessment_name);
 
 /** Whether a session-level assessment is worth a column; `isAssessmentColumnEligible` is its trace-level twin. */
 export const isSessionAssessmentColumnEligible = (assessment: Assessment): boolean =>
@@ -113,7 +113,7 @@ export const computeAssessmentColumns = (
   }: { seededNames?: readonly string[]; includeSessionAssessments?: boolean } = {},
 ): AssessmentColumnSelection => {
   // Seeded names are candidates even when no trace on the page carries them.
-  const names = new Set<string>(seededNames);
+  const names = new Set(seededNames.filter((name) => !isInternalAssessmentName(name)));
   for (const trace of traces) {
     for (const assessment of trace.assessments ?? []) {
       if (isDisplayableTraceAssessment(assessment)) {
@@ -125,7 +125,7 @@ export const computeAssessmentColumns = (
     getSessionAssessmentNames(traces).forEach((name) => names.add(name));
   }
   for (const [name, on] of Object.entries(overrides)) {
-    if (on) {
+    if (on && !isInternalAssessmentName(name)) {
       names.add(name);
     }
   }

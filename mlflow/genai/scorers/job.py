@@ -46,6 +46,7 @@ from mlflow.genai.scorers.scorer_utils import (
     container_scoring_enabled,
     custom_scorer_execution_blocked,
 )
+from mlflow.genai.utils.trace_utils import get_trace_start_sort_key
 from mlflow.server.constants import BACKEND_STORE_URI_ENV_VAR
 from mlflow.server.handlers import _get_tracking_store
 from mlflow.server.jobs import job, submit_job
@@ -253,6 +254,11 @@ def invoke_scorer_job(
         if internal_token := _MLFLOW_INTERNAL_GATEWAY_AUTH_TOKEN.get():
             os.environ["MLFLOW_TRACKING_PASSWORD"] = internal_token
 
+    # The submitting handler checks this too, but the job can have been queued by an earlier
+    # version or run with different LiteLLM settings.
+    _validate_scorer_destination_options(
+        _parse_serialized_scorer(serialized_scorer), show_value=False
+    )
     # Deserialize scorer. Reconstructing a custom scorer executes its code, which is permitted
     # only in the executor (never in the tracking server process).
     with _job_executor_scorer_context():
@@ -597,7 +603,7 @@ def _score_session_traces(
 
     if scorer.session_level is not None:
         warn_session_level_unsupported_online(scorer.name)
-    session_items = [EvalItem.from_trace(t) for t in traces]
+    session_items = [EvalItem.from_trace(t) for t in sorted(traces, key=get_trace_start_sort_key)]
 
     # Get session_id from the first trace's metadata
     first_session_item = get_first_trace_in_session(session_items)

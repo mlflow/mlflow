@@ -1,8 +1,11 @@
 import { beforeEach, expect, jest, test } from '@jest/globals';
 import { DesignSystemProvider } from '@databricks/design-system';
+import { act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { renderWithIntl, screen } from '../../common/utils/TestUtils.react18';
+import type { FeedbackAssessment } from '../../shared/web-shared/model-trace-explorer/ModelTrace.types';
+import { useCreateAssessment } from '../../shared/web-shared/model-trace-explorer/hooks/useCreateAssessment';
 import { ModelSpanType } from '../../shared/web-shared/model-trace-explorer/v2/ModelTrace.types';
 import { normalizeNewSpanData } from '../../shared/web-shared/model-trace-explorer/v2/ModelTraceExplorer.utils';
 import { useFeatureEnabled } from '../hooks/useServerInfo';
@@ -15,7 +18,11 @@ jest.mock('../hooks/useServerInfo', () => ({
 }));
 
 jest.mock('../pages/playground/api', () => ({
-  PlaygroundApi: { chatCompletion: jest.fn() },
+  PlaygroundApi: { chatCompletionContent: jest.fn() },
+}));
+
+jest.mock('../../shared/web-shared/model-trace-explorer/hooks/useCreateAssessment', () => ({
+  useCreateAssessment: jest.fn(),
 }));
 
 jest.mock('./EndpointSelector', () => ({
@@ -24,9 +31,10 @@ jest.mock('./EndpointSelector', () => ({
   ),
 }));
 
-const invoke = jest.mocked(PlaygroundApi.chatCompletion);
+const invoke = jest.mocked(PlaygroundApi.chatCompletionContent);
 
 const selectSpan = jest.fn();
+const saveAnalysis = jest.fn<ReturnType<typeof useCreateAssessment>['createAssessmentMutation']>();
 
 const root = {
   key: 'root',
@@ -38,12 +46,16 @@ const root = {
   outputs: 'a'.repeat(1000),
 };
 
-const mount = (spans: React.ComponentProps<typeof TraceAnalysis>['spans'] = { root }) =>
+const mount = (
+  spans: React.ComponentProps<typeof TraceAnalysis>['spans'] = { root },
+  assessments?: FeedbackAssessment[],
+) =>
   renderWithIntl(
     <DesignSystemProvider>
       <TraceAnalysis
         traceId="tr-test"
         spans={spans}
+        assessments={assessments}
         onSelectSpan={selectSpan}
         renderAssessments={(analysis) => <>{analysis}</>}
       />
@@ -52,13 +64,14 @@ const mount = (spans: React.ComponentProps<typeof TraceAnalysis>['spans'] = { ro
 
 beforeEach(() => {
   invoke.mockReset();
+  saveAnalysis.mockReset();
+  selectSpan.mockClear();
+  jest.mocked(useCreateAssessment).mockReturnValue({ createAssessmentMutation: saveAnalysis, isLoading: false });
   jest.mocked(useFeatureEnabled).mockReturnValue(true);
 });
 
 test('asks for a configured endpoint before sending bounded trace data and displays its response', async () => {
-  invoke.mockResolvedValue({
-    choices: [{ message: { role: 'assistant', content: 'Retrieval returned a long result.' } }],
-  });
+  invoke.mockResolvedValue('Retrieval returned a long result.');
   const user = userEvent.setup();
   mount();
 
@@ -90,7 +103,7 @@ test('asks for a configured endpoint before sending bounded trace data and displ
 });
 
 test('keeps late failures and slow spans in the bounded sample', async () => {
-  invoke.mockResolvedValue({ choices: [{ message: { role: 'assistant', content: 'Analysis ready.' } }] });
+  invoke.mockResolvedValue('Analysis ready.');
   const user = userEvent.setup();
   const shortSpans = Object.fromEntries(
     Array.from({ length: 35 }, (_, index) => {
@@ -160,9 +173,7 @@ test('shows how to enable analysis when Gateway is disabled', () => {
 });
 
 test('keeps the selected endpoint available for retry after an empty result', async () => {
-  invoke.mockResolvedValueOnce({ choices: [] }).mockResolvedValueOnce({
-    choices: [{ message: { role: 'assistant', content: 'Analysis ready.' } }],
-  });
+  invoke.mockResolvedValueOnce('').mockResolvedValueOnce('Analysis ready.');
   const user = userEvent.setup();
   mount();
 
@@ -175,26 +186,18 @@ test('keeps the selected endpoint available for retry after an empty result', as
 });
 
 test('links findings to spans in the request and ignores unsupported evidence', async () => {
-  invoke.mockResolvedValue({
-    choices: [
-      {
-        message: {
-          role: 'assistant',
-          content:
-            '```json\n' +
-            JSON.stringify({
-              summary: 'Reviewed the retrieval.',
-              findings: [
-                { description: 'The result was unusually long.', span_id: 'root' },
-                { description: 'Unsupported evidence.', span_id: 'missing' },
-                { description: 'Malformed evidence.', span_id: ['root'] },
-              ],
-            }) +
-            '\n```',
-        },
-      },
-    ],
-  });
+  invoke.mockResolvedValue(
+    '```json\n' +
+      JSON.stringify({
+        summary: 'Reviewed the retrieval.',
+        findings: [
+          { description: 'The result was unusually long.', span_id: 'root' },
+          { description: 'Unsupported evidence.', span_id: 'missing' },
+          { description: 'Malformed evidence.', span_id: ['root'] },
+        ],
+      }) +
+      '\n```',
+  );
   const user = userEvent.setup();
   mount();
 
@@ -207,4 +210,74 @@ test('links findings to spans in the request and ignores unsupported evidence', 
   expect(screen.queryByText('Malformed evidence.')).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'View span: Retrieval' }));
   expect(selectSpan).toHaveBeenCalledWith('root');
+  const expectedAssessment: Omit<FeedbackAssessment, 'assessment_id' | 'create_time' | 'last_update_time'> = {
+    assessment_name: 'mlflow.trace_analysis',
+    trace_id: 'tr-test',
+    source: { source_type: 'LLM_JUDGE', source_id: 'trace-review' },
+    feedback: { value: 'Reviewed the retrieval.' },
+    metadata: {
+      'mlflow.trace_analysis.findings': '[{"span_id":"root","description":"The result was unusually long."}]',
+    },
+  };
+  expect(saveAnalysis).toHaveBeenCalledWith({ assessment: expectedAssessment }, expect.any(Object));
+});
+
+test('restores saved analysis and span links with Gateway disabled', async () => {
+  jest.mocked(useFeatureEnabled).mockReturnValue(false);
+  mount(undefined, [
+    {
+      assessment_id: 'a-test',
+      assessment_name: 'mlflow.trace_analysis',
+      trace_id: 'tr-test',
+      source: { source_type: 'LLM_JUDGE', source_id: 'trace-review' },
+      feedback: { value: 'A saved summary.' },
+      create_time: '2026-01-01T00:00:00Z',
+      last_update_time: '2026-01-01T00:00:00Z',
+      metadata: {
+        'mlflow.trace_analysis.findings': JSON.stringify([
+          { span_id: 'root', description: 'Evidence from the trace.' },
+          { span_id: 'deleted', description: 'Evidence from an unavailable span.' },
+        ]),
+      },
+    },
+  ]);
+
+  expect(screen.getByText('A saved summary.')).toBeVisible();
+  expect(screen.getByText('Saved to this trace')).toBeVisible();
+  expect(screen.queryByText('Evidence from an unavailable span.')).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'View span: Retrieval' }));
+  expect(selectSpan).toHaveBeenCalledWith('root');
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+test('shows complete streaming findings before saving the completed analysis', async () => {
+  const completed = [
+    JSON.stringify({ summary: 'Reviewed the retrieval.' }),
+    JSON.stringify({ description: 'The retrieval was too slow.', span_id: 'root' }),
+  ].join('\n');
+  let complete: (content: string) => void = () => {};
+  invoke.mockImplementationOnce(
+    (_request, receive) =>
+      new Promise((resolve) => {
+        complete = resolve;
+        receive(completed + '\n{"description":');
+      }),
+  );
+  const user = userEvent.setup();
+  mount();
+
+  await user.click(screen.getByRole('button', { name: 'Select test endpoint' }));
+  await user.click(screen.getByRole('button', { name: 'Analyze trace' }));
+
+  expect(await screen.findByText('Reviewed the retrieval.')).toBeVisible();
+  expect(invoke.mock.calls[0][0].messages[0].content).toContain('"description" and "span_id"');
+  expect(screen.getByText('The retrieval was too slow.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'View span: Retrieval' })).toBeVisible();
+  expect(screen.getByText('Receiving analysis…')).toBeVisible();
+  expect(saveAnalysis).not.toHaveBeenCalled();
+
+  await act(async () => complete(completed));
+
+  expect(screen.queryByText('Receiving analysis…')).not.toBeInTheDocument();
+  expect(saveAnalysis).toHaveBeenCalledTimes(1);
 });

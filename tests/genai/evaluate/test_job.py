@@ -1,3 +1,4 @@
+import json
 import os
 from unittest import mock
 
@@ -265,6 +266,52 @@ def test_invoke_genai_evaluate_job_setup_failure_marks_run_failed():
         mock_client.set_terminated.assert_called_once_with(
             "run-123", RunStatus.to_string(RunStatus.FAILED)
         )
+
+
+@pytest.mark.parametrize(
+    ("options", "error"),
+    [
+        (
+            {
+                "model": "huggingface:/m",
+                "inference_params": {
+                    "enable_json_schema_validation": True,
+                    "response_format": {
+                        "type": "json_schema",
+                        "json_schema": {"name": "s", "schema": {"$ref": "definitions.json"}},
+                    },
+                },
+            },
+            "Invalid JSON schema in 'schema'",
+        ),
+        ({"model": "oobabooga:/http://127.0.0.1/x"}, "'model' must be a model name, not a URL"),
+    ],
+)
+def test_invoke_genai_evaluate_job_checks_scorer_options_before_loading_them(options, error):
+    scorer = {
+        "name": "judge",
+        "instructions_judge_pydantic_data": {
+            "instructions": "Is {{ outputs }} polite?",
+            **options,
+        },
+    }
+    mock_client = _mock_client(["trace-1"])
+    with (
+        mock.patch("mlflow.genai.evaluation.job.MlflowClient", return_value=mock_client),
+        mock.patch("mlflow.genai.evaluation.job.Scorer.model_validate_json") as mock_validate,
+        mock.patch("mlflow.genai.evaluate") as mock_evaluate,
+        pytest.raises(MlflowException, match=error),
+    ):
+        invoke_genai_evaluate_job(
+            trace_ids=["trace-1"],
+            serialized_scorers=[_serialized_scorer(), json.dumps(scorer)],
+            run_id="run-123",
+        )
+    mock_validate.assert_not_called()
+    mock_evaluate.assert_not_called()
+    mock_client.set_terminated.assert_called_once_with(
+        "run-123", RunStatus.to_string(RunStatus.FAILED)
+    )
 
 
 def test_invoke_genai_evaluate_job_evaluate_failure_defers_to_context_manager():

@@ -11,10 +11,22 @@ MLmodel format::
       batchable:
         value: true     # true | false | unknown
         source: user    # user | detected
+      triton:           # optional; written by mlflow.onnx.save_model
+        format_version: 1
+        backend: onnxruntime
+        path: model.onnx  # relative to the model directory
+        requires:         # what the runtime must support to load the file
+          onnx_ir_version: 8
+          onnx_opset: 17      # default-domain opset
+          onnx_ml_opset: 3    # only when the model imports ai.onnx.ml
 
 Consumers may batch a model only if ``inference.batchable.value`` is ``true``. Anything else,
 including a missing section, means "do not batch". Unknown keys are preserved, so that newer
 MLflow versions can add fields without breaking older ones.
+
+``triton`` names a file in the model directory that Triton's ``backend`` can run natively. It
+describes the file only: a consumer serves it natively only if the model is also batchable, and
+only if its runtime supports the versions under ``requires``.
 """
 
 import copy
@@ -28,6 +40,14 @@ VALUE = "value"
 SOURCE = "source"
 
 BATCHABLE_UNKNOWN: Literal["unknown"] = "unknown"
+
+TRITON = "triton"
+TRITON_FORMAT_VERSION_KEY = "format_version"
+TRITON_BACKEND = "backend"
+TRITON_PATH = "path"
+TRITON_REQUIRES = "requires"
+TRITON_FORMAT_VERSION = 1
+TRITON_BACKEND_ONNXRUNTIME = "onnxruntime"
 
 
 class BatchableSource(str, Enum):

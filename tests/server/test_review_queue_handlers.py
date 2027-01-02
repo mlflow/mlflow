@@ -4,6 +4,7 @@ from unittest import mock
 
 import pytest
 from flask import Flask
+from sqlalchemy import text
 
 from mlflow.genai.review_queues import (
     ReviewItemType,
@@ -34,6 +35,7 @@ from mlflow.protos.review_queues_pb2 import (
 )
 from mlflow.server.handlers import (
     _add_items_to_review_queue,
+    _auto_assign_review_queue_items,
     _create_review_queue,
     _delete_review_queue,
     _get_or_create_user_queue,
@@ -494,6 +496,27 @@ def test_set_item_assignees_allows_replace_and_clear(assignees):
     assert response.get_json() == {"assignees": assignees}
 
 
+@pytest.mark.parametrize("operation", ["add", "remove", None])
+def test_set_item_assignees_rejects_operation_for_single_item(operation):
+    with (
+        Flask(__name__).test_request_context(
+            method="POST",
+            json={
+                "queue_id": "rq-1",
+                "item_id": "tr-1",
+                "assignees": ["bob"],
+                "operation": operation,
+            },
+        ),
+        mock.patch(f"{_BASE_PATCH}._get_tracking_store") as mock_store,
+    ):
+        response = _set_review_queue_item_assignees()
+
+    assert response.status_code == 400
+    assert response.get_json()["message"] == "operation requires item_ids."
+    mock_store.assert_not_called()
+
+
 def test_set_item_assignees_requires_explicit_assignees():
     with (
         Flask(__name__).test_request_context(
@@ -527,3 +550,115 @@ def test_item_assignee_status_uses_authenticated_reviewer():
     store.set_review_queue_item_status.assert_called_once_with(
         "rq-1", item_id="tr-1", status=ReviewStatus.COMPLETE, completed_by="alice", reviewer="alice"
     )
+
+
+def test_auto_assign_review_queue_items_passes_preview_to_store():
+    body = {
+        "queue_id": "rq-1",
+        "strategy": "least_assigned",
+        "assignees_per_item": 2,
+        "validate_only": True,
+        "candidates": ["amy", "bob"],
+        "item_ids": ["tr-1"],
+    }
+    with (
+        Flask(__name__).test_request_context(method="POST", json=body),
+        mock.patch(f"{_BASE_PATCH}._get_tracking_store") as mock_store,
+    ):
+        item = _item_entity()
+        item.assignees = ["amy", "bob"]
+        mock_store.return_value.auto_assign_review_queue_items.return_value = [item]
+        response = _auto_assign_review_queue_items()
+
+    mock_store.return_value.auto_assign_review_queue_items.assert_called_once_with(
+        "rq-1",
+        strategy="least_assigned",
+        assignees_per_item=2,
+        validate_only=True,
+        expected_assignments=None,
+        candidates=["amy", "bob"],
+        item_ids=["tr-1"],
+    )
+    assert response.get_json() == {"items": [{"item_id": "tr-1", "assignees": ["amy", "bob"]}]}
+
+
+def test_modify_item_assignees_accepts_a_batch_and_operation():
+    body = {
+        "queue_id": "rq-1",
+        "item_ids": ["tr-1", "tr-2"],
+        "assignees": ["bob"],
+        "operation": "add",
+    }
+    items = [_item_entity(id) for id in body["item_ids"]]
+    for item in items:
+        item.assignees = ["bob"]
+    with (
+        Flask(__name__).test_request_context(method="POST", json=body),
+        mock.patch(f"{_BASE_PATCH}._get_tracking_store") as mock_store,
+    ):
+        writer = mock_store.return_value.modify_review_queue_item_assignees
+        writer.return_value = items
+        response = _set_review_queue_item_assignees()
+
+    writer.assert_called_once_with(
+        "rq-1", item_ids=["tr-1", "tr-2"], assignees=["bob"], operation="add"
+    )
+    assert response.get_json() == {
+        "items": [{"item_id": item.item_id, "assignees": ["bob"]} for item in items]
+    }
+
+
+def _sql_status_counts(store, queue_id):
+    with store.engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT status, COUNT(*) FROM review_queue_items "
+                "WHERE queue_id = :queue_id GROUP BY status"
+            ),
+            {"queue_id": queue_id},
+        )
+        return dict(rows.all())
+
+
+def test_get_and_list_review_queue_json_item_counts_match_sql(tmp_path, db_uri):
+    artifact_uri = tmp_path / "artifacts"
+    artifact_uri.mkdir()
+    sql_store = SqlAlchemyStore(db_uri, artifact_uri.as_uri())
+    exp_id = sql_store.create_experiment("item_counts")
+    full = sql_store.create_review_queue(exp_id, name="full", queue_type="custom")
+    empty = sql_store.create_review_queue(exp_id, name="empty", queue_type="custom")
+    item_ids = [f"tr-{i}" for i in range(5)]
+    sql_store.add_items_to_review_queue(full.queue_id, item_ids=item_ids)
+    for item_id in item_ids[3:]:
+        sql_store.set_review_queue_item_status(
+            full.queue_id, item_id=item_id, status="complete", completed_by="bob"
+        )
+
+    with (
+        mock.patch(f"{_BASE_PATCH}._get_tracking_store", return_value=sql_store) as get_store,
+        mock.patch(
+            f"{_BASE_PATCH}._get_request_message",
+            side_effect=[
+                GetReviewQueue(queue_id=full.queue_id),
+                GetReviewQueue(queue_id=empty.queue_id),
+                GetReviewQueueByName(experiment_id=exp_id, name="full"),
+                GetReviewQueueByName(experiment_id=exp_id, name="empty"),
+                ListReviewQueues(experiment_id=exp_id),
+            ],
+        ),
+    ):
+        fetched = [json.loads(_get_review_queue().get_data())["review_queue"] for _ in range(2)]
+        fetched += [
+            json.loads(_get_review_queue_by_name().get_data())["review_queue"] for _ in range(2)
+        ]
+        listed = json.loads(_list_review_queues().get_data())["review_queues"]
+    assert get_store.call_count == 5
+    assert len(listed) == 2
+
+    expected = {full.queue_id: (5, 3), empty.queue_id: (0, 0)}
+    for body in fetched + listed:
+        want = expected[body["queue_id"]]
+        counts = _sql_status_counts(sql_store, body["queue_id"])
+        assert (sum(counts.values()), counts.get(str(ReviewStatus.PENDING), 0)) == want
+        # Present even when zero, and serialized as JSON numbers.
+        assert (body["total_item_count"], body["pending_item_count"]) == want

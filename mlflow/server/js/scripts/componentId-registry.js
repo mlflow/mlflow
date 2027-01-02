@@ -554,6 +554,13 @@ module.exports = {
   "mlflow.ai-filter.open-tooltip": "",
   "mlflow.ai-filter.request": "",
 
+  // -- mlflow.artifact-browser --
+  "mlflow.artifact-browser.file-link": "",
+  "mlflow.artifact-browser.source": "",
+
+  // -- mlflow.artifact-logged-model --
+  "mlflow.artifact-logged-model.show-raw": "",
+
   // -- mlflow.artifact_view --
   "mlflow.artifact_view.download_artifact": "",
   "mlflow.artifact_view.markdown_render_mode": "",
@@ -561,7 +568,6 @@ module.exports = {
   "mlflow.artifact_view.markdown_source_tooltip": "",
 
   // -- mlflow.artifacts --
-  "mlflow.artifacts.logged_model_fallback_info": "",
   "mlflow.artifacts.model_version.link": "",
   "mlflow.artifacts.model_version.status": "",
 
@@ -1203,10 +1209,32 @@ module.exports = {
   "mlflow.experiment-page.header.docs-link-button": "",
 
   // -- mlflow.experiment-review-queue --
+  "mlflow.experiment-review-queue.add-to-queue.assign-reviewers": "",
+  "mlflow.experiment-review-queue.add-to-queue.assignment-limit": "",
+  "mlflow.experiment-review-queue.auto-assign.error": "",
+  "mlflow.experiment-review-queue.auto-assign.modal": "",
+  "mlflow.experiment-review-queue.auto-assign.preview": "",
+  "mlflow.experiment-review-queue.auto-assign.reviewers": "",
+  "mlflow.experiment-review-queue.auto-assign.reviewers-per-item": "",
+  "mlflow.experiment-review-queue.auto-assign.strategy": "",
   "mlflow.experiment-review-queue.delete-queue-confirm": "",
   "mlflow.experiment-review-queue.empty-state-manage-questions": "",
   "mlflow.experiment-review-queue.empty-state-new-queue": "",
   "mlflow.experiment-review-queue.focused-review.custom-view-selector": "",
+  "mlflow.experiment-review-queue.item-assignees.error": "",
+  "mlflow.experiment-review-queue.item-assignees.modal": "",
+  "mlflow.experiment-review-queue.item-assignees.reviewers": "",
+  "mlflow.experiment-review-queue.list.assignee-filter": "",
+  "mlflow.experiment-review-queue.list.assignees-header": "",
+  "mlflow.experiment-review-queue.list.auto-assign": "",
+  "mlflow.experiment-review-queue.list.auto-assign-limit": "",
+  "mlflow.experiment-review-queue.list.auto-assign-selected": "",
+  "mlflow.experiment-review-queue.list.bulk-add-assignees": "",
+  "mlflow.experiment-review-queue.list.bulk-assign": "",
+  "mlflow.experiment-review-queue.list.bulk-assign-limit": "",
+  "mlflow.experiment-review-queue.list.bulk-remove-assignees": "",
+  "mlflow.experiment-review-queue.list.edit-assignees": "",
+  "mlflow.experiment-review-queue.queue-settings.removing-reviewers": "",
   "mlflow.experiment-review-queue.sidebar.search": "",
 
   // -- mlflow.experiment-scorers --
@@ -1415,7 +1443,6 @@ module.exports = {
   "mlflow.experiment_side_nav.assistant_tooltip": "",
 
   // -- mlflow.experiment_tracking --
-  "mlflow.experiment_tracking.artifacts.logged_model_fallback_link": "",
   "mlflow.experiment_tracking.artifacts.model_version_link": "",
   "mlflow.experiment_tracking.charts.tooltip_run_link": "",
   "mlflow.experiment_tracking.common.line_smooth_slider": "",
@@ -2328,6 +2355,7 @@ module.exports = {
   "mlflow.run_page.overview.registered_model_link": "",
   "mlflow.run_page.overview.registered_prompt_link": "",
   "mlflow.run_page.overview.user_link": "",
+  "mlflow.run_page.overview.view_all_artifacts": "",
 
   // -- mlflow.runs_chart --
   "mlflow.runs_chart.tooltip.hide_run": "",
@@ -2504,7 +2532,19 @@ module.exports = {
   // -- mlflow.trace-analysis --
   "mlflow.trace-analysis.analyze": "",
   "mlflow.trace-analysis.error": "",
+  "mlflow.trace-analysis.track-issue": "",
+  "mlflow.trace-analysis.view-issue": "",
   "mlflow.trace-analysis.view-span": "",
+
+  // -- mlflow.trace-assessment-schema --
+  "mlflow.trace-assessment-schema.answer": "",
+  "mlflow.trace-assessment-schema.comment": "",
+  "mlflow.trace-assessment-schema.create-question": "",
+  "mlflow.trace-assessment-schema.load-error": "",
+  "mlflow.trace-assessment-schema.picker": "",
+  "mlflow.trace-assessment-schema.reset": "",
+  "mlflow.trace-assessment-schema.save": "",
+  "mlflow.trace-assessment-schema.save-error": "",
 
   // -- mlflow.trace-comparison --
   "mlflow.trace-comparison.review": "",

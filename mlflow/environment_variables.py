@@ -846,6 +846,14 @@ MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE = _BooleanEnvironmentVariable(
     "MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", False
 )
 
+#: If True, requests to the AI Gateway's Anthropic Messages route may use Anthropic's advisor
+#: tool on endpoints that go through LiteLLM. Only enable this if you trust everyone who can
+#: call those endpoints.
+#: (default: ``False``)
+MLFLOW_GATEWAY_ALLOW_LITELLM_ADVISOR_TOOL = _BooleanEnvironmentVariable(
+    "MLFLOW_GATEWAY_ALLOW_LITELLM_ADVISOR_TOOL", False
+)
+
 #: How often (in seconds) the gateway budget tracker re-fetches policies from the database.
 #: (default: ``600``)
 MLFLOW_GATEWAY_BUDGET_REFRESH_INTERVAL = _EnvironmentVariable(
@@ -1696,6 +1704,11 @@ MLFLOW_WEBHOOK_REQUEST_MAX_RETRIES = _EnvironmentVariable(
 #: (default: ``60``)
 MLFLOW_WEBHOOK_CACHE_TTL = _EnvironmentVariable("MLFLOW_WEBHOOK_CACHE_TTL", int, 60)
 
+#: Whether to include the authenticated request username as a top-level ``user``
+#: field in webhook delivery payloads.
+#: (default: ``False``)
+MLFLOW_WEBHOOK_INCLUDE_USER = _BooleanEnvironmentVariable("MLFLOW_WEBHOOK_INCLUDE_USER", False)
+
 #: Whether to allow webhook URLs that resolve to private/internal IP addresses.
 #: When set to ``true``, SSRF protection is disabled and webhooks can target
 #: localhost, private IPs, and cloud metadata endpoints.
@@ -2047,8 +2060,11 @@ MLFLOW_ALLOW_PICKLE_DESERIALIZATION = _BooleanEnvironmentVariable(
 #: Keras models loaded with ``mlflow.tensorflow.load_model`` or ``load_checkpoint`` (Keras 2
 #: models saved in the H5 or SavedModel format, H5 models loaded with Keras earlier than 3.11.3,
 #: and models loaded with Keras 3 earlier than 3.11.0, which can contain ``Lambda`` layer
-#: bytecode; ``mlflow.keras.load_model`` with Keras 3 is not checked), H2O binary models, which H2O
-#: reads with Java deserialization, and all PyFunc models,
+#: bytecode; ``mlflow.keras.load_model`` with Keras 3 is not checked), PyTorch Lightning
+#: checkpoints loaded with ``mlflow.pytorch.load_checkpoint`` that need pickle or name an
+#: ``_instantiator`` function, as checkpoints saved through ``LightningCLI`` can (every checkpoint
+#: is refused with Lightning earlier than 2.6.6 or torch earlier than 2.10), H2O binary models,
+#: which H2O reads with Java deserialization, and all PyFunc models,
 #: because a PyFunc model names the Python module that loads it. Set it to ``false`` to refuse
 #: such models. Only set it to ``true`` for models you trust.
 #: (default: ``True``)

@@ -1,7 +1,7 @@
 import { isNil } from 'lodash';
 
 import type { AssessmentSchema } from './AssessmentSchemaContext';
-import { NOTES_ASSESSMENT_NAME } from '../constants';
+import { isInternalAssessmentName, NOTES_ASSESSMENT_NAME } from '../constants';
 import type { Assessment } from '../ModelTrace.types';
 import type { AssessmentFormInputDataType } from '../assessments-pane/AssessmentsPane.utils';
 import { getAssessmentValue } from '../assessments-pane/utils';
@@ -13,6 +13,7 @@ export const isRecentHumanFeedback = (assessment: Assessment) =>
   assessment.valid !== false &&
   assessment.source?.source_type === 'HUMAN' &&
   Boolean(assessment.assessment_name) &&
+  !isInternalAssessmentName(assessment.assessment_name) &&
   assessment.assessment_name !== NOTES_ASSESSMENT_NAME;
 
 const assessmentTime = (assessment: Assessment) => {
@@ -45,6 +46,7 @@ export const parseAssessmentSchemas = (assessments: Assessment[]): AssessmentSch
   for (const assessment of assessments) {
     if (
       'issue' in assessment ||
+      isInternalAssessmentName(assessment.assessment_name) ||
       assessment.assessment_name === NOTES_ASSESSMENT_NAME ||
       schemaMap[assessment.assessment_name]
     ) {

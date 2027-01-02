@@ -2,12 +2,19 @@ import time
 from unittest import mock
 
 import pytest
+from sqlalchemy import Delete, event
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from mlflow.exceptions import MlflowException
 from mlflow.genai.label_schemas.label_schemas import InputPassFail
 from mlflow.genai.review_queues import ReviewItemType, ReviewQueueType, ReviewStatus
+from mlflow.genai.review_queues.validation import (
+    MAX_ASSIGNED_USERS,
+    MAX_CUSTOM_QUEUES_PER_EXPERIMENT,
+    MAX_ITEM_IDS_PER_ADD_REQUEST,
+    MAX_ITEMS_PER_QUEUE,
+)
 from mlflow.protos.databricks_pb2 import (
     INVALID_PARAMETER_VALUE,
     PERMISSION_DENIED,
@@ -33,6 +40,26 @@ def _pass_fail(store, experiment_id, name):
 
 def _assert_error_code(exc_info, error_code):
     assert exc_info.value.error_code == ErrorCode.Name(error_code)
+
+
+def _insert_pending_items(store, queue_id, count):
+    with store.ManagedSessionMaker(read_only=False) as session:
+        session.add_all(
+            SqlReviewQueueItem(
+                queue_id=queue_id,
+                item_type=str(ReviewItemType.TRACE),
+                item_id=f"tr-fill-{i}",
+                status=str(ReviewStatus.PENDING),
+                creation_time_ms=0,
+                last_update_time_ms=0,
+            )
+            for i in range(count)
+        )
+
+
+def _count_items(store, queue_id):
+    with store.ManagedSessionMaker() as session:
+        return session.query(SqlReviewQueueItem).filter_by(queue_id=queue_id).count()
 
 
 # --------------------------------------------------------------------------
@@ -236,27 +263,30 @@ def test_same_name_different_experiments_coexist(store):
 
 def test_create_custom_queue_accepts_users_at_cap(store):
     exp_id = _create_experiments(store, "cap_at_limit")
-    at_cap = [f"u{i}" for i in range(10)]
+    at_cap = [f"u{i:02d}" for i in range(MAX_ASSIGNED_USERS)]
     queue = store.create_review_queue(exp_id, name="full", queue_type="custom", users=at_cap)
     assert queue.users == at_cap
 
 
 def test_create_custom_queue_rejects_users_over_cap(store):
     exp_id = _create_experiments(store, "cap_over")
-    with pytest.raises(MlflowException, match="at most 10 assigned users") as exc:
+    with pytest.raises(MlflowException, match="at most 16 assigned users") as exc:
         store.create_review_queue(
-            exp_id, name="too_many", queue_type="custom", users=[f"u{i}" for i in range(11)]
+            exp_id,
+            name="too_many",
+            queue_type="custom",
+            users=[f"u{i:02d}" for i in range(MAX_ASSIGNED_USERS + 1)],
         )
     _assert_error_code(exc, INVALID_PARAMETER_VALUE)
 
 
 def test_create_custom_queue_caps_after_dedup(store):
     exp_id = _create_experiments(store, "cap_dedup")
-    # 11 raw users that de-duplicate to 10 are accepted: the cap is checked on the
+    # 17 raw users that de-duplicate to 16 are accepted: the cap is checked on the
     # de-duplicated set, not the raw input.
-    deduped = [f"u{i}" for i in range(10)]
+    deduped = [f"u{i:02d}" for i in range(MAX_ASSIGNED_USERS)]
     queue = store.create_review_queue(
-        exp_id, name="dupes", queue_type="custom", users=[*deduped, "u0"]
+        exp_id, name="dupes", queue_type="custom", users=[*deduped, "u00"]
     )
     assert queue.users == deduped
 
@@ -264,9 +294,33 @@ def test_create_custom_queue_caps_after_dedup(store):
 def test_update_custom_queue_rejects_users_over_cap(store):
     exp_id = _create_experiments(store, "cap_update")
     queue = store.create_review_queue(exp_id, name="growing", queue_type="custom", users=["a"])
-    with pytest.raises(MlflowException, match="at most 10 assigned users") as exc:
-        store.update_review_queue(queue.queue_id, users=[f"u{i}" for i in range(11)])
+    with pytest.raises(MlflowException, match="at most 16 assigned users") as exc:
+        store.update_review_queue(
+            queue.queue_id, users=[f"u{i:02d}" for i in range(MAX_ASSIGNED_USERS + 1)]
+        )
     _assert_error_code(exc, INVALID_PARAMETER_VALUE)
+
+
+def test_create_custom_queue_rejects_queue_over_experiment_cap(store):
+    exp_id = _create_experiments(store, "queue_cap")
+    for i in range(MAX_CUSTOM_QUEUES_PER_EXPERIMENT):
+        store.create_review_queue(exp_id, name=f"q{i}", queue_type="custom")
+
+    with pytest.raises(MlflowException, match="maximum of 25 custom review queues") as exc:
+        store.create_review_queue(exp_id, name="one_too_many", queue_type="custom")
+    _assert_error_code(exc, INVALID_PARAMETER_VALUE)
+    names = {q.name for q in store.list_review_queues(exp_id)}
+    assert len(names) == MAX_CUSTOM_QUEUES_PER_EXPERIMENT
+    assert "one_too_many" not in names
+
+
+def test_user_queue_is_not_counted_toward_queue_cap(store):
+    exp_id = _create_experiments(store, "queue_cap_user")
+    for i in range(MAX_CUSTOM_QUEUES_PER_EXPERIMENT):
+        store.create_review_queue(exp_id, name=f"q{i}", queue_type="custom")
+
+    queue = store.get_or_create_user_queue(exp_id, user="alice")
+    assert queue.queue_type == ReviewQueueType.USER
 
 
 # --------------------------------------------------------------------------
@@ -407,6 +461,114 @@ def test_list_review_queues_pagination(store):
     assert page3.token is None
     all_ids = {q.queue_id for q in [*page1, *page2, *page3]}
     assert len(all_ids) == 5
+
+
+def _fill_queue(store, queue_id, *, pending, complete):
+    item_ids = [f"tr-{i}" for i in range(pending + complete)]
+    store.add_items_to_review_queue(queue_id, item_ids=item_ids)
+    for item_id in item_ids[pending:]:
+        store.set_review_queue_item_status(
+            queue_id, item_id=item_id, status="complete", completed_by="bob"
+        )
+
+
+def test_get_and_list_review_queues_return_item_counts(store):
+    exp_id = _create_experiments(store, "item_counts")
+    full = store.create_review_queue(exp_id, name="full", queue_type="custom")
+    empty = store.create_review_queue(exp_id, name="empty", queue_type="custom")
+    _fill_queue(store, full.queue_id, pending=3, complete=2)
+
+    expected = {full.queue_id: (5, 3), empty.queue_id: (0, 0)}
+    fetched = [store.get_review_queue(queue_id) for queue_id in expected]
+    fetched += [store.get_review_queue_by_name(exp_id, name=name) for name in ("full", "empty")]
+    listed = store.list_review_queues(exp_id)
+    assert len(listed) == 2
+    for read in [*fetched, *listed]:
+        assert (read.total_item_count, read.pending_item_count) == expected[read.queue_id]
+        # Zero counts are set on the proto, not left absent.
+        proto = read.to_proto()
+        assert proto.HasField("total_item_count")
+        assert proto.HasField("pending_item_count")
+
+
+def test_item_counts_follow_status_changes(store):
+    exp_id = _create_experiments(store, "item_counts_status")
+    queue = store.create_review_queue(exp_id, name="q", queue_type="custom")
+    _fill_queue(store, queue.queue_id, pending=3, complete=2)
+
+    store.set_review_queue_item_status(
+        queue.queue_id, item_id="tr-0", status="complete", completed_by="bob"
+    )
+
+    fetched = store.get_review_queue(queue.queue_id)
+    assert (fetched.total_item_count, fetched.pending_item_count) == (5, 2)
+
+
+def test_list_review_queues_loads_item_counts_in_one_query(store):
+    exp_id = _create_experiments(store, "item_counts_batched")
+    for i in range(20):
+        queue = store.create_review_queue(exp_id, name=f"q{i}", queue_type="custom")
+        store.add_items_to_review_queue(
+            queue.queue_id, item_ids=[f"tr-{j}" for j in range(i % 3 + 1)]
+        )
+
+    count_queries = []
+
+    def capture_count(_conn, _cursor, statement, *_args):
+        if "count(" in statement.lower() and SqlReviewQueueItem.__tablename__ in statement:
+            count_queries.append(statement)
+
+    event.listen(store.engine, "before_cursor_execute", capture_count)
+    try:
+        queues = store.list_review_queues(exp_id)
+    finally:
+        event.remove(store.engine, "before_cursor_execute", capture_count)
+
+    assert len(count_queries) == 1
+    assert {q.name: q.total_item_count for q in queues} == {f"q{i}": i % 3 + 1 for i in range(20)}
+    assert all(q.pending_item_count == q.total_item_count for q in queues)
+
+
+def test_get_review_queue_without_item_counts_skips_count_query(store):
+    exp_id = _create_experiments(store, "item_counts_skipped")
+    queue = store.create_review_queue(exp_id, name="q", queue_type="custom")
+    _fill_queue(store, queue.queue_id, pending=2, complete=1)
+
+    count_queries = []
+
+    def capture_count(_conn, _cursor, statement, *_args):
+        if "count(" in statement.lower() and SqlReviewQueueItem.__tablename__ in statement:
+            count_queries.append(statement)
+
+    event.listen(store.engine, "before_cursor_execute", capture_count)
+    try:
+        fetched = [
+            store.get_review_queue(queue.queue_id, with_item_counts=False),
+            store.get_review_queue_by_name(exp_id, name="q", with_item_counts=False),
+        ]
+    finally:
+        event.remove(store.engine, "before_cursor_execute", capture_count)
+
+    assert count_queries == []
+    for read in fetched:
+        assert read.queue_id == queue.queue_id
+        assert read.total_item_count is None
+        assert read.pending_item_count is None
+
+
+def test_create_update_and_get_or_create_leave_item_counts_unset(store):
+    exp_id = _create_experiments(store, "item_counts_unset")
+    created = store.create_review_queue(exp_id, name="q", queue_type="custom")
+    updated = store.update_review_queue(created.queue_id, name="renamed")
+    user_queue = store.get_or_create_user_queue(exp_id, user="alice")
+    _fill_queue(store, user_queue.queue_id, pending=1, complete=0)
+    # The second call returns the existing queue, not a newly created one.
+    existing_user_queue = store.get_or_create_user_queue(exp_id, user="alice")
+    assert existing_user_queue.queue_id == user_queue.queue_id
+    for queue in (created, updated, user_queue, existing_user_queue):
+        assert queue.total_item_count is None
+        assert queue.pending_item_count is None
+        assert not queue.to_proto().HasField("total_item_count")
 
 
 # --------------------------------------------------------------------------
@@ -796,6 +958,38 @@ def test_add_traces_rejects_empty_list(store):
     with pytest.raises(MlflowException, match="non-empty list") as exc:
         store.add_items_to_review_queue(queue.queue_id, item_ids=[])
     _assert_error_code(exc, INVALID_PARAMETER_VALUE)
+
+
+def test_add_traces_rejects_whole_batch_over_queue_item_cap(store):
+    exp_id = _create_experiments(store, "item_cap")
+    queue = store.create_review_queue(exp_id, name="q", queue_type="custom")
+    _insert_pending_items(store, queue.queue_id, MAX_ITEMS_PER_QUEUE - 1)
+
+    with pytest.raises(MlflowException, match="999 of at most 1000 items") as exc:
+        store.add_items_to_review_queue(queue.queue_id, item_ids=["tr-a", "tr-b"])
+    _assert_error_code(exc, INVALID_PARAMETER_VALUE)
+    assert _count_items(store, queue.queue_id) == MAX_ITEMS_PER_QUEUE - 1
+
+    # The last free slot still fits, and re-adding items already in a full queue is a no-op.
+    store.add_items_to_review_queue(queue.queue_id, item_ids=["tr-a"])
+    store.add_items_to_review_queue(queue.queue_id, item_ids=["tr-a", "tr-fill-0"])
+    assert _count_items(store, queue.queue_id) == MAX_ITEMS_PER_QUEUE
+
+
+def test_add_traces_rejects_request_over_item_id_cap(store):
+    exp_id = _create_experiments(store, "item_id_cap")
+    queue = store.create_review_queue(exp_id, name="q", queue_type="custom")
+    item_ids = [f"tr-{i}" for i in range(MAX_ITEM_IDS_PER_ADD_REQUEST + 1)]
+
+    with pytest.raises(MlflowException, match="at most 100 items") as exc:
+        store.add_items_to_review_queue(queue.queue_id, item_ids=item_ids)
+    _assert_error_code(exc, INVALID_PARAMETER_VALUE)
+    assert _count_items(store, queue.queue_id) == 0
+
+    store.add_items_to_review_queue(
+        queue.queue_id, item_ids=item_ids[:MAX_ITEM_IDS_PER_ADD_REQUEST]
+    )
+    assert _count_items(store, queue.queue_id) == MAX_ITEM_IDS_PER_ADD_REQUEST
 
 
 def test_remove_traces(store):
@@ -1189,3 +1383,150 @@ def test_delete_traces_by_timestamp_removes_review_queue_items(store):
     store.delete_traces(exp_id, max_timestamp_millis=5000)
 
     assert list(store.list_review_queue_items(queue.queue_id)) == []
+
+
+@pytest.mark.parametrize(
+    ("strategy", "expected"),
+    [("round_robin", ["bob", "cara", "amy"]), ("least_assigned", ["bob", "cara", "bob"])],
+)
+def test_auto_assign_preview_matches_write_and_skips_ineligible_items(store, strategy, expected):
+    exp_id = _create_experiments(store, "auto_assignment")
+    queue = store.create_review_queue(
+        exp_id, name="q", queue_type="custom", users=["amy", "bob", "cara"]
+    )
+    selected = ["tr-3", "tr-2", "tr-1"]
+    store.add_items_to_review_queue(
+        queue.queue_id, item_ids=[*selected, "load-1", "load-2", "done"]
+    )
+    for item_id in ["load-1", "load-2"]:
+        store.set_review_queue_item_assignees(queue.queue_id, item_id=item_id, assignees=["amy"])
+    store.set_review_queue_item_status(
+        queue.queue_id, item_id="done", status="complete", completed_by="bob"
+    )
+    store.set_review_queue_item_assignees(queue.queue_id, item_id="done", assignees=["bob"])
+
+    kwargs = {
+        "strategy": strategy,
+        "assignees_per_item": 1,
+        "item_ids": ["load-1", *selected, "done"],
+    }
+    preview = store.auto_assign_review_queue_items(queue.queue_id, **kwargs, validate_only=True)
+    assert [(item.item_id, item.assignees) for item in preview] == list(
+        zip(selected, [[assignee] for assignee in expected], strict=True)
+    )
+    approved = [{"item_id": item.item_id, "assignees": item.assignees} for item in preview]
+    store.remove_items_from_review_queue(queue.queue_id, item_ids=["tr-3"])
+    with pytest.raises(MlflowException, match="The queue changed") as exc:
+        store.auto_assign_review_queue_items(
+            queue.queue_id, **kwargs, expected_assignments=approved
+        )
+    assert exc.value.get_http_status_code() == 409
+    fresh = exc.value.json_kwargs["items"]
+    assert [item["item_id"] for item in fresh] == ["tr-2", "tr-1"]
+    assert all(
+        not item.assignees
+        for item in store.list_review_queue_items(queue.queue_id)
+        if item.item_id in selected
+    )
+
+    kwargs["item_ids"].remove("tr-3")
+    applied = store.auto_assign_review_queue_items(
+        queue.queue_id, **kwargs, expected_assignments=fresh
+    )
+    assert [{"item_id": item.item_id, "assignees": item.assignees} for item in applied] == fresh
+    assert store.auto_assign_review_queue_items(queue.queue_id, **kwargs) == []
+    assert (
+        store.auto_assign_review_queue_items(
+            queue.queue_id, strategy=strategy, assignees_per_item=1
+        )
+        == []
+    )
+
+
+def test_auto_assign_queue_wide_validates_targets_and_candidates(store):
+    exp_id = _create_experiments(store, "auto_assignment_validation")
+    queue = store.create_review_queue(
+        exp_id, name="q", queue_type="custom", users=["amy", "bob", "cara"]
+    )
+    store.add_items_to_review_queue(queue.queue_id, item_ids=["tr-1", "tr-2"])
+
+    kwargs = {"strategy": "round_robin", "assignees_per_item": 2}
+    with pytest.raises(MlflowException, match="not attached") as exc:
+        store.auto_assign_review_queue_items(queue.queue_id, **kwargs, item_ids=["tr-1", "missing"])
+    _assert_error_code(exc, RESOURCE_DOES_NOT_EXIST)
+    with pytest.raises(MlflowException, match="must belong"):
+        store.auto_assign_review_queue_items(queue.queue_id, **kwargs, candidates=["amy", "zoe"])
+
+    for validate_only in (True, False):
+        with pytest.raises(MlflowException, match="item_ids.*non-empty") as exc:
+            store.auto_assign_review_queue_items(
+                queue.queue_id, **kwargs, item_ids=[], validate_only=validate_only
+            )
+        _assert_error_code(exc, INVALID_PARAMETER_VALUE)
+        with pytest.raises(MlflowException, match="too few eligible reviewers") as exc:
+            store.auto_assign_review_queue_items(
+                queue.queue_id, **kwargs, candidates=[], validate_only=validate_only
+            )
+        _assert_error_code(exc, INVALID_PARAMETER_VALUE)
+
+    assert all(not item.assignees for item in store.list_review_queue_items(queue.queue_id))
+    items = store.auto_assign_review_queue_items(
+        queue.queue_id, **kwargs, candidates=["Bob", "amy"]
+    )
+    assert {item.item_id: item.assignees for item in items} == {
+        "tr-1": ["amy", "bob"],
+        "tr-2": ["amy", "bob"],
+    }
+
+
+def test_bulk_modify_review_queue_item_assignees_is_atomic_and_idempotent(store):
+    exp_id = _create_experiments(store, "bulk_assignment")
+    queue = store.create_review_queue(
+        exp_id, name="q", queue_type="custom", users=["amy", "bob", "cara", "dan", "el", "farah"]
+    )
+    item_ids = ["tr-1", "tr-2"]
+    store.add_items_to_review_queue(queue.queue_id, item_ids=item_ids)
+    store.set_review_queue_item_assignees(
+        queue.queue_id, item_id="tr-2", assignees=["amy", "cara", "dan", "el", "farah"]
+    )
+
+    with pytest.raises(MlflowException, match="at most 5 assignees"):
+        store.modify_review_queue_item_assignees(
+            queue.queue_id, item_ids=item_ids, assignees=["bob"], operation="add"
+        )
+    snapshot = {
+        item.item_id: item.assignees for item in store.list_review_queue_items(queue.queue_id)
+    }
+    assert snapshot == {"tr-1": [], "tr-2": ["amy", "cara", "dan", "el", "farah"]}
+
+    updated = store.modify_review_queue_item_assignees(
+        queue.queue_id, item_ids=item_ids, assignees=["amy"], operation="remove"
+    )
+    assert [item.assignees for item in updated] == [[], ["cara", "dan", "el", "farah"]]
+    for _ in range(2):
+        updated = store.modify_review_queue_item_assignees(
+            queue.queue_id, item_ids=item_ids, assignees=["bob"], operation="add"
+        )
+        assert [item.assignees for item in updated] == [
+            ["bob"],
+            ["bob", "cara", "dan", "el", "farah"],
+        ]
+
+    deletes = []
+
+    def capture_delete(_conn, statement, *_args):
+        if isinstance(statement, Delete):
+            deletes.append(statement)
+
+    event.listen(store.engine, "before_execute", capture_delete)
+    try:
+        store.modify_review_queue_item_assignees(
+            queue.queue_id, item_ids=item_ids, assignees=["bob"], operation="remove"
+        )
+    finally:
+        event.remove(store.engine, "before_execute", capture_delete)
+
+    assert len(deletes) == 1
+    assert {
+        item.item_id: item.assignees for item in store.list_review_queue_items(queue.queue_id)
+    } == {"tr-1": [], "tr-2": ["cara", "dan", "el", "farah"]}

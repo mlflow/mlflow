@@ -110,6 +110,28 @@ def test_map_scorer_inputs_with_trace():
 
 
 @pytest.mark.parametrize(
+    ("metric_name", "expected"),
+    [
+        ("Groundedness", {"source": "MLflow is a platform.", "statement": " "}),
+        ("AnswerRelevance", {"prompt": "What is MLflow?", "response": " "}),
+        ("Coherence", {"text": " "}),
+    ],
+)
+def test_map_scorer_inputs_uses_empty_response_when_trace_has_none(metric_name, expected):
+    with mlflow.start_span() as span:
+        span.set_inputs("What is MLflow?")
+        span.set_outputs(None)
+
+    result = map_scorer_inputs_to_trulens_args(
+        metric_name=metric_name,
+        expectations={"context": "MLflow is a platform."},
+        trace=mlflow.get_trace(span.trace_id),
+    )
+
+    assert result == expected
+
+
+@pytest.mark.parametrize(
     ("reasons", "expected"),
     [
         (None, None),

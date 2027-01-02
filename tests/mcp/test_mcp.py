@@ -51,6 +51,7 @@ async def client() -> AsyncIterator[Client]:
 async def test_list_tools(client: Client):
     tools = await client.list_tools()
     assert sorted(t.name for t in tools) == [
+        "align_scorer",
         "build_model_docker",
         "create_deployment",
         "create_deployment_endpoint",
@@ -64,6 +65,7 @@ async def test_list_tools(client: Client):
         "delete_trace_tag",
         "delete_traces",
         "describe_run",
+        "evaluate_scorer",
         "evaluate_traces",
         "explain_deployment",
         "generate_model_dockerfile",

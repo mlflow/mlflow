@@ -391,6 +391,31 @@ def test_search_jsonl_all_pages(search_trace, extract_fields):
 
 
 @pytest.mark.parametrize("token", ["next", b"next"])
+@pytest.mark.parametrize("extra_args", [[], ["--extract-fields", "info.trace_id"]])
+def test_search_json_next_page_token(runner, search_trace, token, extra_args):
+    with mock.patch("mlflow.cli.traces.TracingClient") as client:
+        client.return_value.search_traces.return_value = PagedList([search_trace], token)
+        result = runner.invoke(
+            commands, ["search", "--experiment-id", "1", "--output", "json", *extra_args]
+        )
+        client.return_value.search_traces.assert_called_once()
+
+    assert result.exit_code == 0
+    assert json.loads(result.output)["next_page_token"] == "next"
+
+
+@pytest.mark.parametrize("token", ["next", b"next"])
+def test_search_table_next_page_token(runner, search_trace, token):
+    with mock.patch("mlflow.cli.traces.TracingClient") as client:
+        client.return_value.search_traces.return_value = PagedList([search_trace], token)
+        result = runner.invoke(commands, ["search", "--experiment-id", "1"])
+        client.return_value.search_traces.assert_called_once()
+
+    assert result.exit_code == 0
+    assert result.output.endswith("\nNext page token: next\n")
+
+
+@pytest.mark.parametrize("token", ["next", b"next"])
 def test_search_jsonl_single_page(runner, search_trace, token):
     with mock.patch("mlflow.cli.traces.TracingClient") as client:
         client.return_value.search_traces.return_value = PagedList([search_trace], token)

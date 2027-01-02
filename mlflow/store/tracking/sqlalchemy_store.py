@@ -41,6 +41,7 @@ from mlflow.entities import (
     ScorerVersion,
     SourceType,
     Trace,
+    TraceData,
     TraceInfo,
     ViewType,
     _DatasetSummary,
@@ -95,6 +96,7 @@ from mlflow.genai.scorers.scorer_utils import (
     validate_scorer_name,
 )
 from mlflow.protos.databricks_pb2 import (
+    ABORTED,
     INTERNAL_ERROR,
     INVALID_PARAMETER_VALUE,
     INVALID_STATE,
@@ -566,6 +568,9 @@ class SqlAlchemyStore(
 
     def get_trace_span_outline(self, trace_id: str) -> list[dict[str, Any]]:
         return self.trace_store.get_trace_span_outline(trace_id)
+
+    def get_trace_span_content(self, trace_id: str, span_ids: list[str]) -> TraceData:
+        return self.trace_store.get_trace_span_content(trace_id, span_ids)
 
     def get_trace(self, trace_id: str, *, allow_partial: bool = False) -> Trace:
         return self.trace_store.get_trace(trace_id=trace_id, allow_partial=allow_partial)
@@ -2555,6 +2560,7 @@ class SqlAlchemyStore(
 
             # add inputs and outputs to runs
             inputs = self._get_run_inputs(run_uuids=run_ids, session=session)
+            model_inputs_map = self._get_model_inputs_bulk(run_ids=run_ids, session=session)
             model_outputs_map = self._get_model_outputs_bulk(run_ids=run_ids, session=session)
             runs_with_inputs_outputs = []
             for i, run in enumerate(runs):
@@ -2562,7 +2568,10 @@ class SqlAlchemyStore(
                     Run(
                         run.info,
                         run.data,
-                        RunInputs(dataset_inputs=inputs[i]),
+                        RunInputs(
+                            dataset_inputs=inputs[i],
+                            model_inputs=model_inputs_map[run.info.run_id],
+                        ),
                         RunOutputs(model_outputs_map[run.info.run_id]),
                     )
                 )
@@ -2788,17 +2797,24 @@ class SqlAlchemyStore(
         with self.ManagedSessionMaker(read_only=False) as session:
             run = self._get_run(run_uuid=run_id, session=session)
             self._check_run_is_active(run)
-            session.add_all(
-                SqlInput(
-                    input_uuid=uuid.uuid4().hex,
-                    source_type="RUN_OUTPUT",
-                    source_id=run_id,
-                    destination_type="MODEL_OUTPUT",
-                    destination_id=model.model_id,
-                    step=model.step,
+            # Keep the first output logged for each model, consistent with `FileStore.log_outputs`
+            seen_model_ids = {
+                output.model_id for output in self._get_model_outputs(run_id, session)
+            }
+            for model in models:
+                if model.model_id in seen_model_ids:
+                    continue
+                seen_model_ids.add(model.model_id)
+                session.add(
+                    SqlInput(
+                        input_uuid=uuid.uuid4().hex,
+                        source_type="RUN_OUTPUT",
+                        source_id=run_id,
+                        destination_type="MODEL_OUTPUT",
+                        destination_id=model.model_id,
+                        step=model.step,
+                    )
                 )
-                for model in models
-            )
 
     def _get_model_inputs(
         self,
@@ -2818,6 +2834,35 @@ class SqlAlchemyStore(
                 .all()
             )
         ]
+
+    def _get_model_inputs_bulk(
+        self,
+        run_ids: list[str],
+        session: sqlalchemy.orm.Session,
+    ) -> dict[str, list[LoggedModelInput]]:
+        """
+        Fetch model inputs for multiple runs in a single query.
+        Returns a dict mapping run_id to list of LoggedModelInput.
+        """
+        inputs = (
+            session
+            .query(SqlInput)
+            .filter(
+                SqlInput.source_type == "RUN_INPUT",
+                SqlInput.source_id.in_(run_ids),
+                SqlInput.destination_type == "MODEL_INPUT",
+            )
+            .all()
+        )
+
+        inputs_per_run = defaultdict(list)
+        for model_input in inputs:
+            inputs_per_run[model_input.source_id].append(
+                LoggedModelInput(model_id=model_input.destination_id)
+            )
+
+        # Ensure all run_ids are present in the result, even if they have no inputs
+        return {run_id: inputs_per_run.get(run_id, []) for run_id in run_ids}
 
     def _get_model_outputs(
         self,
@@ -2905,14 +2950,16 @@ class SqlAlchemyStore(
             session.add(logged_model)
 
             if params:
+                # Dedupe by key so a repeated key keeps the last value.
+                deduped_params = {param.key: param.value for param in params}
                 session.add_all(
                     SqlLoggedModelParam(
                         model_id=logged_model.model_id,
                         experiment_id=experiment_id,
-                        param_key=param.key,
-                        param_value=param.value,
+                        param_key=key,
+                        param_value=value,
                     )
-                    for param in params
+                    for key, value in deduped_params.items()
                 )
 
             if tags:
@@ -2932,15 +2979,19 @@ class SqlAlchemyStore(
     def log_logged_model_params(self, model_id: str, params: list[LoggedModelParameter]):
         with self.ManagedSessionMaker(read_only=False) as session:
             logged_model = self._get_logged_model_record(session, model_id)
-            session.add_all(
-                SqlLoggedModelParam(
-                    model_id=model_id,
-                    experiment_id=logged_model.experiment_id,
-                    param_key=param.key,
-                    param_value=param.value,
-                )
-                for param in params
-            )
+            # Dedupe by key so a repeated key in one call keeps the last value; PostgreSQL's
+            # ``ON CONFLICT DO UPDATE`` rejects statements that touch the same row twice.
+            deduped = {param.key: param.value for param in params}
+            rows = [
+                {
+                    "model_id": model_id,
+                    "experiment_id": logged_model.experiment_id,
+                    "param_key": key,
+                    "param_value": value,
+                }
+                for key, value in deduped.items()
+            ]
+            _bulk_upsert(session, SqlLoggedModelParam, rows)
 
     def _get_logged_model_record(self, session, model_id: str) -> SqlLoggedModel:
         logged_model = (
@@ -3820,11 +3871,12 @@ class SqlAlchemyStore(
                 filter_string syntax is invalid, if the scorer is not found, if the scorer's
                 options set where its LLM client sends requests (for example ``api_base`` in a
                 judge's ``inference_params``), or if the scorer does not use a gateway model.
-                These checks apply only when sample_rate is greater than zero, so a scorer can
-                always be turned off. When online scoring runs custom scorers
-                in job containers, a custom scorer is accepted instead, unless custom scorers
-                are disabled on the server, it has no source code, it is not a single custom
-                scorer (for example, an ensemble that includes one), or it requires
+                The scorer option and model checks apply only when sample_rate is greater than
+                zero, and a zero sample_rate accepts the stored filter_string without checking its
+                syntax, so a scorer can always be turned off. When online scoring runs custom
+                scorers in job containers, a custom scorer is accepted instead, unless custom
+                scorers are disabled on the server, it has no source code, it is not a single
+                custom scorer (for example, an ensemble that includes one), or it requires
                 expectations.
         """
         if not isinstance(sample_rate, (int, float)):
@@ -3835,13 +3887,10 @@ class SqlAlchemyStore(
             raise MlflowException.invalid_parameter_value(
                 f"sample_rate must be between 0.0 and 1.0, got {sample_rate}"
             )
-        if filter_string:
-            if not isinstance(filter_string, str):
-                raise MlflowException.invalid_parameter_value(
-                    f"filter_string must be a string, got {type(filter_string).__name__}"
-                )
-            # Validate the filter string syntax before storing
-            SearchTraceUtils.parse_search_filter_for_search_traces(filter_string)
+        if filter_string and not isinstance(filter_string, str):
+            raise MlflowException.invalid_parameter_value(
+                f"filter_string must be a string, got {type(filter_string).__name__}"
+            )
 
         # get_experiment opens its own session, so run it before the outer session checks out a
         # connection; nesting them deadlocks a bounded connection pool.
@@ -3855,6 +3904,17 @@ class SqlAlchemyStore(
                     f"Scorer with name '{scorer_name}' not found for experiment {experiment_id}.",
                     RESOURCE_DOES_NOT_EXIST,
                 )
+
+            stored_configs = session.query(SqlOnlineScoringConfig).filter(
+                SqlOnlineScoringConfig.scorer_id == scorer.scorer_id
+            )
+            # A filter stored by an earlier MLflow version may no longer parse. Keeping it while
+            # disabling is allowed so such a scorer can be turned off.
+            keeps_filter_while_disabling = sample_rate == 0 and any(
+                c.filter_string == filter_string for c in stored_configs
+            )
+            if filter_string and not keeps_filter_while_disabling:
+                SearchTraceUtils.parse_search_filter_for_search_traces(filter_string)
 
             # Get the latest scorer version to validate online scoring compatibility
             latest_version = (
@@ -3888,9 +3948,7 @@ class SqlAlchemyStore(
                     self._validate_online_judge(scorer_name, latest_version.serialized_scorer)
 
             # Delete existing online configs for this scorer
-            session.query(SqlOnlineScoringConfig).filter(
-                SqlOnlineScoringConfig.scorer_id == scorer.scorer_id
-            ).delete()
+            stored_configs.delete()
 
             # Create new online config
             config = SqlOnlineScoringConfig(
@@ -5112,6 +5170,14 @@ class SqlAlchemyStore(
         Returns:
             Dictionary with counts of inserted and updated records.
         """
+        for i, record_dict in enumerate(records):
+            record_inputs = record_dict.get("inputs", {})
+            if not isinstance(record_inputs, dict):
+                raise MlflowException.invalid_parameter_value(
+                    f"Invalid 'inputs' type for record at index {i}: expected a dict, but got "
+                    f"{type(record_inputs).__name__}. Wrap the value in a dict keyed by your "
+                    "predict_fn's argument names, e.g. {'messages': [...]}."
+                )
 
         with self.ManagedSessionMaker(read_only=False) as session:
             self._validate_dataset_accessible(session, dataset_id)
@@ -5286,7 +5352,7 @@ class SqlAlchemyStore(
 
         Args:
             dataset_id: The ID of the dataset to update.
-            tags: Dictionary of tags to update.
+            tags: Dictionary of tags to update. Setting a value to None removes the tag.
 
         Raises:
             MlflowException: If the dataset doesn't exist.
@@ -5322,6 +5388,13 @@ class SqlAlchemyStore(
                             value=str(value),
                         )
                         session.add(new_tag)
+                else:
+                    (
+                        session
+                        .query(SqlEvaluationDatasetTag)
+                        .filter_by(dataset_id=dataset_id, key=key)
+                        .delete()
+                    )
 
     #######################################################################################
     # Below are legacy V2 Tracing APIs. DO NOT USE. Use the V3 APIs instead.
@@ -6218,7 +6291,10 @@ class SqlAlchemyStore(
         enable_comment=False,
     ):
         from mlflow.genai.label_schemas.label_schemas import LabelSchema, LabelSchemaType
-        from mlflow.genai.label_schemas.validation import validate_schema_for_create
+        from mlflow.genai.label_schemas.validation import (
+            MAX_LABEL_SCHEMAS_PER_EXPERIMENT,
+            validate_schema_for_create,
+        )
 
         validate_schema_for_create(
             name=name,
@@ -6245,6 +6321,21 @@ class SqlAlchemyStore(
                     f"Label schema with name '{name}' already exists for experiment "
                     f"'{experiment_id}'.",
                     error_code=RESOURCE_ALREADY_EXISTS,
+                )
+            schema_count = (
+                self
+                ._label_schema_query(session)
+                .filter(
+                    SqlLabelSchema.experiment_id == int(experiment_id),
+                    SqlLabelSchema.is_default == sqlalchemy.false(),
+                )
+                .count()
+            )
+            if schema_count >= MAX_LABEL_SCHEMAS_PER_EXPERIMENT:
+                raise MlflowException(
+                    f"An experiment can have at most {MAX_LABEL_SCHEMAS_PER_EXPERIMENT} "
+                    "label schemas besides the default question. Delete one to add another.",
+                    error_code=INVALID_PARAMETER_VALUE,
                 )
 
             schema_id = f"{SqlLabelSchema.LABEL_SCHEMA_ID_PREFIX}{uuid.uuid4().hex}"
@@ -6575,18 +6666,47 @@ class SqlAlchemyStore(
             schemas_by_queue[row.queue_id].append(row.schema_id)
         return schemas_by_queue
 
-    def _hydrate_review_queues(self, session, sql_queues):
+    def _load_item_counts_by_queue(self, session, queue_ids):
+        """Map queue_id -> (total, pending) item counts with one grouped COUNT."""
+        from mlflow.genai.review_queues import ReviewStatus
+
+        counts_by_queue = dict.fromkeys(queue_ids, (0, 0))
+        if not queue_ids:
+            return counts_by_queue
+        is_pending = SqlReviewQueueItem.status == str(ReviewStatus.PENDING)
+        rows = (
+            session
+            .query(
+                SqlReviewQueueItem.queue_id,
+                func.count(),
+                func.sum(case((is_pending, 1), else_=0)),
+            )
+            .filter(SqlReviewQueueItem.queue_id.in_(queue_ids))
+            .group_by(SqlReviewQueueItem.queue_id)
+            .all()
+        )
+        for queue_id, total, pending in rows:
+            # int(): some dialects (e.g. MySQL) return SUM as Decimal.
+            counts_by_queue[queue_id] = (int(total), int(pending))
+        return counts_by_queue
+
+    def _hydrate_review_queues(self, session, sql_queues, *, with_item_counts=False):
         """Convert queue rows to entities, batch-loading their association sets."""
         queue_ids = [q.queue_id for q in sql_queues]
         users_by_queue = self._load_users_by_queue(session, queue_ids)
         schemas_by_queue = self._load_schema_ids_by_queue(session, queue_ids)
-        return [
+        queues = [
             q.to_mlflow_entity(
                 users=users_by_queue[q.queue_id],
                 schema_ids=schemas_by_queue[q.queue_id],
             )
             for q in sql_queues
         ]
+        if with_item_counts:
+            counts_by_queue = self._load_item_counts_by_queue(session, queue_ids)
+            for queue in queues:
+                queue.total_item_count, queue.pending_item_count = counts_by_queue[queue.queue_id]
+        return queues
 
     def _validate_schema_ids_exist(self, session, experiment_id, schema_ids):
         """Raise INVALID_PARAMETER_VALUE if any schema id isn't in the experiment.
@@ -6625,7 +6745,11 @@ class SqlAlchemyStore(
         users=None,
         schema_ids=None,
     ):
-        from mlflow.genai.review_queues.validation import validate_queue_for_create
+        from mlflow.genai.review_queues import ReviewQueueType
+        from mlflow.genai.review_queues.validation import (
+            MAX_CUSTOM_QUEUES_PER_EXPERIMENT,
+            validate_queue_for_create,
+        )
 
         validated = validate_queue_for_create(
             name=name,
@@ -6670,6 +6794,23 @@ class SqlAlchemyStore(
                     "(names are case-insensitive).",
                     error_code=RESOURCE_ALREADY_EXISTS,
                 )
+            if validated.queue_type == ReviewQueueType.CUSTOM:
+                custom_queue_count = (
+                    self
+                    ._review_queue_query(session)
+                    .filter(
+                        SqlReviewQueue.experiment_id == int(experiment_id),
+                        SqlReviewQueue.queue_type == ReviewQueueType.CUSTOM.value,
+                    )
+                    .count()
+                )
+                if custom_queue_count >= MAX_CUSTOM_QUEUES_PER_EXPERIMENT:
+                    raise MlflowException(
+                        f"Experiment '{experiment_id}' has reached the maximum of "
+                        f"{MAX_CUSTOM_QUEUES_PER_EXPERIMENT} custom review queues. "
+                        "Delete a queue to create another.",
+                        error_code=INVALID_PARAMETER_VALUE,
+                    )
             try:
                 # SAVEPOINT around the add+flush so an IntegrityError rolls back
                 # just this insert (not the whole transaction) and leaves the
@@ -6750,7 +6891,10 @@ class SqlAlchemyStore(
                 raise
             # Lost the create race (or the queue already existed): return the
             # single existing user queue, keeping the call idempotent.
-            existing = self.get_review_queue_by_name(experiment_id, name=name)
+            # Like create's response, leave the item counts unset.
+            existing = self.get_review_queue_by_name(
+                experiment_id, name=name, with_item_counts=False
+            )
             if ReviewQueueType(existing.queue_type) != ReviewQueueType.USER:
                 # A custom queue squatting on this user's name — don't hand it
                 # back as if it were the user's personal queue.
@@ -6761,12 +6905,14 @@ class SqlAlchemyStore(
                 ) from e
             return existing
 
-    def get_review_queue(self, queue_id):
+    def get_review_queue(self, queue_id, *, with_item_counts=True):
         with self.ManagedSessionMaker() as session:
             sql_queue = self._get_sql_review_queue(session, queue_id)
-            return self._hydrate_review_queues(session, [sql_queue])[0]
+            return self._hydrate_review_queues(
+                session, [sql_queue], with_item_counts=with_item_counts
+            )[0]
 
-    def get_review_queue_by_name(self, experiment_id, *, name):
+    def get_review_queue_by_name(self, experiment_id, *, name, with_item_counts=True):
         with self.ManagedSessionMaker() as session:
             self._validate_experiment_exists(session, experiment_id)
             sql_queue = (
@@ -6784,7 +6930,9 @@ class SqlAlchemyStore(
                     f"Review queue with name '{name}' not found for experiment '{experiment_id}'.",
                     error_code=RESOURCE_DOES_NOT_EXIST,
                 )
-            return self._hydrate_review_queues(session, [sql_queue])[0]
+            return self._hydrate_review_queues(
+                session, [sql_queue], with_item_counts=with_item_counts
+            )[0]
 
     def list_review_queues(
         self, experiment_id, *, user=None, item_id=None, max_results=None, page_token=None
@@ -6833,7 +6981,9 @@ class SqlAlchemyStore(
             if len(results) > max_results:
                 results = results[:max_results]
                 next_token = SearchUtils.create_page_token(offset + max_results)
-            return PagedList(self._hydrate_review_queues(session, results), next_token)
+            return PagedList(
+                self._hydrate_review_queues(session, results, with_item_counts=True), next_token
+            )
 
     def update_review_queue(
         self, queue_id, *, users=None, schema_ids=None, name=None, new_owner=None
@@ -6964,12 +7114,20 @@ class SqlAlchemyStore(
     def add_items_to_review_queue(self, queue_id, *, item_ids, item_type="trace"):
         from mlflow.genai.review_queues import ReviewStatus
         from mlflow.genai.review_queues.validation import (
+            MAX_ITEM_IDS_PER_ADD_REQUEST,
+            MAX_ITEMS_PER_QUEUE,
             coerce_item_type,
             validate_item_ids_for_attach,
         )
 
         coerced_item_type = coerce_item_type(item_type)
         normalized_item_ids = validate_item_ids_for_attach(item_ids)
+        if len(normalized_item_ids) > MAX_ITEM_IDS_PER_ADD_REQUEST:
+            raise MlflowException(
+                f"A request can add at most {MAX_ITEM_IDS_PER_ADD_REQUEST} items to a review "
+                f"queue; got {len(normalized_item_ids)}. Send fewer items per request.",
+                error_code=INVALID_PARAMETER_VALUE,
+            )
 
         with self.ManagedSessionMaker(read_only=False) as session:
             sql_queue = self._get_sql_review_queue(session, queue_id, for_update=True)
@@ -6984,6 +7142,20 @@ class SqlAlchemyStore(
                 )
                 .all()
             }
+            # Re-adding items already in the queue is idempotent, so only new ids count.
+            if new_count := len(normalized_item_ids) - len(existing_item_ids):
+                current_count = (
+                    session
+                    .query(func.count(SqlReviewQueueItem.item_id))
+                    .filter(SqlReviewQueueItem.queue_id == sql_queue.queue_id)
+                    .scalar()
+                )
+                if current_count + new_count > MAX_ITEMS_PER_QUEUE:
+                    raise MlflowException(
+                        f"Review queue '{sql_queue.queue_id}' has {current_count} of at most "
+                        f"{MAX_ITEMS_PER_QUEUE} items; cannot add {new_count} more.",
+                        error_code=INVALID_PARAMETER_VALUE,
+                    )
 
             now_ms = get_current_time_millis()
             for item_id in normalized_item_ids:
@@ -7052,14 +7224,31 @@ class SqlAlchemyStore(
         return items
 
     def set_review_queue_item_assignees(self, queue_id, *, item_id, assignees):
+        from mlflow.genai.review_queues.validation import normalize_item_id
+
+        return self._modify_review_queue_item_assignees(
+            queue_id, [normalize_item_id(item_id)], assignees, "replace"
+        )[0]
+
+    def modify_review_queue_item_assignees(self, queue_id, *, item_ids, assignees, operation):
+        from mlflow.genai.review_queues.validation import validate_item_ids_for_attach
+
+        if operation not in ("add", "remove"):
+            raise MlflowException.invalid_parameter_value(
+                "Assignment operation must be add or remove."
+            )
+        item_ids = validate_item_ids_for_attach(item_ids)
+        if len(item_ids) > 100:
+            raise MlflowException.invalid_parameter_value("Select at most 100 items.")
+        return self._modify_review_queue_item_assignees(queue_id, item_ids, assignees, operation)
+
+    def _modify_review_queue_item_assignees(self, queue_id, item_ids, assignees, operation):
         from mlflow.genai.review_queues import ReviewQueueType
-        from mlflow.genai.review_queues.validation import normalize_item_id, normalize_users
+        from mlflow.genai.review_queues.validation import normalize_users
 
-        item_id = normalize_item_id(item_id)
-        assignees = sorted(normalize_users(assignees))
-        if len(assignees) > 5:
+        reviewers = set(normalize_users(assignees))
+        if operation != "remove" and len(reviewers) > 5:
             raise MlflowException.invalid_parameter_value("An item can have at most 5 assignees.")
-
         with self.ManagedSessionMaker(read_only=False) as session:
             queue = self._get_sql_review_queue(session, queue_id, for_update=True)
             if queue.queue_type != ReviewQueueType.CUSTOM.value:
@@ -7068,34 +7257,189 @@ class SqlAlchemyStore(
                 )
             queue_id = queue.queue_id
             members = self._load_users_by_queue(session, [queue_id])[queue_id]
-            if nonmembers := sorted(set(assignees).difference(members)):
+            if nonmembers := sorted(reviewers.difference(members)):
                 raise MlflowException.invalid_parameter_value(
                     f"Assignees must belong to the review queue: {nonmembers}."
                 )
-            row = (
+            rows = (
                 session
                 .query(SqlReviewQueueItem)
-                .filter_by(queue_id=queue_id, item_id=item_id)
+                .filter(
+                    SqlReviewQueueItem.queue_id == queue_id,
+                    SqlReviewQueueItem.item_id.in_(item_ids),
+                )
                 .with_hint(SqlReviewQueueItem, "WITH (UPDLOCK, ROWLOCK)", dialect_name="mssql")
                 .with_for_update()
-                .one_or_none()
+                .all()
             )
-            if row is None:
+            by_id = {
+                item.item_id: item
+                for item in self._hydrate_review_queue_items(session, queue_id, rows)
+            }
+            if missing := [item_id for item_id in item_ids if item_id not in by_id]:
                 raise MlflowException(
-                    f"Item '{item_id}' is not attached to review queue '{queue_id}'.",
+                    f"Items are not attached to review queue '{queue_id}': {missing}.",
                     error_code=RESOURCE_DOES_NOT_EXIST,
                 )
-            item_id = row.item_id
-            session.query(SqlReviewQueueItemAssignee).filter_by(
-                queue_id=queue_id, item_id=item_id
-            ).delete(synchronize_session=False)
-            session.add_all(
-                SqlReviewQueueItemAssignee(queue_id=queue_id, item_id=item_id, user_id=user)
-                for user in assignees
+
+            result = [by_id[item_id] for item_id in item_ids]
+            removed_users = set()
+            for item in result:
+                before = set(item.assignees)
+                if operation == "add":
+                    after = before | reviewers
+                elif operation == "remove":
+                    after = before - reviewers
+                else:
+                    after = reviewers
+                if len(after) > 5:
+                    raise MlflowException.invalid_parameter_value(
+                        "An item can have at most 5 assignees."
+                    )
+
+                removed_users.update(before - after)
+                session.add_all(
+                    SqlReviewQueueItemAssignee(
+                        queue_id=queue_id, item_id=item.item_id, user_id=user
+                    )
+                    for user in after - before
+                )
+                item.assignees = sorted(after)
+
+            # Bulk removal targets the same reviewers on every item. Replacement edits one item.
+            if removed_users:
+                session.query(SqlReviewQueueItemAssignee).filter(
+                    SqlReviewQueueItemAssignee.queue_id == queue_id,
+                    SqlReviewQueueItemAssignee.item_id.in_(item_ids),
+                    SqlReviewQueueItemAssignee.user_id.in_(removed_users),
+                ).delete(synchronize_session=False)
+            return result
+
+    def auto_assign_review_queue_items(
+        self,
+        queue_id,
+        *,
+        strategy,
+        assignees_per_item,
+        candidates=None,
+        item_ids=None,
+        validate_only=False,
+        expected_assignments=None,
+    ):
+        from mlflow.genai.review_queues import ReviewQueueType, ReviewStatus
+        from mlflow.genai.review_queues.validation import (
+            normalize_users,
+            validate_item_ids_for_attach,
+        )
+
+        if strategy not in ("round_robin", "least_assigned"):
+            raise MlflowException.invalid_parameter_value(
+                "Unknown review queue assignment strategy."
             )
-            item = row.to_mlflow_entity()
-            item.assignees = assignees
-            return item
+        if (
+            isinstance(assignees_per_item, bool)
+            or not isinstance(assignees_per_item, int)
+            or not 1 <= assignees_per_item <= 5
+        ):
+            raise MlflowException.invalid_parameter_value("Assignees per item must be from 1 to 5.")
+        if item_ids is not None:
+            item_ids = validate_item_ids_for_attach(item_ids)
+            if len(item_ids) > 100:
+                raise MlflowException.invalid_parameter_value("Select at most 100 items.")
+
+        with self.ManagedSessionMaker(read_only=validate_only) as session:
+            queue = self._get_sql_review_queue(session, queue_id, for_update=not validate_only)
+            if queue.queue_type != ReviewQueueType.CUSTOM.value:
+                raise MlflowException.invalid_parameter_value(
+                    "Only custom review queues can auto-assign."
+                )
+            queue_id = queue.queue_id
+            members = self._load_users_by_queue(session, [queue_id])[queue_id]
+            candidates = members if candidates is None else normalize_users(candidates)
+            if expected_assignments is None and set(candidates).difference(members):
+                raise MlflowException.invalid_parameter_value(
+                    "Candidates must belong to the review queue."
+                )
+            if len(candidates) < assignees_per_item:
+                raise MlflowException.invalid_parameter_value(
+                    "There are too few eligible reviewers."
+                )
+            candidates = sorted(set(candidates).intersection(members))
+
+            item = SqlReviewQueueItem
+            assignee = SqlReviewQueueItemAssignee
+            pending = str(ReviewStatus.PENDING)
+            in_queue = session.query(item).filter(item.queue_id == queue_id)
+            if item_ids is not None:
+                rows = in_queue.filter(item.item_id.in_(item_ids)).all()
+                by_id = {row.item_id: row for row in rows}
+                missing = [item_id for item_id in item_ids if item_id not in by_id]
+                if missing and expected_assignments is None:
+                    raise MlflowException(
+                        f"Items are not attached to this review queue: {missing}.",
+                        error_code=RESOURCE_DOES_NOT_EXIST,
+                    )
+                items = [
+                    row
+                    for row in self._hydrate_review_queue_items(
+                        session,
+                        queue_id,
+                        [by_id[item_id] for item_id in item_ids if item_id in by_id],
+                    )
+                    if row.status == ReviewStatus.PENDING and not row.assignees
+                ]
+            else:
+                has_assignee = exists().where(
+                    assignee.queue_id == item.queue_id, assignee.item_id == item.item_id
+                )
+                items = [
+                    row.to_mlflow_entity()
+                    for row in in_queue.filter(item.status == pending, ~has_assignee).order_by(
+                        item.creation_time_ms.desc(), item.item_id
+                    )
+                ]
+
+            load = dict(
+                session
+                .query(assignee.user_id, func.count())
+                .join(
+                    item, and_(item.queue_id == assignee.queue_id, item.item_id == assignee.item_id)
+                )
+                .filter(assignee.queue_id == queue_id, item.status == pending)
+                .group_by(assignee.user_id)
+                .all()
+            )
+            if len(candidates) < assignees_per_item:
+                items = []
+            ordered = sorted(candidates, key=lambda user: (load.get(user, 0), user))
+            for index, target in enumerate(items):
+                if strategy == "round_robin":
+                    start = (index * assignees_per_item) % len(ordered)
+                    picked = (ordered + ordered)[start : start + assignees_per_item]
+                else:
+                    picked = sorted(candidates, key=lambda user: (load.get(user, 0), user))[
+                        :assignees_per_item
+                    ]
+                    for user in picked:
+                        load[user] = load.get(user, 0) + 1
+                target.assignees = sorted(picked)
+            if expected_assignments is not None:
+                plan = [
+                    {"item_id": target.item_id, "assignees": target.assignees} for target in items
+                ]
+                if expected_assignments != plan:
+                    raise MlflowException(
+                        "The queue changed. Review the updated assignments before applying.",
+                        error_code=ABORTED,
+                        items=plan,
+                    )
+            if not validate_only:
+                session.add_all(
+                    assignee(queue_id=queue_id, item_id=target.item_id, user_id=user)
+                    for target in items
+                    for user in target.assignees
+                )
+            return items
 
     def remove_items_from_review_queue(self, queue_id, *, item_ids):
         from mlflow.genai.review_queues.validation import validate_item_ids_for_attach
@@ -7181,9 +7525,7 @@ class SqlAlchemyStore(
             )
 
         with self.ManagedSessionMaker(read_only=False) as session:
-            sql_queue = self._get_sql_review_queue(
-                session, queue_id, for_update=reviewer is not None
-            )
+            sql_queue = self._get_sql_review_queue(session, queue_id, for_update=True)
             row = (
                 session
                 .query(SqlReviewQueueItem)
@@ -7299,9 +7641,9 @@ def _get_logged_model_metric_datasets_filter(
     dataset_filters = []
     for dataset in datasets:
         dataset_filter = SqlLoggedModelMetric.dataset_name == dataset["dataset_name"]
-        if "dataset_digest" in dataset:
+        if (dataset_digest := dataset.get("dataset_digest")) is not None:
             dataset_filter = dataset_filter & (
-                SqlLoggedModelMetric.dataset_digest == dataset["dataset_digest"]
+                SqlLoggedModelMetric.dataset_digest == dataset_digest
             )
         dataset_filters.append(dataset_filter)
     return sqlalchemy.or_(*dataset_filters)
@@ -7831,9 +8173,3 @@ def _get_search_datasets_order_by_clauses(order_by):
         order_by_clauses.append((SqlEvaluationDataset.dataset_id, False))
 
     return [col.asc() if ascending else col.desc() for col, ascending in order_by_clauses]
-
-
-# Maximum number of attempts to create trace_info rows in log_spans() Phase 2.
-# Each IntegrityError means start_trace() raced ahead of us; we roll back and
-# re-fetch before retrying. 10 attempts reduces span drops in high-concurrency
-# scenarios without significant backend load increase (log_spans runs async).

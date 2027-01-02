@@ -1,5 +1,5 @@
 import { describe, jest, it, expect, beforeEach, afterEach } from '@jest/globals';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import React from 'react';
 
 import { DesignSystemEventProvider, DesignSystemProvider } from '@databricks/design-system';
@@ -9,6 +9,12 @@ import { FocusedReview } from './FocusedReview';
 import type { LabelSchema } from '../../components/label-schemas';
 import type { ReviewQueueItem } from './types';
 import Utils from '../../../common/utils/Utils';
+import { shouldEnableReviewQueueManagedParity } from '../../../common/utils/FeatureUtils';
+
+jest.mock('../../../common/utils/FeatureUtils', () => ({
+  ...jest.requireActual<typeof import('../../../common/utils/FeatureUtils')>('../../../common/utils/FeatureUtils'),
+  shouldEnableReviewQueueManagedParity: jest.fn(() => false),
+}));
 
 const FEEDBACK_SUBMITTED_COMPONENT_ID = 'mlflow.experiment-review-queue.focused-review.feedback-submitted';
 
@@ -60,6 +66,15 @@ const multiSelectSchema = (schemaId: string, name: string, options: string[]): L
   enable_comment: false,
 });
 
+const questionSchema = (name: string, input: LabelSchema['input']): LabelSchema => ({
+  schema_id: `s-${name}`,
+  experiment_id: 'exp-1',
+  name,
+  type: 'FEEDBACK',
+  input,
+  enable_comment: false,
+});
+
 const pendingItem: ReviewQueueItem = {
   queue_id: 'rq-1',
   item_type: 'TRACE',
@@ -74,6 +89,7 @@ const renderFocused = (
   onSetStatus: (status: string) => Promise<void>,
   opts: {
     canReview?: boolean;
+    isAvailableForReview?: (item: ReviewQueueItem) => boolean;
     item?: ReviewQueueItem;
     items?: ReviewQueueItem[];
     onSelect?: () => void;
@@ -94,6 +110,7 @@ const renderFocused = (
             completedBy="tester"
             isSettingStatus={false}
             canReview={opts.canReview ?? true}
+            isAvailableForReview={opts.isAvailableForReview}
             onBack={opts.onBack ?? jest.fn()}
             onSelect={opts.onSelect ?? jest.fn()}
             onSetStatus={onSetStatus}
@@ -139,18 +156,87 @@ describe('FocusedReview single Pass/Fail auto-submit', () => {
     let finishStatusWrite!: () => void;
     const onSetStatus = jest.fn((_status: string) => new Promise<void>((resolve) => (finishStatusWrite = resolve)));
     const resolveNextPendingItem = jest.fn(async (_candidates: ReviewQueueItem[]) => ({}));
-    const nextItem = { ...pendingItem, item_id: 'tr-2' };
+    const assignedElsewhere = { ...pendingItem, item_id: 'tr-2', assignees: ['other'] };
+    const nextItem = { ...pendingItem, item_id: 'tr-3' };
+    const onSelect = jest.fn();
     renderFocused([passFailSchema()], onSetStatus, {
-      items: [pendingItem, nextItem],
+      items: [pendingItem, assignedElsewhere, nextItem],
+      isAvailableForReview: (item) => !item.assignees?.length,
       resolveNextPendingItem,
+      onSelect,
     });
 
+    fireEvent.click(screen.getByRole('button', { name: 'Next trace' }));
+    expect(onSelect).toHaveBeenLastCalledWith('tr-2');
+    fireEvent.click(screen.getByRole('button', { name: 'Next unreviewed' }));
+    expect(onSelect).toHaveBeenLastCalledWith('tr-3');
     fireEvent.click(screen.getByText('Pass'));
 
     await waitFor(() => expect(onSetStatus).toHaveBeenCalledWith('COMPLETE'));
     expect(resolveNextPendingItem).not.toHaveBeenCalled();
     finishStatusWrite();
     await waitFor(() => expect(resolveNextPendingItem).toHaveBeenCalledWith([nextItem]));
+  });
+
+  it('allows only one Submit while checking the next trace', async () => {
+    const next = { ...pendingItem, item_id: 'next' };
+    let finishRefetch!: (result: { nextItemKey: string }) => void;
+    const resolveNextPendingItem = jest.fn(
+      () => new Promise<{ nextItemKey: string }>((resolve) => (finishRefetch = resolve)),
+    );
+    const onSetStatus = jest.fn(async () => {});
+    const onSelect = jest.fn();
+    renderFocused([passFailSchema('s1', 'Looks good?', true)], onSetStatus, {
+      items: [pendingItem, next],
+      resolveNextPendingItem,
+      onSelect,
+    });
+
+    fireEvent.click(screen.getByText('Pass'));
+    const submit = screen.getByRole('button', { name: 'Submit' });
+    fireEvent.click(submit);
+    await waitFor(() => expect(resolveNextPendingItem).toHaveBeenCalledTimes(1));
+
+    expect(submit).toBeDisabled();
+    fireEvent.click(submit);
+    await act(async () => finishRefetch({ nextItemKey: next.item_id }));
+    expect(mockCreateAssessment).toHaveBeenCalledTimes(1);
+    expect(onSetStatus).toHaveBeenCalledTimes(1);
+    expect(resolveNextPendingItem).toHaveBeenCalledTimes(1);
+    expect(onSelect.mock.calls).toEqual([[next.item_id]]);
+  });
+
+  it.each(['Exit review', 'Previous trace'])('honors %s while the queue is refreshing after submit', async (action) => {
+    const previous = { ...pendingItem, item_id: 'previous', status: 'COMPLETE' as const };
+    const next = { ...pendingItem, item_id: 'next' };
+    let finishRefetch!: (result: { nextItemKey: string }) => void;
+    const resolveNextPendingItem = jest.fn(
+      (_candidates: ReviewQueueItem[]) =>
+        new Promise<{ nextItemKey: string }>((resolve) => {
+          finishRefetch = resolve;
+        }),
+    );
+    const onSelect = jest.fn();
+    const onBack = jest.fn();
+    renderFocused([passFailSchema()], async () => {}, {
+      items: [previous, pendingItem, next],
+      resolveNextPendingItem,
+      onSelect,
+      onBack,
+    });
+
+    fireEvent.click(screen.getByText('Pass'));
+    await waitFor(() => expect(resolveNextPendingItem).toHaveBeenCalledWith([next]));
+    fireEvent.click(screen.getByRole('button', { name: action }));
+    await act(async () => finishRefetch({ nextItemKey: next.item_id }));
+
+    if (action === 'Exit review') {
+      expect(onBack).toHaveBeenCalledTimes(1);
+      expect(onSelect).not.toHaveBeenCalled();
+    } else {
+      expect(onSelect.mock.calls).toEqual([[previous.item_id]]);
+      expect(onBack).not.toHaveBeenCalled();
+    }
   });
 
   it('keeps the Submit button and does not auto-submit with more than one question', () => {
@@ -532,5 +618,184 @@ describe('FocusedReview blocks saving a cleared prior answer', () => {
 
     expect(saveButton()).toBeDisabled();
     expect(screen.getByTestId(hintTestId)).toBeInTheDocument();
+  });
+});
+
+describe('FocusedReview with review queue managed parity on', () => {
+  const onSetStatus = jest.fn((_status: string) => Promise.resolve());
+  const submitButton = () => screen.getByText('Submit').closest('button');
+  const scoreSchema = questionSchema('Score', { numeric: { min_value: 1, max_value: 5 } });
+
+  beforeEach(() => {
+    jest.mocked(shouldEnableReviewQueueManagedParity).mockReturnValue(true);
+    mockCreateAssessment.mockReset();
+    mockCreateAssessment.mockImplementation(() => Promise.resolve());
+  });
+  afterEach(() => {
+    jest.mocked(shouldEnableReviewQueueManagedParity).mockReturnValue(false);
+    mockPriorAnswersResult = { priorAnswers: [], isLoading: false, isFetching: false };
+  });
+
+  it('blocks Submit while a numeric answer is out of range, then submits the fixed answer', async () => {
+    renderFocused([scoreSchema], onSetStatus);
+
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '7' } });
+    expect(screen.getByText('Must be at most 5.')).toBeInTheDocument();
+    expect(submitButton()).toBeDisabled();
+
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '0' } });
+    expect(screen.getByText('Must be at least 1.')).toBeInTheDocument();
+    expect(submitButton()).toBeDisabled();
+
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '3' } });
+    expect(screen.queryByText(/^Must be at/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Submit'));
+    await waitFor(() => expect(onSetStatus).toHaveBeenCalledWith('COMPLETE'));
+    expect(mockCreateAssessment).toHaveBeenCalledTimes(1);
+    expect(mockCreateAssessment).toHaveBeenCalledWith(expect.objectContaining({ name: 'Score', value: 3 }));
+  });
+
+  it('flags a text answer longer than max_length and keeps Submit disabled', () => {
+    mockPriorAnswersResult = {
+      priorAnswers: [{ name: 'Summary', kind: 'feedback', value: 'x'.repeat(11), valid: true }],
+      isLoading: false,
+      isFetching: false,
+    };
+    renderFocused([questionSchema('Summary', { text: { max_length: 10 } })], onSetStatus);
+
+    expect(screen.getByText('Must be at most 10 characters.')).toBeInTheDocument();
+    expect(submitButton()).toBeDisabled();
+  });
+
+  it('hides validation errors on a declined trace, whose answers cannot be edited', () => {
+    mockPriorAnswersResult = {
+      priorAnswers: [{ name: 'Score', kind: 'feedback', value: 7, valid: true }],
+      isLoading: false,
+      isFetching: false,
+    };
+    renderFocused([scoreSchema], onSetStatus, { item: declinedItem });
+
+    expect(screen.getByRole('spinbutton')).toBeDisabled();
+    expect(screen.queryByText('Must be at most 5.')).not.toBeInTheDocument();
+  });
+
+  it('hides validation errors when the reviewer cannot review the trace', () => {
+    mockPriorAnswersResult = {
+      priorAnswers: [{ name: 'Score', kind: 'feedback', value: 7, valid: true }],
+      isLoading: false,
+      isFetching: false,
+    };
+    renderFocused([scoreSchema], onSetStatus, { canReview: false });
+
+    expect(screen.queryByText('Must be at most 5.')).not.toBeInTheDocument();
+    expect(submitButton()).toBeDisabled();
+  });
+
+  it('blocks Save changes on a completed trace while a prior answer is out of range', () => {
+    mockPriorAnswersResult = {
+      priorAnswers: [{ name: 'Score', kind: 'feedback', value: 7, valid: true, assessmentId: 'a-prior' }],
+      isLoading: false,
+      isFetching: false,
+    };
+    renderFocused([scoreSchema, passFailSchema('s2', 'Also good?')], onSetStatus, { item: completeItem });
+    const saveButton = () => screen.getByText('Save changes').closest('button');
+
+    fireEvent.click(screen.getByText('Pass'));
+    expect(screen.getByText('Must be at most 5.')).toBeInTheDocument();
+    expect(saveButton()).toBeDisabled();
+
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '3' } });
+    expect(screen.queryByText('Must be at most 5.')).not.toBeInTheDocument();
+    expect(saveButton()).not.toBeDisabled();
+  });
+
+  it('keeps a single Pass/Fail with a non-boolean prior answer from submitting until the reviewer picks', async () => {
+    mockPriorAnswersResult = {
+      priorAnswers: [{ name: 'Looks good?', kind: 'feedback', value: 'yes', valid: true }],
+      isLoading: false,
+      isFetching: false,
+    };
+    renderFocused([passFailSchema()], onSetStatus);
+
+    expect(screen.getByText('Enter a valid answer.')).toBeInTheDocument();
+    expect(submitButton()).toBeDisabled();
+    expect(mockCreateAssessment).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText('Fail'));
+    await waitFor(() => expect(onSetStatus).toHaveBeenCalledWith('COMPLETE'));
+    expect(mockCreateAssessment).toHaveBeenCalledWith(expect.objectContaining({ name: 'Looks good?', value: false }));
+  });
+
+  it('flags a numeric answer that overflows to Infinity', () => {
+    renderFocused([numericSchema('s1', 'Count')], onSetStatus);
+
+    // jsdom sanitizes a number input's value to '' when it overflows, but browsers keep '1e400'.
+    const spinbutton = screen.getByRole('spinbutton');
+    Object.defineProperty(spinbutton, 'value', { configurable: true, get: () => '1e400', set: () => {} });
+    fireEvent.change(spinbutton);
+    expect(screen.getByText('Enter a valid answer.')).toBeInTheDocument();
+    expect(submitButton()).toBeDisabled();
+  });
+
+  it('flags a categorical answer that is not a listed option and keeps Submit disabled', () => {
+    mockPriorAnswersResult = {
+      priorAnswers: [{ name: 'Tone', kind: 'feedback', value: 'medium', valid: true }],
+      isLoading: false,
+      isFetching: false,
+    };
+    renderFocused([questionSchema('Tone', { categorical: { options: ['low', 'high'] } })], onSetStatus);
+
+    expect(screen.getByText('Select a valid option.')).toBeInTheDocument();
+    expect(submitButton()).toBeDisabled();
+  });
+
+  it('drops a removed multi-select option once the reviewer edits the answer, then submits', async () => {
+    mockPriorAnswersResult = {
+      priorAnswers: [{ name: 'Tags', kind: 'feedback', value: ['medium'], valid: true }],
+      isLoading: false,
+      isFetching: false,
+    };
+    renderFocused([multiSelectSchema('s1', 'Tags', ['low', 'high'])], onSetStatus);
+
+    expect(screen.getByText('Select a valid option.')).toBeInTheDocument();
+    expect(submitButton()).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('combobox'));
+    fireEvent.click(within(screen.getByRole('listbox')).getByText('low'));
+
+    expect(screen.queryByText('Select a valid option.')).not.toBeInTheDocument();
+    expect(submitButton()).not.toBeDisabled();
+    fireEvent.click(screen.getByText('Submit'));
+    await waitFor(() => expect(onSetStatus).toHaveBeenCalledWith('COMPLETE'));
+    expect(mockCreateAssessment).toHaveBeenCalledWith(expect.objectContaining({ name: 'Tags', value: ['low'] }));
+  });
+
+  it('replaces Exit review with a Close review button that leaves the review', () => {
+    const onBack = jest.fn();
+    renderFocused([passFailSchema()], onSetStatus, { onBack });
+
+    expect(screen.queryByRole('button', { name: 'Exit review' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close review' }));
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the empty state when the queue has no questions', () => {
+    renderFocused([], onSetStatus);
+    expect(screen.getByText('No questions configured for this queue.')).toBeInTheDocument();
+  });
+});
+
+describe('FocusedReview with review queue managed parity off', () => {
+  it('neither validates answers nor shows Close review', () => {
+    renderFocused(
+      [questionSchema('Score', { numeric: { min_value: 1, max_value: 5 } })],
+      jest.fn((_status: string) => Promise.resolve()),
+    );
+
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '7' } });
+    expect(screen.queryByText('Must be at most 5.')).not.toBeInTheDocument();
+    expect(screen.getByText('Submit').closest('button')).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Exit review' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Close review' })).not.toBeInTheDocument();
   });
 });

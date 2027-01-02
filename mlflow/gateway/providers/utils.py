@@ -1,13 +1,23 @@
+import asyncio
 import re
+import threading
 import time
-from contextlib import asynccontextmanager
+from collections.abc import Callable
+from contextlib import asynccontextmanager, suppress
 from contextvars import ContextVar
-from typing import Any, AsyncGenerator
+from typing import Any, AsyncGenerator, TypeVar
 from urllib.parse import unquote, urlparse, urlunparse
+
+import anyio
 
 from mlflow.environment_variables import MLFLOW_GATEWAY_ROUTE_TIMEOUT_SECONDS
 from mlflow.gateway.constants import MLFLOW_GATEWAY_AUTH_HEADER
+from mlflow.tracking.request_auth.assistant_delegation_request_auth_provider import (
+    ASSISTANT_DELEGATION_HEADER,
+)
 from mlflow.utils.uri import append_to_uri_path
+
+_T = TypeVar("_T")
 
 # data:<mime>;base64,<payload> — the only image_url form the judge image tool emits.
 _DATA_URL_RE = re.compile(r"^data:(?P<mime>[^;]+);base64,(?P<data>.*)$", re.DOTALL)
@@ -28,6 +38,8 @@ _STRIPPED_HEADERS = frozenset({
     "accept-encoding",
     "content-encoding",
     MLFLOW_GATEWAY_AUTH_HEADER.lower(),
+    ASSISTANT_DELEGATION_HEADER.lower(),
+    "cookie",
 })
 
 # Accumulates the total time (ms) spent waiting for provider HTTP responses in the current
@@ -38,6 +50,51 @@ provider_call_duration_ms: ContextVar[float] = ContextVar("provider_call_duratio
 # Request gzip/deflate only so upstream never sends Brotli; aiohttp fails to decode
 # Content-Encoding: br without the optional brotli package.
 SUPPORTED_ACCEPT_ENCODING = "gzip, deflate, identity"
+
+
+async def run_tracked_call_in_thread(
+    call: Callable[[], _T],
+    *,
+    on_cancel: Callable[[_T | None], None] | None = None,
+    limiter: anyio.CapacityLimiter | None = None,
+) -> _T:
+    """Skip queued calls on cancellation, but let running calls finish recording usage.
+
+    The call runs in asyncio's default thread pool, or in an AnyIO worker thread when
+    ``limiter`` is given.
+    """
+    lock = threading.Lock()
+    started = False
+    cancelled = False
+
+    def run():
+        nonlocal started
+        # The executor may have dequeued this job before cancellation reaches the worker.
+        with lock:
+            if cancelled:
+                raise asyncio.CancelledError
+            started = True
+        return call()
+
+    if limiter is None:
+        task = asyncio.create_task(asyncio.to_thread(run))
+    else:
+        task = asyncio.create_task(anyio.to_thread.run_sync(run, limiter=limiter))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        with lock:
+            cancelled = True
+        result = None
+        if started:
+            # A late worker failure must not replace cancellation or trigger a fallback.
+            with suppress(Exception):
+                result = await task
+        else:
+            task.cancel()
+        if on_cancel is not None:
+            on_cancel(result)
+        raise
 
 
 @asynccontextmanager
@@ -67,8 +124,9 @@ async def _aiohttp_post(
     # aiohttp may send both and upstream can respond with Brotli, which is not supported.
     # Also drop Content-Encoding, which describes the body the client sent, not the JSON
     # re-serialized below (e.g. a zstd-encoded request body is decompressed before it gets
-    # here). And drop X-MLflow-Authorization (MLflow's own RBAC credential on gateway routes)
-    # so it is never forwarded to the upstream provider. This is the single egress choke
+    # here). And drop the caller's MLflow credentials (X-MLflow-Authorization, the Assistant
+    # delegation token, and any session cookie of the auth app) so they are never forwarded to
+    # the upstream provider. This is the single egress choke
     # point all proxy/passthrough paths funnel through, so SSRF protection lives here too:
     # the upstream host may come from a user-supplied secret `api_base`, so the connection
     # target is checked at connect time (see mlflow.gateway.ssrf) and redirects are never
@@ -285,6 +343,18 @@ def validate_proxy_path(path: str) -> None:
             status_code=400,
             detail=f"Invalid proxy path {path!r}: '.' and '..' segments are not allowed.",
         )
+
+
+def decode_proxy_path(path: str) -> str:
+    """Decode a raw proxy path and drop its query and fragment.
+
+    yarl drops tab, CR and LF characters and decodes the path when it builds the request URL, so
+    checks on the raw path miss what they hide (e.g. a dot segment in ".\\t." or "..#x", or the
+    model in "gemini%2D2.5-pro"). The characters are dropped before decoding too, as URL parsing
+    drops them first (e.g. ".%2\\tE" becomes ".%2E" and then "..").
+    """
+    path_only = re.sub(r"[\t\r\n]", "", re.split(r"[?#]", path, maxsplit=1)[0])
+    return re.sub(r"[\t\r\n]", "", unquote(path_only))
 
 
 async def send_proxy_request(

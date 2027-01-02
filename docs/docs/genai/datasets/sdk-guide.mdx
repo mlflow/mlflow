@@ -103,6 +103,10 @@ traces = mlflow.search_traces(
 dataset.merge_records(traces)
 ```
 
+:::note
+If a trace's input is a message list from the OpenTelemetry `gen_ai.input.messages` attribute, MLflow stores it as `{"messages": [...]}`. Your `predict_fn` should accept a `messages` argument.
+:::
+
     </TabItem>
     <TabItem value="from-dataframe" label="From DataFrame">
 

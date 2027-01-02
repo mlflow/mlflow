@@ -1,5 +1,5 @@
 ---
-last_proven: "35bebb671faf11722f22f5c505189965223c8f26"
+last_proven: "1e66af475dc4723915d1e564b92bb400bea060b6"
 paths:
   - mlflow/server/js/src/experiment-tracking/pages/experiment-settings
   - mlflow/server/js/src/experiment-tracking/sdk/MlflowService.ts

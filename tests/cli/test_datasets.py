@@ -156,6 +156,38 @@ def test_list_datasets_with_max_results(runner: CliRunner, experiment: str, data
     assert len(output_lines) == 1
 
 
+@pytest.mark.parametrize("output", ["table", "json"])
+def test_list_datasets_next_page_token_round_trip(
+    runner: CliRunner, experiment: str, dataset_a, dataset_b, output: str
+):
+    args = [
+        "list",
+        "--experiment-id",
+        experiment,
+        "--max-results",
+        "1",
+        "--order-by",
+        "name ASC",
+        "--output",
+        output,
+    ]
+    first_page = runner.invoke(commands, args)
+
+    assert first_page.exit_code == 0
+    assert "dataset_a" in first_page.output
+    assert "dataset_b" not in first_page.output
+    if output == "json":
+        token = json.loads(first_page.output)["next_page_token"]
+    else:
+        token = first_page.output.split("Next page token: ")[1].strip()
+
+    second_page = runner.invoke(commands, [*args, "--page-token", token])
+
+    assert second_page.exit_code == 0
+    assert "dataset_a" not in second_page.output
+    assert "dataset_b" in second_page.output
+
+
 def test_list_datasets_with_order_by(runner: CliRunner, experiment: str, dataset_a, dataset_b):
     result = runner.invoke(
         commands, ["list", "--experiment-id", experiment, "--order-by", "name ASC"]

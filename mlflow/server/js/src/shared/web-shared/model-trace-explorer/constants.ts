@@ -7,6 +7,8 @@ export const MLFLOW_TRACE_SOURCE_SCORER_NAME_TAG = 'mlflow.trace.sourceScorer';
 export const MLFLOW_ASSESSMENT_SOURCE_RUN_ID = 'mlflow.assessment.sourceRunId';
 export const MLFLOW_ASSESSMENT_SCORER_TRACE_ID = 'mlflow.assessment.scorerTraceId';
 export const MLFLOW_ASSESSMENT_JUDGE_COST = 'mlflow.assessment.judgeCost';
+// Set on feedback that an eval run left out of its metrics because it's named after another scorer.
+export const MLFLOW_ASSESSMENT_EXCLUDED_FROM_METRICS = 'mlflow.assessment.excludedFromMetrics';
 
 // Various metadata keys used in traces
 export const SESSION_ID_METADATA_KEY = 'mlflow.trace.session';
@@ -36,6 +38,10 @@ export const SPAN_ATTRIBUTE_LINKED_GATEWAY_TRACE_ID_KEY = 'mlflow.gateway.linked
 
 // Internal assessment names that should be hidden from the UI
 export const INTERNAL_ASSESSMENT_ISSUE_DISCOVERY_JUDGE = '_issue_discovery_judge';
+export const INTERNAL_ASSESSMENT_TRACE_ANALYSIS = 'mlflow.trace_analysis';
+
+export const isInternalAssessmentName = (name: string | undefined): boolean =>
+  name === INTERNAL_ASSESSMENT_ISSUE_DISCOVERY_JUDGE || name === INTERNAL_ASSESSMENT_TRACE_ANALYSIS;
 
 // Key used in assessment metadata to indicate which document (by index) the assessment references
 export const MLFLOW_SPAN_OUTPUT_KEY = 'span_output_key';

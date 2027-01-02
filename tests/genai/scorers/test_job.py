@@ -7,6 +7,7 @@ import pytest
 
 import mlflow
 from mlflow.entities import AssessmentSource, AssessmentSourceType, Trace, TraceData
+from mlflow.entities.span import create_mlflow_span
 from mlflow.entities.trace_info import TraceInfo
 from mlflow.entities.trace_location import TraceLocation
 from mlflow.entities.trace_state import TraceState
@@ -40,6 +41,9 @@ from mlflow.tracing.constant import (
 from mlflow.tracking._tracking_service.utils import _get_store
 from mlflow.utils.workspace_context import WorkspaceContext
 
+from tests.helper_functions import start_context_window_error_server
+from tests.tracing.helper import create_mock_otel_span
+
 
 @pytest.fixture(autouse=True)
 def reset_session_level_online_warned(monkeypatch):
@@ -69,6 +73,43 @@ def test_invoke_scorer_job_restores_registered_version():
         scorer_version=3,
     )
     assert result == {}
+
+
+@pytest.mark.parametrize(
+    ("options", "error"),
+    [
+        (
+            {
+                "model": "huggingface:/m",
+                "inference_params": {
+                    "enable_json_schema_validation": True,
+                    "response_format": {
+                        "type": "json_schema",
+                        "json_schema": {"name": "s", "schema": {"$ref": "definitions.json"}},
+                    },
+                },
+            },
+            "Invalid JSON schema in 'schema'",
+        ),
+        ({"model": "oobabooga:/http://127.0.0.1/x"}, "'model' must be a model name, not a URL"),
+    ],
+)
+def test_invoke_scorer_job_checks_scorer_options_before_loading_it(options, error):
+    scorer = {
+        "name": "judge",
+        "instructions_judge_pydantic_data": {
+            "instructions": "Is {{ outputs }} polite?",
+            **options,
+        },
+    }
+    with (
+        mock.patch("mlflow.genai.scorers.job.Scorer.model_validate_json") as mock_validate,
+        pytest.raises(MlflowException, match=error),
+    ):
+        invoke_scorer_job(
+            experiment_id="exp-123", serialized_scorer=json.dumps(scorer), trace_ids=["trace-1"]
+        )
+    mock_validate.assert_not_called()
 
 
 def test_run_session_scorer_warns_once_for_session_level():
@@ -113,6 +154,85 @@ def test_run_session_scorer_warns_once_for_session_level():
     warnings = [c for c in mock_warning.call_args_list if "session_level" in str(c)]
     assert len(warnings) == 1
     assert "not yet supported for online scoring" in str(warnings[0])
+
+
+def test_run_session_scorer_passes_traces_in_chronological_order():
+    received = []
+
+    @scorer
+    def record_order(session):
+        received.extend(trace.info.trace_id for trace in session)
+        return True
+
+    traces = {
+        trace_id: Trace(
+            info=TraceInfo(
+                trace_id=trace_id,
+                trace_location=TraceLocation.from_experiment_id("0"),
+                request_time=request_time,
+                execution_duration=100,
+                state=TraceState.OK,
+                trace_metadata={TraceMetadataKey.TRACE_SESSION: "session-1"},
+                tags={},
+            ),
+            data=TraceData(spans=[]),
+        )
+        for trace_id, request_time in [("tr-3", 3000), ("tr-1", 1000), ("tr-2", 2000)]
+    }
+
+    with mock.patch(
+        "mlflow.genai.scorers.job._fetch_traces_batch", return_value=traces
+    ) as mock_fetch:
+        result = _run_session_scorer(
+            record_order, list(traces), mock.Mock(), log_assessments=False, experiment_id="0"
+        )
+
+    mock_fetch.assert_called_once()
+    assert received == ["tr-1", "tr-2", "tr-3"]
+    assert list(result) == ["tr-1"]
+
+
+def test_run_session_scorer_breaks_request_time_ties_by_root_span_start():
+    received = []
+
+    @scorer
+    def record_order(session):
+        received.extend(trace.info.trace_id for trace in session)
+        return True
+
+    traces = {
+        trace_id: Trace(
+            info=TraceInfo(
+                trace_id=trace_id,
+                trace_location=TraceLocation.from_experiment_id("0"),
+                request_time=1000,
+                execution_duration=100,
+                state=TraceState.OK,
+                trace_metadata={TraceMetadataKey.TRACE_SESSION: "session-1"},
+                tags={},
+            ),
+            data=TraceData(
+                spans=[
+                    create_mlflow_span(
+                        create_mock_otel_span(trace_id=1, span_id=1, start_time=start_time_ns),
+                        trace_id,
+                    )
+                ]
+            ),
+        )
+        for trace_id, start_time_ns in [("later", 1_000_600_000), ("early", 1_000_000_000)]
+    }
+
+    with mock.patch(
+        "mlflow.genai.scorers.job._fetch_traces_batch", return_value=traces
+    ) as mock_fetch:
+        result = _run_session_scorer(
+            record_order, list(traces), mock.Mock(), log_assessments=False, experiment_id="0"
+        )
+
+    mock_fetch.assert_called_once()
+    assert received == ["early", "later"]
+    assert list(result) == ["early"]
 
 
 def _custom_scorer_json() -> str:
@@ -619,6 +739,29 @@ def test_online_jobs_run_custom_scorers_only_in_job_containers(
     runnable = _online_scorers_this_job_can_run(online_scorers)
 
     assert [s.name for s in runnable] == expected
+
+
+def test_invoke_scorer_job_judge_cannot_choose_the_context_window_fallback_model(
+    sqlite_tracking, monkeypatch
+):
+    experiment_id, [trace_id, _] = sqlite_tracking
+
+    def invoke(**options):
+        judge = {"instructions": "Is {{ outputs }} polite?", "model": "hosted_vllm:/m", **options}
+        scorer = {"name": "judge", "instructions_judge_pydantic_data": judge}
+        return invoke_scorer_job(experiment_id, json.dumps(scorer), [trace_id])
+
+    with start_context_window_error_server() as (url, models):
+        monkeypatch.setenv("HOSTED_VLLM_API_BASE", url)
+        # By default, the judge retries after each context-window error.
+        monkeypatch.setenv("MLFLOW_JUDGE_MAX_ITERATIONS", "1")
+        assert invoke()[trace_id]["failures"]
+        assert models == ["m"]
+
+        option = {"context_window_fallback_dict": {"hosted_vllm/m": "hosted_vllm/big"}}
+        with pytest.raises(MlflowException, match="'context_window_fallback_dict'"):
+            invoke(inference_params=option)
+        assert models == ["m"]
 
 
 def test_scorer_jobs_pass_the_trace_inputs_and_outputs_to_scorers(sqlite_tracking):

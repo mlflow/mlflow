@@ -41,6 +41,7 @@ from mlflow.genai.discovery.schedule import (
     ScheduleModel,
     parse_detection_schedule_owner,
 )
+from mlflow.genai.scorers import Guidelines, ScorerSamplingConfig, get_scorer
 from mlflow.protos.databricks_pb2 import (
     RESOURCE_DOES_NOT_EXIST,
     UNAUTHENTICATED,
@@ -3048,6 +3049,29 @@ def test_search_runs(client: MlflowClient, monkeypatch: pytest.MonkeyPatch):
         inaccessible_runs = set(all_runs[experiment_ids[1]])
         returned_inaccessible = set(all_paginated_runs) & inaccessible_runs
         assert len(returned_inaccessible) == 0
+
+
+@pytest.mark.parametrize("error", [RuntimeError("boom"), AttributeError("boom")])
+def test_filter_experiment_ids_denies_when_filtering_fails(monkeypatch, error):
+    monkeypatch.setattr(auth_module, "_auth_initialized", True)
+    monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
+    monkeypatch.setattr(
+        auth_module, "authenticate_request", lambda: SimpleNamespace(username="alice")
+    )
+    predicate = mock.Mock(side_effect=error)
+    monkeypatch.setattr(auth_module, "_role_based_read_predicate", predicate)
+
+    assert auth_module.filter_experiment_ids(["1", "2", "3"]) == []
+    predicate.assert_called_once()
+
+
+def test_filter_experiment_ids_skips_filtering_when_auth_disabled(monkeypatch):
+    monkeypatch.setattr(auth_module, "_auth_initialized", False)
+    authenticate = mock.Mock()
+    monkeypatch.setattr(auth_module, "authenticate_request", authenticate)
+
+    assert auth_module.filter_experiment_ids(["1", "2"]) == ["1", "2"]
+    authenticate.assert_not_called()
 
 
 def test_log_inputs_authorization(client: MlflowClient, monkeypatch: pytest.MonkeyPatch):
@@ -6630,6 +6654,56 @@ def test_online_scoring_configs_deleted_experiment_retains_veto(client, monkeypa
             assert _get_online_configs(uri, [sid], (other, other_pw), prefix) == 403
 
 
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
+def test_scorer_stop_works_for_experiment_editor_without_scorer_grant(client, monkeypatch):
+    uri = client.tracking_uri
+    owner, owner_pw = create_user(uri)
+    editor, editor_pw = create_user(uri)
+    admin_auth = (ADMIN_USERNAME, ADMIN_PASSWORD)
+    mlflow.set_tracking_uri(uri)
+    _create_gateway_endpoint(uri, "judge", (owner, owner_pw))
+    with User(owner, owner_pw, monkeypatch):
+        experiment_id = client.create_experiment("stop_without_scorer_grant")
+        started = (
+            Guidelines(name="target", guidelines=["Be helpful"], model="gateway:/judge")
+            .register(experiment_id=experiment_id)
+            .start(
+                sampling_config=ScorerSamplingConfig(sample_rate=0.5, filter_string="status = 'OK'")
+            )
+        )
+        assert started.sample_rate == 0.5
+
+    _grant_experiment_permission(uri, experiment_id, editor, "EDIT", auth=admin_auth)
+    scorer_grant = {
+        "username": editor,
+        "resource_type": "scorer",
+        "resource_id": auth_module.store._scorer_pattern(experiment_id, "target"),
+    }
+    requests.post(
+        f"{uri}/api/3.0/mlflow/users/permissions/grant",
+        json={**scorer_grant, "permission": "READ"},
+        auth=admin_auth,
+    ).raise_for_status()
+    with User(editor, editor_pw, monkeypatch):
+        loaded = get_scorer(name="target", experiment_id=experiment_id)
+    requests.post(
+        f"{uri}/api/3.0/mlflow/users/permissions/revoke", json=scorer_grant, auth=admin_auth
+    ).raise_for_status()
+
+    # Loading the updated scorer to return it is denied, but only after the new config is stored
+    with User(editor, editor_pw, monkeypatch):
+        with pytest.raises(MlflowException, match="Permission denied"):
+            loaded.stop()
+
+    with User(owner, owner_pw, monkeypatch):
+        stored = get_scorer(name="target", experiment_id=experiment_id)
+    assert (stored.sample_rate, stored.filter_string) == (0.0, "status = 'OK'")
+
+
 def test_online_scoring_config_of_a_scorer_with_no_versions_left_stays_readable(
     client, monkeypatch
 ):
@@ -8483,6 +8557,54 @@ def test_mcp_server_nested_delete_requires_can_delete(fastapi_client, monkeypatc
             auth=(editor, editor_pw),
         )
         assert resp.status_code == 403
+
+
+@pytest.mark.parametrize("prefix", [_MCP_AJAX_PREFIX, _MCP_REST_PREFIX])
+def test_mcp_server_version_patch_status_deleted_requires_can_delete(
+    fastapi_client, monkeypatch, prefix
+):
+    owner, owner_pw = create_user(fastapi_client.tracking_uri)
+    editor, editor_pw = create_user(fastapi_client.tracking_uri)
+    server_name = "com.test/patch-status-deleted"
+    version_url = f"{fastapi_client.tracking_uri}{prefix}/{server_name}/versions/1.0.0"
+
+    with User(owner, owner_pw, monkeypatch):
+        requests.post(
+            url=fastapi_client.tracking_uri + prefix,
+            json={"name": server_name},
+            auth=(owner, owner_pw),
+        ).raise_for_status()
+        requests.post(
+            url=f"{fastapi_client.tracking_uri}{prefix}/{server_name}/versions",
+            json=_version_create_body(server_name),
+            auth=(owner, owner_pw),
+        ).raise_for_status()
+
+    grant_role_permission(
+        fastapi_client.tracking_uri,
+        editor,
+        "mcp_server",
+        server_name,
+        "EDIT",
+    )
+
+    with User(editor, editor_pw, monkeypatch):
+        for status in ("active", "deprecated"):
+            resp = requests.patch(
+                url=version_url, json={"status": status}, auth=(editor, editor_pw)
+            )
+            assert resp.status_code == 200
+
+        resp = requests.patch(url=version_url, json={"status": "deleted"}, auth=(editor, editor_pw))
+        assert resp.status_code == 403
+
+        resp = requests.get(url=version_url, auth=(editor, editor_pw))
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "deprecated"
+
+    with User(owner, owner_pw, monkeypatch):
+        resp = requests.patch(url=version_url, json={"status": "deleted"}, auth=(owner, owner_pw))
+        assert resp.status_code == 200
 
 
 @pytest.mark.parametrize("prefix", [_MCP_AJAX_PREFIX, _MCP_REST_PREFIX])

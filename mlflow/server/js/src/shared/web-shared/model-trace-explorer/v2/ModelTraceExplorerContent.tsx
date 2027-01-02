@@ -31,7 +31,7 @@ export const ModelTraceExplorerContent = ({
   modelTraceInfo: ModelTrace['info'];
   className?: string;
   selectedSpanId?: string;
-  isSpanContentLoading?: boolean;
+  isSpanContentLoading?: (spanId: string) => boolean;
   onSelectSpan?: (selectedSpanId?: string) => void;
   enableGraphView?: boolean;
   showSpanTree?: boolean;

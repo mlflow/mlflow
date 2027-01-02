@@ -55,6 +55,16 @@ def test_eval_item_from_dataset_row_handles_missing_source():
     assert eval_item.outputs == "answer"
 
 
+@pytest.mark.parametrize(
+    ("outputs", "expected"),
+    [(None, None), (float("nan"), None), ("", ""), (0.0, 0.0), ([], []), ({}, {})],
+)
+def test_eval_item_from_dataset_row_converts_only_nan_outputs_to_none(outputs, expected):
+    eval_item = EvalItem.from_dataset_row({"inputs": {"question": "test"}, "outputs": outputs})
+
+    assert eval_item.outputs == expected
+
+
 def test_all_passing():
     df = pd.DataFrame([
         {"scorer_a/value": True, "scorer_a/rationale": None},

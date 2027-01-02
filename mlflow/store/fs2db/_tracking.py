@@ -38,8 +38,8 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from mlflow.entities import RunStatus
-from mlflow.entities.assessment import ExpectationValue, FeedbackValue
+from mlflow.entities import Metric, RunStatus
+from mlflow.entities.assessment import ExpectationValue, FeedbackValue, IssueReferenceValue
 from mlflow.entities.logged_model_status import LoggedModelStatus
 from mlflow.exceptions import MlflowException
 from mlflow.store.fs2db._utils import (
@@ -80,6 +80,7 @@ from mlflow.store.tracking.utils.trace_analytics import (
 from mlflow.tracing.constant import (
     MAX_CHARS_IN_TRACE_INFO_METADATA,
     MAX_CHARS_IN_TRACE_INFO_TAGS_VALUE,
+    AssessmentMetadataKey,
     TraceMetadataKey,
     TraceTagKey,
 )
@@ -258,10 +259,16 @@ def _migrate_run_metrics(
         # Track the "latest" metric for this key: max by (step, timestamp, value)
         latest: tuple[int, int, float] | None = None  # (step, timestamp, value)
         latest_is_nan = False
+        # FileStore appends a duplicate line when `log_model` re-logs the run's metrics
+        seen: set[tuple[int, int, bool, float]] = set()
 
         for line in lines:
             ts, raw_val, step = _parse_metric_line(line)
             is_nan, db_val = _sanitize_metric_value(raw_val)
+            metric_id = (ts, step, is_nan, db_val)
+            if metric_id in seen:
+                continue
+            seen.add(metric_id)
 
             session.add(
                 SqlMetric(
@@ -309,10 +316,9 @@ def migrate_datasets(session: Session, mlruns: Path, stats: MigrationStats) -> N
 def _migrate_datasets_for_experiment(
     session: Session, exp_dir: Path, exp_id: int, stats: MigrationStats
 ) -> None:
+    # This directory exists only if a dataset input was logged. Don't return early when it's
+    # missing, since runs can still have model inputs.
     datasets_dir = exp_dir / FileStore.DATASETS_FOLDER_NAME
-    if not datasets_dir.is_dir():
-        return
-
     dataset_uuid_map: dict[str, str] = {}  # dataset_dir_name -> dataset_uuid
 
     for ds_dir_name in list_subdirs(datasets_dir):
@@ -610,6 +616,7 @@ def _migrate_one_assessment(
 ) -> None:
     feedback_data = meta.get("feedback")
     expectation_data = meta.get("expectation")
+    issue_data = meta.get("issue")
 
     if feedback_data is not None:
         assessment_type = "feedback"
@@ -630,6 +637,15 @@ def _migrate_one_assessment(
             return
         value_json = json.dumps(value)
         error_json = None
+    elif issue_data is not None:
+        assessment_type = "issue"
+        try:
+            value = IssueReferenceValue.from_dictionary(issue_data).to_dictionary()
+        except (KeyError, TypeError) as e:
+            _logger.warning("Skipping malformed issue reference %s: %s", assessment_id, e)
+            return
+        value_json = json.dumps(value)
+        error_json = None
     else:
         return
 
@@ -644,6 +660,10 @@ def _migrate_one_assessment(
 
     assessment_metadata = meta.get("metadata")
     metadata_json = json.dumps(assessment_metadata) if assessment_metadata else None
+    # `Assessment` derives `run_id` from the metadata and never serializes it as a top-level field
+    run_id = meta.get("run_id") or (assessment_metadata or {}).get(
+        AssessmentMetadataKey.SOURCE_RUN_ID
+    )
     aggregate_value, is_numeric_value = assessment_aggregate(value)
 
     session.add(
@@ -660,7 +680,7 @@ def _migrate_one_assessment(
             last_updated_timestamp=last_update_time,
             source_type=source_type,
             source_id=source_id,
-            run_id=meta.get("run_id"),
+            run_id=run_id,
             span_id=meta.get("span_id"),
             rationale=meta.get("rationale"),
             overrides=meta.get("overrides"),
@@ -753,8 +773,13 @@ def _migrate_logged_model_metrics(
     session: Session, metrics_dir: Path, model_id: str, exp_id: int, stats: MigrationStats
 ) -> None:
     all_metrics = read_metric_lines(metrics_dir)
+    run_exp_ids: dict[str, int] = {}
 
     for key, lines in all_metrics.items():
+        # The primary key excludes the value and dataset, so FileStore can have several records for
+        # one row. Keep the largest value, which is what FileStore returns on read.
+        metrics: dict[tuple[int, int, str], Metric] = {}
+        has_dataset_conflict = False
         for line in lines:
             # Format: timestamp value step run_id [dataset_name dataset_digest]
             match line.strip().split(" "):
@@ -769,18 +794,55 @@ def _migrate_logged_model_metrics(
                     )
                     continue
 
+            metric = Metric(
+                key=key,
+                value=float(val),
+                timestamp=int(ts),
+                step=int(step),
+                dataset_name=dataset_name,
+                dataset_digest=dataset_digest,
+                run_id=run_id,
+            )
+            row_key = (metric.timestamp, metric.step, metric.run_id)
+            existing = metrics.setdefault(row_key, metric)
+            if (metric.dataset_name, metric.dataset_digest) != (
+                existing.dataset_name,
+                existing.dataset_digest,
+            ):
+                has_dataset_conflict = True
+            if metric.value > existing.value:
+                metrics[row_key] = metric
+
+        if has_dataset_conflict:
+            _logger.warning(
+                "Metric '%s' of logged model '%s' has records for different datasets with the "
+                "same run, timestamp, and step. The database can store only one of them, so only "
+                "the record with the largest value was migrated.",
+                key,
+                model_id,
+            )
+
+        for metric in metrics.values():
+            # Like `SqlAlchemyStore`, store the experiment of the run that logged the metric, which
+            # can differ from the model's. Fall back to the model's if the run wasn't migrated.
+            if metric.run_id not in run_exp_ids:
+                run_exp_id = (
+                    session.query(SqlRun.experiment_id).filter_by(run_uuid=metric.run_id).scalar()
+                )
+                run_exp_ids[metric.run_id] = exp_id if run_exp_id is None else run_exp_id
+
             session.add(
                 SqlLoggedModelMetric(
                     model_id=model_id,
                     metric_name=key,
-                    metric_timestamp_ms=int(ts),
-                    metric_step=int(step),
-                    metric_value=float(val),
-                    experiment_id=exp_id,
-                    run_id=run_id,
+                    metric_timestamp_ms=metric.timestamp,
+                    metric_step=metric.step,
+                    metric_value=None if math.isnan(metric.value) else metric.value,
+                    experiment_id=run_exp_ids[metric.run_id],
+                    run_id=metric.run_id,
                     dataset_uuid=None,
-                    dataset_name=dataset_name,
-                    dataset_digest=dataset_digest,
+                    dataset_name=metric.dataset_name,
+                    dataset_digest=metric.dataset_digest,
                 )
             )
             stats.logged_model_metrics += 1

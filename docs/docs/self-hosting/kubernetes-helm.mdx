@@ -256,11 +256,28 @@ See [Basic HTTP Auth](/self-hosting/security/basic-http-auth) for user and permi
 
 ## Configuration Reference
 
+The examples below are Helm values, not Kubernetes manifests, so don't pass them to `kubectl apply`. Add the ones you need to a single `my-values.yaml` file, then install or upgrade the release with it:
+
+```bash
+helm upgrade --install mlflow ./charts \
+  --namespace mlflow \
+  --create-namespace \
+  -f my-values.yaml
+```
+
+If two examples share a top-level key, such as `mlflow` or `server`, merge them under one key. Some examples have prerequisites or need to be adapted to your cluster, so check the notes and comments before you copy them.
+
+:::warning[Include the settings you installed with]
+
+`helm upgrade -f` doesn't keep values that you set earlier with `--set`, so add them to `my-values.yaml` too. If you followed [Quick Start](#quick-start), copy the values in [Persistent Local Storage](#persistent-local-storage), but leave out `storageClassName` to keep the current storage class. Upgrading without `storage.enabled: true` deletes the PersistentVolumeClaim that holds your database and artifacts.
+
+:::
+
 ### Persistent Local Storage
 
 Enable a PersistentVolumeClaim for SQLite or local file artifact storage:
 
-```yaml
+```yaml title="my-values.yaml"
 storage:
   enabled: true
   size: 10Gi
@@ -273,20 +290,28 @@ mlflow:
 
 ### Prometheus Metrics
 
-```yaml
+Expose Prometheus metrics at `/metrics`. This works on any cluster:
+
+```yaml title="my-values.yaml"
 metrics:
   enabled: true
   path: /metrics
-
-serviceMonitor:
-  enabled: true   # requires Prometheus Operator
 ```
+
+If your cluster runs the [Prometheus Operator](https://prometheus-operator.dev/), also create a ServiceMonitor so that Prometheus discovers the endpoint. It takes effect only when `metrics.enabled` is `true`:
+
+```yaml title="my-values.yaml"
+serviceMonitor:
+  enabled: true
+```
+
+Without the Prometheus Operator CRDs, enabling `serviceMonitor` makes the whole install or upgrade fail with `no matches for kind "ServiceMonitor"`.
 
 ### Garbage Collection
 
 Periodically remove soft-deleted runs, experiments, and their artifacts:
 
-```yaml
+```yaml title="my-values.yaml"
 garbageCollection:
   enabled: true
   schedule: "0 2 * * 0"   # weekly at 2 AM on Sunday
@@ -295,21 +320,25 @@ garbageCollection:
 
 ### Resource Limits
 
-```yaml
+:::note[Memory with background jobs]
+With background jobs on (the default), an idle server with 4 workers uses about 3 GiB of memory, because MLflow starts a job consumer process for each job type. To run in about 1 GiB, set `MLFLOW_SERVER_ENABLE_JOB_EXECUTION=false` under `env`. This turns off features that run as server jobs, such as online scoring and issue detection.
+:::
+
+```yaml title="my-values.yaml"
 resources:
   requests:
     cpu: 500m
-    memory: 512Mi
+    memory: 3Gi
   limits:
     cpu: 2000m
-    memory: 2Gi
+    memory: 4Gi
 ```
 
 ### Server Options
 
 Pass any `mlflow server` CLI flag via `server.value_options` (key/value) or `server.flag_options` (bare flags):
 
-```yaml
+```yaml title="my-values.yaml"
 server:
   value_options:
     host: "0.0.0.0"
