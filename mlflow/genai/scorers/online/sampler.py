@@ -5,6 +5,7 @@ import logging
 from collections import defaultdict
 from typing import TYPE_CHECKING
 
+from mlflow.exceptions import MlflowException
 from mlflow.genai.scorers.base import (
     SCORER_BACKEND_TRACKING,
     Scorer,
@@ -14,6 +15,8 @@ from mlflow.genai.scorers.base import (
     _serialized_scorer_is_custom_code,
 )
 from mlflow.genai.scorers.scorer_utils import _parse_serialized_scorer
+from mlflow.store.db.db_types import SQLITE
+from mlflow.utils.search_utils import SearchTraceUtils
 
 if TYPE_CHECKING:
     from mlflow.genai.scorers.online.entities import OnlineScorer
@@ -31,7 +34,10 @@ class OnlineScorerSampler:
     """
 
     def __init__(
-        self, online_scorers: list["OnlineScorer"], run_custom_scorers_on_host: bool = True
+        self,
+        online_scorers: list["OnlineScorer"],
+        run_custom_scorers_on_host: bool = True,
+        dialect: str | None = None,
     ):
         """
         Args:
@@ -39,12 +45,27 @@ class OnlineScorerSampler:
             run_custom_scorers_on_host: If False, custom ``@scorer`` scorers are loaded without
                 running their code (which then runs in a job container, see
                 ``OnlineContainerScorer``), and custom scorer ensembles are skipped.
+            dialect: SQL dialect used by the job to search traces.
         """
         self._online_scorers = online_scorers
         self._online_scorers_by_name = {s.name: s for s in online_scorers}
         self._sample_rates: dict[str, float] = {}
         self._scorers: dict[str, Scorer] = {}
         for online_scorer in online_scorers:
+            # A filter saved while SQLite RLIKE was enabled can otherwise block every scorer
+            # in this job after the server restarts with the default settings.
+            if dialect == SQLITE and (filter_string := online_scorer.online_config.filter_string):
+                try:
+                    SearchTraceUtils.parse_search_filter_for_search_traces(
+                        filter_string, dialect=dialect
+                    )
+                except MlflowException:
+                    _logger.warning(
+                        "Skipping scorer '%s' because its trace filter is invalid or unsupported "
+                        "on SQLite. Check the filter and the SQLite RLIKE setting.",
+                        online_scorer.name,
+                    )
+                    continue
             try:
                 scorer = self._load_scorer(online_scorer, run_custom_scorers_on_host)
                 if scorer is None:

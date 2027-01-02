@@ -608,6 +608,30 @@ describe('useTracesV4SavedViews dirty / overwrite / reset', () => {
     expect(setFilterModel).toHaveBeenCalledWith([{ field: 'state', operator: FilterOp.EQUALS, value: 'ERROR' }]);
   });
 
+  test.each(['menu', 'shared link'])('preserves saved preview regex filters from the %s', async (source) => {
+    const filters: TraceFilterModel = [
+      { field: 'input', operator: FilterOp.RLIKE, value: 'Order [12]' },
+      { field: 'output', operator: FilterOp.RLIKE, value: '^Confirmed' },
+      { field: 'state', operator: FilterOp.EQUALS, value: 'OK' },
+    ];
+    mockExperiment([await makeV4ViewTag('v1', 'Orders', 1000, 'q=x', ['start_time'], filters)]);
+    let state: ReturnType<typeof useTracesV4SavedViews>;
+    const entry = source === 'menu' ? '/' : `/?q=x&${TRACE_V4_SHARE_URL_PARAM_KEY}=v1`;
+    renderProbeAt(
+      entry,
+      (s) => (state = s),
+      filters.filter(({ operator }) => operator !== FilterOp.RLIKE),
+    );
+    if (source === 'menu') {
+      await act(async () => {
+        await state.openView('v1');
+      });
+    }
+    await waitFor(() => expect(setFilterModel).toHaveBeenLastCalledWith(filters));
+    // Removing just the regex filters must count as an edit.
+    await waitFor(() => expect(state.dirtyStatus).toBe('dirty'));
+  });
+
   test('a filter-model divergence from the stored view reads as dirty', async () => {
     // v1 stored with NO filters; the probe's live filter model carries a clause → dirty.
     let state: any;

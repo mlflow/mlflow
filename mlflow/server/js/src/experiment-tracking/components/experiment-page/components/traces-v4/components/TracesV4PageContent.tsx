@@ -432,7 +432,6 @@ const TracesV4PageContentBody = ({
   const previewRegexSupported = serverInfo?.trace_search_regex_supported ?? false;
   const savedViews = useTracesV4SavedViews({
     experimentId,
-    previewRegexSupported,
     visibleColumns: effectiveVisibleColumns,
     filterModel,
     setColumns: columns.setColumns,

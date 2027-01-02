@@ -24,6 +24,7 @@ from sqlparse.tokens import Token as TokenType
 from mlflow.entities import LoggedModel, Metric, RunInfo
 from mlflow.entities.model_registry.model_version_stages import STAGE_DELETED_INTERNAL
 from mlflow.entities.model_registry.prompt_version import IS_PROMPT_TAG_KEY
+from mlflow.environment_variables import MLFLOW_ALLOW_UNSAFE_SQLITE_RLIKE
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
 from mlflow.store.db.db_types import MSSQL, MYSQL, POSTGRES, SQLITE
@@ -267,6 +268,23 @@ class SearchUtils:
         }[comparator]
 
     @staticmethod
+    def supports_rlike(dialect: str) -> bool:
+        if dialect == SQLITE:
+            return MLFLOW_ALLOW_UNSAFE_SQLITE_RLIKE.get()
+        return dialect in (MYSQL, POSTGRES)
+
+    @classmethod
+    def validate_sqlite_rlike(cls) -> None:
+        if not cls.supports_rlike(SQLITE):
+            # The session hierarchy UI uses this error prefix to retry with LIKE.
+            raise MlflowException.invalid_parameter_value(
+                "RLIKE operator is not supported on SQLite by default. Use LIKE or ILIKE for "
+                "wildcard searches. Only if all filter authors are trusted, set "
+                f"{MLFLOW_ALLOW_UNSAFE_SQLITE_RLIKE.name}=true in the process that "
+                "opens the SQLite store and restart it."
+            )
+
+    @staticmethod
     def get_sql_comparison_func(comparator, dialect, *, ilike_escape=None):
         import sqlalchemy as sa
 
@@ -326,8 +344,7 @@ class SearchUtils:
 
         def sqlite_comparison_func(column, value):
             if comparator == "RLIKE":
-                # SQLite requires a custom regexp function to be registered
-                # Use the built-in function if available
+                SearchUtils.validate_sqlite_rlike()
                 return column.op("REGEXP")(value)
             return comparison_func(column, value)
 
@@ -1995,11 +2012,13 @@ class SearchTraceUtils(SearchUtils):
         return identifier["type"], identifier["key"], is_ascending
 
     @classmethod
-    def parse_search_filter_for_search_traces(cls, filter_string):
+    def parse_search_filter_for_search_traces(cls, filter_string, *, dialect: str | None = None):
         parsed = [
             cls._replace_key_to_tag_or_metadata(p) for p in cls.parse_search_filter(filter_string)
         ]
         for p in parsed:
+            if dialect == SQLITE and p["comparator"].upper() == "RLIKE":
+                cls.validate_sqlite_rlike()
             if (
                 p["type"] == cls._TAG_IDENTIFIER
                 and p["comparator"].upper() in ("IN", "NOT IN")

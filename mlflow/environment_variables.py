@@ -424,6 +424,15 @@ MLFLOW_SQLALCHEMYSTORE_SEARCH_TRACES_TIMEOUT_SECONDS = _EnvironmentVariable(
     "MLFLOW_SQLALCHEMYSTORE_SEARCH_TRACES_TIMEOUT_SECONDS", float, None
 )
 
+#: Allow ``RLIKE`` in trace searches on SQLite. Set this on the tracking server or in the
+#: process that opens the SQLite store directly. Only enable it when all filter authors
+#: are trusted. Python evaluates these expressions without a timeout, so a search can
+#: block the process. This setting has no effect on other database backends.
+#: (default: ``False``)
+MLFLOW_ALLOW_UNSAFE_SQLITE_RLIKE = _BooleanEnvironmentVariable(
+    "MLFLOW_ALLOW_UNSAFE_SQLITE_RLIKE", False
+)
+
 #: Specifies the ``timeout_seconds`` for MLflow Model dependency inference operations.
 #: (default: ``120``)
 MLFLOW_REQUIREMENTS_INFERENCE_TIMEOUT = _EnvironmentVariable(

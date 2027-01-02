@@ -34,6 +34,7 @@ import mlflow.store.model_registry.dbmodels.models  # noqa: F401
 import mlflow.store.tracking.dbmodels.models  # noqa: F401
 import mlflow.store.workspace.dbmodels.models  # noqa: F401
 from mlflow.environment_variables import (
+    MLFLOW_ALLOW_UNSAFE_SQLITE_RLIKE,
     MLFLOW_MYSQL_SSL_CA,
     MLFLOW_MYSQL_SSL_CERT,
     MLFLOW_MYSQL_SSL_KEY,
@@ -454,10 +455,16 @@ def create_sqlalchemy_engine(db_uri):
 
     # Register custom functions for SQLite
     if db_uri.startswith("sqlite"):
+        allow_rlike = MLFLOW_ALLOW_UNSAFE_SQLITE_RLIKE.get()
+        if allow_rlike:
+            _logger.warning(
+                "%s is enabled. SQLite RLIKE filters run without a timeout and can block "
+                "the process. Only enable it if you trust everyone who can search traces.",
+                MLFLOW_ALLOW_UNSAFE_SQLITE_RLIKE.name,
+            )
 
         @event.listens_for(engine, "connect")
         def _register_sqlite_functions(dbapi_conn, connection_record):
-            # Register REGEXP function to enable RLIKE operator support
             def regexp(pattern, string):
                 """Custom REGEXP function for SQLite that uses Python's re module."""
                 if string is None or pattern is None:
@@ -467,7 +474,9 @@ def create_sqlalchemy_engine(db_uri):
                 except re.error:
                     return False
 
-            dbapi_conn.create_function("regexp", 2, regexp)
+            # SQLAlchemy registers its own Python REGEXP on SQLite connections. Explicitly
+            # remove it when disabled so SQLite cannot fall back to that implementation.
+            dbapi_conn.create_function("regexp", 2, regexp if allow_rlike else None)
 
             # Register PERCENTILE aggregate function (PERCENTILE_CONT with linear interpolation)
             class PercentileAggregate:

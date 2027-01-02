@@ -65,6 +65,7 @@ from mlflow.entities.trace_metrics import (
 )
 from mlflow.entities.trace_status import TraceStatus
 from mlflow.environment_variables import (
+    MLFLOW_ALLOW_UNSAFE_SQLITE_RLIKE,
     MLFLOW_ALLOWED_HOST_ADDRESSED_ARTIFACT_SCHEMES,
     MLFLOW_ENABLE_WORKSPACES,
 )
@@ -325,6 +326,7 @@ from mlflow.store.artifact.artifact_repo import (
 from mlflow.store.artifact.azure_blob_artifact_repo import AzureBlobArtifactRepository
 from mlflow.store.artifact.local_artifact_repo import LocalArtifactRepository
 from mlflow.store.artifact.s3_artifact_repo import S3ArtifactRepository
+from mlflow.store.db.db_types import MSSQL, MYSQL, POSTGRES, SQLITE
 from mlflow.store.entities.paged_list import PagedList
 from mlflow.store.model_registry import (
     SEARCH_MODEL_VERSION_MAX_RESULTS_THRESHOLD,
@@ -364,6 +366,7 @@ from mlflow.utils.server_info import (
     SERVER_INFO_SKILL_CONTENT_MAX_SIZE,
     SERVER_INFO_STORE_TYPE,
     SERVER_INFO_TRACE_ARCHIVAL_ENABLED,
+    SERVER_INFO_TRACE_SEARCH_REGEX_SUPPORTED,
     SERVER_INFO_WORKSPACES_ENABLED,
 )
 from mlflow.utils.validation import (
@@ -545,6 +548,17 @@ def test_server_info():
         assert data[SERVER_INFO_PRESIGNED_UPLOAD_RUN_ID_SUPPORTED] is True
         assert data[SERVER_INFO_PRESIGNED_UPLOAD_MODEL_ID_SUPPORTED] is True
         assert data[SERVER_INFO_MODEL_ARTIFACT_PRESIGNED_DOWNLOADS_SUPPORTED] is True
+
+
+@pytest.mark.parametrize("allow_sqlite_rlike", [False, True])
+@pytest.mark.parametrize("db_type", [SQLITE, MSSQL, MYSQL, POSTGRES])
+def test_server_info_trace_search_regex_supported(monkeypatch, db_type, allow_sqlite_rlike):
+    monkeypatch.setenv(MLFLOW_ALLOW_UNSAFE_SQLITE_RLIKE.name, str(allow_sqlite_rlike))
+    monkeypatch.setattr(mlflow.server.handlers._get_tracking_store(), "db_type", db_type)
+    supported = allow_sqlite_rlike if db_type == SQLITE else db_type in (MYSQL, POSTGRES)
+    with app.test_client() as client:
+        response = client.get("/api/3.0/mlflow/server-info")
+        assert response.get_json()[SERVER_INFO_TRACE_SEARCH_REGEX_SUPPORTED] is supported
 
 
 def test_server_info_advertises_configured_tracking_auth(monkeypatch):
@@ -12455,6 +12469,18 @@ def test_detect_issues_handler_rejects_traces_from_another_experiment(
             id="malformed_filter",
         ),
         pytest.param(
+            {
+                "experiment_id": "exp-123",
+                "model": "gateway:/e",
+                "filter_string": "trace.name rlike '^predict'",
+            },
+            {},
+            {},
+            "INVALID_PARAMETER_VALUE",
+            "RLIKE operator is not supported",
+            id="disabled_rlike",
+        ),
+        pytest.param(
             {"experiment_id": "exp-123", "model": "gateway:/e"},
             {"MLFLOW_SERVER_ENABLE_JOB_EXECUTION": "false"},
             {},
@@ -12487,6 +12513,7 @@ def test_detect_issues_handler_rejects_before_creating_a_run(
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     for key, value in env.items():
         monkeypatch.setenv(key, value)
+    mock_tracking_store.db_type = SQLITE
     mock_tracking_store.get_experiment.return_value = _detection_experiment(tags)
 
     with (

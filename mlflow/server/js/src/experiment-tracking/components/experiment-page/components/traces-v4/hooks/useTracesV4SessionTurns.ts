@@ -7,6 +7,7 @@ import {
 } from '@databricks/web-shared/genai-traces-table';
 import { SESSION_ID_METADATA_KEY, type ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
 import { fetchTracesPage } from '@databricks/web-shared/traces-table';
+import { useServerInfo } from '@mlflow/mlflow/src/experiment-tracking/hooks/useServerInfo';
 import { escapeFilterValue } from '../utils/buildTracesV4SearchParams';
 import { parseSessionPath, sessionHierarchyPattern, type SessionHierarchyGroup } from '../utils/sessionHierarchy';
 
@@ -34,6 +35,8 @@ const useSessionTurnPages = (
   hierarchyGroup?: SessionHierarchyGroup,
 ) => {
   const queryClient = useQueryClient();
+  const { data: serverInfo } = useServerInfo();
+  const regexDisabled = Boolean(hierarchyGroup && serverInfo?.trace_search_regex_supported === false);
   const likeOnlyKey = ['session-group-like-only', experimentId];
   const older = direction === 'older';
   const firstBounds: TurnPageBounds = older
@@ -52,6 +55,7 @@ const useSessionTurnPages = (
       'session-turns',
       experimentId,
       hierarchyGroup ?? sessionId,
+      regexDisabled,
       anchorMs,
       direction,
       hasAnchor,
@@ -86,7 +90,7 @@ const useSessionTurnPages = (
         let traces: ModelTraceInfoV3[];
         let pageCount = 0;
         do {
-          const useLike = Boolean(hierarchyGroup && queryClient.getQueryData<boolean>(likeOnlyKey));
+          const useLike = regexDisabled || Boolean(hierarchyGroup && queryClient.getQueryData<boolean>(likeOnlyKey));
           let response;
           try {
             response = await fetchPage(useLike, nextPageToken);

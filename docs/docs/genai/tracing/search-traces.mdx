@@ -92,13 +92,36 @@ The `search_traces` API uses a SQL-like Domain Specific Language (DSL) for query
 
 - `LIKE`: Case-sensitive pattern matching (use `%` for wildcards)
 - `ILIKE`: Case-insensitive pattern matching (use `%` for wildcards)
-- `RLIKE`: Regular expression matching
+- `RLIKE`: Regular expression matching on PostgreSQL and MySQL, and on SQLite with explicit opt-in.
+
+:::warning[SQLite regex searches]
+SQLite is the default backend. It disables `RLIKE` by default because Python evaluates regular
+expressions without a timeout. A search can block the entire process.
+
+Only enable `RLIKE` if you trust everyone who can submit trace filters. Set
+`MLFLOW_ALLOW_UNSAFE_SQLITE_RLIKE=true` on the tracking server and restart it. The setting
+applies to all callers and workspaces. Setting it on a remote client has no effect.
+If you open the SQLite store directly, set the variable before starting your Python process.
+
+Before upgrading, check saved trace views and online scorers for `RLIKE` filters. With `RLIKE` disabled,
+saved views and shared links keep their Input and Output regex filters. The search returns an error
+until you change or remove those filters.
+
+MLflow skips online scorers with `RLIKE` filters and logs a warning. Other scorers continue to run.
+Update the filters to resume scoring. MLflow also rejects new `RLIKE` filters for online scoring and issue detection.
+:::
+
+With `RLIKE` disabled, use `LIKE` or `ILIKE` for wildcard searches. For example, replace
+`trace.name RLIKE '^predict'` with `trace.name LIKE 'predict%'`. Use `trace.name IN ('plan', 'summarize')`
+for a list of exact names. These filters cannot express every regular expression.
+The **Source** filter in the trace table compares full stored names for equality and inequality,
+so enter `src/app.py` instead of `app.py` for an exact match.
 
 Request and response predicates match stored previews, which may be truncated.
 Previews of plain strings and other JSON values keep their JSON encoding. For example, the string
 `Order 42` is stored as `"Order 42"` with quotes. Text extracted from chat messages is stored without
 quotes. The request regex in the table matches both forms.
-Regular expressions on these previews are supported on SQLite, MySQL, and PostgreSQL.
+The trace UI offers regex matching for these previews when the backend enables `RLIKE`.
 SQL Server and the local FileStore return an unsupported-filter error.
 
 ### Example Queries
@@ -127,7 +150,7 @@ mlflow.search_traces(filter_string="trace.name LIKE '%inference%'")
 # Case-insensitive pattern matching with ILIKE
 mlflow.search_traces(filter_string="trace.name ILIKE '%PREDICT%'")
 
-# Regular expression matching with RLIKE
+# Regular expression matching (requires opt-in on SQLite)
 mlflow.search_traces(filter_string="trace.name RLIKE '^(predict|inference)_[0-9]+'")
 ```
 
@@ -189,7 +212,7 @@ mlflow.search_traces(filter_string="tag.model_name LIKE 'gpt-%'")
 # Case-insensitive pattern matching with ILIKE
 mlflow.search_traces(filter_string="tag.environment ILIKE '%prod%'")
 
-# Regular expression matching with RLIKE
+# Regular expression matching (requires opt-in on SQLite)
 mlflow.search_traces(filter_string="tag.version RLIKE '^v[0-9]+\\.[0-9]+'")
 
 # Find traces where a tag key exists

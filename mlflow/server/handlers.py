@@ -400,7 +400,7 @@ from mlflow.store.artifact.host_policy import (
 from mlflow.store.artifact.runs_artifact_repo import RunsArtifactRepository
 from mlflow.store.artifact.s3_artifact_repo import S3ArtifactRepository
 from mlflow.store.artifact.utils.models import _parse_model_uri, get_model_name_and_version
-from mlflow.store.db.db_types import DATABASE_ENGINES, MSSQL
+from mlflow.store.db.db_types import DATABASE_ENGINES
 from mlflow.store.jobs.abstract_store import AbstractJobStore
 from mlflow.store.jobs.registry import _get_job_store_registry
 from mlflow.store.model_registry.abstract_store import AbstractStore as AbstractModelRegistryStore
@@ -6203,9 +6203,12 @@ def _detect_issues():
         raise MlflowException.invalid_parameter_value(
             f"`trace_ids` can name at most {_MAX_DETECTION_TRACE_IDS} traces, got {len(trace_ids)}."
         )
+    store = _get_tracking_store()
     if filter_string:
         # Parsed here so a malformed filter fails the request rather than the run.
-        SearchTraceUtils.parse_search_filter_for_search_traces(filter_string)
+        SearchTraceUtils.parse_search_filter_for_search_traces(
+            filter_string, dialect=getattr(store, "db_type", None)
+        )
     # Checked before the run exists: submit_job refuses too, but only after the run would have
     # been created, leaving a RUNNING detection run that blocks the experiment until it times out.
     if not MLFLOW_SERVER_ENABLE_JOB_EXECUTION.get():
@@ -6216,7 +6219,6 @@ def _detect_issues():
             error_code=FEATURE_DISABLED,
         )
 
-    store = _get_tracking_store()
     experiment = store.get_experiment(experiment_id)
     idempotency_key = _detection_idempotency_key(idempotency_token) if idempotency_token else None
     # Best effort: two requests with the same token that arrive together can both start a run.
@@ -8664,7 +8666,7 @@ def build_server_info_payload(*, tracking_mcp_enabled: bool = False) -> dict[str
             store_type = "FileStore"
         elif isinstance(store, SqlAlchemyStore):
             store_type = "SqlStore"
-            trace_search_regex_supported = store.db_type != MSSQL
+            trace_search_regex_supported = SearchTraceUtils.supports_rlike(store.db_type)
         else:
             store_type = None
 

@@ -5,16 +5,46 @@ from unittest import mock
 import pytest
 from alembic import command
 from sqlalchemy import select, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
 from sqlalchemy.pool.impl import QueuePool
 
+from mlflow.environment_variables import MLFLOW_ALLOW_UNSAFE_SQLITE_RLIKE
 from mlflow.exceptions import MlflowException
 from mlflow.store.db import utils
 from mlflow.store.db.db_types import MSSQL, MYSQL, POSTGRES, SQLITE
 from mlflow.store.tracking.dbmodels.initial_models import Base as InitialBase
 from mlflow.utils.file_utils import path_to_local_sqlite_uri
 from mlflow.utils.time import get_current_time_millis
+
+
+@pytest.mark.parametrize("setting", [None, "false", "true"])
+def test_sqlite_regexp_requires_opt_in(db_uri, monkeypatch, caplog, setting):
+    name = MLFLOW_ALLOW_UNSAFE_SQLITE_RLIKE.name
+    if setting is None:
+        monkeypatch.delenv(name, raising=False)
+    else:
+        monkeypatch.setenv(name, setting)
+
+    engine = utils.create_sqlalchemy_engine(db_uri)
+    try:
+        with engine.connect() as conn:
+            query = text("SELECT 'predict_42' REGEXP '^(predict|inference)_[0-9]+'")
+            if setting == "true":
+                assert name in caplog.text
+                assert conn.scalar(query) == 1
+                assert conn.scalar(text("SELECT 'predict' REGEXP '['")) == 0
+            else:
+                assert name not in caplog.text
+                with pytest.raises(
+                    OperationalError,
+                    match="user-defined function raised exception|no such function",
+                ):
+                    conn.scalar(query)
+            assert conn.scalar(text("SELECT 'predict_42' LIKE 'predict%'")) == 1
+    finally:
+        engine.dispose()
 
 
 def test_create_sqlalchemy_engine_inject_pool_options(monkeypatch):

@@ -3914,7 +3914,9 @@ class SqlAlchemyStore(
                 c.filter_string == filter_string for c in stored_configs
             )
             if filter_string and not keeps_filter_while_disabling:
-                SearchTraceUtils.parse_search_filter_for_search_traces(filter_string)
+                SearchTraceUtils.parse_search_filter_for_search_traces(
+                    filter_string, dialect=self.db_type
+                )
 
             # Get the latest scorer version to validate online scoring compatibility
             latest_version = (

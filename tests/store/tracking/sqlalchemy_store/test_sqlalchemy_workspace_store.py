@@ -2024,6 +2024,7 @@ def test_search_traces_with_assessment_numeric_equality_filters_is_workspace_sco
         assert traces == []
 
 
+@pytest.mark.usefixtures("enable_sqlite_rlike")
 def test_search_traces_with_assessment_pattern_filters_is_workspace_scoped(
     workspace_tracking_store,
 ):
