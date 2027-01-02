@@ -225,7 +225,7 @@ export const useEvaluateTracesAsync = ({
         // Update job statuses for each evaluation request
         for (const { jobId, status, result } of results) {
           for (const evaluationRequest of Object.values(next)) {
-            if (finalizedRef.current.has(evaluationRequest.requestKey)) {
+            if (evaluationRequest.results || evaluationRequest.error) {
               continue;
             }
             if (evaluationRequest.jobIds.includes(jobId)) {
@@ -240,24 +240,21 @@ export const useEvaluateTracesAsync = ({
         }
         // Check for completions (deriveRequestStatus returns SUCCEEDED/FAILED only when all jobs complete)
         for (const evaluationRequest of Object.values(next)) {
-          if (finalizedRef.current.has(evaluationRequest.requestKey)) {
+          if (evaluationRequest.results || evaluationRequest.error) {
             continue;
           }
           const status = deriveRequestStatus(evaluationRequest);
           if (status === TrackingJobStatus.SUCCEEDED) {
             const evalResults = buildResults(evaluationRequest);
             if (evalResults) {
-              finalizedRef.current.add(evaluationRequest.requestKey);
               next[evaluationRequest.requestKey] = {
                 ...next[evaluationRequest.requestKey],
                 results: evalResults,
                 isLoading: false,
               };
-              finishedCallbackRef.current?.({ requestKey: evaluationRequest.requestKey, status, results: evalResults });
             }
           } else if (status === TrackingJobStatus.FAILED) {
             const error = extractError(evaluationRequest.jobStatuses, evaluationRequest.jobIds);
-            finalizedRef.current.add(evaluationRequest.requestKey);
             next[evaluationRequest.requestKey] = { ...next[evaluationRequest.requestKey], error, isLoading: false };
           }
         }
@@ -268,6 +265,18 @@ export const useEvaluateTracesAsync = ({
     const intervalId = setInterval(poll, SCORER_JOB_POLLING_INTERVAL);
     return () => clearInterval(intervalId);
   }, []);
+
+  useEffect(() => {
+    for (const { requestKey, results, error } of Object.values(evaluations)) {
+      if (finalizedRef.current.has(requestKey) || (!results && !error)) {
+        continue;
+      }
+      finalizedRef.current.add(requestKey);
+      if (results) {
+        finishedCallbackRef.current?.({ requestKey, status: TrackingJobStatus.SUCCEEDED, results });
+      }
+    }
+  }, [evaluations]);
 
   const { mutate: startEvaluationJob } = useMutation<
     { jobs: { job_id: string }[] },

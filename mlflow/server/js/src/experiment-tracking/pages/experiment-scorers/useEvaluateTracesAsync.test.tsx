@@ -1,5 +1,6 @@
 import { jest, describe, beforeEach, afterEach, it, expect } from '@jest/globals';
 import { renderHook, waitFor, act } from '@testing-library/react';
+import { Fragment, StrictMode } from 'react';
 import { QueryClient, QueryClientProvider } from '@databricks/web-shared/query-client';
 import { useEvaluateTracesAsync } from './useEvaluateTracesAsync';
 import type { ModelTrace, ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
@@ -76,7 +77,10 @@ function setupTraceFetchHandlers(server: ReturnType<typeof setupServer>, traces:
     }),
   );
 }
-describe('useEvaluateTracesAsync', () => {
+describe.each([
+  { mode: 'default', Mode: Fragment },
+  { mode: 'StrictMode', Mode: StrictMode },
+])('useEvaluateTracesAsync ($mode)', ({ Mode }) => {
   const server = setupServer();
   let queryClient: QueryClient;
   let wrapper: React.ComponentType<{ children: React.ReactNode }>;
@@ -94,7 +98,9 @@ describe('useEvaluateTracesAsync', () => {
     });
 
     wrapper = ({ children }: { children: React.ReactNode }) => (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      <Mode>
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      </Mode>
     );
 
     jest.clearAllMocks();
@@ -540,7 +546,10 @@ describe('useEvaluateTracesAsync', () => {
       expect(finalState.error).toBeNull();
 
       // Verify onScorerFinished was called with SUCCEEDED status
-      expect(onScorerFinished).toHaveBeenCalledWith(expect.objectContaining({ status: 'SUCCEEDED' }));
+      expect(onScorerFinished).toHaveBeenCalledTimes(1);
+      expect(onScorerFinished).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'SUCCEEDED', results: finalState.latestEvaluation }),
+      );
     });
   });
 
