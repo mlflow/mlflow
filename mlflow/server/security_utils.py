@@ -120,25 +120,54 @@ def is_localhost_origin(origin: str) -> bool:
         return False
 
 
+def is_allowed_cors_origin(origin: str, allowed_origins: list[str] | None) -> bool:
+    """Check if an origin may make cross-origin requests to the server."""
+    if is_localhost_origin(origin):
+        return True
+
+    if allowed_origins:
+        # If wildcard "*" is in the list, allow all origins
+        if "*" in allowed_origins:
+            return True
+
+        return any(
+            fnmatch.fnmatch(origin, allowed) if "*" in allowed else origin == allowed
+            for allowed in allowed_origins
+        )
+
+    return False
+
+
 def should_block_cors_request(origin: str, method: str, allowed_origins: list[str] | None) -> bool:
     """Determine if a CORS request should be blocked."""
     if not origin or method not in STATE_CHANGING_METHODS:
         return False
 
-    if is_localhost_origin(origin):
+    return not is_allowed_cors_origin(origin, allowed_origins)
+
+
+def is_disallowed_cross_site_request(
+    origin: str, sec_fetch_site: str, allowed_origins: list[str] | None
+) -> bool:
+    """
+    Determine if a request of any method was sent by a browser on behalf of a page whose origin
+    is not allowed.
+
+    Browsers omit the ``Origin`` header on simple ``GET`` requests (``<img>``, ``no-cors``
+    fetches, navigations), but mark requests that another origin initiated with
+    ``Sec-Fetch-Site: same-site`` or ``cross-site``. Requests without either header, such as
+    those from non-browser clients, are not blocked.
+    """
+    if sec_fetch_site in ("same-origin", "none"):
         return False
 
-    if allowed_origins:
-        # If wildcard "*" is in the list, allow all origins
-        if "*" in allowed_origins:
-            return False
+    if origin:
+        return not is_allowed_cors_origin(origin, allowed_origins)
 
-        return not any(
-            fnmatch.fnmatch(origin, allowed) if "*" in allowed else origin == allowed
-            for allowed in allowed_origins
-        )
+    if sec_fetch_site in ("same-site", "cross-site"):
+        return not (allowed_origins and "*" in allowed_origins)
 
-    return True
+    return False
 
 
 def is_api_endpoint(path: str) -> bool:
