@@ -1473,6 +1473,26 @@ def _validate_gateway_vertex_credentials(
             )
 
 
+# Options that name a file LiteLLM reads from the server's filesystem.
+GATEWAY_CREDENTIAL_FILE_KEYS = frozenset({"oci_key_file"})
+
+
+def _validate_gateway_credential_file_keys(config: dict[str, Any] | None, source: str) -> None:
+    """Refuse credential file paths unless ``MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE`` is set.
+
+    As for API keys and Vertex AI service account keys, the server doesn't read files from its
+    own filesystem on a caller's behalf unless the deployment opted in. The path is never echoed.
+    """
+    if MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE.get():
+        return
+    if keys := sorted(k for k in GATEWAY_CREDENTIAL_FILE_KEYS & set(config or {}) if config[k]):
+        raise MlflowException.invalid_parameter_value(
+            f"{source} must not contain {', '.join(map(repr, keys))}: a file path is only read "
+            f"when {MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE.name} is 'true' on the MLflow "
+            "server. Store the key's content in a gateway secret instead."
+        )
+
+
 def _validate_gateway_secret_auth_config(
     auth_config: dict[str, Any] | None,
 ) -> dict[str, Any] | None:
@@ -1500,6 +1520,7 @@ def _validate_gateway_secret_auth_config(
         )
     _validate_gateway_region_keys(normalized, "auth_config")
     _validate_gateway_snowflake_account_keys(normalized, "auth_config")
+    _validate_gateway_credential_file_keys(normalized, "auth_config")
     if auth_url := normalized.get("auth_url"):
         _validate_gateway_api_base(auth_url)
     api_base = normalized.get("api_base")
@@ -1528,6 +1549,7 @@ def _validate_gateway_secret_value(secret_value: dict[str, Any] | None) -> None:
     _validate_gateway_region_keys(secret_value, "secret_value", show_value=False)
     _validate_gateway_snowflake_account_keys(secret_value, "secret_value", show_value=False)
     _validate_gateway_vertex_credentials(secret_value, "secret_value")
+    _validate_gateway_credential_file_keys(secret_value, "secret_value")
 
 
 # Options holding JSON schemas. Names inside them, such as a property called ``url``, are not
@@ -1855,6 +1877,11 @@ def _validate_third_party_scorer_data(
                 _load_gateway_vertex_credentials(
                     value, f"third_party_scorer_data.kwargs {key!r}", allow_file=False
                 )
+        # A schema property or example field of the same name is data, not an option.
+        for key, value in _iter_key_values(
+            kwargs, GATEWAY_CREDENTIAL_FILE_KEYS, schema_skip=_SCHEMA_DATA_KEYS
+        ):
+            _validate_gateway_credential_file_keys({key: value}, "third_party_scorer_data.kwargs")
         _validate_api_key_is_not_json_object(kwargs, "third_party_scorer_data.kwargs")
         _validate_response_schemas(kwargs)
 
@@ -1970,6 +1997,7 @@ def _validate_judge_inference_params(
         # Like third-party scorer kwargs, these are used as stored, so a path is never accepted.
         _validate_gateway_vertex_credentials(params, f"{field}.inference_params", allow_file=False)
         if can_use_litellm:
+            _validate_gateway_credential_file_keys(params, f"{field}.inference_params")
             _validate_api_key_is_not_json_object(params, f"{field}.inference_params")
             _validate_response_schemas(params, request_can_disable=True)
 

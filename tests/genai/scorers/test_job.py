@@ -92,9 +92,14 @@ def test_invoke_scorer_job_restores_registered_version():
             "Invalid JSON schema in 'schema'",
         ),
         ({"model": "oobabooga:/http://127.0.0.1/x"}, "'model' must be a model name, not a URL"),
+        (
+            {"model": "oci:/m", "inference_params": {"oci_key_file": "/made/up/oci_api_key.pem"}},
+            "inference_params must not contain 'oci_key_file'",
+        ),
     ],
 )
-def test_invoke_scorer_job_checks_scorer_options_before_loading_it(options, error):
+def test_invoke_scorer_job_checks_scorer_options_before_loading_it(options, error, monkeypatch):
+    monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
     scorer = {
         "name": "judge",
         "instructions_judge_pydantic_data": {

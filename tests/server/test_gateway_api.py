@@ -1063,6 +1063,107 @@ async def test_stored_url_model_on_every_fallback_route_returns_502(store):
     mock_completion.assert_not_called()
 
 
+_OCI_KEY_FILE = "/made/up/oci_api_key.pem"
+
+
+def _create_endpoint_with_oci_key_file(store, where, fallback_model=None):
+    # Written straight to the store, like rows saved before file paths were refused on write.
+    options = {"oci_user": "u", "oci_key_file": _OCI_KEY_FILE}
+    secret = store.create_gateway_secret(
+        secret_name="oci-key",
+        secret_value=options if where == "secret_value" else {"oci_fingerprint": "f"},
+        provider="oci",
+        auth_config=options if where == "auth_config" else None,
+    )
+    model_def = store.create_gateway_model_definition(
+        name="oci-model",
+        secret_id=secret.secret_id,
+        provider="oci",
+        model_name="cohere.command-r-plus",
+    )
+    model_configs = [
+        GatewayEndpointModelConfig(
+            model_definition_id=model_def.model_definition_id,
+            linkage_type=GatewayModelLinkageType.PRIMARY,
+            weight=1.0,
+        )
+    ]
+    endpoint_kwargs = {}
+    if fallback_model:
+        fallback_secret = store.create_gateway_secret(
+            secret_name="fallback-key", secret_value={"api_key": "k"}, provider="oobabooga"
+        )
+        fallback_def = store.create_gateway_model_definition(
+            name="fallback-model",
+            secret_id=fallback_secret.secret_id,
+            provider="oobabooga",
+            model_name=fallback_model,
+        )
+        model_configs.append(
+            GatewayEndpointModelConfig(
+                model_definition_id=fallback_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.FALLBACK,
+                weight=1.0,
+                fallback_order=1,
+            )
+        )
+        endpoint_kwargs["fallback_config"] = FallbackConfig(
+            strategy=FallbackStrategy.SEQUENTIAL, max_attempts=1
+        )
+    return store.create_gateway_endpoint(
+        name="oci-endpoint", model_configs=model_configs, **endpoint_kwargs
+    )
+
+
+@pytest.mark.parametrize("where", ["secret_value", "auth_config"])
+@pytest.mark.asyncio
+async def test_stored_oci_key_file_is_passed_to_litellm_only_with_opt_in(store, where, monkeypatch):
+    monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
+    endpoint = _create_endpoint_with_oci_key_file(store, where)
+    payload = chat.RequestPayload(messages=[{"role": "user", "content": "Hi"}])
+
+    provider, _ = _create_provider_from_endpoint_name(
+        store, endpoint.name, EndpointType.LLM_V1_CHAT, enable_tracing=False
+    )
+    with mock.patch("litellm.acompletion") as mock_completion:
+        with pytest.raises(
+            HTTPException, match="The endpoint's secret must not contain 'oci_key_file'"
+        ) as exc:
+            await provider.chat(payload)
+    assert exc.value.status_code == 502
+    assert _OCI_KEY_FILE not in exc.value.detail
+    mock_completion.assert_not_called()
+
+    monkeypatch.setenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", "true")
+    provider, _ = _create_provider_from_endpoint_name(
+        store, endpoint.name, EndpointType.LLM_V1_CHAT, enable_tracing=False
+    )
+    with mock.patch(
+        "litellm.acompletion", return_value=_litellm_chat_response("oci/cohere.command-r-plus")
+    ) as mock_completion:
+        await provider.chat(payload)
+    mock_completion.assert_called_once()
+    assert mock_completion.call_args.kwargs["oci_key_file"] == _OCI_KEY_FILE
+
+
+@pytest.mark.asyncio
+async def test_stored_oci_key_file_fails_only_its_own_fallback_route(store, monkeypatch):
+    monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
+    endpoint = _create_endpoint_with_oci_key_file(store, "secret_value", fallback_model="llama")
+    provider, _ = _create_provider_from_endpoint_name(
+        store, endpoint.name, EndpointType.LLM_V1_CHAT, enable_tracing=False
+    )
+
+    with mock.patch(
+        "litellm.acompletion", return_value=_litellm_chat_response("oobabooga/llama")
+    ) as mock_completion:
+        await provider.chat(chat.RequestPayload(messages=[{"role": "user", "content": "Hi"}]))
+
+    mock_completion.assert_called_once()
+    assert mock_completion.call_args.kwargs["model"] == "oobabooga/llama"
+    assert "oci_key_file" not in mock_completion.call_args.kwargs
+
+
 @pytest.mark.asyncio
 async def test_stored_url_model_fails_only_its_own_traffic_split_route(store):
     endpoint = _create_endpoint_with_models(

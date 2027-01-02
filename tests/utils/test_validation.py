@@ -1844,6 +1844,128 @@ def test_validate_scorer_destination_options_rejects_vertex_credentials_file_wit
         _validate_scorer_destination_options(make_scorer(str(path)))
 
 
+_OCI_KEY_FILE = "/made/up/oci_api_key.pem"
+
+
+@pytest.mark.parametrize(
+    ("validate", "source"),
+    [
+        (_validate_gateway_secret_auth_config, "auth_config"),
+        (_validate_gateway_secret_value, "secret_value"),
+    ],
+)
+def test_validate_gateway_secret_accepts_oci_key_file_only_with_opt_in(
+    validate, source, monkeypatch
+):
+    monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
+    with pytest.raises(MlflowException, match=f"{source} must not contain 'oci_key_file'") as exc:
+        validate({"oci_user": "u", "oci_key_file": _OCI_KEY_FILE})
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    assert _OCI_KEY_FILE not in exc.value.message
+    validate({"oci_user": "u", "oci_key_file": ""})
+    validate({"oci_user": "u", "oci_key": "key content"})
+
+    monkeypatch.setenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", "true")
+    validate({"oci_user": "u", "oci_key_file": _OCI_KEY_FILE})
+
+
+_OCI_KEY_FILE_SCHEMA = {
+    "type": "object",
+    "properties": {"oci_key_file": {"type": "string"}},
+    "required": ["oci_key_file"],
+}
+_TOOL_WITH_OCI_KEY_FILE_EXAMPLE = {
+    "name": "f",
+    "input_schema": _OCI_KEY_FILE_SCHEMA,
+    "input_examples": [{"oci_key_file": "example.pem"}],
+}
+_OCI_KEY_FILE_SOURCE = {
+    "judge": "instructions_judge_pydantic_data.inference_params",
+    "builtin": "builtin_scorer_pydantic_data.inference_params",
+    "third_party": "third_party_scorer_data.kwargs",
+}
+
+
+@pytest.mark.parametrize(
+    ("make_scorer", "source"),
+    [
+        (_instructions_judge, _OCI_KEY_FILE_SOURCE["judge"]),
+        (_builtin_judge, _OCI_KEY_FILE_SOURCE["builtin"]),
+        (_trulens_scorer, _OCI_KEY_FILE_SOURCE["third_party"]),
+        (
+            lambda options: _trulens_scorer({"completion_kwargs": options}),
+            _OCI_KEY_FILE_SOURCE["third_party"],
+        ),
+        (
+            lambda options: _trulens_scorer({"completion_kwargs": {"model_kwargs": options}}),
+            _OCI_KEY_FILE_SOURCE["third_party"],
+        ),
+        (
+            lambda options: _trulens_scorer({
+                "completion_kwargs": list(map(list, options.items()))
+            }),
+            _OCI_KEY_FILE_SOURCE["third_party"],
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"temperature": 0.0},
+        {
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "r", "schema": _OCI_KEY_FILE_SCHEMA},
+            }
+        },
+        {"response_format": {"type": "json_object", "response_schema": _OCI_KEY_FILE_SCHEMA}},
+        {"tools": [{"type": "function", "function": {"parameters": _OCI_KEY_FILE_SCHEMA}}]},
+        {"tools": [_TOOL_WITH_OCI_KEY_FILE_EXAMPLE]},
+        {"functions": [{"name": "f", "parameters": _OCI_KEY_FILE_SCHEMA}]},
+    ],
+)
+def test_validate_scorer_destination_options_accepts_oci_key_file_only_with_opt_in(
+    make_scorer, source, options, monkeypatch
+):
+    monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
+    # A schema property or example field named like the option is the user's data.
+    _validate_scorer_destination_options(make_scorer(options))
+    _validate_scorer_destination_options(make_scorer({**options, "oci_key_file": ""}))
+    with_path = make_scorer({**options, "oci_key_file": _OCI_KEY_FILE})
+    with pytest.raises(MlflowException, match=f"{source} must not contain 'oci_key_file'") as exc:
+        _validate_scorer_destination_options(with_path)
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    assert _OCI_KEY_FILE not in exc.value.message
+
+    monkeypatch.setenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", "true")
+    _validate_scorer_destination_options(with_path)
+
+
+@pytest.mark.parametrize(
+    "serialized_scorer",
+    [
+        # Only schemas and examples inside these options are data.
+        _trulens_scorer({
+            "response_format": {"type": "json_object", "oci_key_file": _OCI_KEY_FILE}
+        }),
+        _trulens_scorer({"tools": [{"type": "function", "oci_key_file": _OCI_KEY_FILE}]}),
+        {"ensemble_scorer_data": {"scorers": [_builtin_judge({"oci_key_file": _OCI_KEY_FILE})]}},
+        {
+            "memory_augmented_judge_data": {
+                "base_judge": _instructions_judge({"oci_key_file": _OCI_KEY_FILE})
+            }
+        },
+    ],
+)
+def test_validate_scorer_destination_options_rejects_oci_key_file_around_schemas_and_in_wrappers(
+    serialized_scorer, monkeypatch
+):
+    monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
+    with pytest.raises(MlflowException, match="must not contain 'oci_key_file'") as exc:
+        _validate_scorer_destination_options({"name": "scorer", **serialized_scorer})
+    assert _OCI_KEY_FILE not in exc.value.message
+
+
 @pytest.mark.parametrize(
     ("serialized_scorer", "field"),
     [
@@ -2595,6 +2717,19 @@ def test_judges_on_an_unregistered_provider_reject_litellm_options(monkeypatch):
     monkeypatch.delitem(provider_registry._providers, Provider.OPENAI)
     with pytest.raises(MlflowException, match="must not contain 'url'"):
         _validate_scorer_destination_options(_judge({"model": "openai:/m"}, {"url": "x"}))
+
+
+def test_judges_check_oci_key_file_only_if_they_can_use_litellm(monkeypatch):
+    monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
+    options = {"oci_key_file": _OCI_KEY_FILE}
+    # Only LiteLLM reads the option, and MLflow calls this provider itself.
+    _validate_scorer_destination_options(_judge({"model": "openai:/m"}, options))
+    for serialized_scorer in [
+        _judge({"model": "litellm:/m"}, options),
+        _ensemble(_judge({"model": "litellm:/m"}), _judge({"model": "openai:/m"}, options)),
+    ]:
+        with pytest.raises(MlflowException, match="must not contain 'oci_key_file'"):
+            _validate_scorer_destination_options(serialized_scorer)
 
 
 @pytest.mark.parametrize(

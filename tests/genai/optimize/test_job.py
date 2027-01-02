@@ -339,9 +339,16 @@ def test_load_scorers_loads_non_scorer_module_names_from_registry(name):
         ({"api_key": '{"url": "http://h/"}'}, "'api_key' must not be a JSON object"),
         ({"api_base": "http://localhost:8000/v1"}, "inference_params must not contain 'api_base'"),
         ({"aws_region_name": "us-east-1.example.com"}, "'aws_region_name' must contain only"),
+        (
+            {"oci_key_file": "/made/up/oci_api_key.pem"},
+            "inference_params must not contain 'oci_key_file'",
+        ),
     ],
 )
-def test_load_scorers_checks_registered_judge_inference_params(inference_params, error):
+def test_load_scorers_checks_registered_judge_inference_params(
+    inference_params, error, monkeypatch
+):
+    monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
     # Registering from the client writes to the store directly, like rows stored before the
     # server checked scorer payloads.
     experiment_id = mlflow.create_experiment("test_load_scorers_checks_inference_params")
