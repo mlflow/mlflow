@@ -11,6 +11,7 @@ import pytest
 from mlflow.entities.experiment_tag import ExperimentTag
 from mlflow.entities.run_status import RunStatus
 from mlflow.entities.run_tag import RunTag
+from mlflow.entities.view_type import ViewType
 from mlflow.environment_variables import MLFLOW_SERVER_JOB_DEFAULT_TIMEOUT
 from mlflow.exceptions import MlflowException
 from mlflow.genai.discovery.checkpoint import (
@@ -42,6 +43,7 @@ from mlflow.server import (
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.utils.mlflow_tags import (
     MLFLOW_ISSUE_DETECTION_CHECKPOINT,
+    MLFLOW_ISSUE_DETECTION_ERROR,
     MLFLOW_ISSUE_DETECTION_PRIORITIES,
     MLFLOW_ISSUE_DETECTION_SCHEDULE,
     MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER,
@@ -49,6 +51,9 @@ from mlflow.utils.mlflow_tags import (
     MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER,
     MLFLOW_ISSUE_DETECTION_TRIGGER,
     MLFLOW_ISSUE_DETECTION_TRIGGER_SCHEDULE,
+    MLFLOW_ISSUE_DETECTION_WINDOW_END,
+    MLFLOW_ISSUE_DETECTION_WINDOW_START,
+    MLFLOW_RUN_NAME,
     MLFLOW_RUN_TYPE,
     MLFLOW_RUN_TYPE_ISSUE_DETECTION,
 )
@@ -865,6 +870,256 @@ def test_a_schedule_naming_a_deleted_secret_fails_rather_than_substituting(store
 
     # The occurrence is not submitted. Failing visibly beats running on a key nobody designated.
     assert dispatch(ONE_PM_MS + DAY_MS).call_count == 0
+
+
+_UNUSABLE_KEY_REASON = (
+    "Issue detection was skipped because the API key configured for this schedule could not be "
+    "used. Open the schedule, select a valid key, and save it."
+)
+
+
+def _pinned_to(secret_id: str) -> DetectionSchedule:
+    return DetectionSchedule(
+        cadence=DetectionCadence.HOURLY,
+        model=ScheduleModel(provider="openai", model="gpt-5.6-sol", secret_id=secret_id),
+    )
+
+
+def _anchored_on_a_deleted_key(store, dispatch, **tags: str) -> str:
+    """An hourly schedule anchored at 13:00 whose pinned key was deleted afterwards."""
+    secret = store.create_gateway_secret(
+        secret_name="openai-key", secret_value={"api_key": "sk-gone"}, provider="openai"
+    )
+    experiment_id = _experiment_with(
+        store, "deleted-key", **_schedule_tags(_pinned_to(secret.secret_id)), **tags
+    )
+    dispatch(ONE_PM_MS)
+    store.delete_gateway_secret(secret.secret_id)
+    return experiment_id
+
+
+def _repair(store, experiment_id: str) -> None:
+    """Save the schedule again on a key that exists, as its owner would."""
+    replacement = store.create_gateway_secret(
+        secret_name="replacement", secret_value={"api_key": "sk-replacement"}, provider="openai"
+    )
+    _retime(store, experiment_id, _pinned_to(replacement.secret_id))
+
+
+def _runs(store, experiment_id: str, view_type: ViewType = ViewType.ACTIVE_ONLY):
+    return store.search_runs([experiment_id], "", view_type)
+
+
+def _reported_errors(caplog) -> list[BaseException]:
+    return [
+        record.exc_info[1]
+        for record in caplog.records
+        if "Could not dispatch issue detection" in record.message and record.exc_info
+    ]
+
+
+@pytest.mark.parametrize("unusable", ["deleted", "saved for another provider"])
+def test_an_occurrence_skipped_for_an_unusable_key_is_recorded_as_a_failed_run(
+    store, dispatch, unusable
+):
+    secret = store.create_gateway_secret(
+        secret_name="pinned-key",
+        secret_value={"api_key": "sk-pinned"},
+        provider="openai" if unusable == "deleted" else "anthropic",
+    )
+    store.create_gateway_secret(
+        secret_name="still-here", secret_value={"api_key": "sk-other"}, provider="openai"
+    )
+    experiment_id = _experiment_with(
+        store, "unusable-key", **_schedule_tags(_pinned_to(secret.secret_id))
+    )
+    dispatch(ONE_PM_MS)
+    if unusable == "deleted":
+        store.delete_gateway_secret(secret.secret_id)
+
+    assert dispatch(ONE_PM_MS + HOUR_MS).call_count == 0
+
+    [run] = _runs(store, experiment_id)
+    assert run.info.status == RunStatus.to_string(RunStatus.FAILED)
+    assert run.info.end_time is not None
+    tags = dict(run.data.tags)
+    assert set(tags.pop("categories").split(",")) == set(DEFAULT_CATEGORIES)
+    run_name = tags.pop(MLFLOW_RUN_NAME)
+    # The window is the one the claimed occurrence would have covered, and there is no job id:
+    # no job was submitted.
+    assert tags == {
+        MLFLOW_RUN_TYPE: MLFLOW_RUN_TYPE_ISSUE_DETECTION,
+        MLFLOW_ISSUE_DETECTION_TRIGGER: MLFLOW_ISSUE_DETECTION_TRIGGER_SCHEDULE,
+        "model": "openai:/gpt-5.6-sol",
+        "total_traces": "0",
+        MLFLOW_ISSUE_DETECTION_WINDOW_START: str(ONE_PM_MS),
+        MLFLOW_ISSUE_DETECTION_WINDOW_END: str(ONE_PM_MS + HOUR_MS),
+        MLFLOW_ISSUE_DETECTION_ERROR: _UNUSABLE_KEY_REASON,
+    }
+    recorded = " ".join([run_name, *tags.values()])
+    assert not any(value in recorded for value in (secret.secret_id, "sk-pinned", "sk-other"))
+
+
+def test_the_reason_recorded_for_a_skipped_occurrence_leaves_out_the_original_error(
+    store, dispatch, caplog
+):
+    # The error a key fails with can name the stored secret or how the server encrypts it, and
+    # the run is readable by anyone who can read the experiment.
+    secret = store.create_gateway_secret(
+        secret_name="openai-key", secret_value={"api_key": "sk-chosen"}, provider="openai"
+    )
+    experiment_id = _experiment_with(
+        store, "sentinel", **_schedule_tags(_pinned_to(secret.secret_id))
+    )
+    dispatch(ONE_PM_MS)
+
+    with (
+        mock.patch(
+            "mlflow.genai.discovery.scheduler._provider_credentials",
+            side_effect=MlflowException("SENTINEL-7f3a could not be decrypted"),
+        ) as credentials,
+        caplog.at_level(logging.ERROR, logger="mlflow.genai.discovery.scheduler"),
+    ):
+        assert dispatch(ONE_PM_MS + HOUR_MS).call_count == 0
+    credentials.assert_called_once()
+
+    [run] = _runs(store, experiment_id)
+    assert run.data.tags[MLFLOW_ISSUE_DETECTION_ERROR] == _UNUSABLE_KEY_REASON
+    recorded = " ".join([run.info.run_name, *run.data.tags, *run.data.tags.values()])
+    assert "SENTINEL" not in recorded
+    # It is still there for whoever runs the server.
+    assert ["SENTINEL" in str(error) for error in _reported_errors(caplog)] == [True]
+
+
+def test_every_occurrence_skipped_for_an_unusable_key_is_recorded(store, dispatch):
+    experiment_id = _anchored_on_a_deleted_key(store, dispatch)
+
+    assert dispatch(ONE_PM_MS + HOUR_MS).call_count == 0
+    assert dispatch(ONE_PM_MS + 2 * HOUR_MS).call_count == 0
+
+    runs = _runs(store, experiment_id)
+    assert [run.info.status for run in runs] == ["FAILED", "FAILED"]
+    assert sorted(run.data.tags[MLFLOW_ISSUE_DETECTION_WINDOW_END] for run in runs) == [
+        str(ONE_PM_MS + HOUR_MS),
+        str(ONE_PM_MS + 2 * HOUR_MS),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("watermark_ms", "lower_bound_ms"),
+    [
+        (None, ONE_PM_MS + 3 * HOUR_MS - FIRST_RUN_LOOKBACK_MS["hourly"]),
+        (ONE_PM_MS - 5 * 60_000, ONE_PM_MS - 5 * 60_000),
+        (ONE_PM_MS - 90 * DAY_MS, ONE_PM_MS + 3 * HOUR_MS - STALE_WATERMARK_CAP_MS),
+    ],
+    ids=["no checkpoint", "recent checkpoint", "stale checkpoint"],
+)
+def test_the_occurrence_after_a_repaired_key_gets_the_usual_window(
+    store, dispatch, watermark_ms, lower_bound_ms
+):
+    checkpoint = (
+        None
+        if watermark_ms is None
+        else DetectionCheckpoint(last_scanned_trace_time_ms=watermark_ms).to_json()
+    )
+    experiment_id = _anchored_on_a_deleted_key(
+        store, dispatch, **({MLFLOW_ISSUE_DETECTION_CHECKPOINT: checkpoint} if checkpoint else {})
+    )
+    assert dispatch(ONE_PM_MS + HOUR_MS).call_count == 0
+    assert dispatch(ONE_PM_MS + 2 * HOUR_MS).call_count == 0
+
+    # The skipped occurrences leave the watermark where it was ...
+    experiment_tags = store.get_experiment(experiment_id).tags
+    assert experiment_tags.get(MLFLOW_ISSUE_DETECTION_CHECKPOINT) == checkpoint
+
+    # ... and their failed runs are not waited on, so the next occurrence is submitted with the
+    # window it would have had anyway.
+    _repair(store, experiment_id)
+    submit_job = dispatch(ONE_PM_MS + 3 * HOUR_MS)
+    submit_job.assert_called_once()
+    kwargs = submit_job.call_args.kwargs
+    assert kwargs["params"]["window_lower_bound_ms"] == lower_bound_ms
+    assert kwargs["params"]["window_upper_bound_ms"] == ONE_PM_MS + 3 * HOUR_MS
+    assert kwargs["extra_envs"]["OPENAI_API_KEY"] == "sk-replacement"
+
+
+@pytest.mark.parametrize("failing_write", ["create_run", "update_run_info", "log_batch"])
+def test_a_skipped_occurrence_that_cannot_be_recorded_does_not_hold_up_the_schedule(
+    store, dispatch, caplog, failing_write
+):
+    experiment_id = _anchored_on_a_deleted_key(store, dispatch)
+    _experiment_with(
+        store, "healthy", **_schedule_tags(DetectionSchedule(cadence=DetectionCadence.HOURLY))
+    )
+    dispatch(ONE_PM_MS)
+
+    with (
+        mock.patch.object(
+            store, failing_write, side_effect=RuntimeError("the store is down")
+        ) as write,
+        caplog.at_level(logging.WARNING, logger="mlflow.genai.discovery.scheduler"),
+    ):
+        # The pass goes on to the other experiment.
+        assert dispatch(ONE_PM_MS + HOUR_MS).call_count == 1
+    write.assert_called_once()
+
+    # Nothing half-written is left in the experiment, and what the pass reports is still the
+    # key, not the write.
+    assert _runs(store, experiment_id) == []
+    assert "Could not record that issue detection" in caplog.text
+    assert [type(error) for error in _reported_errors(caplog)] == [MlflowException]
+
+    _repair(store, experiment_id)
+    assert dispatch(ONE_PM_MS + 2 * HOUR_MS).call_count == 2
+
+
+def test_a_half_recorded_occurrence_that_cannot_be_removed_does_not_hold_up_the_schedule(
+    store, dispatch, caplog
+):
+    experiment_id = _anchored_on_a_deleted_key(store, dispatch)
+
+    with (
+        mock.patch.object(
+            store, "update_run_info", side_effect=RuntimeError("the store is down")
+        ) as update_run_info,
+        mock.patch.object(
+            store, "delete_run", side_effect=RuntimeError("the store is down")
+        ) as delete_run,
+        caplog.at_level(logging.WARNING, logger="mlflow.genai.discovery.scheduler"),
+    ):
+        assert dispatch(ONE_PM_MS + HOUR_MS).call_count == 0
+    update_run_info.assert_called_once()
+    delete_run.assert_called_once()
+
+    # The run stays, still RUNNING, but carries nothing that marks it as a scheduled detection
+    # run, which is what the dispatcher waits on.
+    [stray] = _runs(store, experiment_id)
+    assert stray.info.status == RunStatus.to_string(RunStatus.RUNNING)
+    assert set(stray.data.tags) == {MLFLOW_RUN_NAME}
+    assert "Could not remove run" in caplog.text
+    assert [type(error) for error in _reported_errors(caplog)] == [MlflowException]
+
+    _repair(store, experiment_id)
+    assert dispatch(ONE_PM_MS + 2 * HOUR_MS).call_count == 1
+
+
+def test_an_occurrence_that_fails_for_another_reason_records_no_run(store, dispatch):
+    secret = store.create_gateway_secret(
+        secret_name="openai-key", secret_value={"api_key": "sk-chosen"}, provider="openai"
+    )
+    experiment_id = _experiment_with(
+        store, "other-failure", **_schedule_tags(_pinned_to(secret.secret_id))
+    )
+    dispatch(ONE_PM_MS)
+
+    with mock.patch(
+        "mlflow.genai.discovery.scheduler._provider_credentials",
+        side_effect=RuntimeError("the database is down"),
+    ) as credentials:
+        assert dispatch(ONE_PM_MS + HOUR_MS).call_count == 0
+    credentials.assert_called_once()
+
+    assert _runs(store, experiment_id, ViewType.ALL) == []
 
 
 def test_a_schedule_with_no_named_secret_leaves_the_run_on_the_server_environment(store, dispatch):
