@@ -715,6 +715,20 @@ describe('applyTraceInfoV3ToEvalEntry', () => {
 });
 
 describe('convertTraceInfoV3ToRunEvalEntry', () => {
+  it('keeps a request field for JSON null input', () => {
+    const result = convertTraceInfoV3ToRunEvalEntry({
+      trace_id: 'trace_null_input',
+      trace_location: { type: 'MLFLOW_EXPERIMENT', mlflow_experiment: { experiment_id: 'exp_null_input' } },
+      request_time: '2023-10-01T00:00:00Z',
+      state: 'OK',
+      request_preview: 'null',
+      tags: {},
+      trace_metadata: {},
+    });
+
+    expect(result.inputs).toEqual({ request: 'null' });
+    expect(result.inputsTitle).toBe('null');
+  });
   it('should extract user message from Langchain format input using request_preview', () => {
     const langchainRequest = JSON.stringify([
       [

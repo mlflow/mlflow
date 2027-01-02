@@ -27,6 +27,7 @@ import { IssuesCell, type Issue } from './IssuesCell';
 import { formatDateTime } from './rendererFunctions';
 import { EvaluationsReviewAssessmentTag } from '../components/EvaluationsReviewAssessmentTag';
 import { RunColorCircle } from '../components/RunColorCircle';
+import { formatLlmMessagePreview } from '../utils/LlmMessagePreview';
 import { formatResponseTitle } from '../GenAiTracesTableBody.utils';
 import { ExecutionDurationTag } from './ExecutionDurationTag';
 import {
@@ -201,8 +202,10 @@ export const SessionHeaderCell: React.FC<SessionHeaderCellProps> = ({
   } else if (column.id === INPUTS_COLUMN_ID) {
     // Request/Input column - get from first trace's request_preview
     // In comparison mode, show stacked inputs with run colors
-    const inputTitle = firstTrace ? getTraceInfoInputs(firstTrace) : undefined;
-    const otherInputTitle = firstOtherTrace ? getTraceInfoInputs(firstOtherTrace) : undefined;
+    const inputTitle = firstTrace ? formatLlmMessagePreview(getTraceInfoInputs(firstTrace), 'input') : undefined;
+    const otherInputTitle = firstOtherTrace
+      ? formatLlmMessagePreview(getTraceInfoInputs(firstOtherTrace), 'input')
+      : undefined;
     const displayInputTitle = inputTitle && searchQuery ? highlightSearchInText(inputTitle, searchQuery) : inputTitle;
     const displayOtherInputTitle =
       otherInputTitle && searchQuery ? highlightSearchInText(otherInputTitle, searchQuery) : otherInputTitle;
