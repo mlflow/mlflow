@@ -3,7 +3,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { readFileSync } = require("fs");
 const { join } = require("path");
-const { addUtmToMlflowLinks, releaseVersion } = require("./release-utm.js");
+const { addUtmToMlflowLinks, releaseVersion, tagReleaseNotes } = require("./release-utm.js");
 
 const UTM = "utm_source=github&utm_medium=release_notes_3.19.0";
 const tag = (md) => addUtmToMlflowLinks(md, UTM);
@@ -70,15 +70,100 @@ test("releaseVersion only accepts v<version> tags", () => {
   assert.equal(releaseVersion("model-catalog/latest"), null);
 });
 
-test("v3.19.0 release body: tags every mlflow.org link and nothing else", () => {
+test("inline code does not span a blank line", () => {
+  assert.equal(
+    tag("a ` b\n\n[c](https://mlflow.org/c) ` d"),
+    `a \` b\n\n[c](https://mlflow.org/c?${UTM}) \` d`
+  );
+  const md = "`x\n[c](https://mlflow.org/c)`";
+  assert.equal(tag(md), md);
+});
+
+test("v3.19.0 release body excerpt: tags every mlflow.org link and nothing else", () => {
   const body = readFileSync(join(__dirname, "testdata", "release-v3.19.0.txt"), "utf8");
-  const urls = [...body.matchAll(/\]\((https:\/\/mlflow\.org[^)\s]*)\)/g)].map((m) => m[1]);
-  assert.equal(urls.length, 4);
+  const urls = [
+    "https://mlflow.org/docs/latest/genai/eval-monitor/ai-insights/detect-issues/",
+    "https://mlflow.org/docs/latest/genai/tracing/search-traces/",
+    "https://mlflow.org/docs/latest/genai/datasets/",
+    "https://mlflow.org/docs/latest/self-hosting/architecture/backend-store/",
+  ];
   let expected = body;
   for (const url of urls) {
+    assert.ok(expected.includes(`](${url})`));
     expected = expected.replace(`](${url})`, `](${url}?${UTM})`);
   }
   const actual = tag(body);
   assert.equal(actual, expected);
+  assert.ok(actual.includes("[tracing](https://mlflow.org/docs/latest/genai/tracing/)"));
   assert.equal(tag(actual), actual);
+});
+
+function mockGithub({ body, latestId, latestError }) {
+  const updates = [];
+  const github = {
+    rest: {
+      repos: {
+        getRelease: async () => ({ data: { id: 1, body } }),
+        getLatestRelease: async () => {
+          if (latestError) throw latestError;
+          return { data: { id: latestId } };
+        },
+        updateRelease: async (params) => updates.push(params),
+      },
+    },
+  };
+  return { github, updates };
+}
+
+function releaseContext(tagName) {
+  return { payload: { release: { id: 1, tag_name: tagName } }, repo: { owner: "o", repo: "r" } };
+}
+
+const core = { info: () => {} };
+const LINK = "[a](https://mlflow.org/docs/)";
+
+test("tagReleaseNotes keeps Latest on the latest release", async () => {
+  const { github, updates } = mockGithub({ body: LINK, latestId: 1 });
+  await tagReleaseNotes({ context: releaseContext("v3.20.0"), github, core });
+  assert.deepEqual(updates, [
+    {
+      owner: "o",
+      repo: "r",
+      release_id: 1,
+      body: "[a](https://mlflow.org/docs/?utm_source=github&utm_medium=release_notes_3.20.0)",
+      make_latest: "true",
+    },
+  ]);
+});
+
+test("tagReleaseNotes does not move Latest onto an old-line patch", async () => {
+  const { github, updates } = mockGithub({ body: LINK, latestId: 2 });
+  await tagReleaseNotes({ context: releaseContext("v3.8.3"), github, core });
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].make_latest, "false");
+});
+
+test("tagReleaseNotes omits make_latest when there is no latest release", async () => {
+  const { github, updates } = mockGithub({ body: LINK, latestError: { status: 404 } });
+  await tagReleaseNotes({ context: releaseContext("v3.20.0"), github, core });
+  assert.equal(updates.length, 1);
+  assert.ok(!("make_latest" in updates[0]));
+});
+
+test("tagReleaseNotes rethrows non-404 errors from getLatestRelease", async () => {
+  const { github, updates } = mockGithub({ body: LINK, latestError: { status: 500 } });
+  await assert.rejects(tagReleaseNotes({ context: releaseContext("v3.20.0"), github, core }));
+  assert.equal(updates.length, 0);
+});
+
+test("tagReleaseNotes skips non-version tags and unchanged bodies", async () => {
+  for (const [tagName, body] of [
+    ["nightly", LINK],
+    ["model-catalog/latest", LINK],
+    ["v3.20.0", "no links"],
+  ]) {
+    const { github, updates } = mockGithub({ body, latestId: 1 });
+    await tagReleaseNotes({ context: releaseContext(tagName), github, core });
+    assert.equal(updates.length, 0);
+  }
 });

@@ -106,6 +106,10 @@ jobs:
         run: |
           uv run --no-sync pytest dev/clint dev/pypi .claude/skills
 
+      - name: Run workflow script tests
+        run: |
+          node --test .github/workflows/release-utm.test.js
+
       - name: Check function signatures
         if: matrix.os == 'ubuntu-24.04' && github.event_name == 'pull_request'
         run: |

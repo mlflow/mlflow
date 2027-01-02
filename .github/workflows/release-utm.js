@@ -1,6 +1,7 @@
 const MLFLOW_HOSTS = new Set(["mlflow.org", "www.mlflow.org"]);
 const FENCE_RE = /^(?:[ \t]*>)*[ \t]{0,3}(`{3,}|~{3,})/;
-const INLINE_CODE_RE = /(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g;
+// Inline code spans cannot cross a blank line (paragraph boundary).
+const INLINE_CODE_RE = /(?<!`)(`+)(?!`)(?:(?!\r?\n[ \t]*\r?\n)[\s\S])*?(?<!`)\1(?!`)/g;
 const MD_LINK_TARGET_RE = /\]\(\s*<?(https?:\/\/[^\s)>]+)/g;
 const HREF_RE = /(\bhref\s*=\s*)(["'])(https?:\/\/[^"']+)\2/gi;
 
@@ -110,7 +111,15 @@ async function tagReleaseNotes({ context, github, core }) {
     core.info("No mlflow.org links to tag.");
     return;
   }
-  await github.rest.repos.updateRelease({ owner, repo, release_id: releaseId, body: updated });
+  // updateRelease may default make_latest to true, which would move "Latest" onto an old-line patch.
+  const params = { owner, repo, release_id: releaseId, body: updated };
+  try {
+    const { data: latest } = await github.rest.repos.getLatestRelease({ owner, repo });
+    params.make_latest = latest.id === release.id ? "true" : "false";
+  } catch (error) {
+    if (error.status !== 404) throw error;
+  }
+  await github.rest.repos.updateRelease(params);
   core.info(`Tagged mlflow.org links in release ${tagName}.`);
 }
 
