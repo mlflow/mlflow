@@ -354,6 +354,13 @@ export const useResourceOptionsQuery = (resourceType: string, workspace?: string
     retry: false,
     refetchOnWindowFocus: false,
   });
+  const mcpServers = useQuery({
+    queryKey: AdminQueryKeys.resourceOptions('mcp_server', workspace),
+    queryFn: () => AdminApi.listMCPServersLite(workspace),
+    enabled: resourceType === 'mcp_server',
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
 
   let options: ResourceOption[] = [];
   let isLoading = false;
@@ -403,6 +410,10 @@ export const useResourceOptionsQuery = (resourceType: string, workspace?: string
       // response shape is ``{registered_models: [{name}]}``.
       options = (prompts.data?.registered_models ?? []).map((p) => ({ id: p.name, name: p.name }));
       ({ isLoading, error } = prompts);
+      break;
+    case 'mcp_server':
+      options = (mcpServers.data?.mcp_servers ?? []).map((s) => ({ id: s.name, name: s.name }));
+      ({ isLoading, error } = mcpServers);
       break;
     case 'skill': {
       // Skill grants are keyed by ``name`` in the default organization and by

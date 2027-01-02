@@ -309,6 +309,14 @@ export const AdminApi = {
       ...workspaceHeader(workspace),
     }) as Promise<{ skills?: { name: string; organization?: string }[] }>;
   },
+
+  listMCPServersLite: (workspace?: string) => {
+    return fetchEndpoint({
+      relativeUrl: 'ajax-api/3.0/mlflow/mcp-servers?max_results=1000',
+      error: defaultErrorHandler,
+      ...workspaceHeader(workspace),
+    }) as Promise<{ mcp_servers?: { name: string }[] }>;
+  },
 };
 
 // Override ``X-MLFLOW-WORKSPACE`` per request; ``fetchEndpoint`` merges
