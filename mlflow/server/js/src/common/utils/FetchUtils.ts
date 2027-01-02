@@ -406,6 +406,12 @@ export type FetchAPIOptions = Omit<RequestInit, 'body'> & {
   body?: any;
 };
 
+const mergeHeaders = (defaultHeaders: HeadersInit, extraHeaders?: HeadersInit): Headers => {
+  const headers = new Headers(defaultHeaders);
+  new Headers(extraHeaders).forEach((value, name) => headers.set(name, value));
+  return headers;
+};
+
 // Helper method to make a request to the backend.
 export const fetchAPI = async (url: string, options: FetchAPIOptions = {}) => {
   const { method, headers: extraHeaders, body, ...restOptions } = options;
@@ -418,11 +424,13 @@ export const fetchAPI = async (url: string, options: FetchAPIOptions = {}) => {
   const fetchOptions: RequestInit = {
     ...restOptions,
     method: method || HTTPMethods.GET,
-    headers: {
-      ...getDefaultHeaders(cookieString),
-      ...(body ? { 'Content-Type': 'application/json' } : {}),
-      ...extraHeaders,
-    },
+    headers: mergeHeaders(
+      {
+        ...getDefaultHeaders(cookieString),
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      extraHeaders,
+    ),
     ...(body && { body: serializeRequestBody(body) }),
   };
 
@@ -462,10 +470,10 @@ export async function fetchOrFail(input: RequestInfo | URL, options?: RequestIni
 
   const fetchOptions: RequestInit = {
     ...options,
-    headers: {
-      ...getDefaultHeaders(cookieString),
-      ...options?.headers,
-    },
+    headers: mergeHeaders(
+      getDefaultHeaders(cookieString),
+      options?.headers ?? (input instanceof Request ? input.headers : undefined),
+    ),
   };
   // eslint-disable-next-line no-restricted-globals -- only used by OSS
   const response = await fetch(input, fetchOptions);
