@@ -72,7 +72,7 @@ from typing import Literal
 
 import click
 
-from mlflow.entities import AssessmentSource, AssessmentSourceType
+from mlflow.entities import AssessmentSource, AssessmentSourceType, Expectation, Feedback
 from mlflow.environment_variables import MLFLOW_EXPERIMENT_ID
 from mlflow.mcp.decorator import mlflow_mcp
 from mlflow.tracing.assessment import (
@@ -784,7 +784,7 @@ def get_assessment(trace_id: str, assessment_id: str) -> None:
 @TRACE_ID
 @click.option("--assessment-id", type=click.STRING, required=True, help="Assessment ID to update")
 @click.option("--value", type=click.STRING, help="Updated assessment value (JSON)")
-@click.option("--rationale", type=click.STRING, help="Updated rationale")
+@click.option("--rationale", type=click.STRING, help="Updated rationale (feedback only)")
 @click.option("--metadata", type=click.STRING, help="Updated metadata as JSON")
 def update_assessment(
     trace_id: str,
@@ -796,8 +796,8 @@ def update_assessment(
     """
     Update an existing assessment.
 
-    NOTE: Assessment names cannot be changed once set. Only value, rationale,
-    and metadata can be updated.
+    NOTE: Assessment names cannot be changed once set. Only value, rationale
+    (feedback only), and metadata can be updated.
 
     \b
     Examples:
@@ -806,7 +806,7 @@ def update_assessment(
         --value '{"accuracy": 0.98}' --rationale "Updated after review"
 
     \b
-    # Update only the rationale
+    # Update only the rationale of a feedback
     mlflow traces update-assessment --trace-id tr-abc123 --assessment-id asmt-def456 \\
         --rationale "Revised evaluation"
     """
@@ -816,7 +816,7 @@ def update_assessment(
     existing = client.get_assessment(trace_id, assessment_id)
 
     # Parse value if provided
-    parsed_value = value
+    parsed_value = existing.value if value is None else value
     if value:
         try:
             parsed_value = json.loads(value)
@@ -828,24 +828,19 @@ def update_assessment(
     if metadata:
         parsed_metadata = json.loads(metadata)
 
-    # Create updated assessment - determine if it's feedback or expectation
-    if hasattr(existing, "feedback"):
-        # It's feedback
-        from mlflow.entities import Feedback
-
-        updated_assessment = Feedback(
+    if isinstance(existing, Expectation):
+        if rationale is not None:
+            raise click.UsageError("--rationale is not supported for expectation assessments.")
+        updated_assessment = Expectation(
             name=existing.name,  # Always use existing name (cannot be changed)
-            value=parsed_value if value else existing.value,
-            rationale=rationale if rationale is not None else existing.rationale,
+            value=parsed_value,
             metadata=parsed_metadata if metadata else existing.metadata,
         )
     else:
-        # It's expectation
-        from mlflow.entities import Expectation
-
-        updated_assessment = Expectation(
+        updated_assessment = Feedback(
             name=existing.name,  # Always use existing name (cannot be changed)
-            value=parsed_value if value else existing.value,
+            value=parsed_value,
+            rationale=rationale if rationale is not None else existing.rationale,
             metadata=parsed_metadata if metadata else existing.metadata,
         )
 
