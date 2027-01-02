@@ -19,6 +19,18 @@ import json
 
 from mlflow.deployments.base import BaseDeploymentClient
 from mlflow.deployments.databricks import DatabricksDeploymentClient, DatabricksEndpoint
+from mlflow.deployments.databricks.failover import (
+    Attempt,
+    Change,
+    Control,
+    ExternalControl,
+    FailoverError,
+    FailoverStrategy,
+    Step,
+    TryNextAfter,
+    WorkspaceCircuitBreaker,
+    WorkspaceFailoverGroup,
+)
 from mlflow.deployments.interface import get_deploy_client, run_local
 from mlflow.deployments.openai import OpenAIDeploymentClient
 from mlflow.deployments.utils import get_deployments_target, set_deployments_target
@@ -116,4 +128,14 @@ __all__ = [
     "PredictionsResponse",
     "get_deployments_target",
     "set_deployments_target",
+    "WorkspaceFailoverGroup",
+    "FailoverStrategy",
+    "TryNextAfter",
+    "WorkspaceCircuitBreaker",
+    "ExternalControl",
+    "Control",
+    "Change",
+    "Step",
+    "Attempt",
+    "FailoverError",
 ]
