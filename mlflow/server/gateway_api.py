@@ -16,6 +16,7 @@ import sys
 import time
 from collections.abc import AsyncIterable, Callable
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -49,6 +50,7 @@ from mlflow.gateway.config import (
 )
 from mlflow.gateway.constants import (
     GATEWAY_DISABLED_MESSAGE,
+    GEMINI_DECISIONS_CHAT_ROUTE_REJECTION_DETAIL,
     MLFLOW_GATEWAY_CALLER_HEADER,
     SYSTEM_ONE_CHAT_ROUTE_REJECTION_DETAIL,
     GatewayCaller,
@@ -839,7 +841,8 @@ def _create_provider_from_endpoint_name(
     endpoint_type: EndpointType,
     enable_tracing: bool = True,
     *,
-    system_one_route: bool = False,
+    decision_route: PassthroughAction | None = None,
+    raw_proxy: bool = False,
     endpoint_config: GatewayEndpointConfig | None = None,
 ) -> tuple[BaseProvider, GatewayEndpointConfig]:
     """
@@ -850,7 +853,9 @@ def _create_provider_from_endpoint_name(
         endpoint_name: The endpoint name.
         endpoint_type: Endpoint type (chat or embeddings).
         enable_tracing: Whether to trace provider calls when endpoint usage tracking is enabled.
-        system_one_route: Whether the provider is being created for the System One route.
+        decision_route: The decision passthrough action (System One or Gemini Decisions) when
+            the provider is being created for that route.
+        raw_proxy: Whether the provider is being created for the raw proxy route.
         endpoint_config: The endpoint's config if the caller already resolved it in this
             request, so it isn't resolved (and its tracing settings checked) a second time.
 
@@ -859,7 +864,7 @@ def _create_provider_from_endpoint_name(
     """
     if endpoint_config is None:
         endpoint_config = get_endpoint_config(endpoint_name=endpoint_name, store=store)
-    _validate_system_one_endpoint(endpoint_config, system_one_route=system_one_route)
+    _validate_decision_endpoint(endpoint_config, decision_route=decision_route, raw_proxy=raw_proxy)
     _enable_upstream_ssrf_protection(endpoint_config)
     stored_model_check.set(True)
     return _create_provider(
@@ -917,37 +922,65 @@ def _supports_system_one(provider: str, model_name: str) -> bool:
     )
 
 
-def _validate_system_one_endpoint(
-    endpoint_config: GatewayEndpointConfig, *, system_one_route: bool
+def _supports_gemini_decisions(provider: str, model_name: str) -> bool:
+    return provider in (Provider.GEMINI, Provider.VERTEX_AI) and model_name.startswith(
+        "gemini-decision-"
+    )
+
+
+@dataclass(frozen=True)
+class _DecisionRouteRule:
+    supports: Callable[[str, str], bool]
+    not_supported_detail: str
+    mixed_detail: str
+    chat_rejection_detail: str
+
+
+_DECISION_ROUTE_RULES = {
+    PassthroughAction.TYPESAFE_SYSTEM_ONE: _DecisionRouteRule(
+        supports=_supports_system_one,
+        not_supported_detail="Gateway endpoint does not use a System One model. Use a TypeSafe or "
+        "OpenRouter Jev decision model.",
+        mixed_detail="System One endpoints cannot mix System One and chat models. Every "
+        "primary and fallback model must support System One.",
+        chat_rejection_detail=SYSTEM_ONE_CHAT_ROUTE_REJECTION_DETAIL,
+    ),
+    PassthroughAction.GEMINI_DECISIONS: _DecisionRouteRule(
+        supports=_supports_gemini_decisions,
+        not_supported_detail="Gateway endpoint does not use a Gemini Decision model. Use a "
+        "Gemini or Vertex AI gemini-decision model.",
+        mixed_detail="Gemini Decisions endpoints cannot mix Gemini Decision models with other "
+        "models. Every primary and fallback model must be a Gemini Decision model.",
+        chat_rejection_detail=GEMINI_DECISIONS_CHAT_ROUTE_REJECTION_DETAIL,
+    ),
+}
+
+
+def _validate_decision_endpoint(
+    endpoint_config: GatewayEndpointConfig,
+    *,
+    decision_route: PassthroughAction | None,
+    raw_proxy: bool = False,
 ) -> None:
     # Covers every mapping on the endpoint -- primary and fallbacks alike -- so the checks
     # below reason about all of them, not just the primary.
-    supported = [
-        _supports_system_one(model.provider, model.model_name) for model in endpoint_config.models
-    ]
-
-    if system_one_route:
-        if not any(supported):
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    "Gateway endpoint does not use a System One model. Use a TypeSafe or "
-                    "OpenRouter Jev decision model."
-                ),
-            )
-        if not all(supported):
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "System One endpoints cannot mix System One and chat models. Every "
-                    "primary and fallback model must support System One."
-                ),
-            )
-    elif any(supported):
-        raise HTTPException(
-            status_code=400,
-            detail=SYSTEM_ONE_CHAT_ROUTE_REJECTION_DETAIL,
-        )
+    for action, rule in _DECISION_ROUTE_RULES.items():
+        supported = [
+            rule.supports(model.provider, model.model_name) for model in endpoint_config.models
+        ]
+        if action == decision_route:
+            if not any(supported):
+                raise HTTPException(status_code=422, detail=rule.not_supported_detail)
+            if not all(supported):
+                raise HTTPException(status_code=400, detail=rule.mixed_detail)
+        # Gemini Decision endpoints stay reachable through the raw proxy, which forwarded
+        # them before the typed route existed.
+        elif (
+            decision_route is None
+            and any(supported)
+            and not (raw_proxy and action == PassthroughAction.GEMINI_DECISIONS)
+        ):
+            raise HTTPException(status_code=400, detail=rule.chat_rejection_detail)
 
 
 @gateway_router.post("/{endpoint_name}/mlflow/invocations", response_model=None)
@@ -1438,32 +1471,28 @@ async def openai_passthrough_embeddings(request: Request):
         raise HTTPException(status_code=400, detail=str(e))
 
 
-@gateway_router.post(PASSTHROUGH_ROUTES[PassthroughAction.TYPESAFE_SYSTEM_ONE], response_model=None)
-@translate_http_exception
-@_record_gateway_invocation(GatewayInvocationType.TYPESAFE_PASSTHROUGH_SYSTEM_ONE)
-async def typesafe_passthrough_system_one(request: Request):
-    """Evaluate TypeSafe questions using the credentials and model of a gateway endpoint.
-
-    The request uses TypeSafe's native ``state`` and ``questions`` fields. The ``model``
-    field selects an MLflow gateway endpoint, whose configured model is sent to TypeSafe.
-    """
+async def _decision_passthrough(
+    request: Request,
+    *,
+    action: PassthroughAction,
+    request_type: GatewayRequestType,
+    streaming_detail: str,
+) -> dict[str, Any]:
     body = await _get_request_body(request)
     user_metadata = _get_user_metadata(request)
     endpoint_name = _extract_endpoint_name_from_model(body)
     body.pop("model")
     if body.get("stream"):
-        raise HTTPException(
-            status_code=400, detail="TypeSafe System One does not support streaming."
-        )
+        raise HTTPException(status_code=400, detail=streaming_detail)
 
     store = _get_store()
     workspace = get_request_workspace()
     _validate_store(store)
     headers = dict(request.headers)
     # DB-backed endpoints have no task type. This placeholder only constructs the
-    # provider configuration; System One bypasses the unified chat schema.
+    # provider configuration; decision routes bypass the unified chat schema.
     provider, endpoint_config = _create_provider_from_endpoint_name(
-        store, endpoint_name, EndpointType.LLM_V1_CHAT, system_one_route=True
+        store, endpoint_name, EndpointType.LLM_V1_CHAT, decision_route=action
     )
     _set_gateway_telemetry_state(request, endpoint_config)
     _check_budget_limit(store, endpoint_config, request, workspace)
@@ -1477,9 +1506,7 @@ async def typesafe_passthrough_system_one(request: Request):
             auth_headers=auth_headers,
             usage_tracking=endpoint_config.usage_tracking,
         )
-        response = await provider.passthrough(
-            action=PassthroughAction.TYPESAFE_SYSTEM_ONE, payload=body, headers=headers
-        )
+        response = await provider.passthrough(action=action, payload=body, headers=headers)
         return await run_post_llm_guardrails_passthrough(
             guardrails,
             body,
@@ -1494,7 +1521,7 @@ async def typesafe_passthrough_system_one(request: Request):
             endpoint_config,
             user_metadata,
             request_headers=headers,
-            request_type=GatewayRequestType.PASSTHROUGH_MODEL_TYPESAFE_SYSTEM_ONE,
+            request_type=request_type,
             on_complete=make_budget_on_complete(
                 store,
                 workspace,
@@ -1504,6 +1531,41 @@ async def typesafe_passthrough_system_one(request: Request):
         )(body)
     except GuardrailViolation as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@gateway_router.post(PASSTHROUGH_ROUTES[PassthroughAction.TYPESAFE_SYSTEM_ONE], response_model=None)
+@translate_http_exception
+@_record_gateway_invocation(GatewayInvocationType.TYPESAFE_PASSTHROUGH_SYSTEM_ONE)
+async def typesafe_passthrough_system_one(request: Request):
+    """Evaluate TypeSafe questions using the credentials and model of a gateway endpoint.
+
+    The request uses TypeSafe's native ``state`` and ``questions`` fields. The ``model``
+    field selects an MLflow gateway endpoint, whose configured model is sent to TypeSafe.
+    """
+    return await _decision_passthrough(
+        request,
+        action=PassthroughAction.TYPESAFE_SYSTEM_ONE,
+        request_type=GatewayRequestType.PASSTHROUGH_MODEL_TYPESAFE_SYSTEM_ONE,
+        streaming_detail="TypeSafe System One does not support streaming.",
+    )
+
+
+@gateway_router.post(PASSTHROUGH_ROUTES[PassthroughAction.GEMINI_DECISIONS], response_model=None)
+@translate_http_exception
+@_record_gateway_invocation(GatewayInvocationType.GEMINI_PASSTHROUGH_DECISIONS)
+async def gemini_passthrough_decisions(request: Request):
+    """Evaluate Gemini Decisions questions using the credentials and model of a gateway endpoint.
+
+    The request uses the Gemini Decisions API's native ``input`` and ``questions`` fields, for
+    both Gemini API and Vertex AI endpoints. The ``model`` field selects an MLflow gateway
+    endpoint, whose configured ``gemini-decision-*`` model is sent upstream.
+    """
+    return await _decision_passthrough(
+        request,
+        action=PassthroughAction.GEMINI_DECISIONS,
+        request_type=GatewayRequestType.PASSTHROUGH_MODEL_GEMINI_DECISIONS,
+        streaming_detail="Gemini Decisions does not support streaming.",
+    )
 
 
 async def _openai_responses_passthrough_unary(
@@ -2001,7 +2063,7 @@ async def raw_proxy(endpoint_name: str, path: str, request: Request):
     # bypasses typed routing entirely). LLM_V1_CHAT is used as the default since
     # the DB does not store a per-endpoint type for DB-backed gateway endpoints.
     provider, endpoint_config = _create_provider_from_endpoint_name(
-        store, endpoint_name, EndpointType.LLM_V1_CHAT
+        store, endpoint_name, EndpointType.LLM_V1_CHAT, raw_proxy=True
     )
     # The caller controls the upstream path here, so guard even provider-default base URLs.
     _enable_upstream_ssrf_protection(endpoint_config, raw_proxy=True)

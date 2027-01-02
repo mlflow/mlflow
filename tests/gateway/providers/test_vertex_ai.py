@@ -1442,3 +1442,55 @@ def test_vertex_provider_attributes_include_effective_location(location, model):
     assert attributes["mlflow.llm.region"] == (
         location or ("us-central1" if model == "mistral-large" else "global")
     )
+
+
+@pytest.mark.parametrize(
+    ("location", "expected_url"),
+    [
+        (None, "https://aiplatform.googleapis.com/v1beta1/projects/p/locations/global/decisions"),
+        (
+            "eu",
+            "https://aiplatform.eu.rep.googleapis.com/v1beta1/projects/p/locations/eu/decisions",
+        ),
+        (
+            "us-central1",
+            "https://us-central1-aiplatform.googleapis.com/v1beta1/projects/p/locations/us-central1/decisions",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_passthrough_gemini_decisions(location, expected_url):
+    provider = VertexAIProvider(
+        EndpointConfig(
+            name="decider",
+            endpoint_type="llm/v1/chat",
+            model={
+                "provider": "vertex_ai",
+                "name": "gemini-decision-2",
+                "config": {"vertex_project": "p", "vertex_location": location},
+            },
+        )
+    )
+    provider._cached_credentials = _mock_credentials()
+    resp = {"answers": {}, "usage": {"total_input_tokens": 7, "total_output_tokens": 0}}
+    with mock.patch(
+        "mlflow.gateway.providers.gemini.send_request", return_value=resp
+    ) as send_request:
+        result = await provider.passthrough(
+            PassthroughAction.GEMINI_DECISIONS,
+            {"input": "x", "questions": {}},
+            headers={"Authorization": "Bearer caller", "User-Agent": "GeminiCLI/1.0"},
+        )
+
+    assert result == resp
+    send_request.assert_awaited_once_with(
+        headers={"Authorization": "Bearer mock-access-token"},
+        base_url=expected_url.removesuffix("/decisions"),
+        path="decisions",
+        payload={"input": "x", "questions": {}, "model": "gemini-decision-2"},
+    )
+    assert provider._extract_passthrough_token_usage(PassthroughAction.GEMINI_DECISIONS, resp) == {
+        "input_tokens": 7,
+        "output_tokens": 0,
+        "total_tokens": 7,
+    }

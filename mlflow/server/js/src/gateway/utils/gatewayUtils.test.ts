@@ -1,5 +1,10 @@
 import { describe, it, expect } from '@jest/globals';
-import { generateCopyName, hasMixedTypeSafeProviders } from './gatewayUtils';
+import {
+  generateCopyName,
+  hasMixedGeminiDecisionModels,
+  hasMixedTypeSafeProviders,
+  isGeminiDecisionModel,
+} from './gatewayUtils';
 
 describe('gatewayUtils', () => {
   describe('hasMixedTypeSafeProviders', () => {
@@ -13,6 +18,62 @@ describe('gatewayUtils', () => {
       [['anthropic', 'typesafe'], true],
     ])('checks provider compatibility for %j', (providers, expected) => {
       expect(hasMixedTypeSafeProviders(providers.map((provider) => ({ provider })))).toBe(expected);
+    });
+  });
+
+  describe('isGeminiDecisionModel', () => {
+    it.each([
+      ['gemini', 'gemini-decision-2', true],
+      ['vertex_ai', 'gemini-decision-2', true],
+      ['gemini', 'models/gemini-decision-1', false],
+      ['vertex_ai', 'models/gemini-decision-1', false],
+      ['openai', 'gemini-decision-2', false],
+      ['vertex_ai', 'gemini-2.5-flash', false],
+      ['gemini', 'gemini-decision', false],
+      ['gemini', '', false],
+      ['gemini', undefined, false],
+      [undefined, 'gemini-decision-2', false],
+    ])('identifies %s / %s as a decision model: %s', (provider, modelName, expected) => {
+      expect(isGeminiDecisionModel(provider, modelName)).toBe(expected);
+    });
+  });
+
+  describe('hasMixedGeminiDecisionModels', () => {
+    it.each<[[string, string][], boolean]>([
+      [[], false],
+      [[['gemini', 'gemini-decision-2']], false],
+      [
+        [
+          ['gemini', 'gemini-decision-2'],
+          ['vertex_ai', 'gemini-decision-2'],
+        ],
+        false,
+      ],
+      [
+        [
+          ['gemini', 'gemini-decision-2'],
+          ['gemini', ''],
+        ],
+        false,
+      ],
+      [
+        [
+          ['gemini', 'gemini-decision-2'],
+          ['gemini', 'gemini-2.5-flash'],
+        ],
+        true,
+      ],
+      [
+        [
+          ['openai', 'gpt-4o'],
+          ['vertex_ai', 'gemini-decision-2'],
+        ],
+        true,
+      ],
+    ])('checks model compatibility for %j', (models, expected) => {
+      expect(hasMixedGeminiDecisionModels(models.map(([provider, modelName]) => ({ provider, modelName })))).toBe(
+        expected,
+      );
     });
   });
 

@@ -23,6 +23,7 @@ The following table summarizes the available gateway APIs:
 | **Passthrough** | Anthropic                          | `POST /gateway/anthropic/v1/messages`                                                                                       | Direct access to Anthropic's Messages API.                                                                                         |
 | **Passthrough** | Google Gemini                      | `POST /gateway/gemini/v1beta/models/{endpoint_name}:generateContent`                                                        | Google Gemini's native generateContent API.                                                                                        |
 | **Passthrough** | TypeSafe                           | `POST /gateway/typesafe/v1/systemone`                                                                                       | Raw TypeSafe System One structured evaluation requests.                                                                            |
+| **Passthrough** | Gemini Decisions                   | `POST /gateway/gemini/v1beta/decisions`                                                                                     | Gemini Decisions API requests for `gemini-decision-*` models on Gemini or Vertex AI endpoints.                                     |
 
 ## Viewing Usage Examples
 
@@ -260,6 +261,24 @@ curl -X POST http://localhost:5000/gateway/typesafe/v1/systemone \
 ```
 
 The `model` value is the MLflow Gateway endpoint name. Supported structured MLflow judges can use a direct TypeSafe model URI such as `model="typesafe:/jev-latest"` or a System One Gateway endpoint such as `model="gateway:/jev-evaluator"`.
+
+### Gemini Decisions Passthrough
+
+Gemini Decisions endpoints accept requests at `POST /gateway/gemini/v1beta/decisions`, in the [Gemini Decisions API](https://ai.google.dev/gemini-api/docs/decisions-api) request format (`input` and `questions`). They support `gemini-decision-*` models on Gemini and Vertex AI endpoints, including fallbacks between the two. Vertex AI endpoints send the request to the endpoint's `vertex_location`, which must be a location where Vertex AI serves the model (for example `global`, `eu` or `us`). They do not support chat completions, embeddings, mixing decision models with other models, or streaming.
+
+```bash
+curl -X POST http://localhost:5000/gateway/gemini/v1beta/decisions \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "damage-decider",
+    "input": "The blue mug I ordered on Monday arrived cracked on Wednesday.",
+    "questions": {
+      "is_damaged": {"type": "noul", "instructions": "Did the item arrive damaged?"}
+    }
+  }'
+```
+
+The `model` value is the MLflow Gateway endpoint name. The `google-genai` SDK (version 3.2 or later) can also call it with `http_options={"base_url": "http://localhost:5000/gateway/gemini", "api_version": "v1beta"}` and `client.decisions.create(model="damage-decider", ...)`.
 
 ### OpenAI Passthrough
 
@@ -552,7 +571,7 @@ The workspace header applies to all gateway API endpoints, including:
 
 - MLflow Invocations API (`/gateway/{endpoint_name}/mlflow/invocations`)
 - OpenAI-compatible API (`/gateway/mlflow/v1/*`)
-- Passthrough APIs (`/gateway/openai/v1/*`, `/gateway/anthropic/v1/*`, `/gateway/gemini/v1beta/models/{endpoint_name}:*`, `/gateway/typesafe/v1/systemone`)
+- Passthrough APIs (`/gateway/openai/v1/*`, `/gateway/anthropic/v1/*`, `/gateway/gemini/v1beta/models/{endpoint_name}:*`, `/gateway/gemini/v1beta/decisions`, `/gateway/typesafe/v1/systemone`)
 
 For more details on workspace configuration and management, see the [Workspaces documentation](/self-hosting/workspaces/getting-started).
 

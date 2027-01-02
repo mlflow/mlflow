@@ -6,7 +6,7 @@ import { MemoryRouter } from '../../../common/utils/RoutingUtils';
 import { QueryClient, QueryClientProvider } from '../../../common/utils/reactQueryHooks';
 import * as FetchUtils from '../../../common/utils/FetchUtils';
 
-const renderCard = (props: { endpointName: string; provider?: string }) =>
+const renderCard = (props: { endpointName: string; provider?: string; geminiDecisions?: boolean }) =>
   renderWithDesignSystem(
     <MemoryRouter>
       <QueryClientProvider client={new QueryClient()}>
@@ -74,6 +74,58 @@ describe('StarterCodeCard', () => {
     expect(code).toContain('"model": "jev-evaluator"');
     expect(code).toContain('"type": "noul"');
     expect(code).not.toContain('messages');
+  });
+
+  it.each(['gemini', 'vertex_ai', undefined])(
+    'shows only Gemini Decisions for decision endpoints on %s',
+    (provider) => {
+      renderCard({ endpointName: 'decision-endpoint', provider, geminiDecisions: true });
+
+      expect(screen.getByText('Gemini Decisions')).toBeInTheDocument();
+      expect(screen.queryByText('MLflow Chat Completions')).not.toBeInTheDocument();
+      expect(screen.queryByText('Gemini Generate Content')).not.toBeInTheDocument();
+      const code = document.querySelector('pre')?.textContent;
+      expect(code).toContain('/gateway/gemini/v1beta/decisions');
+      expect(code).toContain('"model": "decision-endpoint"');
+      expect(code).toContain('"input":');
+      expect(code).not.toContain('"state":');
+    },
+  );
+
+  it('shows Python code that calls the Gemini Decisions SDK', async () => {
+    renderCard({ endpointName: 'decision-endpoint', provider: 'vertex_ai', geminiDecisions: true });
+    await userEvent.click(screen.getByText('Python'));
+
+    const code = document.querySelector('pre')?.textContent;
+    expect(code).toContain('from google import genai');
+    expect(code).toContain('/gateway/gemini');
+    expect(code).toContain('client.decisions.create(');
+    expect(code).toContain('model="decision-endpoint"');
+    expect(code).toContain('input=');
+  });
+
+  it('sends a Gemini Decisions request with input instead of state from Try in Browser', async () => {
+    const response = { answers: { is_damaged: { type: 'noul', noul: 0.95 } } };
+    const fetchSpy = jest.spyOn(FetchUtils, 'fetchOrFail').mockResolvedValueOnce({
+      text: () => Promise.resolve(JSON.stringify(response)),
+    } as Response);
+    renderCard({ endpointName: 'decision-endpoint', provider: 'vertex_ai', geminiDecisions: true });
+    await userEvent.click(screen.getByText('Try in Browser'));
+
+    const request = JSON.parse((screen.getAllByRole('textbox')[0] as HTMLTextAreaElement).value);
+    expect(request).toEqual({
+      model: 'decision-endpoint',
+      input: 'The blue mug I ordered on Monday arrived cracked on Wednesday.',
+      questions: { is_damaged: { type: 'noul', instructions: 'Did the item arrive damaged?' } },
+    });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Send request' }));
+    expect(fetchSpy).toHaveBeenCalledWith(`${window.location.origin}/gateway/gemini/v1beta/decisions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(request),
+    });
+    expect(await screen.findByDisplayValue(/"noul": 0.95/)).toHaveValue(JSON.stringify(response, null, 2));
   });
 
   it('updates the API when the endpoint provider changes', () => {

@@ -13755,6 +13755,10 @@
     "defaultMessage": "Hide assessments",
     "description": "Tooltip for a button that closes the assessments pane"
   },
+  "cRUdnH": {
+    "defaultMessage": "Gemini Decision endpoints can only use Gemini Decision models. Remove the other primary and fallback models, or add them to a separate endpoint.",
+    "description": "Validation error for mixing Gemini Decision models with other models"
+  },
   "cSQJ9N": {
     "defaultMessage": "Select sessions",
     "description": "Button to select sessions"

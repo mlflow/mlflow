@@ -11,7 +11,7 @@ import { useCreateSecret } from './useCreateSecret';
 import { getReadableErrorMessage } from '../utils/errorUtils';
 import GatewayRoutes from '../routes';
 import type { Endpoint } from '../types';
-import { hasMixedTypeSafeProviders } from '../utils/gatewayUtils';
+import { hasMixedGeminiDecisionModels, hasMixedTypeSafeProviders } from '../utils/gatewayUtils';
 import { isNewSecretComplete } from '../utils/secretUtils';
 import { getProviderConfigQueryOptions } from './useProviderConfigQuery';
 
@@ -165,7 +165,8 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
       if (
         saveInFlight.current ||
         !endpoint ||
-        hasMixedTypeSafeProviders([...values.trafficSplitModels, ...values.fallbackModels])
+        hasMixedTypeSafeProviders([...values.trafficSplitModels, ...values.fallbackModels]) ||
+        hasMixedGeminiDecisionModels([...values.trafficSplitModels, ...values.fallbackModels])
       ) {
         return;
       }
@@ -384,6 +385,7 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
   const checkFormComplete = () => {
     if (trafficSplitModels.length === 0) return false;
     if (hasMixedTypeSafeProviders([...trafficSplitModels, ...fallbackModels])) return false;
+    if (hasMixedGeminiDecisionModels([...trafficSplitModels, ...fallbackModels])) return false;
 
     const totalWeight = trafficSplitModels.reduce((sum, m) => sum + m.weight, 0);
     if (Math.abs(totalWeight - 100) > 0.01) return false;

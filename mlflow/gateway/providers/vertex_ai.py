@@ -462,6 +462,12 @@ class VertexAIProvider(GeminiProvider):
         path = f"/v1/projects/{project}/locations/{location}/publishers/{publisher}/models"
         return f"{host}{path}"
 
+    @property
+    def _decisions_base_url(self) -> str:
+        project = self.vertex_config.vertex_project
+        location = self.vertex_config.vertex_location or "global"
+        return f"{_get_vertex_ai_host(location)}/v1beta1/projects/{project}/locations/{location}"
+
     def get_endpoint_url(self, route_type: str) -> str:
         if self._delegate:
             return self._delegate.get_endpoint_url(route_type)

@@ -894,6 +894,7 @@ class GeminiProvider(BaseProvider):
     PASSTHROUGH_PROVIDER_PATHS = {
         PassthroughAction.GEMINI_GENERATE_CONTENT: "{model}:generateContent",
         PassthroughAction.GEMINI_STREAM_GENERATE_CONTENT: "{model}:streamGenerateContent?alt=sse",
+        PassthroughAction.GEMINI_DECISIONS: "decisions",
     }
 
     def __init__(self, config: EndpointConfig, enable_tracing: bool = False) -> None:
@@ -948,6 +949,11 @@ class GeminiProvider(BaseProvider):
         if not path.endswith(tuple(f"{version}/models" for version in versions)):
             path += "/models" if path.endswith(versions) else "/v1beta/models"
         return urlunparse(parsed._replace(path=path))
+
+    @property
+    def _decisions_base_url(self) -> str:
+        # The Decisions API is only served under v1beta, whatever version the chat base uses.
+        return append_to_uri_path(proxy_root_url(proxy_root_url(self.base_url)), "v1beta")
 
     @property
     def adapter_class(self):
@@ -1119,6 +1125,10 @@ class GeminiProvider(BaseProvider):
             }
         }
         """
+        if action == PassthroughAction.GEMINI_DECISIONS:
+            return self._extract_token_usage_from_dict(
+                result.get("usage"), "total_input_tokens", "total_output_tokens", "total_tokens"
+            )
         return self._extract_gemini_token_usage(result.get("usageMetadata"))
 
     def _extract_gemini_token_usage(
@@ -1205,6 +1215,14 @@ class GeminiProvider(BaseProvider):
         headers: dict[str, str] | None = None,
     ) -> dict[str, Any] | AsyncIterable[Any]:
         provider_path = self._validate_passthrough_action(action)
+        if action == PassthroughAction.GEMINI_DECISIONS:
+            # A typed route, not a raw proxy: send only the endpoint's own credentials.
+            return await send_request(
+                headers=self.headers,
+                base_url=self._decisions_base_url,
+                path=provider_path,
+                payload={**payload, "model": self.config.model.name},
+            )
         provider_path = provider_path.format(model=self.config.model.name)
 
         request_headers = self._get_headers(payload, headers)

@@ -117,6 +117,7 @@ class GatewayRequestType(str, Enum):
     PASSTHROUGH_MODEL_ANTHROPIC_MESSAGES = "passthrough/model/anthropic-messages"
     PASSTHROUGH_MODEL_GEMINI_GENERATE_CONTENT = "passthrough/model/gemini-generateContent"
     PASSTHROUGH_MODEL_TYPESAFE_SYSTEM_ONE = "passthrough/model/typesafe-systemone"
+    PASSTHROUGH_MODEL_GEMINI_DECISIONS = "passthrough/model/gemini-decisions"
     RAW_PROXY = "proxy/raw"
 
 
