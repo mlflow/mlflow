@@ -96,6 +96,13 @@ def test_invoke_scorer_job_restores_registered_version():
             {"model": "oci:/m", "inference_params": {"oci_key_file": "/made/up/oci_api_key.pem"}},
             "inference_params must not contain 'oci_key_file'",
         ),
+        (
+            {
+                "model": "chatgpt:/m",
+                "inference_params": {"chatgpt_auth_file": "/made/up/chatgpt/auth.json"},
+            },
+            "inference_params must not contain 'chatgpt_auth_file'",
+        ),
     ],
 )
 def test_invoke_scorer_job_checks_scorer_options_before_loading_it(options, error, monkeypatch):

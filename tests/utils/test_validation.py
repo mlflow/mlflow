@@ -1844,7 +1844,23 @@ def test_validate_scorer_destination_options_rejects_vertex_credentials_file_wit
         _validate_scorer_destination_options(make_scorer(str(path)))
 
 
-_OCI_KEY_FILE = "/made/up/oci_api_key.pem"
+_CREDENTIAL_FILES = {
+    "oci_key_file": "/made/up/oci_api_key.pem",
+    "chatgpt_auth_file": "/made/up/chatgpt/auth.json",
+}
+_FILE_RULE = (
+    "a file path is only read when MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE is 'true' on the "
+    "MLflow server."
+)
+_OCI_KEY_FILE_ADVICE = (
+    "For a gateway endpoint, remove 'oci_key_file' and store the key's content as 'oci_key' in "
+    "a gateway secret's secret_value. MLflow stores auth_config unencrypted and returns it "
+    "through the API."
+)
+_CHATGPT_AUTH_FILE_ADVICE = (
+    "Remove 'chatgpt_auth_file'. If this configuration requires a credential file, ask your "
+    "MLflow server administrator whether to enable this setting."
+)
 
 
 @pytest.mark.parametrize(
@@ -1854,33 +1870,70 @@ _OCI_KEY_FILE = "/made/up/oci_api_key.pem"
         (_validate_gateway_secret_value, "secret_value"),
     ],
 )
-def test_validate_gateway_secret_accepts_oci_key_file_only_with_opt_in(
-    validate, source, monkeypatch
+@pytest.mark.parametrize(("key", "path"), _CREDENTIAL_FILES.items())
+def test_validate_gateway_secret_accepts_credential_file_only_with_opt_in(
+    validate, source, key, path, monkeypatch
 ):
     monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
-    with pytest.raises(MlflowException, match=f"{source} must not contain 'oci_key_file'") as exc:
-        validate({"oci_user": "u", "oci_key_file": _OCI_KEY_FILE})
+    with pytest.raises(MlflowException, match=f"{source} must not contain '{key}'") as exc:
+        validate({"oci_user": "u", key: path})
     assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
-    assert _OCI_KEY_FILE not in exc.value.message
-    assert "as 'oci_key' in a gateway secret's secret_value" in exc.value.message
-    validate({"oci_user": "u", "oci_key_file": ""})
+    assert path not in exc.value.message
+    validate({"oci_user": "u", key: ""})
     validate({"oci_user": "u", "oci_key": "key content"})
 
     monkeypatch.setenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", "true")
-    validate({"oci_user": "u", "oci_key_file": _OCI_KEY_FILE})
+    validate({"oci_user": "u", key: path})
 
 
-_OCI_KEY_FILE_SCHEMA = {
+@pytest.mark.parametrize(
+    ("config", "keys", "advice"),
+    [
+        ({"oci_key_file": "/made/up/key.pem"}, "'oci_key_file'", _OCI_KEY_FILE_ADVICE),
+        (
+            {"chatgpt_auth_file": "/made/up/auth.json"},
+            "'chatgpt_auth_file'",
+            _CHATGPT_AUTH_FILE_ADVICE,
+        ),
+        (
+            {"oci_key_file": "/made/up/key.pem", "chatgpt_auth_file": "/made/up/auth.json"},
+            "'chatgpt_auth_file', 'oci_key_file'",
+            f"{_CHATGPT_AUTH_FILE_ADVICE} {_OCI_KEY_FILE_ADVICE}",
+        ),
+        # An empty value is not a path, so only the other option is named.
+        (
+            {"oci_key_file": "", "chatgpt_auth_file": "/made/up/auth.json"},
+            "'chatgpt_auth_file'",
+            _CHATGPT_AUTH_FILE_ADVICE,
+        ),
+    ],
+)
+def test_credential_file_error_gives_the_advice_for_each_option(config, keys, advice, monkeypatch):
+    monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
+    for validate, source in [
+        (_validate_gateway_secret_value, "secret_value"),
+        (_validate_gateway_secret_auth_config, "auth_config"),
+        (
+            lambda options: _validate_scorer_destination_options(_instructions_judge(options)),
+            _CREDENTIAL_FILE_SOURCE["judge"],
+        ),
+    ]:
+        with pytest.raises(MlflowException, match="must not contain") as exc:
+            validate(config)
+        assert exc.value.message == f"{source} must not contain {keys}: {_FILE_RULE} {advice}"
+
+
+_CREDENTIAL_FILE_SCHEMA = {
     "type": "object",
-    "properties": {"oci_key_file": {"type": "string"}},
-    "required": ["oci_key_file"],
+    "properties": {key: {"type": "string"} for key in _CREDENTIAL_FILES},
+    "required": list(_CREDENTIAL_FILES),
 }
-_TOOL_WITH_OCI_KEY_FILE_EXAMPLE = {
+_TOOL_WITH_CREDENTIAL_FILE_EXAMPLE = {
     "name": "f",
-    "input_schema": _OCI_KEY_FILE_SCHEMA,
-    "input_examples": [{"oci_key_file": "example.pem"}],
+    "input_schema": _CREDENTIAL_FILE_SCHEMA,
+    "input_examples": [{"oci_key_file": "example.pem", "chatgpt_auth_file": "example.json"}],
 }
-_OCI_KEY_FILE_SOURCE = {
+_CREDENTIAL_FILE_SOURCE = {
     "judge": "instructions_judge_pydantic_data.inference_params",
     "builtin": "builtin_scorer_pydantic_data.inference_params",
     "third_party": "third_party_scorer_data.kwargs",
@@ -1890,22 +1943,22 @@ _OCI_KEY_FILE_SOURCE = {
 @pytest.mark.parametrize(
     ("make_scorer", "source"),
     [
-        (_instructions_judge, _OCI_KEY_FILE_SOURCE["judge"]),
-        (_builtin_judge, _OCI_KEY_FILE_SOURCE["builtin"]),
-        (_trulens_scorer, _OCI_KEY_FILE_SOURCE["third_party"]),
+        (_instructions_judge, _CREDENTIAL_FILE_SOURCE["judge"]),
+        (_builtin_judge, _CREDENTIAL_FILE_SOURCE["builtin"]),
+        (_trulens_scorer, _CREDENTIAL_FILE_SOURCE["third_party"]),
         (
             lambda options: _trulens_scorer({"completion_kwargs": options}),
-            _OCI_KEY_FILE_SOURCE["third_party"],
+            _CREDENTIAL_FILE_SOURCE["third_party"],
         ),
         (
             lambda options: _trulens_scorer({"completion_kwargs": {"model_kwargs": options}}),
-            _OCI_KEY_FILE_SOURCE["third_party"],
+            _CREDENTIAL_FILE_SOURCE["third_party"],
         ),
         (
             lambda options: _trulens_scorer({
                 "completion_kwargs": list(map(list, options.items()))
             }),
-            _OCI_KEY_FILE_SOURCE["third_party"],
+            _CREDENTIAL_FILE_SOURCE["third_party"],
         ),
     ],
 )
@@ -1916,55 +1969,53 @@ _OCI_KEY_FILE_SOURCE = {
         {
             "response_format": {
                 "type": "json_schema",
-                "json_schema": {"name": "r", "schema": _OCI_KEY_FILE_SCHEMA},
+                "json_schema": {"name": "r", "schema": _CREDENTIAL_FILE_SCHEMA},
             }
         },
-        {"response_format": {"type": "json_object", "response_schema": _OCI_KEY_FILE_SCHEMA}},
-        {"tools": [{"type": "function", "function": {"parameters": _OCI_KEY_FILE_SCHEMA}}]},
-        {"tools": [_TOOL_WITH_OCI_KEY_FILE_EXAMPLE]},
-        {"functions": [{"name": "f", "parameters": _OCI_KEY_FILE_SCHEMA}]},
+        {"response_format": {"type": "json_object", "response_schema": _CREDENTIAL_FILE_SCHEMA}},
+        {"tools": [{"type": "function", "function": {"parameters": _CREDENTIAL_FILE_SCHEMA}}]},
+        {"tools": [_TOOL_WITH_CREDENTIAL_FILE_EXAMPLE]},
+        {"functions": [{"name": "f", "parameters": _CREDENTIAL_FILE_SCHEMA}]},
     ],
 )
-def test_validate_scorer_destination_options_accepts_oci_key_file_only_with_opt_in(
-    make_scorer, source, options, monkeypatch
+@pytest.mark.parametrize(("key", "path"), _CREDENTIAL_FILES.items())
+def test_validate_scorer_destination_options_accepts_credential_file_only_with_opt_in(
+    make_scorer, source, options, key, path, monkeypatch
 ):
     monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
     # A schema property or example field named like the option is the user's data.
     _validate_scorer_destination_options(make_scorer(options))
-    _validate_scorer_destination_options(make_scorer({**options, "oci_key_file": ""}))
-    with_path = make_scorer({**options, "oci_key_file": _OCI_KEY_FILE})
-    with pytest.raises(MlflowException, match=f"{source} must not contain 'oci_key_file'") as exc:
+    _validate_scorer_destination_options(make_scorer({**options, key: ""}))
+    with_path = make_scorer({**options, key: path})
+    with pytest.raises(MlflowException, match=f"{source} must not contain '{key}'") as exc:
         _validate_scorer_destination_options(with_path)
     assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
-    assert _OCI_KEY_FILE not in exc.value.message
+    assert path not in exc.value.message
 
     monkeypatch.setenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", "true")
     _validate_scorer_destination_options(with_path)
 
 
 @pytest.mark.parametrize(
-    "serialized_scorer",
+    "make_scorer",
     [
         # Only schemas and examples inside these options are data.
-        _trulens_scorer({
-            "response_format": {"type": "json_object", "oci_key_file": _OCI_KEY_FILE}
-        }),
-        _trulens_scorer({"tools": [{"type": "function", "oci_key_file": _OCI_KEY_FILE}]}),
-        {"ensemble_scorer_data": {"scorers": [_builtin_judge({"oci_key_file": _OCI_KEY_FILE})]}},
-        {
-            "memory_augmented_judge_data": {
-                "base_judge": _instructions_judge({"oci_key_file": _OCI_KEY_FILE})
-            }
+        lambda options: _trulens_scorer({"response_format": {"type": "json_object", **options}}),
+        lambda options: _trulens_scorer({"tools": [{"type": "function", **options}]}),
+        lambda options: {"ensemble_scorer_data": {"scorers": [_builtin_judge(options)]}},
+        lambda options: {
+            "memory_augmented_judge_data": {"base_judge": _instructions_judge(options)}
         },
     ],
 )
-def test_validate_scorer_destination_options_rejects_oci_key_file_around_schemas_and_in_wrappers(
-    serialized_scorer, monkeypatch
+@pytest.mark.parametrize(("key", "path"), _CREDENTIAL_FILES.items())
+def test_validate_scorer_destination_options_rejects_credential_file_around_schemas_and_wrappers(
+    make_scorer, key, path, monkeypatch
 ):
     monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
-    with pytest.raises(MlflowException, match="must not contain 'oci_key_file'") as exc:
-        _validate_scorer_destination_options({"name": "scorer", **serialized_scorer})
-    assert _OCI_KEY_FILE not in exc.value.message
+    with pytest.raises(MlflowException, match=f"must not contain '{key}'") as exc:
+        _validate_scorer_destination_options({"name": "scorer", **make_scorer({key: path})})
+    assert path not in exc.value.message
 
 
 @pytest.mark.parametrize(
@@ -2720,16 +2771,17 @@ def test_judges_on_an_unregistered_provider_reject_litellm_options(monkeypatch):
         _validate_scorer_destination_options(_judge({"model": "openai:/m"}, {"url": "x"}))
 
 
-def test_judges_check_oci_key_file_only_if_they_can_use_litellm(monkeypatch):
+@pytest.mark.parametrize(("key", "path"), _CREDENTIAL_FILES.items())
+def test_judges_check_credential_file_only_if_they_can_use_litellm(key, path, monkeypatch):
     monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
-    options = {"oci_key_file": _OCI_KEY_FILE}
+    options = {key: path}
     # Only LiteLLM reads the option, and MLflow calls this provider itself.
     _validate_scorer_destination_options(_judge({"model": "openai:/m"}, options))
     for serialized_scorer in [
         _judge({"model": "litellm:/m"}, options),
         _ensemble(_judge({"model": "litellm:/m"}), _judge({"model": "openai:/m"}, options)),
     ]:
-        with pytest.raises(MlflowException, match="must not contain 'oci_key_file'"):
+        with pytest.raises(MlflowException, match=f"must not contain '{key}'"):
             _validate_scorer_destination_options(serialized_scorer)
 
 

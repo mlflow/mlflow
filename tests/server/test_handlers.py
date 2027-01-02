@@ -4316,32 +4316,42 @@ def test_register_scorer_rejects_judge_destination_inference_params(
     mock_tracking_store.register_scorer.assert_not_called()
 
 
-def _scorers_with_oci_key_file():
-    judge = make_judge(
-        name="judge",
-        instructions="Is {{ outputs }} polite?",
-        model="oci:/cohere.command-r-plus",
-        inference_params={"oci_user": "u", "oci_key_file": "/made/up/oci_api_key.pem"},
-    )
-    third_party = {
-        "name": "coherence",
-        "third_party_scorer_data": {
-            "module": "mlflow.genai.scorers.trulens",
-            "class": "Coherence",
-            "metric_name": "Coherence",
-            "model": "oci:/cohere.command-r-plus",
-            "kwargs": {"completion_kwargs": {"oci_key_file": "/made/up/oci_api_key.pem"}},
-        },
-    }
-    return [
-        pytest.param(json.dumps(judge.model_dump()), id="judge"),
-        pytest.param(json.dumps(third_party), id="third_party"),
-    ]
+# Option: a model of the provider that reads it, and a path.
+_CREDENTIAL_FILES = {
+    "oci_key_file": ("oci:/cohere.command-r-plus", "/made/up/oci_api_key.pem"),
+    "chatgpt_auth_file": ("chatgpt:/gpt-5.4", "/made/up/chatgpt/auth.json"),
+}
 
 
-@pytest.mark.parametrize("serialized_scorer", _scorers_with_oci_key_file())
-def test_register_scorer_rejects_oci_key_file_without_opt_in(
-    serialized_scorer, mock_get_request_message, mock_tracking_store, monkeypatch
+def _scorers_with_credential_file():
+    params = []
+    for key, (model, path) in _CREDENTIAL_FILES.items():
+        judge = make_judge(
+            name="judge",
+            instructions="Is {{ outputs }} polite?",
+            model=model,
+            inference_params={"temperature": 0.0, key: path},
+        )
+        third_party = {
+            "name": "coherence",
+            "third_party_scorer_data": {
+                "module": "mlflow.genai.scorers.trulens",
+                "class": "Coherence",
+                "metric_name": "Coherence",
+                "model": model,
+                "kwargs": {"completion_kwargs": {key: path}},
+            },
+        }
+        params += [
+            pytest.param(key, json.dumps(judge.model_dump()), id=f"{key}-judge"),
+            pytest.param(key, json.dumps(third_party), id=f"{key}-third_party"),
+        ]
+    return params
+
+
+@pytest.mark.parametrize(("key", "serialized_scorer"), _scorers_with_credential_file())
+def test_register_scorer_rejects_credential_file_without_opt_in(
+    key, serialized_scorer, mock_get_request_message, mock_tracking_store, monkeypatch
 ):
     monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
     mock_get_request_message.return_value = RegisterScorer(
@@ -4350,14 +4360,14 @@ def test_register_scorer_rejects_oci_key_file_without_opt_in(
     resp = _register_scorer()
 
     assert resp.status_code == 400
-    assert "must not contain 'oci_key_file'" in resp.get_json()["message"]
+    assert f"must not contain '{key}'" in resp.get_json()["message"]
     assert "/made/up/" not in resp.get_json()["message"]
     mock_tracking_store.register_scorer.assert_not_called()
 
 
-@pytest.mark.parametrize("serialized_scorer", _scorers_with_oci_key_file())
-def test_invoke_scorer_rejects_stored_oci_key_file_without_opt_in(
-    serialized_scorer, mock_tracking_store, monkeypatch
+@pytest.mark.parametrize(("key", "serialized_scorer"), _scorers_with_credential_file())
+def test_invoke_scorer_rejects_stored_credential_file_without_opt_in(
+    key, serialized_scorer, mock_tracking_store, monkeypatch
 ):
     # A scorer registered before file paths were refused must not run either.
     monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
@@ -4386,7 +4396,7 @@ def test_invoke_scorer_rejects_stored_oci_key_file_without_opt_in(
         )
 
     assert response.status_code == 400
-    assert "must not contain 'oci_key_file'" in response.get_json()["message"]
+    assert f"must not contain '{key}'" in response.get_json()["message"]
     assert "/made/up/" not in response.get_json()["message"]
     mock_validate.assert_not_called()
     mock_submit.assert_not_called()
@@ -14846,9 +14856,6 @@ def test_update_gateway_secret_rejects_model_list_in_auth_config(
     mock_tracking_store.update_gateway_secret.assert_not_called()
 
 
-_OCI_KEY_FILE = "/made/up/oci_api_key.pem"
-
-
 @pytest.mark.parametrize(
     ("handler", "request_class", "request_fields", "store_method"),
     [
@@ -14867,26 +14874,29 @@ _OCI_KEY_FILE = "/made/up/oci_api_key.pem"
     ],
 )
 @pytest.mark.parametrize("where", ["secret_value", "auth_config"])
-def test_gateway_secret_handlers_reject_oci_key_file_without_opt_in(
+@pytest.mark.parametrize("key", _CREDENTIAL_FILES)
+def test_gateway_secret_handlers_reject_credential_file_without_opt_in(
     handler,
     request_class,
     request_fields,
     store_method,
     where,
+    key,
     mock_get_request_message,
     mock_tracking_store,
     monkeypatch,
 ):
     monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
-    options = {"secret_value": {"oci_fingerprint": "f"}}
-    options[where] = {"oci_user": "u", "oci_key_file": _OCI_KEY_FILE}
+    path = _CREDENTIAL_FILES[key][1]
+    options = {"secret_value": {"api_key": "k"}}
+    options[where] = {"api_key": "k", key: path}
     mock_get_request_message.return_value = request_class(**request_fields, **options)
     response = handler()
 
     assert response.status_code == 400
     message = json.loads(response.get_data())["message"]
-    assert f"{where} must not contain 'oci_key_file'" in message
-    assert _OCI_KEY_FILE not in message
+    assert f"{where} must not contain '{key}'" in message
+    assert path not in message
     getattr(mock_tracking_store, store_method).assert_not_called()
 
 

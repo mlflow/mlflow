@@ -1473,8 +1473,15 @@ def _validate_gateway_vertex_credentials(
             )
 
 
-# Options that name a file LiteLLM reads from the server's filesystem.
-GATEWAY_CREDENTIAL_FILE_KEYS = frozenset({"oci_key_file"})
+# Options that name a file LiteLLM reads from the server's filesystem, and what to do instead.
+_GATEWAY_CREDENTIAL_FILE_ADVICE = {
+    "oci_key_file": "For a gateway endpoint, remove 'oci_key_file' and store the key's content "
+    "as 'oci_key' in a gateway secret's secret_value. MLflow stores auth_config "
+    "unencrypted and returns it through the API.",
+    "chatgpt_auth_file": "Remove 'chatgpt_auth_file'. If this configuration requires a "
+    "credential file, ask your MLflow server administrator whether to enable this setting.",
+}
+GATEWAY_CREDENTIAL_FILE_KEYS = frozenset(_GATEWAY_CREDENTIAL_FILE_ADVICE)
 
 
 def _validate_gateway_credential_file_keys(config: dict[str, Any] | None, source: str) -> None:
@@ -1489,9 +1496,7 @@ def _validate_gateway_credential_file_keys(config: dict[str, Any] | None, source
         raise MlflowException.invalid_parameter_value(
             f"{source} must not contain {', '.join(map(repr, keys))}: a file path is only read "
             f"when {MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE.name} is 'true' on the MLflow "
-            "server. For a gateway endpoint, remove 'oci_key_file' and store the key's content "
-            "as 'oci_key' in a gateway secret's secret_value. MLflow stores auth_config "
-            "unencrypted and returns it through the API."
+            f"server. {' '.join(_GATEWAY_CREDENTIAL_FILE_ADVICE[k] for k in keys)}"
         )
 
 

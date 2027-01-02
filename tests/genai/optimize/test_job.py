@@ -343,6 +343,10 @@ def test_load_scorers_loads_non_scorer_module_names_from_registry(name):
             {"oci_key_file": "/made/up/oci_api_key.pem"},
             "inference_params must not contain 'oci_key_file'",
         ),
+        (
+            {"chatgpt_auth_file": "/made/up/chatgpt/auth.json"},
+            "inference_params must not contain 'chatgpt_auth_file'",
+        ),
     ],
 )
 def test_load_scorers_checks_registered_judge_inference_params(
