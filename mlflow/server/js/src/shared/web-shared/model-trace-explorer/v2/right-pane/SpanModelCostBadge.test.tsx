@@ -68,6 +68,17 @@ describe('SpanModelCostBadge', () => {
     expect(screen.getByText('$0.003')).toBeInTheDocument();
   });
 
+  it('shows only the total in the breakdown for a total-only cost', async () => {
+    const span = createMockSpanNode({ cost: { total_cost: 0.0042 } });
+    render(<SpanModelCostBadge activeSpan={span} />, { wrapper: Wrapper });
+
+    await userEvent.hover(screen.getByText('$0.0042'));
+
+    expect(await screen.findByText('Cost breakdown')).toBeInTheDocument();
+    expect(screen.queryByText('Input cost')).not.toBeInTheDocument();
+    expect(screen.queryByText('Output cost')).not.toBeInTheDocument();
+  });
+
   it('renders both model and cost when both are provided', () => {
     const span = createMockSpanNode({
       modelName: 'claude-3-sonnet',

@@ -346,8 +346,9 @@ export type ModelTraceStatus =
  * Cost information for a span in USD.
  */
 export interface SpanCostInfo {
-  input_cost: number;
-  output_cost: number;
+  // Senders that report only a total (e.g. OTel `gen_ai.usage.cost`) have no input or output cost.
+  input_cost?: number;
+  output_cost?: number;
   total_cost: number;
 }
 

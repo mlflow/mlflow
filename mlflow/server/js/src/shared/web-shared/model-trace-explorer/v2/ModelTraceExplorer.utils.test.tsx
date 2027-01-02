@@ -1184,6 +1184,19 @@ describe('normalizeNewSpanData', () => {
     });
   });
 
+  it('should extract a total-only cost reported by the sender', () => {
+    const spanWithCost: ModelTraceSpanV3 = {
+      ...MOCK_V3_SPANS[0],
+      attributes: {
+        ...MOCK_V3_SPANS[0].attributes,
+        'mlflow.llm.cost': JSON.stringify({ total_cost: 0.0042 }),
+      },
+    };
+
+    const normalized = normalizeNewSpanData(spanWithCost, 0, 0, [], {}, '');
+    expect(normalized.cost).toEqual({ total_cost: 0.0042 });
+  });
+
   it('should extract token usage from the MLflow standard attribute before OTel attributes', () => {
     const spanWithTokenUsage: ModelTraceSpanV3 = {
       ...MOCK_V3_SPANS[0],

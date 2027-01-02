@@ -58,12 +58,12 @@ describe('isTraceCostType', () => {
     expect(isTraceCostType({})).toBe(false);
   });
 
-  it('should return false for object missing input_cost', () => {
-    expect(isTraceCostType({ output_cost: 0.002, total_cost: 0.003 })).toBe(false);
+  it('should return true for a total-only cost', () => {
+    expect(isTraceCostType({ total_cost: 0.003 })).toBe(true);
   });
 
-  it('should return false for object missing output_cost', () => {
-    expect(isTraceCostType({ input_cost: 0.001, total_cost: 0.003 })).toBe(false);
+  it('should return false for a non-numeric total_cost', () => {
+    expect(isTraceCostType({ input_cost: 0.001, output_cost: 0.002, total_cost: '0.003' })).toBe(false);
   });
 
   it('should return false for object missing total_cost', () => {
@@ -130,6 +130,17 @@ describe('ModelTraceExplorerCostHoverCard', () => {
     expect(screen.getByText('Total')).toBeInTheDocument();
     expect(screen.getByText('$0.001234')).toBeInTheDocument();
     expect(screen.getByText('$0.002345')).toBeInTheDocument();
+  });
+
+  it('shows only the total in the breakdown for a total-only cost', async () => {
+    render(<ModelTraceExplorerCostHoverCard cost={{ total_cost: 0.0042 }} />, { wrapper: Wrapper });
+
+    await userEvent.hover(screen.getByText('$0.0042'));
+
+    expect(await screen.findByText('Cost breakdown')).toBeInTheDocument();
+    expect(screen.getByText('Total')).toBeInTheDocument();
+    expect(screen.queryByText('Input cost')).not.toBeInTheDocument();
+    expect(screen.queryByText('Output cost')).not.toBeInTheDocument();
   });
 
   it('handles zero costs correctly', async () => {
