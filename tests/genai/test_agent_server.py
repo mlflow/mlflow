@@ -1,4 +1,6 @@
 import contextvars
+import gzip
+import zlib
 from typing import Any, AsyncGenerator
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -574,11 +576,11 @@ async def test_chat_proxy_forwards_allowed_paths():
     server = AgentServer("ResponsesAgent", enable_chat_proxy=True)
     client = TestClient(server.app)
 
-    mock_response = AsyncMock()
-    mock_response.status_code = 200
-    mock_response.headers = {"content-type": "application/json"}
-    mock_response.aread = AsyncMock(return_value=b'{"chat": "response"}')
-    mock_response.aclose = AsyncMock()
+    mock_response = httpx.Response(
+        200,
+        headers={"content-type": "application/json"},
+        stream=httpx.ByteStream(b'{"chat": "response"}'),
+    )
 
     with (
         patch.object(server.proxy_client, "build_request") as mock_build_request,
@@ -655,11 +657,11 @@ async def test_chat_proxy_forwards_post_requests_with_body():
     server = AgentServer(enable_chat_proxy=True)
     client = TestClient(server.app)
 
-    mock_response = AsyncMock()
-    mock_response.status_code = 200
-    mock_response.headers = {"content-type": "application/json"}
-    mock_response.aread = AsyncMock(return_value=b'{"result": "success"}')
-    mock_response.aclose = AsyncMock()
+    mock_response = httpx.Response(
+        200,
+        headers={"content-type": "application/json"},
+        stream=httpx.ByteStream(b'{"result": "success"}'),
+    )
 
     # POST to root path (allowed) to test body forwarding
     with (
@@ -683,11 +685,7 @@ async def test_chat_proxy_respects_chat_app_port_env_var(monkeypatch):
     server = AgentServer(enable_chat_proxy=True)
     client = TestClient(server.app)
 
-    mock_response = AsyncMock()
-    mock_response.status_code = 200
-    mock_response.headers = {}
-    mock_response.aread = AsyncMock(return_value=b"test")
-    mock_response.aclose = AsyncMock()
+    mock_response = httpx.Response(200, stream=httpx.ByteStream(b"test"))
 
     with (
         patch.object(server.proxy_client, "build_request") as mock_build_request,
@@ -915,11 +913,7 @@ async def test_chat_proxy_forwards_allowlisted_paths(path):
     server = AgentServer(enable_chat_proxy=True)
     client = TestClient(server.app)
 
-    mock_response = AsyncMock()
-    mock_response.status_code = 200
-    mock_response.headers = {}
-    mock_response.aread = AsyncMock(return_value=b"response")
-    mock_response.aclose = AsyncMock()
+    mock_response = httpx.Response(200, stream=httpx.ByteStream(b"response"))
 
     with (
         patch.object(server.proxy_client, "build_request") as mock_build_request,
@@ -991,11 +985,7 @@ async def test_chat_proxy_forwards_additional_paths_from_env_vars(
     server = AgentServer(enable_chat_proxy=True)
     client = TestClient(server.app)
 
-    mock_response = AsyncMock()
-    mock_response.status_code = 200
-    mock_response.headers = {}
-    mock_response.aread = AsyncMock(return_value=b"response")
-    mock_response.aclose = AsyncMock()
+    mock_response = httpx.Response(200, stream=httpx.ByteStream(b"response"))
 
     with (
         patch.object(server.proxy_client, "build_request") as mock_build_request,
@@ -1062,11 +1052,11 @@ async def test_chat_proxy_non_sse_responses(content_type, status_code, custom_he
     server = AgentServer(enable_chat_proxy=True)
     client = TestClient(server.app)
 
-    mock_response = AsyncMock()
-    mock_response.status_code = status_code
-    mock_response.headers = {"content-type": content_type, **custom_headers}
-    mock_response.aread = AsyncMock(return_value=b"content")
-    mock_response.aclose = AsyncMock()
+    mock_response = httpx.Response(
+        status_code,
+        headers={"content-type": content_type, **custom_headers},
+        stream=httpx.ByteStream(b"content"),
+    )
 
     with (
         patch.object(server.proxy_client, "build_request") as mock_build_request,
@@ -1076,11 +1066,59 @@ async def test_chat_proxy_non_sse_responses(content_type, status_code, custom_he
         assert response.status_code == status_code
         assert response.content == b"content"
         mock_build_request.assert_called_once()
-        mock_response.aread.assert_called_once()
-        mock_response.aclose.assert_called_once()
+        assert mock_response.is_stream_consumed
+        assert mock_response.is_closed
         assert mock_send.call_args.kwargs.get("stream") is True
         for key, value in custom_headers.items():
             assert response.headers[key] == value
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("encoding", [None, "gzip", "deflate"])
+@pytest.mark.parametrize(
+    ("path", "content_type", "content"),
+    [
+        ("/", "text/html", b"<html><body>Test chat</body></html>"),
+        ("/assets/index.js", "application/javascript", b"console.log('Test chat');"),
+        ("/api/chat", "application/json", b'{"message": "Test chat"}'),
+    ],
+)
+async def test_chat_proxy_preserves_encoded_response(path, content_type, content, encoding):
+    encoded_content = (
+        gzip.compress(content, mtime=0)
+        if encoding == "gzip"
+        else zlib.compress(content)
+        if encoding == "deflate"
+        else content
+    )
+    headers = {"content-type": content_type, "content-length": str(len(encoded_content))}
+    if encoding:
+        headers["content-encoding"] = encoding
+    upstream_responses = [
+        httpx.Response(200, headers=headers, stream=httpx.ByteStream(encoded_content))
+        for _ in range(2)
+    ]
+    server = AgentServer(enable_chat_proxy=True)
+    try:
+        with patch.object(server.proxy_client, "send", side_effect=upstream_responses):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=server.app), base_url="http://testserver"
+            ) as client:
+                response = await client.get(path)
+                assert response.status_code == 200
+                assert response.content == content
+                for key, value in headers.items():
+                    assert response.headers[key] == value
+
+                async with client.stream("GET", path) as response:
+                    raw_content = b"".join([chunk async for chunk in response.aiter_raw()])
+                    assert raw_content == encoded_content
+                    assert len(raw_content) == int(response.headers["content-length"])
+
+        assert all(response.is_stream_consumed for response in upstream_responses)
+        assert all(response.is_closed for response in upstream_responses)
+    finally:
+        await server.proxy_client.aclose()
 
 
 def test_return_trace_header_invoke_responses_agent():
