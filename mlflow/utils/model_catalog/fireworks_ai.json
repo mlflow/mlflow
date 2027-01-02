@@ -2493,6 +2493,32 @@
       },
       "last_updated_at": "2026-11-13"
     },
+    "accounts/fireworks/models/kimi-k3p2-flash": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.3,
+        "output_per_million_tokens": 1.2,
+        "cache_read_per_million_tokens": 0.006,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 0.45,
+            "output_per_million_tokens": 1.8,
+            "cache_read_per_million_tokens": 0.009
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2027-01-02"
+    },
     "accounts/fireworks/models/llama-guard-2-8b": {
       "mode": "chat",
       "context_window": {
@@ -3665,6 +3691,32 @@
         "response_schema": true
       },
       "last_updated_at": "2026-12-13"
+    },
+    "accounts/fireworks/models/nemotron-3p5-super-vl": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.2,
+        "output_per_million_tokens": 0.5,
+        "cache_read_per_million_tokens": 0.04,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 0.3,
+            "output_per_million_tokens": 0.75,
+            "cache_read_per_million_tokens": 0.06
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2027-01-02"
     },
     "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b": {
       "mode": "chat",
@@ -5719,6 +5771,32 @@
       },
       "last_updated_at": "2026-12-24"
     },
+    "accounts/fireworks/models/ultramarine-1p5-flash": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.3,
+        "output_per_million_tokens": 1.0,
+        "cache_read_per_million_tokens": 0.03,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 0.375,
+            "output_per_million_tokens": 1.25,
+            "cache_read_per_million_tokens": 0.0375
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2027-01-02"
+    },
     "accounts/fireworks/models/yi-34b": {
       "mode": "chat",
       "context_window": {
@@ -6551,6 +6629,26 @@
       },
       "last_updated_at": "2026-12-11"
     },
+    "accounts/fireworks/routers/glm-5p4-spot": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.7,
+        "output_per_million_tokens": 2.2,
+        "cache_read_per_million_tokens": 0.13
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2027-01-02"
+    },
     "accounts/fireworks/routers/glm-fast-latest": {
       "mode": "chat",
       "context_window": {
@@ -6812,6 +6910,26 @@
       },
       "last_updated_at": "2026-12-11"
     },
+    "accounts/fireworks/routers/kimi-k3p1-pro-flex": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 131072
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.0,
+        "output_per_million_tokens": 5.0,
+        "cache_read_per_million_tokens": 0.1
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2027-01-02"
+    },
     "accounts/fireworks/routers/kimi-k3p1-pro-spot": {
       "mode": "chat",
       "context_window": {
@@ -6898,6 +7016,70 @@
         "response_schema": true
       },
       "last_updated_at": "2026-12-10"
+    },
+    "accounts/fireworks/routers/kimi-k3p2-flash-flex": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.15,
+        "output_per_million_tokens": 0.6,
+        "cache_read_per_million_tokens": 0.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2027-01-02"
+    },
+    "accounts/fireworks/routers/kimi-k3p2-flash-spot": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.15,
+        "output_per_million_tokens": 0.6,
+        "cache_read_per_million_tokens": 0.003
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2027-01-02"
+    },
+    "accounts/fireworks/routers/kimi-k3p2-flash-us": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.375,
+        "output_per_million_tokens": 1.5,
+        "cache_read_per_million_tokens": 0.0075,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 0.5625,
+            "output_per_million_tokens": 2.25,
+            "cache_read_per_million_tokens": 0.01125
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2027-01-02"
     },
     "accounts/fireworks/routers/kimi-latest": {
       "mode": "chat",
@@ -6991,6 +7173,25 @@
         "response_schema": false
       },
       "last_updated_at": "2026-12-11"
+    },
+    "accounts/fireworks/routers/muse-spark-open-ultrafast": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 3.125,
+        "output_per_million_tokens": 10.625,
+        "cache_read_per_million_tokens": 0.375
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2027-01-02"
     },
     "accounts/fireworks/routers/nemotron-3-ultra-nvfp4-spot": {
       "mode": "chat",

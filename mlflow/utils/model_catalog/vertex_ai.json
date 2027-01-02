@@ -3225,25 +3225,25 @@
         "max_output": 65536
       },
       "pricing": {
-        "input_per_million_tokens": 0.75,
-        "output_per_million_tokens": 3.75,
-        "cache_read_per_million_tokens": 0.075,
+        "input_per_million_tokens": 1.5,
+        "output_per_million_tokens": 7.5,
+        "cache_read_per_million_tokens": 0.15,
         "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
-            "input_per_million_tokens": 0.375,
-            "output_per_million_tokens": 1.875,
-            "cache_read_per_million_tokens": 0.0375
+            "input_per_million_tokens": 0.75,
+            "output_per_million_tokens": 3.75,
+            "cache_read_per_million_tokens": 0.075
           },
           "flex": {
-            "input_per_million_tokens": 0.375,
-            "output_per_million_tokens": 1.875,
-            "cache_read_per_million_tokens": 0.0375
+            "input_per_million_tokens": 0.75,
+            "output_per_million_tokens": 3.75,
+            "cache_read_per_million_tokens": 0.075
           },
           "priority": {
-            "input_per_million_tokens": 1.35,
-            "output_per_million_tokens": 6.75,
-            "cache_read_per_million_tokens": 0.135
+            "input_per_million_tokens": 2.7,
+            "output_per_million_tokens": 13.5,
+            "cache_read_per_million_tokens": 0.27
           }
         },
         "tooling": {
@@ -3262,7 +3262,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-01-28",
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2027-01-02"
     },
     "gemini-3.7-flash": {
       "mode": "chat",
@@ -3271,25 +3271,25 @@
         "max_output": 65536
       },
       "pricing": {
-        "input_per_million_tokens": 0.75,
-        "output_per_million_tokens": 3.75,
-        "cache_read_per_million_tokens": 0.075,
+        "input_per_million_tokens": 1.5,
+        "output_per_million_tokens": 7.5,
+        "cache_read_per_million_tokens": 0.15,
         "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
-            "input_per_million_tokens": 0.375,
-            "output_per_million_tokens": 1.875,
-            "cache_read_per_million_tokens": 0.0375
+            "input_per_million_tokens": 0.75,
+            "output_per_million_tokens": 3.75,
+            "cache_read_per_million_tokens": 0.075
           },
           "flex": {
-            "input_per_million_tokens": 0.375,
-            "output_per_million_tokens": 1.875,
-            "cache_read_per_million_tokens": 0.0375
+            "input_per_million_tokens": 0.75,
+            "output_per_million_tokens": 3.75,
+            "cache_read_per_million_tokens": 0.075
           },
           "priority": {
-            "input_per_million_tokens": 1.35,
-            "output_per_million_tokens": 6.75,
-            "cache_read_per_million_tokens": 0.135
+            "input_per_million_tokens": 2.7,
+            "output_per_million_tokens": 13.5,
+            "cache_read_per_million_tokens": 0.27
           }
         },
         "tooling": {
@@ -3308,7 +3308,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-01-28",
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2027-01-02"
     },
     "gemini-3.8-flash": {
       "mode": "chat",
@@ -3317,25 +3317,25 @@
         "max_output": 65536
       },
       "pricing": {
-        "input_per_million_tokens": 0.75,
-        "output_per_million_tokens": 3.75,
-        "cache_read_per_million_tokens": 0.075,
+        "input_per_million_tokens": 1.5,
+        "output_per_million_tokens": 7.5,
+        "cache_read_per_million_tokens": 0.15,
         "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
-            "input_per_million_tokens": 0.375,
-            "output_per_million_tokens": 1.875,
-            "cache_read_per_million_tokens": 0.0375
+            "input_per_million_tokens": 0.75,
+            "output_per_million_tokens": 3.75,
+            "cache_read_per_million_tokens": 0.075
           },
           "flex": {
-            "input_per_million_tokens": 0.375,
-            "output_per_million_tokens": 1.875,
-            "cache_read_per_million_tokens": 0.0375
+            "input_per_million_tokens": 0.75,
+            "output_per_million_tokens": 3.75,
+            "cache_read_per_million_tokens": 0.075
           },
           "priority": {
-            "input_per_million_tokens": 1.35,
-            "output_per_million_tokens": 6.75,
-            "cache_read_per_million_tokens": 0.135
+            "input_per_million_tokens": 2.7,
+            "output_per_million_tokens": 13.5,
+            "cache_read_per_million_tokens": 0.27
           }
         },
         "tooling": {
@@ -3353,7 +3353,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2027-01-02"
     },
     "gemini-3.8-flash-cyber": {
       "mode": "chat",
@@ -4184,12 +4184,12 @@
         "max_output": 65536
       },
       "pricing": {
-        "input_per_million_tokens": 1.0,
-        "output_per_million_tokens": 5.0,
-        "cache_read_per_million_tokens": 0.1,
+        "input_per_million_tokens": 2.0,
+        "output_per_million_tokens": 10.0,
+        "cache_read_per_million_tokens": 0.2,
         "modality": {
           "audio": {
-            "input_per_million_tokens": 1.0
+            "input_per_million_tokens": 2.0
           }
         },
         "tooling": {
@@ -4207,7 +4207,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-04"
+      "last_updated_at": "2027-01-02"
     },
     "gemma-4-26b-a4b-it": {
       "mode": "chat",

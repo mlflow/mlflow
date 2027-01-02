@@ -2236,6 +2236,41 @@
       },
       "last_updated_at": "2026-11-26"
     },
+    "grok-5-beta": {
+      "mode": "responses",
+      "context_window": {
+        "max_input": 576000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.0,
+        "output_per_million_tokens": 3.0,
+        "cache_read_per_million_tokens": 0.1,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.0,
+            "output_per_million_tokens": 3.0,
+            "cache_read_per_million_tokens": 0.1
+          }
+        },
+        "long_context": [
+          {
+            "threshold_tokens": 256000,
+            "cache_read_per_million_tokens": 0.2,
+            "input_per_million_tokens": 2.0,
+            "output_per_million_tokens": 6.0
+          }
+        ]
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2027-01-02"
+    },
     "grok-beta": {
       "mode": "chat",
       "context_window": {

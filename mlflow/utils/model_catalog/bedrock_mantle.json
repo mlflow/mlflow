@@ -12084,7 +12084,14 @@
             "input_per_million_tokens": 17.6,
             "output_per_million_tokens": 66.0
           }
-        ]
+        ],
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.012,
+            "search_context_size_low": 0.012,
+            "search_context_size_medium": 0.012
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -12093,7 +12100,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-17"
+      "last_updated_at": "2027-01-02"
     },
     "openai.gpt-6.2-cyber": {
       "mode": "responses",
@@ -12144,7 +12151,14 @@
             "input_per_million_tokens": 4.4,
             "output_per_million_tokens": 16.5
           }
-        ]
+        ],
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.012,
+            "search_context_size_low": 0.012,
+            "search_context_size_medium": 0.012
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -12153,7 +12167,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-17"
+      "last_updated_at": "2027-01-02"
     },
     "openai.gpt-6.3-astra": {
       "mode": "responses",
@@ -12174,7 +12188,14 @@
             "input_per_million_tokens": 17.6,
             "output_per_million_tokens": 66.0
           }
-        ]
+        ],
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.012,
+            "search_context_size_low": 0.012,
+            "search_context_size_medium": 0.012
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -12183,7 +12204,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-16"
+      "last_updated_at": "2027-01-02"
     },
     "openai.gpt-daybreak-blue-5.6-sol": {
       "mode": "responses",

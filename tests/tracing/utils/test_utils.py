@@ -1599,7 +1599,7 @@ def test_vertex_gemini_alias_priced_with_litellm(model, location, monkeypatch):
         "total_cost": sum(expected),
     })
     if model == "gemini-flash-latest":
-        assert result["total_cost"] == pytest.approx(0.002625)
+        assert result["total_cost"] == pytest.approx(0.00525)
 
 
 @pytest.mark.parametrize("location", ["global", "eu"])

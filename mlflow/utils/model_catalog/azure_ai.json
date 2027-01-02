@@ -2971,31 +2971,31 @@
         "max_output": 128000
       },
       "pricing": {
-        "input_per_million_tokens": 4.0,
-        "output_per_million_tokens": 20.0,
-        "cache_read_per_million_tokens": 0.4,
-        "cache_write_per_million_tokens": 5.0,
+        "input_per_million_tokens": 5.0,
+        "output_per_million_tokens": 30.0,
+        "cache_read_per_million_tokens": 0.5,
+        "cache_write_per_million_tokens": 6.25,
         "service_tiers": {
           "flex": {
-            "input_per_million_tokens": 2.0,
-            "output_per_million_tokens": 10.0,
-            "cache_write_per_million_tokens": 2.5,
-            "cache_read_per_million_tokens": 0.2
+            "input_per_million_tokens": 2.5,
+            "output_per_million_tokens": 15.0,
+            "cache_write_per_million_tokens": 3.125,
+            "cache_read_per_million_tokens": 0.25
           },
           "priority": {
-            "input_per_million_tokens": 8.0,
-            "output_per_million_tokens": 40.0,
-            "cache_write_per_million_tokens": 10.0,
-            "cache_read_per_million_tokens": 0.8
+            "input_per_million_tokens": 10.0,
+            "output_per_million_tokens": 60.0,
+            "cache_write_per_million_tokens": 12.5,
+            "cache_read_per_million_tokens": 1.0
           }
         },
         "long_context": [
           {
             "threshold_tokens": 272000,
-            "input_per_million_tokens": 8.0,
-            "cache_read_per_million_tokens": 0.8,
-            "cache_write_per_million_tokens": 10.0,
-            "output_per_million_tokens": 30.0
+            "input_per_million_tokens": 10.0,
+            "cache_read_per_million_tokens": 1.0,
+            "cache_write_per_million_tokens": 12.5,
+            "output_per_million_tokens": 45.0
           }
         ]
       },
@@ -3007,7 +3007,7 @@
         "response_schema": true
       },
       "deprecation_date": "2028-01-11",
-      "last_updated_at": "2026-12-10"
+      "last_updated_at": "2027-01-02"
     },
     "gpt-5.6-sol-2026-07-09": {
       "mode": "chat",
@@ -3016,31 +3016,31 @@
         "max_output": 128000
       },
       "pricing": {
-        "input_per_million_tokens": 4.0,
-        "output_per_million_tokens": 20.0,
-        "cache_read_per_million_tokens": 0.4,
-        "cache_write_per_million_tokens": 5.0,
+        "input_per_million_tokens": 5.0,
+        "output_per_million_tokens": 30.0,
+        "cache_read_per_million_tokens": 0.5,
+        "cache_write_per_million_tokens": 6.25,
         "service_tiers": {
           "flex": {
-            "input_per_million_tokens": 2.0,
-            "output_per_million_tokens": 10.0,
-            "cache_write_per_million_tokens": 2.5,
-            "cache_read_per_million_tokens": 0.2
+            "input_per_million_tokens": 2.5,
+            "output_per_million_tokens": 15.0,
+            "cache_write_per_million_tokens": 3.125,
+            "cache_read_per_million_tokens": 0.25
           },
           "priority": {
-            "input_per_million_tokens": 8.0,
-            "output_per_million_tokens": 40.0,
-            "cache_write_per_million_tokens": 10.0,
-            "cache_read_per_million_tokens": 0.8
+            "input_per_million_tokens": 10.0,
+            "output_per_million_tokens": 60.0,
+            "cache_write_per_million_tokens": 12.5,
+            "cache_read_per_million_tokens": 1.0
           }
         },
         "long_context": [
           {
             "threshold_tokens": 272000,
-            "input_per_million_tokens": 8.0,
-            "cache_read_per_million_tokens": 0.8,
-            "cache_write_per_million_tokens": 10.0,
-            "output_per_million_tokens": 30.0
+            "input_per_million_tokens": 10.0,
+            "cache_read_per_million_tokens": 1.0,
+            "cache_write_per_million_tokens": 12.5,
+            "output_per_million_tokens": 45.0
           }
         ]
       },
@@ -3052,7 +3052,7 @@
         "response_schema": true
       },
       "deprecation_date": "2028-01-11",
-      "last_updated_at": "2026-12-10"
+      "last_updated_at": "2027-01-02"
     },
     "gpt-5.6-terra": {
       "mode": "chat",
