@@ -704,9 +704,14 @@ def test_from_entity_rejects_custom_code_scorer():
             {"model": "sap:/gpt-4o", "inference_params": {"api_key": '{"url": "http://h/"}'}},
             "'api_key' must not be a JSON object",
         ),
+        (
+            {"model": "oci:/m", "inference_params": {"oci_key_file": "/made/up/oci_api_key.pem"}},
+            "inference_params must not contain 'oci_key_file'",
+        ),
     ],
 )
-def test_from_entity_rejects_scorer_with_destination_options(options, reason):
+def test_from_entity_rejects_scorer_with_destination_options(options, reason, monkeypatch):
+    monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
     entity = mock.MagicMock()
     entity.name = "stored-guard"
     entity.scorer.serialized_scorer = {
@@ -722,6 +727,7 @@ def test_from_entity_rejects_scorer_with_destination_options(options, reason):
 
     assert "Guardrail 'stored-guard' cannot run its scorer" in exc.value.message
     assert "127.0.0.1" not in exc.value.message
+    assert "/made/up/" not in exc.value.message
     mock_validate.assert_not_called()
 
 

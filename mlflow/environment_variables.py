@@ -839,8 +839,10 @@ MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_ENV = _BooleanEnvironmentVariable(
     "MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_ENV", False
 )
 
-#: If True, the gateway will attempt to resolve API keys from local file paths.
-#: This is only enabled for the legacy YAML-config gateway (``mlflow gateway start``).
+#: If True, the gateway will attempt to resolve API keys from local file paths, and the MLflow
+#: server accepts credential file paths, such as a Vertex AI service account key file in a
+#: gateway secret or an OCI ``oci_key_file``. The legacy YAML-config gateway
+#: (``mlflow gateway start``) enables it for itself; on the MLflow server it is off unless set.
 #: (default: ``False``)
 MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE = _BooleanEnvironmentVariable(
     "MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", False

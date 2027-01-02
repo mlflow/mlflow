@@ -16,6 +16,7 @@ from mlflow.utils.validation import (
     GATEWAY_DESTINATION_KEYS,
     GATEWAY_REGION_KEYS,
     GATEWAY_SNOWFLAKE_ACCOUNT_KEYS,
+    _validate_gateway_credential_file_keys,
     _validate_gateway_model_name,
     _validate_response_schemas,
 )
@@ -225,6 +226,13 @@ class LiteLLMProvider(BaseProvider):
             try:
                 _validate_gateway_model_name(
                     self.litellm_config.litellm_provider, self.config.model.name
+                )
+            except MlflowException as e:
+                raise HTTPException(status_code=502, detail=e.message) from None
+            try:
+                # Secrets saved before file paths were refused on write are checked per call.
+                _validate_gateway_credential_file_keys(
+                    self.litellm_config.litellm_auth_config, "The endpoint's secret"
                 )
             except MlflowException as e:
                 raise HTTPException(status_code=502, detail=e.message) from None

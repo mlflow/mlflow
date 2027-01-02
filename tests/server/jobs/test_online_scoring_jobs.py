@@ -43,12 +43,12 @@ def make_online_scorer_dict(scorer: Scorer, sample_rate: float = 1.0) -> dict[st
     }
 
 
-def _judge_json(inference_params: dict[str, Any]) -> str:
+def _judge_json(inference_params: dict[str, Any], model: str = "openai:/gpt-4") -> str:
     return json.dumps({
         "name": "steered",
         "instructions_judge_pydantic_data": {
             "instructions": "Is {{ outputs }} good?",
-            "model": "openai:/gpt-4",
+            "model": model,
             "inference_params": inference_params,
         },
     })
@@ -93,6 +93,18 @@ _SCORERS_WITH_DESTINATION_OPTIONS = [
         "us-east-1.example.com",
         id="third_party_region",
     ),
+    pytest.param(
+        _judge_json({"oci_key_file": "/made/up/oci_api_key.pem"}, model="oci:/m"),
+        "inference_params must not contain 'oci_key_file'",
+        "/made/up/oci_api_key.pem",
+        id="judge_oci_key_file",
+    ),
+    pytest.param(
+        _third_party_json({"completion_kwargs": {"oci_key_file": "/made/up/oci_api_key.pem"}}),
+        "kwargs must not contain 'oci_key_file'",
+        "/made/up/oci_api_key.pem",
+        id="third_party_oci_key_file",
+    ),
 ]
 
 
@@ -122,8 +134,9 @@ def test_run_online_trace_scorer_job_calls_processor():
     ("serialized_scorer", "reason", "stored_value"), _SCORERS_WITH_DESTINATION_OPTIONS
 )
 def test_run_online_trace_scorer_job_skips_scorer_with_destination_options(
-    serialized_scorer: str, reason: str, stored_value: str
+    serialized_scorer: str, reason: str, stored_value: str, monkeypatch
 ):
+    monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
     steered = {
         **make_online_scorer_dict(Completeness()),
         "name": "steered",
@@ -369,8 +382,10 @@ def test_scheduler_skips_invalid_scorers():
     ("serialized_scorer", "reason", "stored_value"), _SCORERS_WITH_DESTINATION_OPTIONS
 )
 def test_scheduler_skips_scorer_with_destination_options(
-    serialized_scorer: str, reason: str, stored_value: str
+    serialized_scorer: str, reason: str, stored_value: str, monkeypatch
 ):
+    monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
+
     def _online_scorer(name, serialized):
         return OnlineScorer(
             name=name,

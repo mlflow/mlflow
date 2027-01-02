@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 from unittest import mock
 
 import pytest
@@ -1398,6 +1399,104 @@ async def test_provider_rejects_stored_model_that_replaces_the_upstream(
     assert "127.0.0.1" not in exc.value.detail
     mock_completion.assert_not_called()
     mock_embedding.assert_not_called()
+
+
+_OCI_KEY_FILE = "/made/up/oci_api_key.pem"
+_LITELLM_ENTRY_POINTS = [
+    "litellm.acompletion",
+    "litellm.aembedding",
+    "litellm.aresponses",
+    "litellm.anthropic.messages.acreate",
+    "litellm.google_genai.agenerate_content",
+]
+
+
+def _oci_key_file_config(endpoint_type="llm/v1/chat"):
+    config = chat_config()
+    config["endpoint_type"] = endpoint_type
+    config["model"]["name"] = "cohere.command-r-plus"
+    config["model"]["config"] = {
+        "litellm_provider": "oci",
+        "litellm_auth_config": {"oci_user": "u", "oci_key_file": _OCI_KEY_FILE},
+    }
+    return config
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        "chat",
+        "chat_stream",
+        "embeddings",
+        PassthroughAction.OPENAI_CHAT,
+        PassthroughAction.OPENAI_EMBEDDINGS,
+        PassthroughAction.OPENAI_RESPONSES,
+        PassthroughAction.ANTHROPIC_MESSAGES,
+        PassthroughAction.GEMINI_GENERATE_CONTENT,
+        PassthroughAction.GEMINI_STREAM_GENERATE_CONTENT,
+    ],
+)
+@pytest.mark.asyncio
+async def test_provider_rejects_stored_oci_key_file_without_opt_in(
+    stored_endpoint_request, operation, monkeypatch
+):
+    # A secret saved before file paths were refused on write must not make the server read one.
+    monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
+    messages = [{"role": "user", "content": TEST_MESSAGE}]
+    with contextlib.ExitStack() as stack:
+        entry_points = [stack.enter_context(mock.patch(name)) for name in _LITELLM_ENTRY_POINTS]
+        match operation:
+            case "chat":
+                provider = LiteLLMProvider(EndpointConfig(**_oci_key_file_config()))
+                call = provider.chat(chat.RequestPayload(messages=messages))
+            case "chat_stream":
+                provider = LiteLLMProvider(EndpointConfig(**_oci_key_file_config()))
+                call = anext(provider.chat_stream(chat.RequestPayload(messages=messages)))
+            case "embeddings":
+                provider = LiteLLMProvider(
+                    EndpointConfig(**_oci_key_file_config("llm/v1/embeddings"))
+                )
+                call = provider.embeddings(embeddings.RequestPayload(input="hello"))
+            case _:
+                provider = LiteLLMProvider(EndpointConfig(**_oci_key_file_config()))
+                # The caller asking LiteLLM to drop unknown options doesn't lift the check.
+                payload = {"messages": messages, "drop_params": True, "stream": True}
+                call = provider.passthrough(operation, payload, headers=None)
+        with pytest.raises(
+            HTTPException, match="The endpoint's secret must not contain 'oci_key_file'"
+        ) as exc:
+            await call
+
+    assert exc.value.status_code == 502
+    assert _OCI_KEY_FILE not in exc.value.detail
+    for entry_point in entry_points:
+        entry_point.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_provider_checks_oci_key_file_only_in_stored_secrets_without_opt_in(monkeypatch):
+    async def chat_kwargs(stored):
+        token = stored_model_check.set(stored)
+        try:
+            with mock.patch(
+                "litellm.acompletion", return_value=mock_litellm_chat_response()
+            ) as mock_completion:
+                provider = LiteLLMProvider(EndpointConfig(**_oci_key_file_config()))
+                await provider.chat(
+                    chat.RequestPayload(messages=[{"role": "user", "content": TEST_MESSAGE}])
+                )
+        finally:
+            stored_model_check.reset(token)
+        return mock_completion.call_args.kwargs
+
+    monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
+    with pytest.raises(HTTPException, match="must not contain 'oci_key_file'"):
+        await chat_kwargs(stored=True)
+    # A YAML gateway config belongs to the operator and is not checked.
+    assert (await chat_kwargs(stored=False))["oci_key_file"] == _OCI_KEY_FILE
+
+    monkeypatch.setenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", "true")
+    assert (await chat_kwargs(stored=True))["oci_key_file"] == _OCI_KEY_FILE
 
 
 @pytest.mark.asyncio
