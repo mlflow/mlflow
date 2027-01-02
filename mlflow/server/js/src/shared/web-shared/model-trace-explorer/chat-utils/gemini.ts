@@ -204,7 +204,7 @@ const decodePythonBytesLiteral = (inner: string): string => {
   return btoa(binary);
 };
 
-const getAudioFormat = (mimeType: string): 'wav' | 'mp3' | null => {
+export const getAudioFormat = (mimeType: string): 'wav' | 'mp3' | null => {
   if (mimeType === 'audio/wav' || mimeType === 'audio/x-wav') return 'wav';
   if (mimeType === 'audio/mpeg' || mimeType === 'audio/mp3') return 'mp3';
   return null;
