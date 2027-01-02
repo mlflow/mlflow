@@ -11,6 +11,7 @@ from mlflow.environment_variables import (
     MLFLOW_SERVER_ENABLE_MCP,
     MLFLOW_SERVER_MCP_READ_ONLY,
 )
+from mlflow.exceptions import MlflowException
 from mlflow.mcp.request_context import _ServerTracingClient
 from mlflow.mcp.server import create_mcp
 from mlflow.mcp.tools import SHARED_TOOLS
@@ -57,3 +58,18 @@ def test_search_span_batch_concurrency(monkeypatch, http, workers):
     assert len(traces) == 3
     pool.assert_called_once_with(max_workers=workers, thread_name_prefix="MlflowTracingSearch")
     assert sorted(len(call.args[0]) for call in batch_get.call_args_list) == [1, 2]
+
+
+def test_http_get_trace_does_not_wait_for_missing_v4_trace():
+    experiment_id = mlflow.create_experiment("missing-v4-trace")
+    store = TracingClient().store
+    client = _ServerTracingClient(store)
+    with (
+        patch.object(store, "batch_get_traces", wraps=store.batch_get_traces) as batch_get,
+        patch("mlflow.tracing.client.time.sleep") as sleep,
+        pytest.raises(MlflowException, match="is not found"),
+    ):
+        client.get_trace(f"trace:/{experiment_id}/abc")
+
+    batch_get.assert_called_once_with([f"trace:/{experiment_id}/abc"], experiment_id)
+    sleep.assert_not_called()
