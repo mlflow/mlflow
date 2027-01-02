@@ -42,7 +42,11 @@ from mlflow.utils.mlflow_tags import (
     MLFLOW_RUN_TYPE_ISSUE_DETECTION,
 )
 from mlflow.utils.providers import _CORE_PROVIDER_ENV_VARS, provider_credential_env_vars
-from mlflow.utils.validation import _validate_gateway_region_keys
+from mlflow.utils.validation import (
+    _MODEL_URL_REMEDY,
+    _validate_gateway_region_keys,
+    _validate_model_is_not_url,
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -281,6 +285,9 @@ def _detect_issues_into_run(
     differ only in how they arrived at ``trace_ids``.
     """
     try:
+        # Split like ``_parse_model_uri``, so this reads the same provider as the model call.
+        if model and not provider_credential_env_vars(model.split(":/", 1)[0]):
+            _validate_model_is_not_url(model, "The issue detection model", _MODEL_URL_REMEDY)
         # Cannot link more than MAX_TRACE_LINKS_PER_REQUEST traces to a run in a single request
         for i in range(0, len(trace_ids), MAX_TRACE_LINKS_PER_REQUEST):
             batch = trace_ids[i : i + MAX_TRACE_LINKS_PER_REQUEST]

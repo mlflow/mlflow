@@ -37,6 +37,7 @@ from mlflow.utils.mlflow_tags import (
     MLFLOW_RUN_TYPE,
     MLFLOW_RUN_TYPE_ISSUE_DETECTION,
 )
+from mlflow.utils.providers import _CORE_PROVIDER_ENV_VARS
 
 WINDOW_LOWER_MS = 1_800_000_000_000
 WINDOW_UPPER_MS = 1_800_003_600_000
@@ -748,3 +749,33 @@ def test_an_occurrence_that_needs_no_owner_runs_without_one(
     # Left as the server set them: no owner means nobody to identify as.
     assert os.environ["MLFLOW_TRACKING_USERNAME"] == "server-user"
     assert os.environ["MLFLOW_TRACKING_PASSWORD"] == password
+
+
+@pytest.mark.parametrize("provider", ["oobabooga", "Oobabooga", " oobabooga ", "openai/oobabooga"])
+@pytest.mark.parametrize("url", ["http://localhost:1234/v1", "HTTPS://models.example.com/v1"])
+def test_a_url_model_from_an_unlisted_provider_fails_its_run(occurrence, provider, url):
+    with pytest.raises(MlflowException, match="must be a model name, not a URL"):
+        occurrence.run(model=f"{provider}:/{url}")
+
+    occurrence.client.link_traces_to_run.assert_not_called()
+    occurrence.discover.assert_not_called()
+    occurrence.write_checkpoint.assert_not_called()
+    occurrence.client.set_terminated.assert_called_once_with(
+        "run-scheduled", RunStatus.to_string(RunStatus.FAILED)
+    )
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        None,
+        "oobabooga:/some-model",
+        "gateway:/my-endpoint",
+        *(f"{provider}:/https://models.example.com/v1" for provider in _CORE_PROVIDER_ENV_VARS),
+        "OpenAI:/https://models.example.com/v1",
+    ],
+)
+def test_other_models_are_still_analyzed(occurrence, model):
+    occurrence.run(model=model)
+
+    assert occurrence.discover.call_args.kwargs["model"] == model
