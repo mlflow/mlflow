@@ -6,7 +6,6 @@ import statistics
 from collections import defaultdict
 
 import mlflow
-from mlflow.entities.assessment import Feedback
 from mlflow.entities.trace import Trace
 from mlflow.entities.view_type import ViewType
 from mlflow.genai.discovery.constants import (
@@ -18,6 +17,7 @@ from mlflow.genai.discovery.entities import (
     _ConversationAnalysis,
     _IdentifiedIssue,
 )
+from mlflow.genai.evaluation.utils import standardize_scorer_value
 from mlflow.genai.scorers.base import Scorer
 from mlflow.genai.utils.trace_utils import get_trace_start_sort_key
 from mlflow.tracing.constant import TraceMetadataKey, TraceTagKey
@@ -395,7 +395,7 @@ def verify_scorer(
     """
     Verify a scorer works on a single trace (or session) before running the full pipeline.
 
-    Calls the scorer and checks that the returned Feedback has a non-null value.
+    Runs the scorer using the evaluation contract and checks for non-null feedback values.
 
     Args:
         scorer: The scorer to test.
@@ -407,21 +407,21 @@ def verify_scorer(
         MlflowException: If the scorer produces no feedback or returns a null value.
     """
     try:
-        feedback = scorer(session=session) if session is not None else scorer(trace=trace)
+        result = scorer.run(session=session) if session is not None else scorer.run(trace=trace)
+        feedbacks = standardize_scorer_value(scorer.name, result)
     except Exception as exc:
         raise mlflow.exceptions.MlflowException(
             f"Scorer '{scorer.name}' failed verification on trace {trace.info.trace_id}: {exc}"
         ) from exc
 
-    if not isinstance(feedback, Feedback):
-        raise mlflow.exceptions.MlflowException(
-            f"Scorer '{scorer.name}' returned {type(feedback).__name__} instead of Feedback"
-        )
-    if feedback.value is None:
-        error = feedback.error_message or "unknown error (check model API logs)"
-        raise mlflow.exceptions.MlflowException(
-            f"Scorer '{scorer.name}' returned null value: {error}"
-        )
+    if not feedbacks:
+        raise mlflow.exceptions.MlflowException(f"Scorer '{scorer.name}' returned no feedback")
+    for feedback in feedbacks:
+        if feedback.value is None:
+            error = feedback.error_message or "unknown error (check model API logs)"
+            raise mlflow.exceptions.MlflowException(
+                f"Scorer '{scorer.name}' returned null value: {error}"
+            )
 
 
 def collect_affected_trace_ids(

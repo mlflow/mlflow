@@ -33,6 +33,7 @@ from mlflow.genai.discovery.pipeline import (
 from mlflow.genai.discovery.utils import get_session_id, verify_scorer
 from mlflow.genai.evaluation.context import NoneContext, _set_context
 from mlflow.genai.evaluation.entities import EvaluationResult
+from mlflow.genai.scorers import scorer
 from mlflow.genai.utils.message_utils import pydantic_to_response_format
 from mlflow.protos.databricks_pb2 import PERMISSION_DENIED
 from mlflow.utils.mlflow_tags import MLFLOW_RUN_TYPE, MLFLOW_RUN_TYPE_ISSUE_DETECTION
@@ -929,6 +930,66 @@ def test_recluster_low_severity_merge_keeps_originals():
 # ---- verify_scorer ----
 
 
+@pytest.mark.parametrize("scorer_type", ["inputs_outputs", "boolean"])
+def test_discover_issues_accepts_custom_scorers(make_trace, scorer_type):
+    trace = make_trace(request="Synthetic question", response="Synthetic answer")
+
+    @scorer
+    def inputs_outputs(inputs, outputs):
+        assert inputs == {"question": "Synthetic question"}
+        assert outputs == "Synthetic answer"
+        return Feedback(value=True)
+
+    @scorer
+    def boolean(trace):
+        assert trace is not None
+        return True
+
+    custom_scorer = inputs_outputs if scorer_type == "inputs_outputs" else boolean
+    mlflow.genai.evaluate(data=[trace], scorers=[custom_scorer])
+
+    result = discover_issues(traces=[trace], scorers=[custom_scorer], categories=["correctness"])
+
+    assert result.issues == []
+    assert result.total_traces_analyzed == 1
+    feedbacks = mlflow.get_trace(trace.info.trace_id).search_assessments(
+        custom_scorer.name, type="feedback"
+    )
+    assert len(feedbacks) == 2
+    assert all(feedback.value is True and feedback.error is None for feedback in feedbacks)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        True,
+        False,
+        0,
+        1,
+        0.5,
+        "yes",
+        Feedback(value=True),
+        [Feedback(value=True), Feedback(value=False)],
+    ],
+)
+def test_verify_scorer_supported_results(make_trace, value):
+    @scorer
+    def custom_scorer(trace):
+        return value
+
+    verify_scorer(custom_scorer, make_trace())
+
+
+@pytest.mark.parametrize("value", [None, []])
+def test_verify_scorer_empty_result_raises(make_trace, value):
+    @scorer
+    def custom_scorer(trace):
+        return value
+
+    with pytest.raises(MlflowException, match="returned no feedback"):
+        verify_scorer(custom_scorer, make_trace())
+
+
 def test_verify_scorer_happy_path(make_trace):
     trace = make_trace()
     feedback = Feedback(
@@ -936,12 +997,13 @@ def test_verify_scorer_happy_path(make_trace):
         value=True,
         source=AssessmentSource(source_type=AssessmentSourceType.LLM_JUDGE, source_id="test"),
     )
-    scorer = MagicMock(return_value=feedback)
+    scorer = MagicMock()
+    scorer.run.return_value = feedback
     scorer.name = "test_scorer"
 
     verify_scorer(scorer, trace)
 
-    scorer.assert_called_once_with(trace=trace)
+    scorer.run.assert_called_once_with(trace=trace)
 
 
 def test_verify_scorer_with_session(make_trace):
@@ -952,33 +1014,37 @@ def test_verify_scorer_with_session(make_trace):
         value=True,
         source=AssessmentSource(source_type=AssessmentSourceType.LLM_JUDGE, source_id="test"),
     )
-    scorer = MagicMock(return_value=feedback)
+    scorer = MagicMock()
+    scorer.run.return_value = feedback
     scorer.name = "test_scorer"
 
     verify_scorer(scorer, trace, session=session)
 
-    scorer.assert_called_once_with(session=session)
+    scorer.run.assert_called_once_with(session=session)
 
 
-def test_verify_scorer_non_feedback_raises(make_trace):
+def test_verify_scorer_invalid_result_raises(make_trace):
     trace = make_trace()
-    scorer = MagicMock(return_value="not a Feedback")
-    scorer.name = "test_scorer"
 
-    with pytest.raises(Exception, match="returned str instead of Feedback"):
-        verify_scorer(scorer, trace)
+    @scorer
+    def test_scorer(trace):
+        return {"invalid": True}
+
+    with pytest.raises(MlflowException, match="failed verification.*Got dict"):
+        verify_scorer(test_scorer, trace)
 
 
-def test_verify_scorer_null_value_raises(make_trace):
+@pytest.mark.parametrize("as_list", [True, False])
+def test_verify_scorer_null_value_raises(make_trace, as_list):
     trace = make_trace()
-    feedback = MagicMock(spec=Feedback)
-    feedback.value = None
-    feedback.error_message = "model API error"
-    scorer = MagicMock(return_value=feedback)
-    scorer.name = "test_scorer"
+    feedback = Feedback(error="model API error")
 
-    with pytest.raises(Exception, match="returned null value"):
-        verify_scorer(scorer, trace)
+    @scorer
+    def test_scorer(trace):
+        return [Feedback(value=True), feedback] if as_list else feedback
+
+    with pytest.raises(MlflowException, match="returned null value: model API error"):
+        verify_scorer(test_scorer, trace)
 
 
 def test_build_issue_discovery_scorer_returns_scorer_with_defaults():
