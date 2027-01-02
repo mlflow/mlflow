@@ -14,6 +14,7 @@ from mlflow.server.security_utils import (
     LOCALHOST_ORIGIN_PATTERNS,
     get_allowed_hosts_from_env,
     get_allowed_origins_from_env,
+    get_cors_origin_patterns,
     get_default_allowed_hosts,
     is_allowed_host_header,
     is_api_endpoint,
@@ -62,7 +63,7 @@ def init_security_middleware(app: Flask) -> None:
         )
         CORS(app, resources={r"/*": {"origins": "*"}}, supports_credentials=False)
     else:
-        cors_origins = (allowed_origins or []) + LOCALHOST_ORIGIN_PATTERNS
+        cors_origins = get_cors_origin_patterns(allowed_origins) + LOCALHOST_ORIGIN_PATTERNS
         CORS(
             app,
             resources={r"/*": {"origins": cors_origins}},

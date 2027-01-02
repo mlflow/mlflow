@@ -9,10 +9,12 @@ from werkzeug.test import Client
 from mlflow.server import security
 from mlflow.server.fastapi_security import init_fastapi_security
 from mlflow.server.security_utils import (
+    get_cors_origin_patterns,
     is_allowed_host_header,
     is_api_endpoint,
     is_health_endpoint,
     is_notebook_trace_renderer_asset,
+    should_block_cors_request,
 )
 
 
@@ -325,6 +327,17 @@ def test_wildcard_hosts(
         ("http://*.example.com", "http://app.example.com", 200),
         ("http://*.example.com", "http://sub.app.example.com", 200),
         ("http://*.example.com", "http://evil.com", 403),
+        ("http://*.EXAMPLE.COM", "http://app.example.com", 200),
+        ("http://App.Example.com", "http://app.example.com", 200),
+        ("http://*.EXAMPLE.COM", "http://evil.com", 403),
+        ("http://[fd00::1]:*", "http://[fd00::1]:3000", 200),
+        ("http://[fd00::1]*", "http://[fd00::1]:3000", 200),
+        ("http://[fd00::1]:*", "http://1:3000", 403),
+        ("http://[fd00::1]*", "http://frontend.attacker.com", 403),
+        ("https://*.*.example.com:*", "https://a.b.example.com:8443", 200),
+        ("https://*.*.example.com:*", "https://a.b.example.com.evil.org:8443", 403),
+        ("https://*-*.example.com", "https://app-dev.example.com", 200),
+        ("https://*-*.example.com", "https://app.example.com", 403),
     ],
 )
 def test_wildcard_origins(
@@ -336,6 +349,60 @@ def test_wildcard_origins(
 
     response = client.post("/api/2.0/mlflow/experiments/list", headers={"Origin": origin})
     assert response.status_code == expected_status
+
+
+@pytest.mark.parametrize(
+    ("allowed_origins", "origin", "expected_cors_header"),
+    [
+        ("https://*.example.com", "https://app.example.com", "https://app.example.com"),
+        ("https://*.example.com", "https://sub.app.example.com", "https://sub.app.example.com"),
+        ("https://*.example.com", "https://xexample.com", None),
+        ("https://*.example.com", "https://xexample.com.other.com", None),
+        ("https://*.example.com", "https://app.example.com.other.com", None),
+        ("https://*.example.com", "https://app.example.com:8443", None),
+        ("https://*.example.com", "http://app.example.com", None),
+        ("https://*.example.com", "https://other.com", None),
+        ("https://*.EXAMPLE.COM", "https://app.example.com", "https://app.example.com"),
+        (
+            "https://app.example.com:*",
+            "https://app.example.com:8443",
+            "https://app.example.com:8443",
+        ),
+        ("https://app.example.com:*", "https://app.example.com.other.com:8443", None),
+        ("http://[fd00::1]:3000", "http://[fd00::1]:3000", "http://[fd00::1]:3000"),
+        ("http://[fd00::1]:3000", "http://1:3000", None),
+        ("https://app.example.com", "https://app.example.com", "https://app.example.com"),
+        ("https://app.example.com", "https://app.example.com.other.com", None),
+        ("http://[fd00::1]:*", "http://[fd00::1]:3000", "http://[fd00::1]:3000"),
+        ("http://[fd00::1]:*", "http://1:3000", None),
+        ("http://[fd00::1]*", "http://frontend.attacker.com", None),
+    ],
+)
+@pytest.mark.parametrize("method", ["GET", "OPTIONS"])
+def test_wildcard_origins_cors_headers(
+    test_app, allowed_origins, origin, expected_cors_header, method, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("MLFLOW_SERVER_CORS_ALLOWED_ORIGINS", allowed_origins)
+    security.init_security_middleware(test_app)
+    client = Client(test_app)
+
+    response = client.open(
+        "/api/2.0/mlflow/experiments/list",
+        method=method,
+        headers={"Origin": origin, "Access-Control-Request-Method": "GET"},
+    )
+    assert response.headers.get("Access-Control-Allow-Origin") == expected_cors_header
+
+
+@pytest.mark.timeout(5)
+def test_multi_wildcard_origin_rejection_does_not_backtrack():
+    allowed_origins = ["https://*.*.*.example.com"]
+    origin = "https://" + "." * 10_000
+
+    # A regex with chained `.*` takes tens of minutes to reject this origin.
+    assert should_block_cors_request(origin, "POST", allowed_origins)
+    [pattern] = get_cors_origin_patterns(allowed_origins)
+    assert pattern.match(origin) is None
 
 
 @pytest.mark.parametrize(
@@ -701,6 +768,71 @@ def test_fastapi_cors_allows_configured_origin(monkeypatch: pytest.MonkeyPatch):
         headers={"Host": "localhost", "Origin": "http://evil.com"},
     )
     assert response.headers.get("access-control-allow-origin") is None
+
+
+@pytest.mark.parametrize(
+    ("allowed_origins", "origin", "expected_cors_header"),
+    [
+        ("https://*.example.com", "https://app.example.com", "https://app.example.com"),
+        ("https://*.example.com", "https://APP.example.com", "https://APP.example.com"),
+        ("https://*.example.com", "https://sub.app.example.com", "https://sub.app.example.com"),
+        ("https://*.example.com", "https://xexample.com.other.com", None),
+        ("https://*.example.com", "https://app.example.com.other.com", None),
+        ("https://*.example.com", "http://app.example.com", None),
+        (
+            "https://app.example.com:*",
+            "https://app.example.com:8443",
+            "https://app.example.com:8443",
+        ),
+        ("https://app.example.com:*", "https://app.example.com.other.com:8443", None),
+        ("http://[fd00::1]:3000", "http://[fd00::1]:3000", "http://[fd00::1]:3000"),
+        ("http://[fd00::1]:3000", "http://1:3000", None),
+        ("https://app.example.com", "https://app.example.com", "https://app.example.com"),
+        ("https://app.example.com", "https://app.example.com.other.com", None),
+        ("http://[fd00::1]:*", "http://[fd00::1]:3000", "http://[fd00::1]:3000"),
+        ("http://[fd00::1]:*", "http://1:3000", None),
+        ("http://[fd00::1]*", "http://frontend.attacker.com", None),
+        ("https://*.example.com", "http://localhost:3000", "http://localhost:3000"),
+        ("https://App.Example.com", "https://app.example.com", "https://app.example.com"),
+        (
+            "https://*.*.example.com:*",
+            "https://a.b.example.com:8443",
+            "https://a.b.example.com:8443",
+        ),
+        ("https://*.*.example.com:*", "https://a.b.example.com.evil.org:8443", None),
+    ],
+)
+def test_fastapi_wildcard_origins_cors_headers(
+    allowed_origins, origin, expected_cors_header, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("MLFLOW_SERVER_CORS_ALLOWED_ORIGINS", allowed_origins)
+
+    app = FastAPI()
+
+    @app.api_route("/api/2.0/mlflow/experiments/list", methods=["GET", "POST", "OPTIONS"])
+    async def api_endpoint():
+        return {"ok": True}
+
+    init_fastapi_security(app)
+    client = TestClient(app, raise_server_exceptions=False)
+
+    response = client.get(
+        "/api/2.0/mlflow/experiments/list",
+        headers={"Host": "localhost", "Origin": origin},
+    )
+    assert response.headers.get("access-control-allow-origin") == expected_cors_header
+
+    preflight = client.options(
+        "/api/2.0/mlflow/experiments/list",
+        headers={
+            "Host": "localhost",
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+    assert preflight.headers.get("access-control-allow-origin") == expected_cors_header
+    assert (preflight.status_code < 400) == (expected_cors_header is not None)
 
 
 @pytest.mark.parametrize("root_path", ["", "/proxy", "/proxy/"])

@@ -56,6 +56,9 @@ _KUBERNETES_SVC_HOST = re.compile(
     re.IGNORECASE,
 )
 
+# Characters that make Flask-CORS treat an origin string as a regular expression
+_CORS_REGEX_METACHARACTERS = frozenset("*\\?$^[]()")
+
 # Regex patterns for localhost origins
 LOCALHOST_ORIGIN_PATTERNS = [
     r"^http://localhost(:[0-9]+)?$",
@@ -107,6 +110,39 @@ def get_allowed_origins_from_env() -> list[str] | None:
     return None
 
 
+def get_cors_origin_regex(origin: str) -> str:
+    """
+    Convert a configured CORS origin into a regex anchored at the end.
+
+    ``*`` matches any sequence of characters and every other character matches literally, so
+    brackets in IPv6 origins such as ``http://[fd00::1]:*`` are not read as character classes.
+    """
+    *head, tail = map(re.escape, origin.split("*"))
+    if not head:
+        return tail + r"\Z"
+    first, *middle = head
+    # Like `fnmatch.translate`, every `*` but the last matches up to the earliest occurrence of
+    # the following literal inside an atomic group, so a rejected origin can't trigger
+    # combinatorial backtracking across several wildcards.
+    return first + "".join(f"(?>.*?{part})" for part in middle) + f".*{tail}\\Z"
+
+
+def get_cors_origin_patterns(allowed_origins: list[str]) -> list[str | re.Pattern[str]]:
+    """
+    Convert configured CORS origins into the form passed to Flask-CORS.
+
+    Flask-CORS compiles any origin containing a regex metacharacter and checks it with
+    ``re.match``, which is not anchored at the end. Such entries are compiled here into fully
+    anchored, case-insensitive patterns that match the way ``should_block_cors_request`` does.
+    """
+    return [
+        re.compile(get_cors_origin_regex(origin), re.IGNORECASE)
+        if _CORS_REGEX_METACHARACTERS.intersection(origin)
+        else origin
+        for origin in allowed_origins
+    ]
+
+
 def is_localhost_origin(origin: str) -> bool:
     """Check if an origin is from localhost."""
     if not origin:
@@ -133,8 +169,9 @@ def should_block_cors_request(origin: str, method: str, allowed_origins: list[st
         if "*" in allowed_origins:
             return False
 
+        # Scheme and host are case-insensitive, matching the CORS header patterns.
         return not any(
-            fnmatch.fnmatch(origin, allowed) if "*" in allowed else origin == allowed
+            re.match(get_cors_origin_regex(allowed), origin, re.IGNORECASE)
             for allowed in allowed_origins
         )
 
