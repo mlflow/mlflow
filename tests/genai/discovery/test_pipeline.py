@@ -1118,6 +1118,7 @@ def test_discover_issues_counts_only_the_issues_this_run_filed(make_trace):
 
     assert len(result.issues) == 2
     assert result.new_issue_count == 1
+    assert result.new_issue_ids == ["filed-now"]
 
 
 def test_discover_issues_reports_no_new_issues_when_none_were_filed(make_trace):
@@ -1165,6 +1166,7 @@ def test_discover_issues_reports_no_new_issues_when_none_were_filed(make_trace):
 
     assert len(result.issues) == 1
     assert result.new_issue_count == 0
+    assert result.new_issue_ids == []
 
 
 def test_an_issue_refreshed_by_the_run_that_filed_it_is_not_counted_as_new(make_trace):
@@ -1222,7 +1224,8 @@ def test_an_issue_refreshed_by_the_run_that_filed_it_is_not_counted_as_new(make_
     assert result.new_issue_count == 0
 
 
-def test_the_run_reads_running_until_its_issues_have_been_filed(make_trace):
+@pytest.mark.parametrize("finish_run", [True, False])
+def test_the_run_reads_running_until_its_issues_have_been_filed(make_trace, finish_run):
     """
     Every consumer reads the run, not the pipeline, so a run that settles before its issues
     exist reads as a detection that completed and found nothing.
@@ -1264,12 +1267,12 @@ def test_the_run_reads_running_until_its_issues_have_been_filed(make_trace):
         patch("mlflow.tracing.client.TracingClient._create_issue", side_effect=_file_issue),
         patch("mlflow.genai.discovery.pipeline._annotate_issue_traces"),
     ):
-        result = discover_issues(traces=traces, run_id=run_id)
+        result = discover_issues(traces=traces, run_id=run_id, _finish_run=finish_run)
 
     assert len(result.issues) == 1
     assert status_when_filed == ["RUNNING"]
-    # Still settles once the pipeline is done, rather than being left dangling.
-    assert mlflow.get_run(run_id).info.status == "FINISHED"
+    assert mlflow.get_run(run_id).info.status == ("FINISHED" if finish_run else "RUNNING")
+    assert mlflow.active_run() is None
 
 
 def test_a_run_whose_later_phase_raises_reads_failed(make_trace):

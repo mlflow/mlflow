@@ -10,9 +10,12 @@ from mlflow.entities._job_status import JobStatus
 from mlflow.entities.run_status import RunStatus
 from mlflow.exceptions import MlflowException
 from mlflow.genai.discovery.checkpoint import MAX_SCHEDULED_SESSION_SAMPLE_SIZE
+from mlflow.genai.discovery.entities import _TriageResult
 from mlflow.genai.discovery.job import (
+    _detect_issues_into_run,
     _fetch_provider_credentials,
     end_cancelled_detection_run,
+    finalize_detection_job,
     invoke_issue_detection_job,
 )
 from mlflow.server.constants import BACKEND_STORE_URI_ENV_VAR
@@ -1105,3 +1108,46 @@ def test_scheduled_exclusivity_cancellation_ends_a_previous_attempts_run(
             executor.wait_for_job.assert_not_called()
         finally:
             scheduler._release_lock(lock)
+
+
+@pytest.mark.parametrize("job_status", [JobStatus.CANCELED, JobStatus.TIMEOUT])
+def test_interrupted_completion_preserves_an_active_run_until_reconciliation(
+    db_uri, monkeypatch, make_trace, job_status
+):
+    monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, db_uri)
+    client = MlflowClient(tracking_uri=db_uri)
+    trace = make_trace()
+    experiment_id = trace.info.experiment_id
+    run_id = client.create_run(experiment_id, tags={"total_traces": "1"}).info.run_id
+
+    def interrupt(*args, **kwargs):
+        assert client.get_run(run_id).info.status == "RUNNING"
+        raise KeyboardInterrupt("worker stopped")
+
+    with (
+        mock.patch.object(client, "link_traces_to_run"),
+        mock.patch.object(client._tracing_client, "batch_get_traces", return_value=[trace]),
+        mock.patch("mlflow.genai.discovery.pipeline.verify_scorer"),
+        mock.patch("mlflow.genai.discovery.pipeline.mlflow.genai.evaluate") as evaluate,
+        mock.patch(
+            "mlflow.genai.discovery.pipeline.extract_failing_traces",
+            return_value=_TriageResult([], {}, {}),
+        ),
+    ):
+        evaluate.return_value.run_id = run_id
+        with monkeypatch.context() as worker:
+            worker.setenv("_MLFLOW_SERVER_JOB_ID", "job-1")
+            with pytest.raises(KeyboardInterrupt, match="worker stopped"):
+                _detect_issues_into_run(
+                    client,
+                    experiment_id,
+                    [trace.info.trace_id],
+                    ["correctness"],
+                    run_id,
+                    "openai:/gpt-5-mini",
+                    on_success=interrupt,
+                )
+        assert client.get_run(run_id).info.status == "RUNNING"
+        finalize_detection_job(_job(status=job_status, run_id=run_id, experiment_id=experiment_id))
+    expected_status = "KILLED" if job_status == JobStatus.CANCELED else "FAILED"
+    assert client.get_run(run_id).info.status == expected_status
