@@ -5,6 +5,7 @@ from inspect import signature
 import click
 
 from mlflow.deployments import interface
+from mlflow.deployments.utils import parse_target_uri
 from mlflow.mcp.decorator import mlflow_mcp
 from mlflow.utils import cli_args
 from mlflow.utils.proto_json_utils import NumpyEncoder, _get_jsonable_obj
@@ -316,23 +317,32 @@ def predict(target, name, input_path, output_path, endpoint):
     """
     Predict the results for the deployed model for the given input(s)
     """
-    import pandas as pd
-
     if (name, endpoint).count(None) != 1:
         raise click.UsageError("Must specify exactly one of --name or --endpoint.")
 
-    df = pd.read_json(input_path)
+    if parse_target_uri(target) in {"http", "https", "databricks", "openai", "modal"}:
+        with open(input_path) as f:
+            inputs = json.load(f)
+    else:
+        # Preserve DataFrame inputs for existing deployment plugins.
+        import pandas as pd
+
+        inputs = pd.read_json(input_path)
     client = interface.get_deploy_client(target)
 
     sig = signature(client.predict)
     if "endpoint" in sig.parameters:
-        result = client.predict(name, df, endpoint=endpoint)
+        result = client.predict(name, inputs, endpoint=endpoint)
     else:
-        result = client.predict(name, df)
+        result = client.predict(name, inputs)
     if output_path is not None:
-        result.to_json(output_path)
+        if isinstance(result, dict):
+            with open(output_path, "w") as f:
+                json.dump(result, f)
+        else:
+            result.to_json(output_path)
     else:
-        click.echo(result.to_json())
+        click.echo(json.dumps(result) if isinstance(result, dict) else result.to_json())
 
 
 @commands.command("explain")
