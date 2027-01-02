@@ -461,7 +461,7 @@ def test_structured_output_schema_injection(
 
 
 _OPENAI_URL = "https://api.openai.com/v1/chat/completions"
-_BEDROCK_URL = "https://bedrock-runtime.us-east-1.amazonaws.com/model/anthropic.m/invoke"
+_BEDROCK_URL = "https://bedrock-runtime.us-east-1.amazonaws.com/model/anthropic.m/converse"
 # Where a judge on each built-in provider that can run judges sends its request.
 _NATIVE_JUDGE_URLS = {
     "amazon-bedrock": _BEDROCK_URL,
@@ -487,8 +487,6 @@ _NATIVE_JUDGE_URLS = {
 }
 # Built-in providers that run judges, but whose structured output call stops before any request.
 _NO_STRUCTURED_OUTPUT = {
-    "amazon-bedrock": "AmazonBedrockProvider does not implement get_endpoint_url",
-    "bedrock": "AmazonBedrockProvider does not implement get_endpoint_url",
     "typesafe": "Provider 'typesafe' is not supported for evaluation",
 }
 _JUDGE_CALLS = ["judge", "ensemble", "structured_output"]

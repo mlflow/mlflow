@@ -2208,3 +2208,147 @@ async def test_bedrock_converse_cache_points_only_for_models_that_support_them(
     else:
         expected = [{"text": "Doc\nQuestion"}]
     assert kwargs["messages"] == [{"role": "user", "content": expected}]
+
+
+# ---- Synchronous Converse API (judges and scorers) ----
+
+
+def test_invoke_converse_maps_tools_and_response_format():
+    provider = _make_converse_provider()
+    mock_client = mock.Mock()
+    mock_client.converse.return_value = _converse_response()
+
+    with mock.patch.object(provider, "get_bedrock_client", return_value=mock_client):
+        response = provider.invoke_converse({
+            "messages": [{"role": "user", "content": "add 1 and 2"}],
+            "temperature": 0.2,
+            "max_tokens": 64,
+            "tool_choice": "auto",
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "add",
+                        "description": "Add two integers.",
+                        "parameters": {"type": "object"},
+                    },
+                }
+            ],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "Sum",
+                    "description": "A sum.",
+                    "schema": {"type": "object", "properties": {"value": {"type": "integer"}}},
+                },
+            },
+        })
+
+    mock_client.converse.assert_called_once()
+    kwargs = mock_client.converse.call_args.kwargs
+    assert kwargs["inferenceConfig"] == {"temperature": 0.2, "maxTokens": 64}
+    assert kwargs["toolConfig"]["toolChoice"] == {"auto": {}}
+    assert kwargs["toolConfig"]["tools"][0]["toolSpec"]["name"] == "add"
+    json_schema = kwargs["outputConfig"]["textFormat"]["structure"]["jsonSchema"]
+    assert json_schema["name"] == "Sum"
+    assert json_schema["description"] == "A sum."
+    assert json.loads(json_schema["schema"])["properties"]["value"]["type"] == "integer"
+    assert response.choices[0].message.content == "Hello from Bedrock!"
+
+
+def test_invoke_converse_omits_tools_when_tool_choice_is_none():
+    provider = _make_converse_provider()
+    mock_client = mock.Mock()
+    mock_client.converse.return_value = _converse_response()
+    with mock.patch.object(provider, "get_bedrock_client", return_value=mock_client):
+        provider.invoke_converse({
+            "messages": [{"role": "user", "content": "hi"}],
+            "tool_choice": "none",
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {"name": "add", "description": "Add", "parameters": {}},
+                }
+            ],
+        })
+
+    assert "toolConfig" not in mock_client.converse.call_args.kwargs
+
+
+def test_build_converse_kwargs_does_not_map_tool_choice():
+    # Gateway chat keeps its existing behavior: tool_choice is left to the shared helper.
+    provider = _make_converse_provider()
+    kwargs = provider._build_converse_kwargs(
+        [{"role": "user", "content": "hi"}],
+        {
+            "tool_choice": "required",
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {"name": "add", "description": "Add", "parameters": {}},
+                }
+            ],
+        },
+    )
+    assert "toolChoice" not in kwargs["toolConfig"]
+
+
+def test_invoke_converse_maps_client_error():
+    from botocore.exceptions import ClientError
+
+    provider = _make_converse_provider()
+    mock_client = mock.Mock()
+    mock_client.converse.side_effect = ClientError(
+        {
+            "Error": {"Code": "ThrottlingException", "Message": "Slow down"},
+            "ResponseMetadata": {"HTTPStatusCode": 429},
+        },
+        "Converse",
+    )
+    with mock.patch.object(provider, "get_bedrock_client", return_value=mock_client):
+        with pytest.raises(AIGatewayException, match="ThrottlingException: Slow down") as exc_info:
+            provider.invoke_converse({"messages": [{"role": "user", "content": "hi"}]})
+
+    assert exc_info.value.status_code == 429
+    mock_client.converse.assert_called_once()
+
+
+def test_invoke_converse_bearer_token_uses_http(monkeypatch):
+    config = {
+        "name": "chat",
+        "endpoint_type": "llm/v1/chat",
+        "model": {
+            "provider": "bedrock",
+            "name": "amazon.nova-micro-v1:0",
+            "config": {
+                "aws_config": {
+                    "aws_region": "us-west-2",
+                    "aws_bearer_token": "bedrock-api-key",
+                }
+            },
+        },
+    }
+    provider = AmazonBedrockProvider(EndpointConfig(**config))
+    http_response = mock.Mock(status_code=200)
+    http_response.json.return_value = _converse_response()
+
+    with (
+        mock.patch("requests.post", return_value=http_response) as mock_post,
+        mock.patch.object(provider, "get_bedrock_client") as mock_client,
+    ):
+        response = provider.invoke_converse({
+            "messages": [{"role": "user", "content": "hi"}],
+            "temperature": 0.5,
+        })
+
+    mock_client.assert_not_called()
+    mock_post.assert_called_once()
+    assert mock_post.call_args.args[0] == (
+        "https://bedrock-runtime.us-west-2.amazonaws.com/model/amazon.nova-micro-v1:0/converse"
+    )
+    assert mock_post.call_args.kwargs["headers"]["Authorization"] == "Bearer bedrock-api-key"
+    assert mock_post.call_args.kwargs["json"] == {
+        "messages": [{"role": "user", "content": [{"text": "hi"}]}],
+        "inferenceConfig": {"temperature": 0.5},
+    }
+    assert response.choices[0].message.content == "Hello from Bedrock!"
