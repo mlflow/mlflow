@@ -174,6 +174,8 @@ class AsyncTraceExportQueue:
         with self._flush_lock:
             with self._lock:
                 if not self.is_active():
+                    if terminate:
+                        self._stop_event.set()
                     return
 
                 # Mark the queue inactive before stopping the consumer so concurrent
