@@ -149,16 +149,28 @@ class UnityCatalog(TraceLocationBase):
         catalog_name: The name of the Unity Catalog catalog.
         schema_name: The name of the Unity Catalog schema.
         table_prefix: The prefix for tables in this location.
+        attachment_volume: The full name (``<catalog>.<schema>.<volume>``) of an existing Unity
+            Catalog volume to store media from traces in, such as images and PDFs, instead of
+            the volume Databricks creates for the location. On a location returned by MLflow,
+            the volume the experiment's traces store media in, or ``None`` if there is none.
+        enable_attachments: Set to ``False`` to keep media inline in the trace data instead of
+            storing it in a volume. By default, Databricks sets up a volume when the location is
+            created or an experiment is linked to it.
     """
 
     catalog_name: str
     schema_name: str
     table_prefix: str | None = None
+    attachment_volume: str | None = None
+    enable_attachments: bool | None = None
 
     # These are fully qualified table names (catalog.schema.table) set by the backend.
     _otel_spans_table_name: str | None = None
     _otel_logs_table_name: str | None = None
     _annotations_table_name: str | None = None
+    # Why the backend didn't set up an attachment volume that was requested, as the name of an
+    # `AttachmentVolumeSkipReason` value.
+    _attachment_volume_skip_reason: str | None = None
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, UnityCatalog):
@@ -170,10 +182,11 @@ class UnityCatalog(TraceLocationBase):
         )
 
     def __repr__(self) -> str:
+        volume = f", attachment_volume={self.attachment_volume!r}" if self.attachment_volume else ""
         return (
             f"UnityCatalog(catalog_name={self.catalog_name!r}, "
             f"schema_name={self.schema_name!r}, "
-            f"table_prefix={self.table_prefix!r})"
+            f"table_prefix={self.table_prefix!r}{volume})"
         )
 
     @property

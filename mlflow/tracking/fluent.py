@@ -5,6 +5,7 @@ MLflow run. This module is exposed to users at the top-level :py:mod:`mlflow` mo
 
 import atexit
 import contextlib
+import dataclasses
 import importlib
 import inspect
 import io
@@ -259,11 +260,7 @@ def set_experiment(
             show_existing_experiment_upsell()
 
     if trace_location is not None and trace_location.table_prefix is None:
-        trace_location = UnityCatalog(
-            catalog_name=trace_location.catalog_name,
-            schema_name=trace_location.schema_name,
-            table_prefix=experiment.experiment_id,
-        )
+        trace_location = dataclasses.replace(trace_location, table_prefix=experiment.experiment_id)
 
     try:
         resolved_location = _resolve_experiment_to_trace_location(
@@ -345,7 +342,9 @@ def _resolve_experiment_to_trace_location(
     # Check if experiment is already linked via the destination path tag (no backend call).
     if destination_path := experiment.tags.get(MLFLOW_EXPERIMENT_DATABRICKS_TRACE_DESTINATION_PATH):
         if destination_path == trace_location.full_table_prefix:
-            return experiment.trace_location
+            linked = experiment.trace_location
+            _warn_if_attachment_choice_ignored(experiment, trace_location, linked)
+            return linked
         raise MlflowException.invalid_parameter_value(
             f"Experiment '{experiment.name}' is already linked to a different "
             f"trace location '{destination_path}'."
@@ -359,11 +358,115 @@ def _resolve_experiment_to_trace_location(
         trace_location,
         MLFLOW_TRACING_SQL_WAREHOUSE_ID.get(),
     )
-    tracing_client._link_trace_location(
+    # The backend sets up the experiment's attachment volume when linking it, so the link carries
+    # the same attachment choices as the location's creation.
+    linked = tracing_client._link_trace_location(
         experiment_id=experiment.experiment_id,
-        location=resolved,
+        location=dataclasses.replace(
+            resolved,
+            attachment_volume=trace_location.attachment_volume,
+            enable_attachments=trace_location.enable_attachments,
+            _attachment_volume_skip_reason=None,
+        ),
     )
+    if linked is not None:
+        resolved.attachment_volume = linked.attachment_volume
+        resolved._attachment_volume_skip_reason = linked._attachment_volume_skip_reason
+    _warn_if_attachment_volume_skipped(experiment, trace_location, resolved)
     return resolved
+
+
+def _warn_if_attachment_volume_skipped(
+    experiment: Experiment, requested: UnityCatalog, location: UnityCatalog
+) -> None:
+    """Warns that the experiment's traces keep media inline because no volume could be set up."""
+    reason = location._attachment_volume_skip_reason
+    if not reason:
+        # The backend gives no reason when attachment volumes aren't available in the workspace, or
+        # setting one up failed unexpectedly. Only a user who asked for a volume needs to know.
+        asked_for_volume = requested.enable_attachments is not False and (
+            requested.attachment_volume or requested.enable_attachments
+        )
+        if asked_for_volume and not location.attachment_volume:
+            volume = (
+                f"`{requested.attachment_volume}` as the attachment volume of"
+                if requested.attachment_volume
+                else "an attachment volume for"
+            )
+            _logger.warning(
+                f"Databricks didn't set up {volume} experiment '{experiment.name}'. Media in its "
+                "traces, such as images and PDFs, is stored inline in the trace data. Trace "
+                "attachments may not be available in your workspace yet. Once they are, call "
+                f"{_enable_attachments_call(requested)} to store media in the volume."
+            )
+        return
+    volume = requested.attachment_volume or f"{location.full_table_prefix}_attachments"
+    match reason:
+        case "MISSING_CREATE_VOLUME_PERMISSION":
+            why = (
+                "you don't have the CREATE VOLUME privilege on the schema "
+                f"`{location.schema_location}`"
+            )
+            fix = (
+                "get CREATE VOLUME on the schema and call `mlflow.tracing.enable_attachments()`, "
+                "or call it with an existing volume as `attachment_volume`"
+            )
+        case "DEFAULT_VOLUME_NAME_TAKEN":
+            why = "a volume with that name already exists, and Databricks didn't create it"
+            fix = (
+                "call `mlflow.tracing.enable_attachments()` with another volume as "
+                "`attachment_volume`"
+            )
+        case "ATTACHMENT_VOLUME_NOT_ACCESSIBLE":
+            why = (
+                "it doesn't exist, isn't a `<catalog>.<schema>.<volume>` name, or you can't read it"
+            )
+            fix = (
+                "call `mlflow.tracing.enable_attachments()` with a volume you can read as "
+                "`attachment_volume`"
+            )
+        case _:
+            why = f"of {reason}"
+            fix = "call `mlflow.tracing.enable_attachments()`"
+    _logger.warning(
+        f"Databricks couldn't set up `{volume}` as the attachment volume of experiment "
+        f"'{experiment.name}' because {why}. Media in its traces, such as images and PDFs, is "
+        f"stored inline in the trace data. To store it in a volume, {fix}."
+    )
+
+
+def _warn_if_attachment_choice_ignored(
+    experiment: Experiment, requested: UnityCatalog, linked: UnityCatalog
+) -> None:
+    """
+    Warns when `trace_location` asks for an attachment choice that doesn't apply, because the
+    attachment volume is only set up when an experiment is first linked to a location.
+    """
+    volume = linked.attachment_volume
+    if volume and requested.enable_attachments is False:
+        _logger.warning(
+            f"Experiment '{experiment.name}' already stores media from its traces in `{volume}`, "
+            "so `enable_attachments=False` is ignored."
+        )
+    elif volume and requested.attachment_volume and requested.attachment_volume != volume:
+        _logger.warning(
+            f"Experiment '{experiment.name}' already stores media from its traces in `{volume}`, "
+            f"so `attachment_volume={requested.attachment_volume!r}` is ignored."
+        )
+    elif not volume and (requested.attachment_volume or requested.enable_attachments):
+        _logger.warning(
+            f"Experiment '{experiment.name}' is already linked to "
+            f"`{linked.full_table_prefix}` without an attachment volume, and attachment choices "
+            "only apply when an experiment is first linked. To store media from its traces in a "
+            f"volume, call {_enable_attachments_call(requested)}. This fails if trace attachments "
+            "aren't available in your workspace yet."
+        )
+
+
+def _enable_attachments_call(requested: UnityCatalog) -> str:
+    volume = requested.attachment_volume
+    args = f"attachment_volume={volume!r}" if volume else ""
+    return f"`mlflow.tracing.enable_attachments({args})`"
 
 
 @experimental(version="3.19.0")
@@ -2460,11 +2563,7 @@ def create_experiment(
         experiment = client.get_experiment(experiment_id)
 
         if trace_location.table_prefix is None:
-            trace_location = UnityCatalog(
-                catalog_name=trace_location.catalog_name,
-                schema_name=trace_location.schema_name,
-                table_prefix=experiment_id,
-            )
+            trace_location = dataclasses.replace(trace_location, table_prefix=experiment_id)
 
         try:
             _resolve_experiment_to_trace_location(

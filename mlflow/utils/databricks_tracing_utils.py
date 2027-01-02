@@ -81,6 +81,28 @@ def uc_table_prefix_location_to_proto(
     return proto
 
 
+def uc_table_prefix_location_setup_to_proto(
+    location: UnityCatalog,
+) -> pb.UcTablePrefixLocation:
+    """
+    Like `uc_table_prefix_location_to_proto`, plus the location's chosen attachment volume. Only
+    requests that create a location or link an experiment to one send it, since that's when the
+    backend sets up the attachment volume.
+    """
+    proto = uc_table_prefix_location_to_proto(location)
+    if location.attachment_volume is not None:
+        proto.attachment_volume = location.attachment_volume
+    return proto
+
+
+def attachment_volume_skip_reason_name(reason: int) -> str | None:
+    """
+    The name of the reason a create or link response gives for the location having no attachment
+    volume, or None when it gives none.
+    """
+    return pb.AttachmentVolumeSkipReason.Name(reason) if reason else None
+
+
 def uc_table_prefix_location_from_proto(proto: pb.UcTablePrefixLocation) -> UnityCatalog:
     location = UnityCatalog(
         catalog_name=proto.catalog_name,
@@ -93,6 +115,8 @@ def uc_table_prefix_location_from_proto(proto: pb.UcTablePrefixLocation) -> Unit
         location._otel_logs_table_name = proto.logs_table_name
     if proto.HasField("annotations_table_name"):
         location._annotations_table_name = proto.annotations_table_name
+    if proto.attachment_volume:
+        location.attachment_volume = proto.attachment_volume
     return location
 
 

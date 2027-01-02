@@ -33,6 +33,7 @@ from mlflow.tracing.constant import (
 from mlflow.tracing.utils import TraceMetadataKey, add_size_stats_to_trace_metadata
 from mlflow.utils.databricks_tracing_utils import (
     assessment_to_proto,
+    attachment_volume_skip_reason_name,
     get_trace_id_from_assessment_proto,
     inference_table_location_to_proto,
     mlflow_experiment_location_to_proto,
@@ -44,6 +45,9 @@ from mlflow.utils.databricks_tracing_utils import (
     uc_location_to_str,
     uc_schema_location_from_proto,
     uc_schema_location_to_proto,
+    uc_table_prefix_location_from_proto,
+    uc_table_prefix_location_setup_to_proto,
+    uc_table_prefix_location_to_proto,
 )
 
 
@@ -516,3 +520,63 @@ def test_get_trace_id_from_assessment_proto_uc_table_prefix():
         ),
     )
     assert get_trace_id_from_assessment_proto(proto) == "trace:/catalog.schema.prefix/1234"
+
+
+def test_uc_table_prefix_location_setup_to_proto_sends_chosen_volume():
+    location = UnityCatalog(
+        "cat", "sch", "pfx", attachment_volume="cat.sch.media", enable_attachments=True
+    )
+
+    proto = uc_table_prefix_location_setup_to_proto(location)
+    assert proto.table_prefix == "pfx"
+    assert proto.attachment_volume == "cat.sch.media"
+    # Whether to set up a volume goes on the create or link request, not on the location.
+    assert "enable_attachments" not in pb.UcTablePrefixLocation.DESCRIPTOR.fields_by_name
+
+    # Other requests, such as a trace's own location, don't carry the volume.
+    plain = uc_table_prefix_location_to_proto(location)
+    assert not plain.HasField("attachment_volume")
+
+
+def test_uc_table_prefix_location_setup_to_proto_leaves_defaults_to_the_backend():
+    proto = uc_table_prefix_location_setup_to_proto(UnityCatalog("cat", "sch", "pfx"))
+    assert not proto.HasField("attachment_volume")
+
+
+def test_uc_table_prefix_location_from_proto_reads_attachment_volume():
+    location = uc_table_prefix_location_from_proto(
+        pb.UcTablePrefixLocation(
+            catalog_name="cat",
+            schema_name="sch",
+            table_prefix="pfx",
+            attachment_volume="cat.sch.pfx_attachments",
+        )
+    )
+    assert location.attachment_volume == "cat.sch.pfx_attachments"
+    assert location._attachment_volume_skip_reason is None
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "MISSING_CREATE_VOLUME_PERMISSION",
+        "DEFAULT_VOLUME_NAME_TAKEN",
+        "ATTACHMENT_VOLUME_NOT_ACCESSIBLE",
+    ],
+)
+def test_attachment_volume_skip_reason_name(reason):
+    assert attachment_volume_skip_reason_name(getattr(pb.AttachmentVolumeSkipReason, reason)) == (
+        reason
+    )
+
+
+def test_attachment_volume_skip_reason_name_unspecified_is_none():
+    assert attachment_volume_skip_reason_name(pb.ATTACHMENT_VOLUME_SKIP_REASON_UNSPECIFIED) is None
+
+
+def test_uc_table_prefix_location_from_proto_without_attachment_fields():
+    location = uc_table_prefix_location_from_proto(
+        pb.UcTablePrefixLocation(catalog_name="cat", schema_name="sch", table_prefix="pfx")
+    )
+    assert location.attachment_volume is None
+    assert location._attachment_volume_skip_reason is None
