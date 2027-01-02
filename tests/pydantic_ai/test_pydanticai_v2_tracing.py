@@ -565,9 +565,13 @@ async def test_agent_mcp_tool_call_creates_one_tool_span():
         direct_call_tool=direct_call_tool,
     ):
         mlflow.pydantic_ai.autolog()
-        toolset = MCPToolset("http://localhost/mcp")
-        agent = Agent(FunctionModel(call_add_once), toolsets=[toolset])
-        result = await agent.run("What is 2 + 3?")
+        try:
+            toolset = MCPToolset("http://localhost/mcp")
+            agent = Agent(FunctionModel(call_add_once), toolsets=[toolset])
+            result = await agent.run("What is 2 + 3?")
+        finally:
+            # Disable before the mock exits; otherwise, the fixture's disable restores the stubs
+            mlflow.pydantic_ai.autolog(disable=True)
 
     assert result.output == "5"
     traces = get_traces()

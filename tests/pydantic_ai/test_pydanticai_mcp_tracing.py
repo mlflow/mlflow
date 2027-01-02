@@ -137,9 +137,13 @@ async def test_mcp_server_call_tool_span_type_depends_on_parent(
 
     with patch("pydantic_ai.mcp.MCPServer.call_tool", new=call_tool):
         mlflow.pydantic_ai.autolog(log_traces=True)
-        server = MCPServerStdio("deno", args=[])
-        with mlflow.start_span(name="parent", span_type=parent_span_type):
-            await server.call_tool("calculator", {"a": 5, "b": 7})
+        try:
+            server = MCPServerStdio("deno", args=[])
+            with mlflow.start_span(name="parent", span_type=parent_span_type):
+                await server.call_tool("calculator", {"a": 5, "b": 7})
+        finally:
+            # Disable before the mock exits; otherwise, the fixture's disable restores the stubs
+            mlflow.pydantic_ai.autolog(disable=True)
 
     traces = get_traces()
     assert len(traces) == 1
