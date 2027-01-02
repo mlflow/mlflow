@@ -266,6 +266,28 @@ service DatabricksTrackingService {
     };
   }
 
+  // Enable attachments for an experiment whose traces are stored in a Unity Catalog table prefix
+  // location. Finds the location's attachment volume, or creates it, and links it to the
+  // experiment, so that MLflow stores media that the experiment's traces refer to, such as
+  // images and PDFs, in the volume. Calling this for an experiment that already has attachments
+  // enabled returns its location unchanged.
+  rpc enableAttachments(EnableAttachments) returns (EnableAttachments.Response) {
+    option (rpc) = {
+      endpoints: [
+        {
+          method: "POST"
+          path: "/mlflow/{name=experiments/*}/trace-location:enableAttachments"
+          since: {
+            major: 5
+            minor: 0
+          }
+        }
+      ]
+      visibility: PUBLIC_UNDOCUMENTED
+      rpc_doc_title: "Enable Attachments"
+    };
+  }
+
   // =============================================================================
   // Assessment RPCs
   // =============================================================================
@@ -403,6 +425,28 @@ message UcTablePrefixLocation {
   optional string metrics_table_name = 6;
   optional string location_id = 7;
   optional string annotations_table_name = 8;
+
+  // The full name (`<catalog>.<schema>.<volume>`) of the Unity Catalog volume where MLflow
+  // stores media that traces in this location refer to, such as images and PDFs. In the
+  // CreateLocation, LinkTraceLocation and EnableAttachments responses, this is the volume in use:
+  // the default `<table_prefix>_attachments` volume in the location's schema, or the one chosen
+  // instead. Empty when the location has no attachment volume. When creating the location or
+  // linking an experiment to it, set this to use an existing volume instead of the default one.
+  optional string attachment_volume = 9;
+}
+
+// Why an attachment volume couldn't be set up for a UC table prefix location.
+enum AttachmentVolumeSkipReason {
+  // Default value: no skip reason, because the volume was set up or attachments weren't
+  // requested.
+  ATTACHMENT_VOLUME_SKIP_REASON_UNSPECIFIED = 0;
+  // The caller doesn't have `CREATE VOLUME` on the location's schema.
+  MISSING_CREATE_VOLUME_PERMISSION = 1;
+  // A volume with the default name already exists in the schema, and MLflow didn't create it.
+  DEFAULT_VOLUME_NAME_TAKEN = 2;
+  // The volume passed in `attachment_volume` doesn't exist or isn't a
+  // `<catalog>.<schema>.<volume>` name, or the caller can't read the attachment volume.
+  ATTACHMENT_VOLUME_NOT_ACCESSIBLE = 3;
 }
 
 message MlflowExperimentLocation {
@@ -744,11 +788,20 @@ message CreateLocation {
 
   optional string sql_warehouse_id = 3;
 
+  // Whether to set up an attachment volume for a UC table prefix location. Defaults to true.
+  // When false, media stays inline in the trace data.
+  optional bool enable_attachments = 4;
+
   message Response {
     oneof location {
       UCSchemaLocation uc_schema = 1;
       UcTablePrefixLocation uc_table_prefix = 2;
     }
+
+    // Why the UC table prefix location has no attachment volume when one was requested but
+    // couldn't be set up. Creating the location still succeeds, and media stays inline in the
+    // trace data until attachments are enabled.
+    optional AttachmentVolumeSkipReason attachment_volume_skip_reason = 3;
   }
 }
 
@@ -762,7 +815,37 @@ message LinkTraceLocation {
     UcTablePrefixLocation uc_table_prefix = 3;
   }
 
-  message Response {}
+  // Whether to set up an attachment volume for the experiment's UC table prefix location.
+  // Defaults to true. When false, media stays inline in the trace data.
+  optional bool enable_attachments = 4;
+
+  message Response {
+    // The UC table prefix location the experiment is now linked to, with its attachment volume.
+    // Empty when linking a UC schema location.
+    optional UcTablePrefixLocation uc_table_prefix = 1;
+
+    // Why the UC table prefix location has no attachment volume when one was requested but
+    // couldn't be set up. Linking the experiment still succeeds, and media stays inline in the
+    // trace data until attachments are enabled.
+    optional AttachmentVolumeSkipReason attachment_volume_skip_reason = 2;
+  }
+}
+
+message EnableAttachments {
+  option (scalapb.message).extends = "com.databricks.rpc.RPC[$this.Response]";
+
+  // The experiment to enable attachments for.
+  // Format: `experiments/{experiment_id}`
+  optional string name = 1 [(validate_required) = true];
+
+  // The full name (`<catalog>.<schema>.<volume>`) of an existing Unity Catalog volume to use
+  // instead of the location's default attachment volume.
+  optional string attachment_volume = 2;
+
+  message Response {
+    // The experiment's trace location, with its attachment volume.
+    optional UcTablePrefixLocation uc_table_prefix = 1;
+  }
 }
 
 // =============================================================================
