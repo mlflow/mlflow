@@ -13,6 +13,7 @@ from mlflow.environment_variables import (
     _MLFLOW_TELEMETRY_SESSION_ID,
     MLFLOW_ENABLE_DB_SDK,
 )
+from mlflow.exceptions import RestException
 from mlflow.telemetry.client import (
     _DATABRICKS_RUNTIME_WARM_UP_MODULES,
     _DATABRICKS_SDK_WARM_UP_MODULES,
@@ -30,6 +31,7 @@ from mlflow.telemetry.client import (
 )
 from mlflow.telemetry.events import CreateLoggedModelEvent, CreateRunEvent
 from mlflow.telemetry.schemas import Record, SourceSDK, Status
+from mlflow.telemetry.utils import _get_error_info
 from mlflow.utils.os import is_windows
 from mlflow.version import IS_TRACING_SDK_ONLY, VERSION
 
@@ -1487,3 +1489,147 @@ def test_is_workspace_disabled_included_in_telemetry_info(
     mock_telemetry_client.flush()
     data = next(req["data"] for req in mock_requests if req["data"]["event_name"] == "test_event")
     assert data["ws_enabled"] is False
+
+
+def test_forward_to_databricks_includes_error_info_and_context():
+    context = {"is_executor": "false", "dbr_version": "17.3", "compute_type": "CLASSIC"}
+    error_info = {"exception_type": "MLFLOW_EXCEPTION", "error_code": "NOT_FOUND"}
+    with TelemetryClient() as client:
+        client.info["tracking_uri_scheme"] = "databricks"
+        records = [
+            Record(
+                event_name="load_model",
+                timestamp_ns=time.time_ns(),
+                status=Status.FAILURE,
+                error_info=error_info,
+                databricks_only=True,
+            ),
+            Record(event_name="create_run", timestamp_ns=time.time_ns(), status=Status.SUCCESS),
+        ]
+
+        with (
+            mock.patch(
+                "mlflow.telemetry.client.http_request",
+                return_value=mock.Mock(status_code=200),
+            ) as mock_http,
+            mock.patch("mlflow.utils.databricks_utils.get_databricks_host_creds"),
+            mock.patch(
+                "mlflow.tracking._tracking_service.utils.get_tracking_uri",
+                return_value="databricks",
+            ),
+            mock.patch(
+                "mlflow.telemetry.client._get_databricks_context", return_value=context
+            ) as mock_context,
+        ):
+            client._forward_to_databricks(records)
+            client._forward_to_databricks(records)
+
+        mock_context.assert_called_once()
+        failure_event, success_event = mock_http.call_args.kwargs["json"]["events"]
+        assert context.items() <= failure_event.items()
+        assert error_info.items() <= failure_event.items()
+        assert context.items() <= success_event.items()
+        assert "exception_type" not in success_event
+        for event in (failure_event, success_event):
+            assert "error_info" not in event
+            assert "databricks_only" not in event
+
+
+def test_forward_to_databricks_reports_unknown_compute_when_detection_fails():
+    with TelemetryClient() as client:
+        client.info["tracking_uri_scheme"] = "databricks"
+        record = Record(event_name="test_event", timestamp_ns=time.time_ns(), status=Status.SUCCESS)
+
+        with (
+            mock.patch(
+                "mlflow.telemetry.client.http_request",
+                return_value=mock.Mock(status_code=200),
+            ) as mock_http,
+            mock.patch("mlflow.utils.databricks_utils.get_databricks_host_creds"),
+            mock.patch(
+                "mlflow.tracking._tracking_service.utils.get_tracking_uri",
+                return_value="databricks",
+            ),
+            mock.patch("mlflow.telemetry.client._get_databricks_context", side_effect=RuntimeError),
+        ):
+            client._forward_to_databricks([record])
+
+        (event,) = mock_http.call_args.kwargs["json"]["events"]
+        assert event["event_name"] == "test_event"
+        assert event["compute_type"] == "UNKNOWN"
+
+
+def test_collector_path_drops_databricks_only_records_and_error_info(
+    mock_requests, mock_telemetry_client: TelemetryClient
+):
+    mock_telemetry_client.add_records([
+        Record(
+            event_name="databricks_only_event",
+            timestamp_ns=time.time_ns(),
+            status=Status.SUCCESS,
+            databricks_only=True,
+        ),
+        Record(
+            event_name="test_event",
+            timestamp_ns=time.time_ns(),
+            status=Status.FAILURE,
+            error_info={"exception_type": "VALUE_ERROR"},
+        ),
+    ])
+    mock_telemetry_client.flush()
+
+    (record,) = [record["data"] for record in mock_requests]
+    assert record["event_name"] == "test_event"
+    for key in ("exception_type", "error_info", "databricks_only", "compute_type"):
+        assert key not in record
+
+
+def test_forward_to_databricks_sends_string_values_for_new_fields(monkeypatch):
+    monkeypatch.setenv("DATABRICKS_RUNTIME_VERSION", "17.3")
+    error = RestException({
+        "error_code": "NOT_FOUND",
+        "message": "x",
+        "sqlstate": 1,
+        "error_class": ["x"],
+    })
+    with TelemetryClient() as client:
+        client.info["tracking_uri_scheme"] = "databricks"
+        record = Record(
+            event_name="load_model",
+            timestamp_ns=time.time_ns(),
+            status=Status.FAILURE,
+            error_info=_get_error_info(error),
+            databricks_only=True,
+        )
+        with (
+            mock.patch(
+                "mlflow.telemetry.client.http_request",
+                return_value=mock.Mock(status_code=200),
+            ) as mock_http,
+            mock.patch("mlflow.utils.databricks_utils.get_databricks_host_creds"),
+            mock.patch(
+                "mlflow.tracking._tracking_service.utils.get_tracking_uri",
+                return_value="databricks",
+            ),
+        ):
+            client._forward_to_databricks([record])
+
+    (event,) = mock_http.call_args.kwargs["json"]["events"]
+    new_fields = (
+        "error_code",
+        "sqlstate",
+        "error_class",
+        "exception_type",
+        "dbr_version",
+        "compute_type",
+        "is_executor",
+    )
+    sent = {key: event[key] for key in new_fields if key in event}
+    assert sent == {
+        "error_code": "NOT_FOUND",
+        "exception_type": "MLFLOW_REST_EXCEPTION",
+        "dbr_version": "17.3",
+        "compute_type": "CLASSIC",
+        "is_executor": "false",
+    }
+    assert all(isinstance(value, str) for value in sent.values())
