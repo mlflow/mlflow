@@ -117,8 +117,6 @@ export const shouldEnablePromptTags = () => false;
 
 export const shouldUseSharedTaggingUI = () => false;
 
-export const shouldDisableReproduceRunButton = () => false;
-
 export const shouldEnablePromptLab = () => {
   return true;
 };

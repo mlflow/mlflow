@@ -13,7 +13,6 @@ import { prefixRouteWithWorkspace } from '@mlflow/mlflow/src/workspaces/utils/Wo
 jest.mock('../../../common/utils/FeatureUtils', () => ({
   shouldEnableExperimentPageHeaderV2: () => true,
   shouldUseRenamedUnifiedTracesTab: () => false,
-  shouldDisableReproduceRunButton: () => false,
   shouldEnableWorkflowBasedNavigation: () => false,
   shouldEnableImprovedEvalRunsComparison: () => false,
 }));
