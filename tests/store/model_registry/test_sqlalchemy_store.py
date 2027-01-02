@@ -1877,6 +1877,50 @@ def test_transition_model_version_stage_archive_uses_validated_version(store, mo
     assert store.get_model_version(name, 2).current_stage == "Production"
 
 
+def _case_insensitive_model_version_tag_lookup(store):
+    # Emulates a case-insensitive key collation, such as MySQL's default utf8mb4_0900_ai_ci
+    def lookup(session, name, version, key):
+        tags = (
+            store
+            ._get_query(session, SqlModelVersionTag)
+            .filter(SqlModelVersionTag.name == name, SqlModelVersionTag.version == version)
+            .all()
+        )
+        return next((t for t in tags if t.key.casefold() == key.casefold()), None)
+
+    return mock.patch.object(store, "_get_model_version_tag", side_effect=lookup)
+
+
+@pytest.mark.parametrize("key", ["MLFLOW.PROMPT.TEXT", "Mlflow.Prompt.Is_Prompt"])
+def test_reserved_prompt_version_tags_cannot_be_changed_via_collation_equal_key(store, key):
+    name = "prompt_collation"
+    _rm_maker(store, name, tags=[RegisteredModelTag(IS_PROMPT_TAG_KEY, "true")])
+    initial_tags = [
+        ModelVersionTag(IS_PROMPT_TAG_KEY, "true"),
+        ModelVersionTag(PROMPT_TEXT_TAG_KEY, "Hello {{name}}"),
+        ModelVersionTag("note", "a"),
+    ]
+    _mv_maker(store, name, "A/B", uuid.uuid4().hex, initial_tags)
+    expected = {tag.key: tag.value for tag in initial_tags}
+
+    with _case_insensitive_model_version_tag_lookup(store) as mock_lookup:
+        with pytest.raises(MlflowException, match="cannot be modified or deleted") as exc:
+            store.set_model_version_tag(name, 1, ModelVersionTag(key, "changed"))
+        assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+        with pytest.raises(MlflowException, match="cannot be modified or deleted"):
+            store.delete_model_version_tag(name, 1, key)
+        assert store.get_model_version(name, 1).tags == expected
+
+        # Other tags matched under a different spelling can still be changed
+        store.set_model_version_tag(name, 1, ModelVersionTag("NOTE", "b"))
+        store.delete_model_version_tag(name, 1, "Note")
+        mock_lookup.assert_called()
+
+    tags = store.get_model_version(name, 1).tags
+    assert tags[PROMPT_TEXT_TAG_KEY] == "Hello {{name}}"
+    assert tags[IS_PROMPT_TAG_KEY] == "true"
+
+
 def test_delete_model_version_tag(store):
     name1 = "DeleteModelVersionTag_TestMod"
     name2 = "DeleteModelVersionTag_TestMod 2"
