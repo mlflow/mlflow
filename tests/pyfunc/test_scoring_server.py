@@ -484,7 +484,7 @@ def test_load_model_or_server_drains_output_only_for_http_server(
         server_proc.wait()
 
     if is_port_connectable:
-        drain_server_output.assert_called_once_with(server_proc.stdout)
+        drain_server_output.assert_called_once_with(server_proc.stdout, mock.ANY)
     else:
         drain_server_output.assert_not_called()
 
