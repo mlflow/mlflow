@@ -1,5 +1,5 @@
 import importlib.metadata
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from packaging.version import Version
@@ -7,6 +7,7 @@ from packaging.version import Version
 if Version(importlib.metadata.version("pydantic_ai")).major < 2:
     pytest.skip("Pydantic AI 2.x tracing tests", allow_module_level=True)
 
+from mcp.types import Tool
 from pydantic import BaseModel, ValidationError
 from pydantic_ai import Agent, ModelRetry, RunContext
 from pydantic_ai.capabilities import ProcessHistory
@@ -448,7 +449,7 @@ async def test_mcp_list_tools_uses_public_transport_payload():
     assert len(traces) == 1
     span = traces[0].data.spans[0]
     assert span.name == "MCPToolset.list_tools"
-    assert span.span_type == SpanType.TOOL
+    assert span.span_type == SpanType.CHAIN
     assert span.inputs == {}
     assert span.outputs == [{"name": "remote_tool"}]
 
@@ -511,6 +512,78 @@ async def test_mcp_tool_has_logical_and_nested_transport_spans():
     assert spans[1].inputs == {"name": "remote_tool", "args": {"value": 2}}
     assert spans[1].outputs == {"doubled": 4}
     assert spans[1].parent_id == spans[0].span_id
+    assert [span.span_type for span in spans] == [SpanType.TOOL, SpanType.CHAIN]
+
+
+@pytest.mark.asyncio
+async def test_mcp_direct_call_outside_tool_span_is_tool_span():
+    mlflow.pydantic_ai.autolog()
+    toolset = object.__new__(MCPToolset)
+
+    async def direct_call_tool(self, name, args, *, metadata=None, use_task=False):
+        return args["value"] * 2
+
+    with mlflow.start_span(name="parent", span_type=SpanType.AGENT):
+        result = await patched_mcp_direct_call_tool(
+            direct_call_tool, toolset, "remote_tool", {"value": 2}
+        )
+
+    assert result == 4
+    traces = get_traces()
+    assert len(traces) == 1
+    spans = traces[0].data.spans
+    assert [(span.name, span.span_type) for span in spans] == [
+        ("parent", SpanType.AGENT),
+        ("MCPToolset.direct_call_tool", SpanType.TOOL),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_agent_mcp_tool_call_creates_one_tool_span():
+    async def aenter(self):
+        return self
+
+    async def aexit(self, *args):
+        return None
+
+    async def list_tools(self):
+        return [Tool.model_validate({"name": "add", "inputSchema": {"type": "object"}})]
+
+    async def direct_call_tool(self, name, args, *, metadata=None, use_task=False):
+        return args["a"] + args["b"]
+
+    def call_add_once(messages, info):
+        if len(messages) == 1:
+            return ModelResponse(parts=[ToolCallPart("add", {"a": 2, "b": 3})])
+        return ModelResponse(parts=[TextPart("5")])
+
+    with patch.multiple(
+        MCPToolset,
+        __aenter__=aenter,
+        __aexit__=aexit,
+        list_tools=list_tools,
+        direct_call_tool=direct_call_tool,
+    ):
+        mlflow.pydantic_ai.autolog()
+        try:
+            toolset = MCPToolset("http://localhost/mcp")
+            agent = Agent(FunctionModel(call_add_once), toolsets=[toolset])
+            result = await agent.run("What is 2 + 3?")
+        finally:
+            # Disable before the mock exits; otherwise, the fixture's disable restores the stubs
+            mlflow.pydantic_ai.autolog(disable=True)
+
+    assert result.output == "5"
+    traces = get_traces()
+    assert len(traces) == 1
+    spans = traces[0].data.spans
+    span_names = [span.name for span in spans]
+    assert span_names.count("MCPToolset.list_tools") == 2
+    assert span_names.count("MCPToolset.direct_call_tool") == 1
+    tool_spans = [span for span in spans if span.span_type == SpanType.TOOL]
+    assert [(span.name, span.inputs, span.outputs) for span in tool_spans] == [
+        ("add", {"a": 2, "b": 3}, 5)
+    ]
 
 
 @pytest.mark.asyncio

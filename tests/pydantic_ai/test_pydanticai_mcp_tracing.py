@@ -51,7 +51,7 @@ async def test_mcp_server_list_tools_autolog():
     span = spans[0]
 
     assert span.name == "MCPServerStdio.list_tools"
-    assert span.span_type == SpanType.TOOL
+    assert span.span_type == SpanType.CHAIN
 
     outputs = span.outputs
     assert len(outputs) == 2
@@ -119,3 +119,36 @@ async def test_mcp_server_call_tool_autolog():
         await server.call_tool(tool_name, tool_args)
 
     assert len(get_traces()) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("parent_span_type", "expected_span_type"),
+    [
+        (SpanType.TOOL, SpanType.CHAIN),
+        (SpanType.AGENT, SpanType.TOOL),
+    ],
+)
+async def test_mcp_server_call_tool_span_type_depends_on_parent(
+    parent_span_type: str, expected_span_type: str
+):
+    async def call_tool(self, name, args, *remaining_args, **kwargs):
+        return {"result": 12}
+
+    with patch("pydantic_ai.mcp.MCPServer.call_tool", new=call_tool):
+        mlflow.pydantic_ai.autolog(log_traces=True)
+        try:
+            server = MCPServerStdio("deno", args=[])
+            with mlflow.start_span(name="parent", span_type=parent_span_type):
+                await server.call_tool("calculator", {"a": 5, "b": 7})
+        finally:
+            # Disable before the mock exits; otherwise, the fixture's disable restores the stubs
+            mlflow.pydantic_ai.autolog(disable=True)
+
+    traces = get_traces()
+    assert len(traces) == 1
+    spans = traces[0].data.spans
+    assert [(span.name, span.span_type) for span in spans] == [
+        ("parent", parent_span_type),
+        ("MCPServerStdio.call_tool", expected_span_type),
+    ]
