@@ -846,6 +846,14 @@ MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE = _BooleanEnvironmentVariable(
     "MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", False
 )
 
+#: If True, requests to the AI Gateway's Anthropic Messages route may use Anthropic's advisor
+#: tool on endpoints that go through LiteLLM. Only enable this if you trust everyone who can
+#: call those endpoints.
+#: (default: ``False``)
+MLFLOW_GATEWAY_ALLOW_LITELLM_ADVISOR_TOOL = _BooleanEnvironmentVariable(
+    "MLFLOW_GATEWAY_ALLOW_LITELLM_ADVISOR_TOOL", False
+)
+
 #: How often (in seconds) the gateway budget tracker re-fetches policies from the database.
 #: (default: ``600``)
 MLFLOW_GATEWAY_BUDGET_REFRESH_INTERVAL = _EnvironmentVariable(

@@ -7299,7 +7299,7 @@ def _judge_with_params(inference_params):
     return make_judge(
         name="judge",
         instructions="Is {{ outputs }} polite?",
-        model="openai:/gpt-4o-mini",
+        model="huggingface:/m",
         inference_params=inference_params,
     )
 

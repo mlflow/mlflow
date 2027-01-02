@@ -3347,6 +3347,35 @@ async def test_streaming_litellm_routes_require_local_schema_references_with_hos
     assert "Invalid JSON schema in" in await _stream(handler, endpoint.name, body)
 
 
+@pytest.mark.asyncio
+async def test_litellm_anthropic_messages_route_refuses_advisor_tool_by_default(store, monkeypatch):
+    endpoint = _create_endpoint(store, "advisor", "hosted_vllm")
+    tool = {"type": "advisor_20260301", "name": "advisor", "model": "m"}
+    body = _MESSAGES | {"max_tokens": 1, "tools": [tool]}
+    error = "set MLFLOW_GATEWAY_ALLOW_LITELLM_ADVISOR_TOOL=true"
+
+    class ProviderCalled(Exception):
+        pass
+
+    async def call():
+        request = create_mock_request(cached_body=body | {"model": endpoint.name})
+        await anthropic_passthrough_messages(request)
+
+    with mock.patch(
+        "litellm.anthropic.messages.acreate", side_effect=ProviderCalled("provider called")
+    ) as messages:
+        with pytest.raises(HTTPException, match=error) as exc:
+            await call()
+        assert exc.value.status_code == 400
+        assert error in await _stream(anthropic_passthrough_messages, endpoint.name, body)
+        messages.assert_not_called()
+
+        monkeypatch.setenv("MLFLOW_GATEWAY_ALLOW_LITELLM_ADVISOR_TOOL", "true")
+        with pytest.raises(ProviderCalled, match="provider called"):
+            await call()
+        assert messages.call_args.kwargs["tools"] == [tool]
+
+
 @pytest.fixture
 def chat_completions_server():
     class Handler(BaseHTTPRequestHandler):

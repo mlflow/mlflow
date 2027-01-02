@@ -1881,6 +1881,54 @@ def _iter_judge_pydantic_data(value: Any) -> Iterator[tuple[str, dict[str, Any]]
             yield from _iter_judge_pydantic_data(nested)
 
 
+# Destination keys that only LiteLLM reads.
+_LITELLM_DESTINATION_KEYS = frozenset({
+    "context_window_fallback_dict",
+    "token_exchange_endpoint",
+    "url",
+    "watsonx_credentials",
+    "wx_credentials",
+})
+
+
+def _can_use_litellm(serialized_scorer: Any) -> bool:
+    """Whether the judges in a serialized scorer may call their models with LiteLLM.
+
+    False only if the scorer consists of judges whose every model is from a provider that MLflow
+    calls itself. Some judges run a nested judge on their own model, so one other model is enough.
+    """
+    judges = [data for _, data in _iter_judge_pydantic_data(serialized_scorer)]
+    if (
+        not judges
+        or any("model" not in data for data in judges)
+        # These can fall back to LiteLLM for any provider.
+        or any(True for _ in _iter_third_party_scorer_data(serialized_scorer))
+    ):
+        return True
+    models = _iter_key_values(
+        serialized_scorer, frozenset({"model"}), schema_skip=_SCHEMA_DATA_KEYS
+    )
+    return not all(_is_called_without_litellm(model) for _, model in models)
+
+
+def _is_called_without_litellm(model_uri: Any) -> bool:
+    try:
+        from mlflow.gateway.config import Provider
+        from mlflow.genai.judges.adapters.gateway_adapter import GatewayAdapter
+        from mlflow.metrics.genai.model_utils import _parse_model_uri
+
+        provider, _ = _parse_model_uri(model_uri)
+        # Judges pick their client the same way. An AI Gateway endpoint ("gateway") can itself use
+        # LiteLLM, and so can a provider from a plugin.
+        return (
+            GatewayAdapter.is_applicable(model_uri=model_uri, prompt=[])
+            and provider in Provider.values()
+            and provider != Provider.LITELLM
+        )
+    except (AttributeError, ImportError, MlflowException):
+        return False
+
+
 def _validate_judge_inference_params(
     serialized_scorer: dict[str, Any], *, show_value: bool = True
 ) -> None:
@@ -1893,8 +1941,10 @@ def _validate_judge_inference_params(
     wrapping scorer. Providers build request hosts from the region keys, so those must be bare
     region names, Snowflake's ``account_id`` must be a bare account identifier, and Vertex AI
     service account keys must pass ``_load_gateway_vertex_credentials``. ``show_value=False``
-    leaves a rejected region or account value out of the error message.
+    leaves a rejected region or account value out of the error message. Options that only LiteLLM
+    reads are checked if the scorer can use it.
     """
+    can_use_litellm = _can_use_litellm(serialized_scorer)
     for field, data in _iter_judge_pydantic_data(serialized_scorer):
         params = data.get("inference_params")
         # The adapter applies these with `dict.update`, which also accepts a list of key/value
@@ -1903,7 +1953,10 @@ def _validate_judge_inference_params(
             raise MlflowException.invalid_parameter_value(
                 f"{field}.inference_params must be a JSON object, got {type(params).__name__}."
             )
-        if found := sorted(_find_destination_keys(params)):
+        found = _find_destination_keys(params)
+        if not can_use_litellm:
+            found -= _LITELLM_DESTINATION_KEYS
+        if found := sorted(found):
             raise MlflowException.invalid_parameter_value(
                 f"{field}.inference_params must not contain {', '.join(map(repr, found))}: "
                 "these options choose where the judge's LLM client sends requests. Configure "
@@ -1916,8 +1969,9 @@ def _validate_judge_inference_params(
         )
         # Like third-party scorer kwargs, these are used as stored, so a path is never accepted.
         _validate_gateway_vertex_credentials(params, f"{field}.inference_params", allow_file=False)
-        _validate_api_key_is_not_json_object(params, f"{field}.inference_params")
-        _validate_response_schemas(params, request_can_disable=True)
+        if can_use_litellm:
+            _validate_api_key_is_not_json_object(params, f"{field}.inference_params")
+            _validate_response_schemas(params, request_can_disable=True)
 
 
 _SCORER_MODEL_KEYS = frozenset({"model", "embedding_model"})
@@ -1941,8 +1995,14 @@ def _validate_scorer_destination_options(
     """
     _validate_third_party_scorer_data(serialized_scorer, show_value=show_value)
     _validate_judge_inference_params(serialized_scorer, show_value=show_value)
+    # MemAlign always embeds with LiteLLM.
+    model_keys = (
+        _SCORER_MODEL_KEYS
+        if _can_use_litellm(serialized_scorer)
+        else _SCORER_MODEL_KEYS - {"model"}
+    )
     for key, value in _iter_key_values(
-        serialized_scorer, _SCORER_MODEL_KEYS, schema_skip=_SCHEMA_DATA_KEYS
+        serialized_scorer, model_keys, schema_skip=_SCHEMA_DATA_KEYS
     ):
         _validate_model_is_not_url(value, f"The scorer's {key!r}", _MODEL_URL_REMEDY)
 

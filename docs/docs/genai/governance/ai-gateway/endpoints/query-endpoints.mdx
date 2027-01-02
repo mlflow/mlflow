@@ -353,6 +353,10 @@ print(response.content[0].text)
 </TabItem>
 </Tabs>
 
+:::note
+Anthropic's advisor tool (`advisor_20260301`) is turned off for endpoints that go through LiteLLM. To allow it, set `MLFLOW_GATEWAY_ALLOW_LITELLM_ADVISOR_TOOL=true` on the MLflow server. Only enable this if you trust everyone who can call these endpoints. Providers that MLflow supports natively, such as Anthropic, are not affected.
+:::
+
 ### Google Gemini Passthrough
 
 The Gemini passthrough API follows Google's API structure. See [Google Gemini API Reference](https://ai.google.dev/gemini-api/docs) for complete documentation.
