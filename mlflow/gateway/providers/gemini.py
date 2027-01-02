@@ -12,6 +12,7 @@ from mlflow.gateway.providers.base import (
     PassthroughAction,
     ProviderAdapter,
     _client_provides_auth,
+    _drop_basic_auth_header,
     _drop_client_auth_headers,
 )
 from mlflow.gateway.providers.utils import (
@@ -924,10 +925,10 @@ class GeminiProvider(BaseProvider):
         result_headers = self.headers.copy()
 
         if headers:
-            client_headers = headers.copy()
+            client_headers = _drop_basic_auth_header(headers)
             client_headers.pop("host", None)
             client_headers.pop("content-length", None)
-            if _client_provides_auth(headers):
+            if _client_provides_auth(client_headers):
                 # Preserve the client's own credentials for subscription-based tools
                 # (e.g. Claude Code, Codex, Gemini CLI) instead of using the server key.
                 result_headers.pop("x-goog-api-key", None)

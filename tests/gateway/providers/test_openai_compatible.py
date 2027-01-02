@@ -163,6 +163,19 @@ def test_get_headers_preserves_client_key_for_credential_agents(user_agent):
     assert "Authorization" not in merged
 
 
+@pytest.mark.parametrize(
+    "basic_auth",
+    ["Basic dXNlcjpwYXNz", "basic dXNlcjpwYXNz", "BASIC\tdXNlcjpwYXNz"],
+)
+def test_get_headers_never_forwards_basic_auth_for_credential_agents(basic_auth):
+    provider = _make_provider()
+    merged = provider._get_headers(
+        headers={"authorization": basic_auth, "user-agent": "codex_cli_rs/0.5.0"}
+    )
+    assert merged["Authorization"] == "Bearer test-key"
+    assert "authorization" not in merged
+
+
 @pytest.mark.asyncio
 async def test_chat():
     provider = _make_provider()

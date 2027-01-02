@@ -176,6 +176,27 @@ def test_get_headers_preserves_client_key_for_credential_agents(user_agent):
     assert merged["authorization"] == "Bearer client-key"
 
 
+@pytest.mark.parametrize(
+    "basic_auth",
+    ["Basic dXNlcjpwYXNz", "basic dXNlcjpwYXNz", "BASIC\tdXNlcjpwYXNz"],
+)
+def test_get_headers_never_forwards_basic_auth_for_credential_agents(basic_auth):
+    provider = OpenAIProvider(EndpointConfig(**chat_config()))
+    merged = provider._get_headers(
+        headers={"Authorization": basic_auth, "user-agent": "claude-cli/2.0.37 (external, cli)"}
+    )
+    assert merged["authorization"] == "Bearer key"
+    assert "Authorization" not in merged
+
+
+def test_get_headers_forwards_bearer_starting_with_basic_for_credential_agents():
+    provider = OpenAIProvider(EndpointConfig(**chat_config()))
+    merged = provider._get_headers(
+        headers={"authorization": "Bearer basic-key", "user-agent": "claude-cli/2.0.37"}
+    )
+    assert merged["authorization"] == "Bearer basic-key"
+
+
 def test_get_headers_preserves_azure_api_key_for_credential_agents():
     provider = OpenAIProvider(EndpointConfig(**azure_config(api_type="azure")))
     merged = provider._get_headers(

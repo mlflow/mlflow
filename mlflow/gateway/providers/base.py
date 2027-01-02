@@ -82,6 +82,20 @@ def _client_provides_auth(headers: dict[str, str] | None) -> bool:
     return is_credential_agent and has_auth
 
 
+def _drop_basic_auth_header(headers: dict[str, str]) -> dict[str, str]:
+    """Return a copy of headers without a client ``Authorization`` that uses the Basic scheme.
+
+    On gateway routes MLflow's basic auth falls back to ``Authorization`` for the caller's
+    MLflow username and password, so a Basic credential there is MLflow's login, never a
+    provider key, and must not be forwarded upstream even for subscription-based CLI tools.
+    """
+    return {
+        k: v
+        for k, v in headers.items()
+        if not (k.lower() == "authorization" and v.lower().split(None, 1)[:1] == ["basic"])
+    }
+
+
 def _drop_client_auth_headers(headers: dict[str, str]) -> dict[str, str]:
     """Return a copy of headers with client-supplied auth headers removed.
 
