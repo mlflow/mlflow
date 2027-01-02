@@ -87,6 +87,7 @@ export const CATEGORY_TAG_COLORS: Record<IssueCategory, TagColors> = {
   adherence: 'purple',
   relevance: 'turquoise',
   safety: 'lime',
+  user_experience: 'pink',
   cost: 'brown',
 };
 
