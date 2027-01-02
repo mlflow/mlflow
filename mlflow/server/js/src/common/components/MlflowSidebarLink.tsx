@@ -22,7 +22,7 @@ export const getSidebarItemStyles = (theme: Theme, collapsed: boolean) => ({
   borderRadius: theme.borders.borderRadiusSm,
   justifyContent: collapsed ? 'center' : 'flex-start',
   '&:hover': {
-    color: theme.colors.actionLinkHover,
+    color: theme.colors.actionLinkDefault,
     backgroundColor: theme.colors.actionDefaultBackgroundHover,
   },
   '&:focus-visible': {
@@ -30,8 +30,8 @@ export const getSidebarItemStyles = (theme: Theme, collapsed: boolean) => ({
     outlineOffset: 2,
   },
   '&[aria-current="page"]': {
-    backgroundColor: theme.colors.actionDefaultBackgroundPress,
-    color: theme.isDarkMode ? theme.colors.blue300 : theme.colors.blue700,
+    backgroundColor: theme.colors.actionDefaultBackgroundHover,
+    color: theme.colors.actionLinkDefault,
     fontWeight: theme.typography.typographyBoldFontWeight,
   },
 });

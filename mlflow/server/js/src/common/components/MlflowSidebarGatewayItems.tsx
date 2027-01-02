@@ -30,7 +30,7 @@ export const MlflowSidebarGatewayItems = ({ collapsed }: { collapsed: boolean })
           justifyContent: collapsed ? 'center' : 'flex-start',
           paddingInline: collapsed ? 0 : theme.spacing.sm,
           paddingBlock: collapsed ? 7 : theme.spacing.sm,
-          border: collapsed ? `1px solid ${theme.colors.actionDefaultBorderDefault}` : 'none',
+          border: collapsed ? `1px solid ${theme.colors.border}` : 'none',
           borderRadius: theme.borders.borderRadiusSm,
           marginBottom: collapsed ? theme.spacing.sm : 0,
           boxSizing: 'border-box',
