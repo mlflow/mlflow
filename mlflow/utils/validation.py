@@ -2,6 +2,7 @@
 Utilities for validating user inputs such as metric names and parameter names.
 """
 
+import contextlib
 import inspect
 import ipaddress
 import json
@@ -9,6 +10,7 @@ import logging
 import math
 import numbers
 import os
+import pathlib
 import posixpath
 import re
 import socket
@@ -231,11 +233,136 @@ def _validate_trace_archival_location(value: Any, *, parameter_name: str | None 
     return trimmed
 
 
+def _storage_location_key(uri: str) -> tuple[str, tuple[str, ...]]:
+    # Imported lazily to avoid a module import cycle through `mlflow.utils.databricks_utils`.
+    from mlflow.utils.file_utils import local_file_uri_to_path
+
+    parsed = urllib.parse.urlparse(uri)
+    scheme = parsed.scheme.lower()
+    # A one-letter scheme is a Windows drive letter, not a URI scheme.
+    if scheme in ("", "file") or (is_windows() and len(scheme) == 1):
+        path = os.path.normcase(os.path.realpath(local_file_uri_to_path(uri)))
+        return "file", pathlib.PurePath(path).parts
+    netloc = parsed.netloc.lower()
+    path = parsed.path
+    if scheme in ("s3", "gs"):
+        # Empty and `.` segments are a literal part of the object key, except for the separators
+        # after the bucket and before the appended artifact path.
+        key = path.removeprefix("/").removesuffix("/")
+        # `s3://bucket//` has the key prefix `/`, unlike `s3://bucket/`.
+        segments = tuple(key.split("/")) if key or path.startswith("//") else ()
+        return f"{scheme}://{netloc}", segments
+    if scheme in ("r2", "b2"):
+        netloc = netloc.removesuffix(":443")
+    elif scheme in ("wasbs", "abfss"):
+        # `wasbs://<container>@<account>.blob.<suffix>` and
+        # `abfss://<container>@<account>.dfs.<suffix>` address the same storage.
+        path = path.removeprefix("/")
+        if scheme == "abfss":
+            # `AzureDataLakeArtifactRepository` percent-decodes the path.
+            path = urllib.parse.unquote(path).lstrip("/")
+        scheme = "azure"
+        container, _, netloc = netloc.removesuffix(":443").rpartition("@")
+        netloc = re.sub(r"^([^.]*)\.(?:privatelink\.)?(?:blob|dfs)\.", r"\1.", netloc)
+        # Requests go to `https://<account>/<container>/<path>` with `..` resolved as in any URL:
+        # it can leave the container, and it cancels an empty segment (`a//../b` is `a/b`).
+        resolved = []
+        for segment in f"{container}/{path}".split("/"):
+            if segment == "..":
+                del resolved[-1:]
+            elif segment != ".":
+                resolved.append(segment)
+        path = "/".join(resolved)
+    elif scheme in ("ftp", "sftp", "hdfs", "viewfs"):
+        # Imported lazily to avoid a module import cycle.
+        from mlflow.store.artifact.host_policy import host_addressed_uri_targets
+        from mlflow.store.artifact.sftp_artifact_repo import _lookup_ssh_config
+
+        # Ignore the user, which does not select different storage, fill in the default port, and
+        # treat `viewfs` as `hdfs`, which reaches the same service.
+        ((scheme, hostname, port),) = host_addressed_uri_targets(uri)
+        if scheme in ("ftp", "sftp"):
+            hostname = hostname or "localhost"
+        elif scheme == "hdfs":
+            # The Hadoop client connects to the default NameNode port if the URI omits it.
+            port = port or 8020
+        if scheme == "sftp":
+            # `SFTPArtifactRepository` applies `~/.ssh/config`. Without paramiko, it cannot connect.
+            with contextlib.suppress(ImportError):
+                ssh_config = _lookup_ssh_config(hostname)
+                hostname = ssh_config.get("hostname", hostname).lower()
+                if parsed.port is None:
+                    port = int(ssh_config.get("port", port))
+        netloc = f"{hostname}:{port}"
+        # These are file systems, which resolve `..`.
+        path = posixpath.normpath(f"/{path}")
+    segments = tuple(segment for segment in path.split("/") if segment not in ("", "."))
+    return f"{scheme}://{netloc}", segments
+
+
+def _validate_trace_archival_location_outside_artifacts_destination(
+    location: str, artifacts_destination: str, *, parameter_name: str
+) -> None:
+    """
+    Reject a trace archival location that is inside, equal to, or contains the server's
+    artifacts destination. The artifact proxy serves everything under the destination and
+    authorizes paths by their leading segments, which do not name the workspace or experiment
+    that archived traces belong to.
+    """
+    # `runs` and `models` resolve to the artifact location of a run or model, which can be inside
+    # the destination and, for model aliases and stages, can change after this check. `http` and
+    # `https` can address the server's own artifact proxy, which writes to the destination.
+    scheme = urllib.parse.urlparse(location).scheme
+    if scheme in ("runs", "models", "http", "https"):
+        raise MlflowException.invalid_parameter_value(
+            f"Invalid value for '{parameter_name}'. Trace archival location {location!r} cannot "
+            f"use the `{scheme}:` scheme when the server proxies artifacts, because it can resolve "
+            "to a path inside `--artifacts-destination`. Use the URI of a storage location."
+        )
+
+    location_scope, location_segments = _storage_location_key(location)
+    destination_scope, destination_segments = _storage_location_key(artifacts_destination)
+    common = min(len(location_segments), len(destination_segments))
+    if (
+        location_scope == destination_scope
+        and location_segments[:common] == destination_segments[:common]
+    ):
+        raise MlflowException.invalid_parameter_value(
+            f"Invalid value for '{parameter_name}'. Trace archival location {location!r} "
+            "overlaps the artifacts destination that the server proxies "
+            "(`--artifacts-destination`). Use a trace archival location outside it."
+        )
+
+
 def _validate_trace_archival_repository_support(
-    value: Any, *, parameter_name: str | None = None
+    value: Any, *, parameter_name: str | None = None, artifacts_destination: str | None = None
 ) -> str:
+    """
+    Validate that archived traces can be stored at a location.
+
+    Args:
+        value: The trace archival location.
+        parameter_name: Name of the setting to report in errors.
+        artifacts_destination: The destination that the server proxies. Defaults to the one in the
+            environment of a running server.
+    """
     location = _validate_trace_archival_location(value, parameter_name=parameter_name)
     parameter_name = parameter_name or "trace_archival_location"
+
+    # Imported lazily to avoid a module import cycle.
+    from mlflow.store.artifact.host_policy import (
+        _SERVER_ARTIFACTS_DESTINATION_ENV_VAR,
+        _SERVER_SERVE_ARTIFACTS_ENV_VAR,
+    )
+
+    if artifacts_destination is None and os.environ.get(_SERVER_SERVE_ARTIFACTS_ENV_VAR) == "true":
+        artifacts_destination = os.environ.get(_SERVER_ARTIFACTS_DESTINATION_ENV_VAR)
+    # Check this before building the repository, which looks up the run or model of a `runs:/` or
+    # `models:/` location.
+    if artifacts_destination:
+        _validate_trace_archival_location_outside_artifacts_destination(
+            location, artifacts_destination, parameter_name=parameter_name
+        )
 
     # Imported lazily to avoid a module import cycle with artifact repository validation helpers.
     from mlflow.store.artifact.artifact_repo import ArtifactRepository

@@ -238,6 +238,30 @@ def test_update_workspace_invalid_trace_archival_location_raises(workspace_store
     assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
 
 
+def test_update_workspace_trace_archival_location_in_artifacts_destination_raises(
+    workspace_store, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("_MLFLOW_SERVER_SERVE_ARTIFACTS", "true")
+    monkeypatch.setenv("_MLFLOW_SERVER_ARTIFACT_DESTINATION", str(tmp_path / "artifacts"))
+    workspace_store.create_workspace(Workspace(name="team-a", description="old"))
+
+    with pytest.raises(MlflowException, match="overlaps the artifacts destination") as exc:
+        workspace_store.update_workspace(
+            Workspace(
+                name="team-a",
+                trace_archival_location=(tmp_path / "artifacts" / "archive").as_uri(),
+            )
+        )
+    assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
+    assert workspace_store.get_workspace("team-a").trace_archival_location is None
+
+    location = (tmp_path / "archive").as_uri()
+    updated = workspace_store.update_workspace(
+        Workspace(name="team-a", trace_archival_location=location)
+    )
+    assert updated.trace_archival_location == location
+
+
 def test_update_workspace_unsupported_trace_archival_location_raises(workspace_store):
     class UnsupportedArchiveRepo(ArtifactRepository):
         def log_artifact(self, local_file, artifact_path=None):

@@ -104,6 +104,8 @@ def get_trace_archival_server_config() -> TraceArchivalServerConfig | None:
 
 def load_trace_archival_server_config(
     config_path: str | Path,
+    *,
+    artifacts_destination: str | None = None,
 ) -> TraceArchivalServerConfig:
     path = Path(config_path)
     raw_config = _load_yaml(path)
@@ -113,6 +115,7 @@ def load_trace_archival_server_config(
     location = _validate_trace_archival_repository_support(
         _get_required_value(trace_archival, path, "location"),
         parameter_name=f"{_TRACE_ARCHIVAL_CONFIG_KEY}.location",
+        artifacts_destination=artifacts_destination,
     )
     retention = _validate_trace_archival_retention_string(
         _get_required_value(trace_archival, path, "retention"),

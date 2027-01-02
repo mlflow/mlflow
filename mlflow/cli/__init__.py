@@ -751,7 +751,11 @@ def server(
         os.environ[MLFLOW_TRACE_STORE_URI.name] = trace_store_uri
     if trace_archival_config is not None:
         try:
-            load_trace_archival_server_config(trace_archival_config)
+            # The server environment variables that hold the destination are not set yet.
+            load_trace_archival_server_config(
+                trace_archival_config,
+                artifacts_destination=artifacts_destination if serve_artifacts else None,
+            )
         except MlflowException as e:
             raise click.UsageError(e.message) from e
 

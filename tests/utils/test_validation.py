@@ -4,6 +4,8 @@ import json
 import os
 import re
 import socket
+import subprocess
+import sys
 import time
 from pathlib import Path
 from unittest import mock
@@ -11,6 +13,7 @@ from unittest.mock import patch
 
 import pytest
 
+import mlflow
 from mlflow.entities import Metric, Param, RunTag
 from mlflow.environment_variables import MLFLOW_ARTIFACT_LOCATION_MAX_LENGTH
 from mlflow.exceptions import MlflowException
@@ -53,6 +56,8 @@ from mlflow.utils.validation import (
     _validate_tag_name,
     _validate_text_field,
     _validate_third_party_scorer_data,
+    _validate_trace_archival_location_outside_artifacts_destination,
+    _validate_trace_archival_repository_support,
     _validate_webhook_url,
     path_not_unique,
     validate_delete_traces_parameters,
@@ -2203,6 +2208,283 @@ def test_validate_text_field_rejects_values_the_database_would_refuse(value, mat
     with pytest.raises(MlflowException, match=match) as exc:
         _validate_text_field("Field", value, 5)
     assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+@pytest.fixture
+def serve_artifacts_from(monkeypatch):
+    def _set(artifacts_destination):
+        monkeypatch.setenv("_MLFLOW_SERVER_SERVE_ARTIFACTS", "true")
+        monkeypatch.setenv("_MLFLOW_SERVER_ARTIFACT_DESTINATION", artifacts_destination)
+
+    return _set
+
+
+@pytest.mark.parametrize(
+    "archive_subpath", ["", "trace-archive", "trace-archive/", "./trace-archive", "a/../archive"]
+)
+def test_validate_trace_archival_repository_support_rejects_location_in_artifacts_destination(
+    tmp_path, serve_artifacts_from, archive_subpath
+):
+    destination = tmp_path / "artifacts"
+    destination.mkdir()
+    serve_artifacts_from(str(destination))
+    location = destination.as_uri() + "/" + archive_subpath
+
+    with pytest.raises(MlflowException, match="overlaps the artifacts destination") as exc:
+        _validate_trace_archival_repository_support(location, parameter_name="location")
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+def test_validate_trace_archival_repository_support_rejects_artifacts_destination_in_location(
+    tmp_path, serve_artifacts_from
+):
+    serve_artifacts_from(str(tmp_path / "archive" / "workspaces"))
+
+    with pytest.raises(MlflowException, match="overlaps the artifacts destination"):
+        _validate_trace_archival_repository_support((tmp_path / "archive").as_uri())
+
+
+def test_validate_trace_archival_repository_support_rejects_relative_artifacts_destination(
+    tmp_path, monkeypatch, serve_artifacts_from
+):
+    monkeypatch.chdir(tmp_path)
+    serve_artifacts_from("./mlartifacts")
+
+    with pytest.raises(MlflowException, match="overlaps the artifacts destination"):
+        _validate_trace_archival_repository_support((tmp_path / "mlartifacts" / "a").as_uri())
+
+
+@pytest.mark.skipif(is_windows(), reason="Symlinks require extra privileges on Windows")
+def test_validate_trace_archival_repository_support_rejects_symlink_into_artifacts_destination(
+    tmp_path, serve_artifacts_from
+):
+    destination = tmp_path / "artifacts"
+    (destination / "archive").mkdir(parents=True)
+    (tmp_path / "link").symlink_to(destination / "archive")
+    serve_artifacts_from(str(destination))
+
+    with pytest.raises(MlflowException, match="overlaps the artifacts destination"):
+        _validate_trace_archival_repository_support((tmp_path / "link").as_uri())
+
+
+def test_validate_trace_archival_repository_support_rejects_run_and_model_uris(
+    tmp_path, serve_artifacts_from
+):
+    destination = tmp_path / "artifacts"
+    experiment_id = mlflow.create_experiment(
+        "archive", artifact_location=(destination / "1").as_uri()
+    )
+    with mlflow.start_run(experiment_id=experiment_id) as run:
+        pass
+    model = mlflow.initialize_logged_model(name="model", experiment_id=experiment_id)
+    locations = [f"runs:/{run.info.run_id}/archive", f"models:/{model.model_id}"]
+
+    for location in locations:
+        assert _validate_trace_archival_repository_support(location) == location
+
+    serve_artifacts_from(str(destination))
+    for location in locations:
+        with pytest.raises(MlflowException, match="when the server proxies artifacts") as exc:
+            _validate_trace_archival_repository_support(location)
+        assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_validate_trace_archival_repository_support_rejects_http_uris(
+    tmp_path, serve_artifacts_from, scheme
+):
+    location = f"{scheme}://localhost:5000/api/2.0/mlflow-artifacts/artifacts/archive"
+    assert _validate_trace_archival_repository_support(location) == location
+
+    serve_artifacts_from(str(tmp_path / "artifacts"))
+    with pytest.raises(MlflowException, match=f"cannot use the `{scheme}:` scheme") as exc:
+        _validate_trace_archival_repository_support(location)
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+@pytest.mark.parametrize("archive_name", ["archive", "artifacts-archive", "artifact"])
+def test_validate_trace_archival_repository_support_accepts_location_outside_destination(
+    tmp_path, serve_artifacts_from, archive_name
+):
+    serve_artifacts_from(str(tmp_path / "artifacts"))
+    location = (tmp_path / archive_name).as_uri()
+
+    assert _validate_trace_archival_repository_support(location) == location
+
+
+def test_validate_trace_archival_repository_support_ignores_destination_when_not_serving(
+    tmp_path, monkeypatch
+):
+    monkeypatch.delenv("_MLFLOW_SERVER_SERVE_ARTIFACTS", raising=False)
+    monkeypatch.setenv("_MLFLOW_SERVER_ARTIFACT_DESTINATION", str(tmp_path))
+    location = (tmp_path / "archive").as_uri()
+
+    assert _validate_trace_archival_repository_support(location) == location
+
+
+def test_validate_trace_archival_repository_support_does_not_require_flask(tmp_path):
+    # Clients that use a database tracking URI directly reach this check without the server extras.
+    code = """
+import sys
+
+sys.modules["flask"] = None
+
+from mlflow.utils.validation import _validate_trace_archival_repository_support
+
+_validate_trace_archival_repository_support(sys.argv[1])
+"""
+    subprocess.check_call([sys.executable, "-c", code, (tmp_path / "archive").as_uri()])
+
+
+@pytest.mark.parametrize(
+    ("location", "artifacts_destination"),
+    [
+        ("s3://bucket/artifacts/archive", "s3://bucket/artifacts"),
+        ("s3://bucket/artifacts", "s3://bucket/artifacts/"),
+        ("s3://Bucket/artifacts/archive", "S3://bucket/artifacts"),
+        ("s3://bucket/artifacts//./archive", "s3://bucket/artifacts"),
+        ("s3://bucket//artifacts/archive", "s3://bucket//artifacts"),
+        ("s3://bucket//archive", "s3://bucket/"),
+        ("s3://bucket//archive", "s3://bucket//"),
+        ("s3://bucket", "s3://bucket/artifacts"),
+        ("gs://bucket/artifacts/archive", "gs://bucket/artifacts"),
+        (
+            "abfss://data@account.dfs.core.windows.net/artifacts/archive",
+            "wasbs://data@account.blob.core.windows.net/artifacts",
+        ),
+        (
+            "abfss://data@account.dfs.core.windows.net/%61rtifacts/archive",
+            "abfss://data@account.dfs.core.windows.net/artifacts",
+        ),
+        (
+            "abfss://data@account.dfs.core.windows.net/my%20artifacts/archive",
+            "abfss://data@account.dfs.core.windows.net/my artifacts",
+        ),
+        (
+            "abfss://data@account.dfs.core.windows.net:443/artifacts/archive",
+            "abfss://data@account.dfs.core.windows.net/artifacts",
+        ),
+        (
+            "abfss://data@account.privatelink.dfs.core.windows.net/artifacts/archive",
+            "abfss://data@account.dfs.core.windows.net/artifacts",
+        ),
+        (
+            "wasbs://data@account.blob.core.windows.net/x/../artifacts/archive",
+            "wasbs://data@account.blob.core.windows.net/artifacts",
+        ),
+        (
+            "abfss://data@account.dfs.core.windows.net/x/%2e%2e/artifacts/archive",
+            "abfss://data@account.dfs.core.windows.net/artifacts",
+        ),
+        # `..` cancels the empty segment, so this is `artifacts/archive`.
+        (
+            "wasbs://data@account.blob.core.windows.net/artifacts//../archive",
+            "wasbs://data@account.blob.core.windows.net/artifacts",
+        ),
+        # `..` at the root of a container leads to the account's other containers.
+        (
+            "wasbs://archive@account.blob.core.windows.net/../data/artifacts/archive",
+            "wasbs://data@account.blob.core.windows.net/artifacts",
+        ),
+        ("ftp://alice:pw@host:2121/x/../art/archive", "ftp://alice:pw@host:2121/art"),
+        ("ftp://bob:pw@host:2121/art/archive", "ftp://alice:pw@host:2121/art"),
+        ("ftp://host:21/art/archive", "ftp://host/art"),
+        ("sftp://user@host/x/../art/archive", "sftp://user@host/art"),
+        ("sftp://archiver@host/art/archive", "sftp://user@host/art"),
+        ("sftp://user@host:22/art/archive", "sftp://user@host/art"),
+        ("sftp:///art/archive", "sftp://localhost/art"),
+        ("hdfs://user@host:8020/x/../art/archive", "hdfs://host:8020/art"),
+        ("hdfs://ignored@host/art/archive", "hdfs://host/art"),
+        ("hdfs://host:8020/art/archive", "hdfs://host/art"),
+        ("r2://bucket@host:443/art/archive", "r2://bucket@host/art"),
+        ("b2://bucket@host/art/archive", "b2://bucket@host:443/art"),
+        ("viewfs://host/art/archive", "hdfs://host/art"),
+        ("hdfs://host/art/archive", "viewfs://host/art"),
+    ],
+)
+def test_validate_trace_archival_location_outside_artifacts_destination_rejects_overlap(
+    location, artifacts_destination
+):
+    with pytest.raises(MlflowException, match="overlaps the artifacts destination"):
+        _validate_trace_archival_location_outside_artifacts_destination(
+            location, artifacts_destination, parameter_name="location"
+        )
+
+
+@pytest.mark.parametrize(
+    ("location", "artifacts_destination"),
+    [
+        ("s3://bucket/archive", "s3://bucket/artifacts"),
+        ("s3://bucket/artifacts-archive", "s3://bucket/artifacts"),
+        ("s3://archive/artifacts", "s3://bucket/artifacts"),
+        ("s3://bucket.example.com/artifacts", "s3://bucket/artifacts"),
+        ("gs://bucket/artifacts/archive", "s3://bucket/artifacts"),
+        (
+            "abfss://data@other.dfs.core.windows.net/artifacts/archive",
+            "wasbs://data@account.blob.core.windows.net/artifacts",
+        ),
+        (
+            "abfss://archive@account.dfs.core.windows.net/artifacts",
+            "wasbs://data@account.blob.core.windows.net/artifacts",
+        ),
+        # Unlike `abfss`, the `wasbs` repository uses the path without decoding it.
+        (
+            "wasbs://data@account.blob.core.windows.net/%61rtifacts/archive",
+            "wasbs://data@account.blob.core.windows.net/artifacts",
+        ),
+        (
+            "wasbs://data@account.blob.core.windows.net/artifacts/../archive",
+            "wasbs://data@account.blob.core.windows.net/artifacts",
+        ),
+        # S3 and GCS keep empty, `.`, and `..` segments as a literal part of the object key.
+        ("s3://bucket/x/../artifacts/archive", "s3://bucket/artifacts"),
+        ("s3://bucket//artifacts/archive", "s3://bucket/artifacts"),
+        ("s3://bucket/./artifacts/archive", "s3://bucket/artifacts"),
+        ("s3://bucket/artifacts", "s3://bucket//"),
+        ("gs://bucket//artifacts/archive", "gs://bucket/artifacts"),
+        ("ftp://user@host/art/../archive", "ftp://user@host/art"),
+        ("ftp://user@host:2121/art/archive", "ftp://user@host/art"),
+        ("sftp://user@other/art/archive", "sftp://user@host/art"),
+        ("sftp://user@host/archive", "sftp://user@host/art"),
+        ("viewfs://host/archive", "hdfs://host/art"),
+    ],
+)
+def test_validate_trace_archival_location_outside_artifacts_destination_accepts_disjoint(
+    location, artifacts_destination
+):
+    _validate_trace_archival_location_outside_artifacts_destination(
+        location, artifacts_destination, parameter_name="location"
+    )
+
+
+@pytest.mark.parametrize(
+    ("location", "overlaps"),
+    [
+        ("sftp://storage/art/archive", True),
+        ("sftp://storage:2222/art/archive", True),
+        ("sftp://storage.internal:2222/art/archive", True),
+        ("sftp://storage:22/art/archive", False),
+        ("sftp://storage.internal/art/archive", False),
+    ],
+)
+def test_validate_trace_archival_location_outside_artifacts_destination_applies_ssh_config(
+    tmp_path, monkeypatch, location, overlaps
+):
+    pytest.importorskip("paramiko")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    ssh_config = tmp_path / ".ssh" / "config"
+    ssh_config.parent.mkdir()
+    ssh_config.write_text("Host storage\n  HostName Storage.internal\n  Port 2222\n")
+
+    with (
+        pytest.raises(MlflowException, match="overlaps the artifacts destination")
+        if overlaps
+        else contextlib.nullcontext()
+    ):
+        _validate_trace_archival_location_outside_artifacts_destination(
+            location, "sftp://storage/art", parameter_name="location"
+        )
 
 
 _DRAFT_4 = "http://json-schema.org/draft-04/schema"
