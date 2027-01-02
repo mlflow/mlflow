@@ -654,6 +654,8 @@ class EvaluationResult:
 
         for artifact in self.artifacts.values():
             filename = pathlib.Path(urllib.parse.urlparse(artifact.uri).path).name
+            if artifact._content is None:
+                artifact._load()
             artifact._save(os.path.join(artifacts_dir, filename))
 
     @property
