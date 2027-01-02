@@ -240,6 +240,7 @@ class AbstractJobStore(ABC):
         begin_timestamp: int | None = None,
         end_timestamp: int | None = None,
         params: dict[str, Any] | None = None,
+        reconciliation_pending: bool = False,
     ) -> Iterator[Job]:
         """
         List jobs based on the provided filters.
@@ -253,6 +254,8 @@ class AbstractJobStore(ABC):
                 e.g., if `params` is ``{'a': 3, 'b': 4}``, it can match the following job params:
                 ``{'a': 3, 'b': 4}``, ``{'a': 3, 'b': 4, 'c': 5}``, but it does not match the
                 following job params: ``{'a': 3, 'b': 6}``, ``{'a': 3, 'c': 5}``.
+
+            reconciliation_pending: Restrict to jobs whose detection runs still need reconciliation.
 
         Returns:
             Iterator of Job entities that match the filters, ordered by creation time (oldest first)
@@ -274,19 +277,32 @@ class AbstractJobStore(ABC):
         """
 
     @abstractmethod
-    def cancel_job(self, job_id: str) -> Job:
+    def cancel_job(self, job_id: str, *, pending_only: bool = False) -> Job | None:
         """
         Cancel a job by its ID.
 
         Args:
             job_id: The ID of the job to cancel
+            pending_only: Cancel only if no runner has claimed the job.
 
         Returns:
-            Job entity
+            Job entity, or None if ``pending_only`` and the job is no longer pending.
 
         Raises:
             MlflowException: If job with the given ID is not found
         """
+
+    def register_issue_detection_worker(self, job_id: str, pid: int) -> bool:
+        """Register a local worker before it can write runs, only while the job is RUNNING."""
+        raise NotImplementedError
+
+    def mark_issue_detection_worker_stopped(self, job_id: str) -> None:
+        """Persist confirmed shutdown so finalization retries need not recover the backend again."""
+        raise NotImplementedError
+
+    def complete_issue_detection_reconciliation(self, job_id: str) -> None:
+        """Clear durable reconciliation work after the worker and its runs have settled."""
+        raise NotImplementedError
 
     @abstractmethod
     def update_status_details(self, job_id: str, status_details: dict[str, Any]) -> None:

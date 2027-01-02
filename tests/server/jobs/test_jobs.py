@@ -2545,3 +2545,16 @@ def test_subproc_entry_leaves_tracking_alone_without_a_backend_store(monkeypatch
     result = _run_subproc_entry(monkeypatch, tmp_path)
     assert result.succeeded, result.error
     assert json.loads(result.result) == previous
+
+
+def test_pending_cancellation_excludes_a_concurrent_claim(db_uri, workspaces_enabled):
+    store_class = WorkspaceAwareSqlAlchemyJobStore if workspaces_enabled else SqlAlchemyJobStore
+    store = store_class(db_uri)
+    pending = store.create_job("invoke_issue_detection", "{}")
+    claimed = store.create_job("invoke_issue_detection", "{}")
+    store.start_job(claimed.job_id)
+
+    assert store.cancel_job(pending.job_id, pending_only=True).status == JobStatus.CANCELED
+    assert store.cancel_job(claimed.job_id, pending_only=True) is None
+    assert store.get_job(claimed.job_id).status == JobStatus.RUNNING
+    assert store.cancel_job(claimed.job_id).status == JobStatus.CANCELED

@@ -15,6 +15,7 @@ import traceback
 from contextlib import nullcontext
 
 from mlflow.environment_variables import MLFLOW_WORKSPACE
+from mlflow.genai.discovery.constants import ISSUE_DETECTION_JOB_NAMES
 from mlflow.server.constants import BACKEND_STORE_URI_ENV_VAR
 from mlflow.server.jobs import use_backend_store_for_tracking
 from mlflow.server.jobs.logging_utils import configure_logging_for_jobs
@@ -78,6 +79,16 @@ def _main():
             # Jobs reach the backend store directly; a job container has none and keeps its URI.
             if os.environ.get(BACKEND_STORE_URI_ENV_VAR):
                 use_backend_store_for_tracking()
+            if (
+                job_id
+                and os.environ.get(BACKEND_STORE_URI_ENV_VAR)
+                and function._job_fn_metadata.name in ISSUE_DETECTION_JOB_NAMES
+            ):
+                from mlflow.server.handlers import _get_job_store
+
+                if not _get_job_store().register_issue_detection_worker(job_id, os.getpid()):
+                    _SubprocessJobResult(succeeded=True, result="null").dump(result_dump_path)
+                    return
             value = function(**params)
         job_result = _SubprocessJobResult(
             succeeded=True,

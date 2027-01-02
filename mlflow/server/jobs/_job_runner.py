@@ -22,6 +22,7 @@ from mlflow.server.jobs.utils import (
     _job_name_to_fn_fullname_map,
     _launch_huey_consumer,
     _launch_periodic_tasks_consumer,
+    _reconcile_huey_detection_jobs,
     _start_watcher_to_kill_job_runner_if_mlflow_server_dies,
 )
 
@@ -48,3 +49,9 @@ if __name__ == "__main__":
 
     time.sleep(10)  # wait for huey consumer launching
     _enqueue_unfinished_jobs(server_up_time)
+    while True:
+        time.sleep(1)
+        try:
+            _reconcile_huey_detection_jobs()
+        except Exception:
+            logger.exception("Detection job reconciliation failed; retrying")
