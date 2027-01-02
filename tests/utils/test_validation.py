@@ -1862,6 +1862,7 @@ def test_validate_gateway_secret_accepts_oci_key_file_only_with_opt_in(
         validate({"oci_user": "u", "oci_key_file": _OCI_KEY_FILE})
     assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
     assert _OCI_KEY_FILE not in exc.value.message
+    assert "as 'oci_key' in a gateway secret's secret_value" in exc.value.message
     validate({"oci_user": "u", "oci_key_file": ""})
     validate({"oci_user": "u", "oci_key": "key content"})
 

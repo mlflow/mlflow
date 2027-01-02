@@ -1489,7 +1489,9 @@ def _validate_gateway_credential_file_keys(config: dict[str, Any] | None, source
         raise MlflowException.invalid_parameter_value(
             f"{source} must not contain {', '.join(map(repr, keys))}: a file path is only read "
             f"when {MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE.name} is 'true' on the MLflow "
-            "server. Store the key's content in a gateway secret instead."
+            "server. For a gateway endpoint, remove 'oci_key_file' and store the key's content "
+            "as 'oci_key' in a gateway secret's secret_value. MLflow stores auth_config "
+            "unencrypted and returns it through the API."
         )
 
 
