@@ -42,6 +42,7 @@ export const useEvaluationArtifactWriteBack = () => {
     }
     setSyncingArtifacts(true);
     dispatch(writeBackEvaluationArtifactsAction()).catch((e) => {
+      setSyncingArtifacts(false);
       Utils.logErrorAndNotifyUser(e);
     });
     return true;

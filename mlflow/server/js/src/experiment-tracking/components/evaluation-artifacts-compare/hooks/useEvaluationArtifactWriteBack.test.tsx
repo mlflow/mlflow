@@ -4,9 +4,12 @@ import configureStore from 'redux-mock-store';
 import userEvent from '@testing-library/user-event';
 import promiseMiddleware from 'redux-promise-middleware';
 import thunk from 'redux-thunk';
+import { applyMiddleware, combineReducers, createStore } from 'redux';
+import type { Store } from 'redux';
 
-import { renderWithIntl, act, screen } from '@mlflow/mlflow/src/common/utils/TestUtils.react18';
+import { renderWithIntl, act, screen, waitFor } from '@mlflow/mlflow/src/common/utils/TestUtils.react18';
 import type { EvaluationDataReduxState } from '../../../reducers/EvaluationDataReducer';
+import { evaluationDataReducer } from '../../../reducers/EvaluationDataReducer';
 import { useEvaluationArtifactWriteBack } from './useEvaluationArtifactWriteBack';
 import {
   WRITE_BACK_EVALUATION_ARTIFACTS,
@@ -31,10 +34,11 @@ jest.mock('../../../actions/PromptEngineeringActions', () => ({
   ...jest.requireActual<typeof import('../../../actions/PromptEngineeringActions')>(
     '../../../actions/PromptEngineeringActions',
   ),
-  discardPendingEvaluationData: jest.fn().mockReturnValue({
-    type: 'discardPendingEvaluationData',
-    payload: Promise.resolve({}),
-  }),
+  discardPendingEvaluationData: jest.fn(
+    jest.requireActual<typeof import('../../../actions/PromptEngineeringActions')>(
+      '../../../actions/PromptEngineeringActions',
+    ).discardPendingEvaluationData,
+  ),
 }));
 
 jest.mock('../../../actions', () => ({
@@ -56,10 +60,12 @@ const getPendingEntry = () => ({
 
 describe('useEvaluationArtifactWriteBack + writeBackEvaluationArtifacts action', () => {
   let mockStore: any;
-  const mountHook = (partialState: Partial<EvaluationDataReduxState> = {}) => {
-    mockStore = configureStore([thunk, promiseMiddleware()])({
-      evaluationData: { ...mockState, ...partialState },
-    });
+  const mountHook = (partialState: Partial<EvaluationDataReduxState> = {}, store?: Store) => {
+    mockStore =
+      store ??
+      configureStore([thunk, promiseMiddleware()])({
+        evaluationData: { ...mockState, ...partialState },
+      });
     const Component = () => {
       const { isSyncingArtifacts, EvaluationSyncStatusElement } = useEvaluationArtifactWriteBack();
 
@@ -203,6 +209,79 @@ describe('useEvaluationArtifactWriteBack + writeBackEvaluationArtifacts action',
         message: expect.stringMatching(/Cannot find existing prompt engineering artifact for run run_1/),
       }),
     );
+  });
+
+  it.each(['Save', 'Ctrl+S', 'Discard'])('allows %s after an upload fails without remounting', async (action) => {
+    const artifactPath = MLFLOW_PROMPT_ENGINEERING_ARTIFACT_NAME;
+    const pendingEntries = { run_1: [getPendingEntry()] };
+    const store = createStore(
+      combineReducers({ evaluationData: evaluationDataReducer }),
+      {
+        evaluationData: {
+          ...mockState,
+          evaluationArtifactsByRunUuid: {},
+          evaluationPendingDataByRunUuid: pendingEntries,
+        },
+      },
+      applyMiddleware(thunk, promiseMiddleware()),
+    );
+    store.dispatch({
+      type: 'GET_EVALUATION_TABLE_ARTIFACT_FULFILLED',
+      meta: { runUuid: 'run_1', artifactPath },
+      payload: {
+        columns: ['question', 'answer'],
+        entries: [],
+        rawArtifactFile: { columns: ['question', 'answer'], data: [] },
+        path: artifactPath,
+      },
+    });
+    let rejectUpload: (error: Error) => void = () => {};
+    const upload = new Promise<void>((_, reject) => {
+      rejectUpload = reject;
+    });
+    jest.mocked(uploadArtifactApi).mockClear();
+    jest.mocked(uploadArtifactApi).mockImplementationOnce(
+      (runUuid, filePath) => (dispatch) =>
+        dispatch({
+          type: 'UPLOAD_ARTIFACT_API',
+          payload: upload,
+          meta: { id: 'synthetic-upload', runUuid, filePath },
+        }),
+    );
+    mountHook({}, store);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.getByTestId('is-syncing')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Discard' })).toBeDisabled();
+    await userEvent.keyboard('{Control>}s{/Control}');
+    expect(uploadArtifactApi).toHaveBeenCalledTimes(1);
+
+    const error = new Error('Synthetic save interruption');
+    await act(async () => {
+      rejectUpload(error);
+    });
+
+    expect(Utils.logErrorAndNotifyUser).toHaveBeenCalledWith(error);
+    expect(store.getState().evaluationData.evaluationPendingDataByRunUuid).toEqual(pendingEntries);
+    expect(screen.queryByTestId('is-syncing')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Discard' })).toBeEnabled();
+    expect(screen.getByText(/unsaved evaluated/)).toHaveTextContent(/You have 1 unsaved evaluated value/);
+
+    if (action === 'Ctrl+S') {
+      await userEvent.keyboard('{Control>}s{/Control}');
+    } else {
+      await userEvent.click(screen.getByRole('button', { name: action }));
+    }
+
+    await waitFor(() => {
+      expect(store.getState().evaluationData.evaluationPendingDataByRunUuid).toEqual({});
+    });
+    expect(screen.queryByTestId('is-syncing')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+    expect(uploadArtifactApi).toHaveBeenCalledTimes(action === 'Discard' ? 1 : 2);
+    expect(store.getState().evaluationData.evaluationArtifactsByRunUuid['run_1']).toEqual({
+      [artifactPath]: expect.objectContaining({ entries: action === 'Discard' ? [] : [getPendingEntry().entryData] }),
+    });
   });
 
   it('discards the data when clicked', async () => {
