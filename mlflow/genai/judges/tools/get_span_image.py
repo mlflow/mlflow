@@ -186,16 +186,15 @@ class GetSpanImageTool(JudgeTool):
                 f"{ref_size} bytes, exceeding the {limit} byte limit"
             )
 
-        if volume_path is not None:
-            try:
+        try:
+            if volume_path is not None:
                 content_bytes = client._download_volume_file(volume_path)
-            except MlflowException as e:
-                return f"Error: {e.message}"
-        else:
-            # NB: _get_artifact_repo_for_trace / download_trace_attachment is the current
-            # internal accessor for trace attachment bytes; there is no public API for it yet.
-            repo = client._get_artifact_repo_for_trace(trace.info)
-            content_bytes = repo.download_trace_attachment(parsed["attachment_id"])
+            else:
+                content_bytes = client._download_stored_attachment(
+                    trace.info, parsed["trace_id"], parsed["attachment_id"]
+                )
+        except MlflowException as e:
+            return f"Error: {e.message}"
 
         # Backstop for refs without an advertised size: reject after download rather than
         # inline a partial image (truncation is worse than a clear error).

@@ -5,6 +5,7 @@ from typing import Any
 from unittest import mock
 
 import pytest
+import requests
 from databricks.sdk.errors import NotFound, PermissionDenied
 
 import mlflow
@@ -15,6 +16,7 @@ from mlflow.genai.judges.tools.get_span_image import (
 )
 from mlflow.tracing.attachments import Attachment
 from mlflow.tracing.client import TracingClient
+from mlflow.tracing.utils.copy import copy_trace_to_experiment
 from mlflow.types.llm import ToolDefinition
 
 # 1x1 PNG-ish bytes; content is opaque to the tool, which only base64-encodes it.
@@ -67,6 +69,44 @@ def test_get_span_image_invoke_success():
 
     encoded = result.data_url.split(",", 1)[1]
     assert base64.b64decode(encoded) == _IMAGE_BYTES
+
+
+def test_get_span_image_reads_a_copied_trace_from_the_original():
+    original, _ = _make_trace_with_attachments({
+        "image": Attachment(content_type="image/png", content_bytes=_IMAGE_BYTES),
+    })
+    # `mlflow.genai.evaluate` copies traces from another experiment like this.
+    copied_id = copy_trace_to_experiment(original.to_dict())
+    mlflow.flush_trace_async_logging()
+    copied = mlflow.get_trace(copied_id)
+    assert copied.info.trace_id != original.info.trace_id
+
+    result = GetSpanImageTool().invoke(copied, copied.data.spans[0].span_id)
+
+    assert isinstance(result, SpanImageResult)
+    assert base64.b64decode(result.data_url.split(",", 1)[1]) == _IMAGE_BYTES
+
+
+def test_get_span_image_reports_a_failed_download_without_the_signed_url():
+    trace, span_id = _make_trace_with_attachments({
+        "image": Attachment(content_type="image/png", content_bytes=_IMAGE_BYTES),
+    })
+    # The judge model is sent the tool's error, so it can't hold the signed storage URL.
+    response = requests.Response()
+    response.status_code = 403
+    response.reason = "Forbidden"
+    repo = mock.MagicMock()
+    repo.download_trace_attachment.side_effect = requests.HTTPError(
+        "403 Client Error: Forbidden for url: https://bucket/file?X-Amz-Signature=abc123",
+        response=response,
+    )
+
+    with mock.patch.object(TracingClient, "_get_artifact_repo_for_trace", return_value=repo):
+        result = GetSpanImageTool().invoke(trace, span_id)
+
+    assert result.startswith("Error: Can't read attachment ")
+    assert result.endswith(": 403 Forbidden")
+    assert "X-Amz-Signature" not in result
 
 
 def test_get_span_image_invoke_selects_attachment_index():

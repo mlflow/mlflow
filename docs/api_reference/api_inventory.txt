@@ -1622,6 +1622,7 @@ mlflow.get_parent_run
 mlflow.get_registry_uri
 mlflow.get_run
 mlflow.get_trace
+mlflow.get_trace_attachments
 mlflow.get_tracking_uri
 mlflow.get_workspace
 mlflow.groq.autolog
@@ -2073,6 +2074,7 @@ mlflow.tracing.attachments.Attachment.from_file
 mlflow.tracing.attachments.Attachment.from_uc_volume
 mlflow.tracing.attachments.Attachment.parse_ref
 mlflow.tracing.attachments.Attachment.ref
+mlflow.tracing.attachments.TraceAttachment
 mlflow.tracing.configure
 mlflow.tracing.context
 mlflow.tracing.disable
