@@ -122,7 +122,7 @@ class MlflowMetricWithRunId(graphene.ObjectType):
 
 
 class MlflowGetMetricHistoryBulkIntervalResponse(graphene.ObjectType):
-    metrics = graphene.List(graphene.NonNull(MlflowMetricWithRunId))
+    metrics = graphene.List(graphene.NonNull('mlflow.server.graphql.graphql_schema_extensions.MlflowMetricWithRunIdExtension'))
     apiError = graphene.Field(ApiError)
 
 
