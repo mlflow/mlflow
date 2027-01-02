@@ -917,6 +917,7 @@ def get_trace(trace_id: str, silent: bool = False, flush: bool = False) -> Trace
     """
     # Special handling for evaluation request ID.
     trace_id = _EVAL_REQUEST_ID_TO_TRACE_ID.get(trace_id) or trace_id
+    requested_trace_id = trace_id
 
     # UC-backed trace storage only exists on Databricks. Branch early so the non-Databricks
     # path never enters the resolution logic below.
@@ -954,6 +955,16 @@ def get_trace(trace_id: str, silent: bool = False, flush: bool = False) -> Trace
                 " If this trace is stored in Unity Catalog, pass the fully-qualified trace ID "
                 "in the form `trace:/<catalog>.<schema>.<table>/<trace_id>`, or set an active "
                 "experiment linked to the UC location."
+            )
+        elif is_databricks and not _carries_trace_location(requested_trace_id):
+            # The plain ID was qualified with the active experiment's UC location, so the
+            # trace may live in another location.
+            location, _ = parse_trace_id_v4(trace_id)
+            hint += (
+                f" The trace was looked up in `{location}`, the Unity Catalog location of the "
+                "active experiment. If it is stored in another location, pass the "
+                "fully-qualified trace ID in the form "
+                "`trace:/<catalog>.<schema>[.<table_prefix>]/<trace_id>`."
             )
         _logger.warning(
             f"Failed to get trace from the tracking store: {exc}.{hint} "

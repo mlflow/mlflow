@@ -76,7 +76,10 @@ from mlflow.tracing.utils import TraceJSONEncoder, exclude_immutable_tags, parse
 from mlflow.tracing.utils.artifact_utils import get_artifact_uri_for_trace
 from mlflow.tracking._tracking_service.utils import _get_store, _resolve_tracking_uri
 from mlflow.utils import is_uuid
-from mlflow.utils.mlflow_tags import IMMUTABLE_TAGS
+from mlflow.utils.mlflow_tags import (
+    IMMUTABLE_TAGS,
+    MLFLOW_EXPERIMENT_DATABRICKS_TRACE_DESTINATION_PATH,
+)
 from mlflow.utils.thread_utils import map_with_context
 from mlflow.utils.uri import (
     add_databricks_profile_info_to_artifact_uri,
@@ -173,8 +176,8 @@ class TracingClient:
 
     def _resolve_uc_trace_location(self, experiment_id: str | None) -> str | None:
         """
-        Resolve the Unity Catalog trace location string (``catalog.schema.table_prefix``) for an
-        experiment.
+        Resolve the Unity Catalog trace location string (``catalog.schema.table_prefix``, or
+        ``catalog.schema`` for a schema-only link) for an experiment.
 
         Traces stored in Unity Catalog are addressed by a location rather than a plain trace ID.
         The location is not derivable from the trace ID alone, so it is resolved from the
@@ -186,8 +189,13 @@ class TracingClient:
         try:
             # `full_table_prefix` raises if the location carries no table prefix, so it is
             # resolved inside the try to keep this a best-effort lookup.
-            location = self.store.get_experiment(experiment_id).trace_location
-            return location.full_table_prefix if location is not None else None
+            experiment = self.store.get_experiment(experiment_id)
+            if (location := experiment.trace_location) is not None:
+                return location.full_table_prefix
+            # A schema-only link isn't parsed into `trace_location`, but its traces are
+            # addressed by the schema: `trace:/<catalog>.<schema>/<id>`.
+            path = experiment.tags.get(MLFLOW_EXPERIMENT_DATABRICKS_TRACE_DESTINATION_PATH)
+            return path if path and path.count(".") == 1 else None
         except Exception as e:
             _logger.debug(
                 f"Failed to resolve Unity Catalog trace location for experiment "

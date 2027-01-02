@@ -818,6 +818,51 @@ def test_resolve_uc_trace_location_returns_none_when_table_prefix_missing():
         assert client._resolve_uc_trace_location("123") is None
 
 
+def test_resolve_uc_trace_location_returns_schema_for_schema_only_link():
+    mock_store = Mock()
+    mock_store.get_experiment.return_value = _uc_experiment(destination_path="cat.sch")
+
+    with patch("mlflow.tracing.client._get_store", return_value=mock_store):
+        client = TracingClient(tracking_uri="databricks")
+        assert client._resolve_uc_trace_location("123") == "cat.sch"
+
+
+def test_get_trace_resolves_schema_only_link_from_active_experiment():
+    mock_store = Mock()
+    mock_store.get_experiment.return_value = _uc_experiment(destination_path="cat.sch")
+    mock_store.batch_get_traces.return_value = ["dummy_trace"]
+
+    with (
+        patch("mlflow.tracing.client._get_store", return_value=mock_store),
+        patch("mlflow.tracing.client._resolve_tracking_uri", return_value="databricks"),
+        patch("mlflow.tracing.fluent.get_tracking_uri", return_value="databricks"),
+        patch("mlflow.tracking.fluent._get_experiment_id", return_value="123"),
+    ):
+        assert mlflow.get_trace("tr-abc") == "dummy_trace"
+
+    mock_store.batch_get_traces.assert_called_once_with(["trace:/cat.sch/tr-abc"], "cat.sch")
+
+
+def test_get_trace_warns_with_tried_location_when_not_in_active_experiment(monkeypatch):
+    monkeypatch.setenv("MLFLOW_GET_TRACE_OTEL_RETRY_TIMEOUT_SECONDS", "0")
+    mock_store = Mock()
+    mock_store.get_experiment.return_value = _uc_experiment()
+    mock_store.batch_get_traces.return_value = []
+
+    with (
+        patch("mlflow.tracing.client._get_store", return_value=mock_store),
+        patch("mlflow.tracing.client._resolve_tracking_uri", return_value="databricks"),
+        patch("mlflow.tracing.fluent.get_tracking_uri", return_value="databricks"),
+        patch("mlflow.tracking.fluent._get_experiment_id", return_value="123"),
+        patch("mlflow.tracing.fluent._logger.warning") as mock_warning,
+    ):
+        assert mlflow.get_trace("tr-abc") is None
+
+    message = mock_warning.call_args[0][0]
+    assert "looked up in `cat.sch.tbl`" in message
+    assert "trace:/<catalog>.<schema>[.<table_prefix>]/<trace_id>" in message
+
+
 def test_resolve_uc_trace_location_skips_non_databricks_tracking():
     mock_store = Mock()
 
