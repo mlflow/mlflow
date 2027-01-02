@@ -683,6 +683,9 @@ def test_is_valid_dbfs_uri(uri, result):
     ("uri", "result"),
     [
         ("/tmp/path", "/dbfs/tmp/path"),
+        ("/tmp/path/", "/dbfs/tmp/path"),
+        ("/tmp/./path", "/dbfs/tmp/path"),
+        ("/tmp//path", "/dbfs/tmp/path"),
         ("dbfs:/path", "/dbfs/path"),
         ("dbfs:/path/a/b", "/dbfs/path/a/b"),
         ("dbfs:/dbfs/123/abc", "/dbfs/dbfs/123/abc"),
