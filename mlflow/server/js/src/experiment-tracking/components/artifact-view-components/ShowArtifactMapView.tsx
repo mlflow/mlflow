@@ -19,6 +19,42 @@ import type { LoggedModelArtifactViewerProps } from './ArtifactViewComponents.ty
 import { fetchArtifactUnified, type FetchArtifactUnifiedFn } from './utils/fetchArtifactUnified';
 import sanitizeHtml from 'sanitize-html';
 
+// Leaflet path styling options that a GeoJSON feature may set via `properties.style`.
+// Other layer options (e.g. `attribution`, which Leaflet renders as HTML) are ignored.
+const ALLOWED_STYLE_OPTIONS = [
+  'stroke',
+  'color',
+  'weight',
+  'opacity',
+  'lineCap',
+  'lineJoin',
+  'dashArray',
+  'dashOffset',
+  'fill',
+  'fillColor',
+  'fillOpacity',
+  'fillRule',
+  'className',
+  'interactive',
+  'bubblingMouseEvents',
+  'smoothFactor',
+  'noClip',
+  'radius',
+];
+
+export function getFeatureStyle(feature: any): Record<string, unknown> | undefined {
+  const style = feature?.properties?.style;
+  if (!style || typeof style !== 'object') {
+    return undefined;
+  }
+  return Object.fromEntries(
+    ALLOWED_STYLE_OPTIONS.filter((key) => Object.prototype.hasOwnProperty.call(style, key)).map((key) => [
+      key,
+      style[key],
+    ]),
+  );
+}
+
 function onEachFeature(feature: any, layer: any) {
   if (feature.properties && feature.properties.popupContent) {
     const { popupContent } = feature.properties;
@@ -100,12 +136,11 @@ class ShowArtifactMapView extends Component<Props, State> {
       }).addTo(map);
 
       const geojsonLayer = L.geoJSON(this.state.features, {
-        style(feature: any) {
-          return feature.properties && feature.properties.style;
-        },
+        style: getFeatureStyle,
         pointToLayer(feature: any, latlng: any) {
-          if (feature.properties && feature.properties.style) {
-            return L.circleMarker(latlng, feature.properties && feature.properties.style);
+          const style = getFeatureStyle(feature);
+          if (style) {
+            return L.circleMarker(latlng, style);
           } else if (feature.properties && feature.properties.icon) {
             return L.marker(latlng, {
               icon: L.icon(feature.properties && feature.properties.icon),
