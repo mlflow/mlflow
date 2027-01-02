@@ -1,6 +1,7 @@
 import logging
 import threading
 from collections import defaultdict
+from dataclasses import fields, is_dataclass
 from functools import wraps
 from typing import Any
 
@@ -94,7 +95,11 @@ class MlflowCallback(BaseCallback):
             call_id,
             name=f"{instance.__class__.__name__}.forward",
             span_type=span_type,
-            inputs=self._unpack_kwargs(inputs),
+            # Only `config` carries per-call client settings; other keys are user inputs
+            inputs={
+                k: sanitize_params(v) if k == "config" else v
+                for k, v in self._unpack_kwargs(inputs).items()
+            },
             attributes=attributes,
         )
         self._call_id_to_module[call_id] = instance
@@ -171,7 +176,18 @@ class MlflowCallback(BaseCallback):
             case [provider, _]:
                 attributes[SpanAttributeKey.MODEL_PROVIDER] = provider
 
-        inputs = self._unpack_kwargs(inputs)
+        # Client settings arrive as per-call options or, in DSPy 3.5+, in `Request.config`.
+        # Messages and tools are conversation data, so tool arguments named like credentials
+        # (e.g. `page_token`) are recorded unchanged.
+        inputs = {
+            k: v if k in ("prompt", "messages") else sanitize_params(v)
+            for k, v in self._unpack_kwargs(inputs).items()
+        }
+        prompt = inputs.get("prompt")
+        if is_dataclass(prompt) and not isinstance(prompt, type) and hasattr(prompt, "config"):
+            inputs["prompt"] = {f.name: getattr(prompt, f.name) for f in fields(prompt)} | {
+                "config": sanitize_params(prompt.config)
+            }
 
         self._start_span(
             call_id,

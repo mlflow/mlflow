@@ -1,11 +1,15 @@
 import json
 import logging
+import re
 import tempfile
 from collections import defaultdict
+from collections.abc import Mapping
+from dataclasses import fields, is_dataclass
 from pathlib import Path
 from typing import Any
 
 import dspy
+import pydantic
 from dspy import Example
 
 import mlflow
@@ -16,12 +20,27 @@ _logger = logging.getLogger(__name__)
 EXCLUDE_LM_PARAMS = {
     "api_key",
     "api_base",
+    "base_url",
+    "aws_bedrock_runtime_endpoint",
+    "aws_sts_endpoint",
+    "gigachat_auth_url",
+    "oauth_token_url",
+    "sagemaker_base_url",
     "azure_ad_token",
     "client_secret",
     "azure_password",
     "extra_headers",
     "headers",
 }
+
+# Matches credential-like keys that LiteLLM and other providers accept as client settings, such
+# as `aws_secret_access_key`, `vertex_credentials`, `aws_session_token`, or `default_headers`.
+# Credential keys end with `token`, so `max_tokens` and `tokenizer` are kept.
+_SENSITIVE_KEY_PATTERN = re.compile(
+    r"(?i:api[_-]?key|private[_-]?key|secret|password|authorization|credential|headers$)"
+    r"|(?<![A-Za-z])(?i:token)$"
+    r"|(?<=[a-z])Token$"
+)
 
 
 def save_dspy_module_state(program, file_name: str = "model.json"):
@@ -159,8 +178,55 @@ def log_dummy_model_outputs():
         _logger.debug(f"Failed to log a dummy DSPy model outputs: {e}")
 
 
+def _is_sensitive_key(key: Any) -> bool:
+    return isinstance(key, str) and (
+        key in EXCLUDE_LM_PARAMS or _SENSITIVE_KEY_PATTERN.search(key) is not None
+    )
+
+
+def _sanitize_value(value: Any, ancestors: set[int]) -> Any:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+
+    if id(value) in ancestors:
+        return type(value).__name__
+    ancestors.add(id(value))
+    try:
+        # Pydantic models and dataclasses (e.g. the `Request` that DSPy passes to an LM) are
+        # expanded the same way the trace JSON encoder expands them, so that client settings
+        # nested inside them are removed too.
+        if isinstance(value, pydantic.BaseModel):
+            return _sanitize_value(value.model_dump(warnings=False), ancestors)
+        if is_dataclass(value) and not isinstance(value, type):
+            return _sanitize_value(
+                {f.name: getattr(value, f.name) for f in fields(value)}, ancestors
+            )
+        if isinstance(value, Mapping):
+            return {
+                k: _sanitize_value(v, ancestors)
+                for k, v in value.items()
+                if not _is_sensitive_key(k)
+            }
+        if isinstance(value, (list, tuple, set)):
+            return [_sanitize_value(v, ancestors) for v in value]
+        if callable(value) and not isinstance(value, type):
+            # A bound method's repr embeds its owner's repr, which can include credentials,
+            # so emit a name only.
+            return getattr(value, "__qualname__", type(value).__name__)
+        return value
+    finally:
+        ancestors.discard(id(value))
+
+
 def sanitize_params(params: dict[str, Any]) -> dict[str, Any]:
     """
-    Sanitize the parameters by removing the sensitive parameters.
+    Sanitize the parameters by recursively removing credential-like keys.
+
+    Fails closed: if sanitization itself raises, an empty dictionary is returned rather than
+    the unsanitized parameters.
     """
-    return {k: v for k, v in params.items() if k not in EXCLUDE_LM_PARAMS}
+    try:
+        return _sanitize_value(params, set())
+    except Exception as e:
+        _logger.debug(f"Failed to sanitize DSPy LM parameters: {e}")
+        return {}

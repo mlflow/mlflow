@@ -120,6 +120,142 @@ def test_autolog_lm_span_type(model_type, expected_span_type):
     assert spans[0].attributes["model_type"] == model_type
 
 
+def test_autolog_lm_does_not_record_provider_credentials():
+    mlflow.dspy.autolog()
+
+    credentials = {
+        "aws_secret_access_key": "secret-aws-key",
+        "aws_session_token": "secret-aws-session",
+        "vertex_credentials": '{"private_key": "secret-gcp-key"}',
+        "token": "secret-token",
+        "default_headers": {"Authorization": "Bearer secret-header"},
+    }
+
+    # Mirrors the `BaseLM.__call__` signature of DSPy 3.5+, which records per-call options
+    # nested under `options`.
+    class StaticLM(DummyLM):
+        @with_callbacks
+        def __call__(self, prompt=None, *, cache=None, rollout_id=None, **options):
+            return ["test output"]
+
+    static_lm = StaticLM([])
+    static_lm.kwargs |= credentials
+    static_lm(
+        "test input",
+        api_key="secret-per-call-key",
+        aws_bearer_token="secret-per-call-bearer",
+        temperature=0.5,
+    )
+
+    # `Predict` builds the LM request from `lm.kwargs`, which DSPy 3.5+ records inside the
+    # `Request` passed as `prompt`.
+    lm = DummyLM([{"answer": "test output"}])
+    lm.kwargs |= credentials
+    with dspy.context(lm=lm):
+        Predict("question -> answer")(question="How are you?")
+
+    traces = get_traces()
+    assert len(traces) == 2
+    lm_spans = [s for t in traces for s in t.data.spans if s.name.endswith("LM.__call__")]
+    assert len(lm_spans) == 2
+    static_lm_span = next(s for s in lm_spans if s.name == "StaticLM.__call__")
+    assert static_lm_span.inputs["options"] == {"temperature": 0.5}
+    for span in lm_spans:
+        serialized = json.dumps({"inputs": span.inputs, "attributes": span.attributes})
+        assert "secret" not in serialized
+        assert span.attributes["temperature"] == 0.0
+        assert span.attributes["max_tokens"] == 1000
+
+
+def test_autolog_module_does_not_record_provider_credentials():
+    mlflow.dspy.autolog()
+
+    class StaticLM(DummyLM):
+        @with_callbacks
+        def __call__(self, prompt=None, *, cache=None, rollout_id=None, **options):
+            return ["test output"]
+
+    class Wrapper(dspy.Module):
+        def __init__(self):
+            super().__init__()
+            self.lm = StaticLM([])
+
+        def forward(self, question, table_headers, config):
+            return self.lm(question, **config)
+
+    Wrapper()(
+        question="How are you?",
+        table_headers=["name", "age"],
+        config={
+            "api_key": "secret-per-call-key",
+            "aws_session_token": "secret-token",
+            "temperature": 0.5,
+        },
+    )
+
+    trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
+    spans = trace.data.spans
+    assert [s.name for s in spans] == ["Wrapper.forward", "StaticLM.__call__"]
+    # Signature inputs are recorded as-is; only `config` is sanitized
+    assert spans[0].inputs == {
+        "question": "How are you?",
+        "table_headers": ["name", "age"],
+        "config": {"temperature": 0.5},
+    }
+    for span in spans:
+        assert "secret" not in json.dumps({"inputs": span.inputs, "attributes": span.attributes})
+
+
+@pytest.mark.skipif(not DSPY_3_5_0_OR_NEWER, reason="lm15 `Request` is passed in DSPy 3.5+")
+def test_autolog_lm_records_tool_arguments_named_like_credentials():
+    from dspy._vendor.lm15.types import (
+        Config,
+        FunctionTool,
+        Message,
+        Request,
+        TextPart,
+        ToolCallPart,
+    )
+
+    mlflow.dspy.autolog()
+
+    class StaticLM(DummyLM):
+        @with_callbacks
+        def __call__(self, prompt=None, *, cache=None, rollout_id=None, **options):
+            return ["test output"]
+
+    tool_parameters = {
+        "type": "object",
+        "properties": {
+            "table": {"type": "string"},
+            "page_token": {"type": "string"},
+            "table_headers": {"type": "array"},
+        },
+    }
+    tool_input = {"table": "t", "page_token": "p2", "table_headers": ["a"]}
+    request = Request(
+        model="openai/gpt-4o-mini",
+        messages=(
+            Message(role="user", parts=(TextPart(text="List rows"),)),
+            Message(
+                role="assistant",
+                parts=(ToolCallPart(id="call_1", name="list_rows", input=tool_input),),
+            ),
+        ),
+        tools=(FunctionTool(name="list_rows", parameters=tool_parameters),),
+        config=Config(temperature=0.1, extensions={"api_key": "secret-per-call-key"}),
+    )
+    StaticLM([])(request)
+
+    trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
+    span = trace.data.spans[0]
+    prompt = span.inputs["prompt"]
+    assert prompt["tools"][0]["parameters"] == tool_parameters
+    assert prompt["messages"][1]["parts"][0]["input"] == tool_input
+    assert prompt["config"]["temperature"] == 0.1
+    assert "secret" not in json.dumps(span.inputs)
+
+
 @pytest.mark.skipif(
     not DSPY_3_5_0_OR_NEWER, reason="XMLAdapter is the default adapter in DSPy 3.5+"
 )
