@@ -99,6 +99,57 @@ def test_default_autolog_behavior():
 
 
 @pytest.mark.parametrize(
+    ("multiple_inputs", "multiple_outputs"), [(True, False), (False, True), (True, True)]
+)
+def test_autolog_model_signature_multiple_tensors(multiple_inputs, multiple_outputs):
+    features = keras.Input(shape=(3,), name="features")
+    inputs = features
+    hidden = features
+    x = np.ones((6, 3), dtype=np.float32)
+    input_specs = [TensorSpec(np.dtype(np.float32), (-1, 3))]
+    if multiple_inputs:
+        extra = keras.Input(shape=(1,), name="extra")
+        inputs = [features, extra]
+        hidden = keras.layers.Concatenate()(inputs)
+        x = [x, np.ones((6, 1), dtype=np.float32)]
+        input_specs = [
+            TensorSpec(np.dtype(np.float32), (-1, 3), name="features"),
+            TensorSpec(np.dtype(np.float32), (-1, 1), name="extra"),
+        ]
+
+    outputs = keras.layers.Dense(1)(hidden)
+    y = np.zeros((6, 1), dtype=np.float32)
+    output_specs = [TensorSpec(np.dtype(np.float32), (-1, 1))]
+    if multiple_outputs:
+        outputs = [outputs, keras.layers.Dense(2)(hidden)]
+        y = [y, np.zeros((6, 2), dtype=np.float32)]
+        output_specs = [
+            TensorSpec(np.dtype(np.float32), (-1, 1), name="output_0"),
+            TensorSpec(np.dtype(np.float32), (-1, 2), name="output_1"),
+        ]
+
+    model = keras.Model(inputs, outputs)
+    model.compile(optimizer="sgd", loss="mse")
+    mlflow.keras.autolog(log_model_signatures=True, log_datasets=False)
+    with mlflow.start_run() as run:
+        model.fit(x, y, batch_size=3, epochs=1, verbose=0)
+    flush_async_logging()
+
+    model_uri = f"runs:/{run.info.run_id}/model"
+    signature = Model.load(model_uri).signature
+    assert signature is not None
+    assert signature.inputs == Schema(input_specs)
+    assert signature.outputs == Schema(output_specs)
+
+    if multiple_inputs and not multiple_outputs:
+        loaded_model = mlflow.pyfunc.load_model(model_uri)
+        np.testing.assert_allclose(
+            keras.ops.convert_to_numpy(model(x)),
+            loaded_model.predict({"features": x[0], "extra": x[1]}),
+        )
+
+
+@pytest.mark.parametrize(
     (
         "log_every_epoch",
         "log_every_n_steps",

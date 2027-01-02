@@ -15,7 +15,10 @@ def get_model_signature(model):
 
     if isinstance(input_shape, list):
         input_schema = Schema([
-            TensorSpec(np.dtype(input_dtype), replace_none_in_shape(shape)) for shape in input_shape
+            TensorSpec(
+                np.dtype(input_dtype), replace_none_in_shape(shape), name=model.inputs[i].name
+            )
+            for i, shape in enumerate(input_shape)
         ])
     else:
         input_schema = Schema([
@@ -23,8 +26,8 @@ def get_model_signature(model):
         ])
     if isinstance(output_shape, list):
         output_schema = Schema([
-            TensorSpec(np.dtype(output_dtype), replace_none_in_shape(shape))
-            for shape in output_shape
+            TensorSpec(np.dtype(output_dtype), replace_none_in_shape(shape), name=f"output_{i}")
+            for i, shape in enumerate(output_shape)
         ])
     else:
         output_schema = Schema([
