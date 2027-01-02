@@ -23,6 +23,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.models import Model, ModelInputExample, ModelSignature
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.utils import _save_example
+from mlflow.onnx._batchability import _maybe_detect_batchability
 from mlflow.onnx._triton import _maybe_record_triton_form
 from mlflow.tracking._model_registry import DEFAULT_AWAIT_MAX_SLEEP_SECONDS
 from mlflow.tracking.artifact_utils import _download_artifact_from_uri
@@ -205,6 +206,7 @@ def save_model(
         code=code_dir_subpath,
         **extra_files_config,
     )
+    _maybe_detect_batchability(mlflow_model, onnx_model, model_data_path, input_example, path)
     _maybe_record_triton_form(mlflow_model, onnx_model, model_data_subpath)
     if size := get_total_file_size(path):
         mlflow_model.model_size_bytes = size
