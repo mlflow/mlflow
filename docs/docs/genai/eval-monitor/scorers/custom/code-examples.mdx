@@ -708,6 +708,61 @@ eval_data = [
 results = mlflow.genai.evaluate(data=eval_data, scorers=[premium_service_validator])
 ```
 
+## Example 11: Measure word error rate for speech transcripts
+
+When comparing speech-to-text systems, score each transcript against a reference and keep the
+audio clip alongside the score so you can listen to a misrecognized word. Word error rate (WER)
+counts substitutions, insertions, and deletions relative to the number of words in the reference.
+Lower is better.
+
+This example evaluates two sets of transcripts for the same recordings. Install `mlflow` and `jiwer`,
+then record the two phrases below or generate the clips with [Flite](https://github.com/festvox/flite):
+
+```bash
+mkdir -p audio
+flite -t "open the blue door" -o audio/open.wav
+flite -t "close the red door" -o audio/close.wav
+```
+
+```python
+import jiwer
+import mlflow
+from mlflow.genai import scorer
+
+
+@scorer
+def word_error_rate(outputs, expectations) -> float:
+    return jiwer.wer(expectations["reference"], outputs["transcript"])
+
+
+references = {"open.wav": "open the blue door", "close.wav": "close the red door"}
+transcripts = {
+    "baseline": {"open.wav": "open the blue door", "close.wav": "close the red floor"},
+    "candidate": {"open.wav": "open the blue door", "close.wav": "close the red door"},
+}
+
+mlflow.set_experiment("Speech transcription")
+for name, predictions in transcripts.items():
+    with mlflow.start_run(run_name=name):
+        data = []
+        for clip, reference in references.items():
+            path = f"audio/{clip}"
+            mlflow.log_artifact(path, artifact_path="audio")
+            data.append(
+                {
+                    "inputs": {"clip": path},
+                    "outputs": {"transcript": predictions[clip]},
+                    "expectations": {"reference": reference},
+                }
+            )
+        mlflow.genai.evaluate(data=data, scorers=[word_error_rate])
+```
+
+In the MLflow UI, compare `word_error_rate/mean` for the two runs. For the baseline,
+`open.wav` scores 0 and `close.wav` scores 0.25 (one substitution in four words), giving
+a mean of **12.5%**. The candidate scores **0%**. To investigate the substitution, open
+`audio/close.wav` in the baseline run's artifacts. This mean gives each clip equal weight.
+
 ## Next steps
 
 <TilesGrid>
