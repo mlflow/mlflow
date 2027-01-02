@@ -445,6 +445,7 @@ def test_chat_completion_span_excludes_provider_credentials():
         "aws_secret_key": "secret-access-key",
         "aws_session_token": "session-token",
         "gcp_auth_token": "gcp-token",
+        "extra_headers": {"Authorization": "Bearer header-token", "x-api-key": "header-key"},
         "max_tokens": 100,
         "temperature": 0.5,
     }
@@ -456,7 +457,13 @@ def test_chat_completion_span_excludes_provider_credentials():
     traces = get_traces()
     assert len(traces) == 1
     llm_span = next(s for s in traces[0].data.spans if s.name == "chat_completion")
-    for key in ["aws_access_key", "aws_secret_key", "aws_session_token", "gcp_auth_token"]:
+    for key in [
+        "aws_access_key",
+        "aws_secret_key",
+        "aws_session_token",
+        "gcp_auth_token",
+        "extra_headers",
+    ]:
         assert key not in llm_span.inputs
     assert llm_span.inputs["model"] == "anthropic.claude-3-haiku"
     assert llm_span.inputs["aws_region"] == "us-east-1"
@@ -464,5 +471,12 @@ def test_chat_completion_span_excludes_provider_credentials():
     assert llm_span.inputs["temperature"] == 0.5
     assert llm_span.inputs["messages"][-1]["content"] == "Hi"
     assert llm_span.model_name == "anthropic.claude-3-haiku"
-    for secret in ["access-key-id", "secret-access-key", "session-token", "gcp-token"]:
+    for secret in [
+        "access-key-id",
+        "secret-access-key",
+        "session-token",
+        "gcp-token",
+        "header-token",
+        "header-key",
+    ]:
         assert secret not in traces[0].to_json()

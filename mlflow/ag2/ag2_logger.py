@@ -34,9 +34,11 @@ FLAVOR_NAME = "ag2"
 # not the credentials other provider clients read from `llm_config`, such as Bedrock's
 # `aws_access_key` / `aws_secret_key` / `aws_session_token` or Vertex AI's `gcp_auth_token`.
 # Credential keys end with `token`, so `max_tokens` and similar fields are kept.
+# `extra_headers` is dropped entirely because any header in it can carry a credential.
 _SENSITIVE_REQUEST_KEY_PATTERN = re.compile(
     r"(?i:api_?key|access_?key|secret|password|authorization|credential)"
     r"|(?<![A-Za-z])(?i:token)$"
+    r"|^extra_headers$"
 )
 
 
