@@ -136,6 +136,38 @@ def mock_sagemaker_aws_services(fn):
     return mock_wrapper
 
 
+@pytest.mark.parametrize(
+    ("kwargs", "image", "port"),
+    [
+        ({}, "mlflow-pyfunc", 5000),
+        ({"config": None}, "mlflow-pyfunc", 5000),
+        ({"config": {}}, "mlflow-pyfunc", 5000),
+        ({"config": {"image": "test-image", "port": "20091"}}, "test-image", 20091),
+    ],
+)
+def test_run_local(tmp_path, kwargs, image, port):
+    Model(flavors={"python_function": {}}).save(tmp_path / "MLmodel")
+
+    with (
+        mock.patch("mlflow.sagemaker.subprocess.Popen") as mock_popen,
+        mock.patch("mlflow.sagemaker.signal.signal"),
+    ):
+        mfs.run_local("test-deployment", str(tmp_path), **kwargs)
+
+    mock_popen.assert_called_once()
+    command = mock_popen.call_args.args[0]
+    assert command[:6] == [
+        "docker",
+        "run",
+        "-v",
+        f"{tmp_path}:/opt/ml/model/",
+        "-p",
+        f"{port}:8080",
+    ]
+    assert command[-3:] == ["--rm", image, "serve"]
+    mock_popen.return_value.wait.assert_called_once_with()
+
+
 def test_initialize_sagemaker_deployment_client_with_only_target_name():
     plugin = mfs.SageMakerDeploymentClient("sagemaker")
 
