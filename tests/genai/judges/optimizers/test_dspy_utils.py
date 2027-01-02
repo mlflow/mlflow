@@ -766,3 +766,49 @@ def test_memalign_optimizer_handles_multi_assessment_traces(mock_judge):
 
         assert len(aligned_judge._episodic_memory) == 3
         assert all(ex._trace_id == "multi_trace" for ex in aligned_judge._episodic_memory)
+
+
+def _human_label(value, rationale, create_time_ms, valid=True, overrides=None):
+    return Feedback(
+        name="mock_judge",
+        value=value,
+        rationale=rationale,
+        source=AssessmentSource(source_type=AssessmentSourceType.HUMAN, source_id=rationale),
+        create_time_ms=create_time_ms,
+        valid=valid,
+        overrides=overrides,
+    )
+
+
+def test_trace_to_dspy_example_ignores_overridden_human_label(mock_judge):
+    # H1 (fail) was overridden by H2 (pass); H3 (fail) still stands. Only H2 and H3 vote:
+    # a 1-1 tie that the newer valid label, H2, wins.
+    trace = _create_trace_with_assessments(
+        "test_trace_overridden_label",
+        [
+            _human_label("fail", "H1", 1000, valid=False),
+            _human_label("pass", "H2", 3000, overrides="H1-id"),
+            _human_label("fail", "H3", 2000),
+        ],
+    )
+
+    [example] = trace_to_dspy_example(trace, mock_judge)
+
+    assert example["result"] == "pass"
+    assert example["rationale"] == "H2"
+
+
+def test_trace_to_dspy_example_majority_wins_when_no_label_is_overridden(mock_judge):
+    trace = _create_trace_with_assessments(
+        "test_trace_all_valid_labels",
+        [
+            _human_label("fail", "H1", 1000),
+            _human_label("pass", "H2", 3000),
+            _human_label("fail", "H3", 2000),
+        ],
+    )
+
+    results = trace_to_dspy_example(trace, mock_judge)
+
+    assert [r["result"] for r in results] == ["fail", "fail"]
+    assert {r["rationale"] for r in results} == {"H1", "H3"}
