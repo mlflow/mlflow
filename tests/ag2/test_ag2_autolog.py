@@ -402,3 +402,81 @@ def test_autogen_logger_catch_exception(llm_config):
             assistant.initiate_chat(user_proxy, message="foo")
 
     assert mock_start_span.call_count == 1
+
+
+class _StubModelClient:
+    def __init__(self, config, **kwargs):
+        pass
+
+    def create(self, params):
+        return ChatCompletion(
+            id="chatcmpl-stub",
+            created=0,
+            model=params["model"],
+            object="chat.completion",
+            choices=[
+                Choice(
+                    index=0,
+                    finish_reason="stop",
+                    message=ChatCompletionMessage(role="assistant", content="Hello"),
+                )
+            ],
+        )
+
+    def message_retrieval(self, response):
+        return [choice.message.content for choice in response.choices]
+
+    def cost(self, response):
+        return 0.0
+
+    @staticmethod
+    def get_usage(response):
+        return {}
+
+
+def test_chat_completion_span_excludes_provider_credentials():
+    mlflow.ag2.autolog()
+
+    config = {
+        "model_client_cls": "_StubModelClient",
+        "model": "anthropic.claude-3-haiku",
+        "aws_region": "us-east-1",
+        "aws_access_key": "access-key-id",
+        "aws_secret_key": "secret-access-key",
+        "aws_session_token": "session-token",
+        "gcp_auth_token": "gcp-token",
+        "extra_headers": {"Authorization": "Bearer header-token", "x-api-key": "header-key"},
+        "max_tokens": 100,
+        "temperature": 0.5,
+    }
+    assistant = ConversableAgent("agent", llm_config={"config_list": [config]})
+    assistant.register_model_client(_StubModelClient)
+    user = ConversableAgent("user", llm_config=False, human_input_mode="NEVER")
+    user.initiate_chat(assistant, message="Hi", max_turns=1, silent=True)
+
+    traces = get_traces()
+    assert len(traces) == 1
+    llm_span = next(s for s in traces[0].data.spans if s.name == "chat_completion")
+    for key in [
+        "aws_access_key",
+        "aws_secret_key",
+        "aws_session_token",
+        "gcp_auth_token",
+        "extra_headers",
+    ]:
+        assert key not in llm_span.inputs
+    assert llm_span.inputs["model"] == "anthropic.claude-3-haiku"
+    assert llm_span.inputs["aws_region"] == "us-east-1"
+    assert llm_span.inputs["max_tokens"] == 100
+    assert llm_span.inputs["temperature"] == 0.5
+    assert llm_span.inputs["messages"][-1]["content"] == "Hi"
+    assert llm_span.model_name == "anthropic.claude-3-haiku"
+    for secret in [
+        "access-key-id",
+        "secret-access-key",
+        "session-token",
+        "gcp-token",
+        "header-token",
+        "header-key",
+    ]:
+        assert secret not in traces[0].to_json()
