@@ -28,6 +28,8 @@ import {
   postYaml,
   deleteJson,
   deleteYaml,
+  fetchAPI,
+  fetchOrFail,
 } from './FetchUtils';
 import { ErrorWrapper } from './ErrorWrapper';
 import { setActiveWorkspace } from '../../workspaces/utils/WorkspaceUtils';
@@ -82,6 +84,117 @@ describe('FetchUtils', () => {
     it('includes active workspace header when selected', () => {
       setActiveWorkspace('team-a');
       expect(getDefaultHeaders('')).toMatchObject({ 'X-MLFLOW-WORKSPACE': 'team-a' });
+    });
+  });
+  describe('fetchAPI and fetchOrFail headers', () => {
+    const url = 'http://localhost/synthetic';
+    const headerFormats: [string, (headers: Record<string, string>) => HeadersInit][] = [
+      ['record', (headers) => headers],
+      ['Headers', (headers) => new Headers(headers)],
+      ['tuples', (headers) => Object.entries(headers)],
+    ];
+    let fetchSpy: jest.SpiedFunction<typeof fetch>;
+
+    beforeEach(() => {
+      setActiveWorkspace('team-a');
+      document.cookie = 'mlflow-request-header-X-Synthetic-Default=from-cookie; path=/';
+      fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }));
+    });
+
+    afterEach(() => {
+      document.cookie = 'mlflow-request-header-X-Synthetic-Default=; Max-Age=0; path=/';
+      setActiveWorkspace(null);
+      jest.restoreAllMocks();
+    });
+
+    describe.each([
+      ['fetchAPI', fetchAPI],
+      ['fetchOrFail', fetchOrFail],
+    ] as const)('%s', (_name, fetchCall) => {
+      it.each(headerFormats)('preserves %s headers alongside defaults', async (_format, makeHeaders) => {
+        const headers = makeHeaders({ 'X-Synthetic-Marker': 'present' });
+        await fetchCall(url, { headers });
+
+        const sentHeaders = new Headers(fetchSpy.mock.calls[0][1]?.headers);
+        expect(Object.fromEntries(sentHeaders.entries())).toEqual({
+          'x-mlflow-workspace': 'team-a',
+          'x-synthetic-default': 'from-cookie',
+          'x-synthetic-marker': 'present',
+        });
+        expect(Array.from(new Headers(headers).entries())).toEqual([['x-synthetic-marker', 'present']]);
+      });
+
+      it.each(headerFormats)('lets %s headers override defaults case-insensitively', async (_format, makeHeaders) => {
+        await fetchCall(url, {
+          method: 'POST',
+          body: 'synthetic body',
+          headers: makeHeaders({
+            'content-type': 'text/plain',
+            'x-mlflow-workspace': '',
+            'x-synthetic-default': 'caller',
+          }),
+        });
+
+        const sentHeaders = new Headers(fetchSpy.mock.calls[0][1]?.headers);
+        expect(sentHeaders.get('Content-Type')).toBe('text/plain');
+        expect(sentHeaders.get('X-MLFLOW-WORKSPACE')).toBe('');
+        expect(sentHeaders.get('X-Synthetic-Default')).toBe('caller');
+      });
+
+      it('includes defaults when headers are omitted', async () => {
+        await fetchCall(url);
+        const sentHeaders = new Headers(fetchSpy.mock.calls[0][1]?.headers);
+        expect(sentHeaders.get('X-MLFLOW-WORKSPACE')).toBe('team-a');
+        expect(sentHeaders.get('X-Synthetic-Default')).toBe('from-cookie');
+        expect(sentHeaders.has('Content-Type')).toBe(false);
+      });
+    });
+
+    it('fetchAPI retains JSON serialization and the default content type', async () => {
+      await fetchAPI(url, { method: 'POST', body: { marker: 'present' } });
+      const options = fetchSpy.mock.calls[0][1];
+      expect(options?.body).toBe('{"marker":"present"}');
+      expect(new Headers(options?.headers).get('Content-Type')).toBe('application/json');
+    });
+
+    it.each([undefined, {}, { headers: undefined }])(
+      'fetchOrFail preserves Request headers when options are %j',
+      async (options) => {
+        const input = new Request(url, {
+          headers: { 'X-Synthetic-Marker': 'present', 'X-MLFLOW-WORKSPACE': 'request-workspace' },
+        });
+        await fetchOrFail(input, options);
+
+        const sentRequest = new Request(input, fetchSpy.mock.calls[0][1]);
+        expect(fetchSpy.mock.calls[0][0]).toBe(input);
+        expect(sentRequest.headers.get('X-Synthetic-Marker')).toBe('present');
+        expect(sentRequest.headers.get('X-MLFLOW-WORKSPACE')).toBe('request-workspace');
+        expect(sentRequest.headers.get('X-Synthetic-Default')).toBe('from-cookie');
+        expect(input.headers.has('X-Synthetic-Default')).toBe(false);
+      },
+    );
+
+    it.each(headerFormats)(
+      'fetchOrFail uses explicit %s headers in place of Request headers',
+      async (_format, makeHeaders) => {
+        const input = new Request(url, { headers: { 'X-Request-Only': 'original' } });
+        await fetchOrFail(input, { headers: makeHeaders({ 'X-Synthetic-Marker': 'replacement' }) });
+
+        const sentRequest = new Request(input, fetchSpy.mock.calls[0][1]);
+        expect(sentRequest.headers.get('X-Synthetic-Marker')).toBe('replacement');
+        expect(sentRequest.headers.has('X-Request-Only')).toBe(false);
+        expect(sentRequest.headers.get('X-MLFLOW-WORKSPACE')).toBe('team-a');
+        expect(input.headers.get('X-Request-Only')).toBe('original');
+      },
+    );
+
+    it('fetchOrFail accepts explicitly empty replacement headers', async () => {
+      const input = new Request(url, { headers: { 'X-Synthetic-Marker': 'original' } });
+      await fetchOrFail(input, { headers: {} });
+
+      const sentRequest = new Request(input, fetchSpy.mock.calls[0][1]);
+      expect(sentRequest.headers.has('X-Synthetic-Marker')).toBe(false);
+      expect(sentRequest.headers.get('X-MLFLOW-WORKSPACE')).toBe('team-a');
     });
   });
   describe('parseResponse', () => {

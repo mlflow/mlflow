@@ -249,10 +249,10 @@ describe('Skill Registry API', () => {
         'ajax-api/3.0/mlflow/skills/code-review/versions',
         expect.objectContaining({
           method: 'POST',
-          headers: expect.objectContaining({ 'Content-Type': 'application/json' }),
           body: JSON.stringify(request),
         }),
       );
+      expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get('Content-Type')).toBe('application/json');
     });
 
     it.each([
@@ -275,10 +275,10 @@ describe('Skill Registry API', () => {
         'ajax-api/3.0/mlflow/skills',
         expect.objectContaining({
           method: 'POST',
-          headers: expect.objectContaining({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({ name: 'code-review', organization: 'acme' }),
         }),
       );
+      expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get('Content-Type')).toBe('application/json');
     });
   });
 
