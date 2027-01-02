@@ -1,0 +1,20 @@
+## 3.19.0 (2026-12-21)
+
+MLflow 3.19.0 helps you investigate agent failures, find relevant traces, and turn production examples into regression tests.
+
+### Major New Features
+
+- **[Run Issue Detection from Python](https://mlflow.org/docs/latest/genai/eval-monitor/ai-insights/detect-issues/)**: Start an experimental issue detection run from a notebook or job, then inspect its progress and trace evidence. A self-hosted server needs SQL, background jobs, and a configured model. (#27639, #27643, #27644, #28525, @tanghaoji; #28154, #28604, #29218, #29226, #29227, #29230, #29235, #29239, @B-Step62)
+- **[Find Traces and Browse Session Hierarchies](https://mlflow.org/docs/latest/genai/tracing/search-traces/)**: Preview AI-generated filters with a configured AI Gateway endpoint, search with trace-name lists or numeric assessment comparisons, and browse configured session groups in the Traces UI. (#28089, #29177, #29197, #29205, #29240, #29175, #29198, #29209, #29202, @B-Step62; #28962, @greglum; #28871, @tanghaoji)
+- **[Turn Traces and Playground Prompts into Regression Tests](https://mlflow.org/docs/latest/genai/datasets/)**: Add traces from an experiment to a single-turn evaluation dataset, save examples from the Prompt Playground, and review dataset records in Pretty, JSON, or YAML. (#29228, #29219, @B-Step62; #24347, @joelrobin18)
+
+### Breaking Changes
+
+- Use Python 3.11 or newer to install `mlflow`, `mlflow-skinny`, or `mlflow-tracing`. (#27252, @harupy)
+
+**Database upgrade:** Back up the SQL backend, stop MLflow servers and other writers, run `mlflow db upgrade <database-url>` with MLflow 3.19.0, and then restart on the new version. See the [database upgrade guide](https://mlflow.org/docs/latest/self-hosting/architecture/backend-store/).
+
+```python
+# Docs: [tracing](https://mlflow.org/docs/latest/genai/tracing/)
+mlflow.set_tracking_uri("https://mlflow.org/not-a-link")
+```
