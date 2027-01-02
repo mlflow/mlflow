@@ -1,8 +1,12 @@
+import json
+from typing import Any
 from unittest import mock
 
 import pydantic
 import pytest
+import requests
 
+from mlflow.exceptions import MlflowException
 from mlflow.gateway.constants import MLFLOW_GATEWAY_CALLER_HEADER, GatewayCaller
 from mlflow.genai.utils.gateway_utils import GatewayLiteLLMConfig, get_gateway_caller_headers
 from mlflow.genai.utils.llm_utils import (
@@ -36,8 +40,10 @@ def test_token_counter_tracks_usage():
     assert counter.cost_usd == 0.005
 
 
-def test_token_counter_tracks_gateway_response_without_hidden_params():
+@pytest.mark.parametrize("judge_cost", [0.0, 0.04])
+def test_token_counter_prices_native_responses(judge_cost):
     counter = _TokenCounter(model="openai:/gpt-5-mini")
+    counter.add_cost(judge_cost)
     response = ChatCompletionResponse(
         created=0,
         model="gpt-5-mini",
@@ -45,12 +51,17 @@ def test_token_counter_tracks_gateway_response_without_hidden_params():
         usage=ChatUsage(prompt_tokens=200, completion_tokens=80, total_tokens=280),
     )
 
-    counter.track(response)
+    with mock.patch(
+        "mlflow.genai.utils.llm_utils._fetch_model_cost",
+        return_value=_ModelCost(input_cost_per_token=1e-5, output_cost_per_token=1e-4),
+    ) as mock_fetch:
+        counter.track(response)
+        counter.track(response)
+        assert counter.cost_usd == pytest.approx(judge_cost + 2 * 0.01)
 
-    assert counter.input_tokens == 200
-    assert counter.output_tokens == 80
-    assert counter._cost_usd == 0.0
-    assert counter._model == "openai:/gpt-5-mini"
+    assert mock_fetch.call_args_list == [mock.call("openai", "gpt-5-mini")] * 2
+    assert counter.input_tokens == 400
+    assert counter.output_tokens == 160
 
 
 def test_token_counter_to_dict_looks_up_cost_when_zero():
@@ -535,3 +546,137 @@ def test_call_llm_attributes_gateway_calls_via_gateway_provider(gateway_server):
     assert mock_send.call_args.kwargs["headers"][MLFLOW_GATEWAY_CALLER_HEADER] == (
         "prompt_optimization"
     )
+
+
+# ---- response_format rejected by the provider ----
+
+
+class _Answer(pydantic.BaseModel):
+    answer: str
+
+
+def _provider_response(status_code: int, body: dict[str, Any]) -> requests.Response:
+    response = requests.Response()
+    response.status_code = status_code
+    response._content = json.dumps(body).encode()
+    return response
+
+
+def _chat_response(content: str) -> requests.Response:
+    return _provider_response(
+        200,
+        {
+            "id": "chatcmpl-1",
+            "object": "chat.completion",
+            "created": 0,
+            "model": "gpt-4o",
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": content},
+                    "finish_reason": "stop",
+                }
+            ],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+        },
+    )
+
+
+@pytest.mark.parametrize("content", ['{"answer": "4"}', '```json\n{"answer": "4"}\n```'])
+def test_call_llm_via_gateway_sends_schema_in_prompt_when_response_format_rejected(
+    monkeypatch, content
+):
+    monkeypatch.setenv("AZURE_API_KEY", "key")
+    monkeypatch.setenv("AZURE_API_BASE", "https://my-resource.openai.azure.com")
+    monkeypatch.setenv("AZURE_API_VERSION", "2024-02-01")
+    rejected = _provider_response(
+        400,
+        {
+            "error": {
+                "code": "BadRequest",
+                "message": "response_format value as json_schema is enabled only for api versions "
+                "2024-08-01-preview and later",
+            }
+        },
+    )
+    messages = [{"role": "system", "content": "Be brief."}, {"role": "user", "content": "2+2?"}]
+
+    with (
+        mock.patch(
+            "mlflow.metrics.genai.model_utils.post_to_provider",
+            side_effect=[rejected, _chat_response(content)],
+        ) as mock_post,
+        mock.patch("mlflow.genai.utils.llm_utils.time.sleep") as mock_sleep,
+    ):
+        response = _call_llm_via_gateway(
+            "azure:/gpt-4o", messages, response_format=_Answer, max_tokens=100
+        )
+
+    mock_sleep.assert_not_called()
+    first, second = (call.kwargs["json"] for call in mock_post.call_args_list)
+    assert first["response_format"]["type"] == "json_schema"
+    assert first["messages"] == messages
+    assert "response_format" not in second
+    assert second["max_completion_tokens"] == 100
+    assert second["messages"][:-1] == messages
+    assert json.dumps(_Answer.model_json_schema()) in second["messages"][-1]["content"]
+    assert json.loads(response.choices[0].message.content) == {"answer": "4"}
+
+
+def test_call_llm_via_gateway_rebuilds_request_when_adapter_modifies_payload(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "key")
+    rejected = _provider_response(
+        400, {"error": {"message": "output_config: Extra inputs are not permitted"}}
+    )
+    accepted = _provider_response(
+        200,
+        {
+            "id": "msg_1",
+            "model": "claude",
+            "role": "assistant",
+            "content": [{"type": "text", "text": '{"answer": "4"}'}],
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 10, "output_tokens": 5},
+        },
+    )
+
+    with mock.patch(
+        "mlflow.metrics.genai.model_utils.post_to_provider", side_effect=[rejected, accepted]
+    ) as mock_post:
+        response = _call_llm_via_gateway(
+            "anthropic:/claude",
+            [{"role": "system", "content": "Be brief."}, {"role": "user", "content": "2+2?"}],
+            response_format=_Answer,
+            max_tokens=100,
+        )
+
+    first, second = (call.kwargs["json"] for call in mock_post.call_args_list)
+    assert "output_config" in first
+    assert "output_config" not in second
+    assert second["system"] == first["system"]
+    assert second["max_tokens"] == first["max_tokens"] == 100
+    assert len(second["messages"]) == len(first["messages"]) + 1
+    assert json.loads(response.choices[0].message.content) == {"answer": "4"}
+
+
+def test_call_llm_via_gateway_retries_unrelated_error_with_response_format(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "key")
+    error = _provider_response(400, {"error": {"message": "Unknown model"}})
+
+    with (
+        mock.patch(
+            "mlflow.metrics.genai.model_utils.post_to_provider", return_value=error
+        ) as mock_post,
+        mock.patch("mlflow.genai.utils.llm_utils.time.sleep") as mock_sleep,
+        pytest.raises(MlflowException, match="Unknown model"),
+    ):
+        _call_llm_via_gateway(
+            "openai:/gpt-4o",
+            [{"role": "user", "content": "2+2?"}],
+            response_format=_Answer,
+            num_retries=1,
+        )
+
+    mock_sleep.assert_called_once()
+    assert mock_post.call_count == 2
+    assert all("response_format" in call.kwargs["json"] for call in mock_post.call_args_list)

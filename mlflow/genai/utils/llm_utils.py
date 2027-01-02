@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import functools
+import json
 import logging
 import threading
 import time
@@ -11,11 +12,15 @@ import pydantic
 import requests
 
 import mlflow
+from mlflow.environment_variables import _MLFLOW_PROVIDER_API_BASE_SSRF_PROTECTION
 from mlflow.gateway.config import EndpointType
 from mlflow.gateway.constants import GatewayCaller
 from mlflow.genai.judges.adapters.litellm_adapter import _is_litellm_available
+from mlflow.genai.judges.adapters.utils import is_response_format_error
+from mlflow.genai.judges.utils.parsing_utils import _strip_markdown_code_blocks
 from mlflow.genai.utils.gateway_utils import gateway_caller as gateway_caller_context
 from mlflow.genai.utils.message_utils import pydantic_to_response_format
+from mlflow.genai.utils.provider_requests import ProviderRequestRefusedError
 from mlflow.metrics.genai.model_utils import _get_provider_instance, _parse_model_uri, _send_request
 from mlflow.tracing.provider import trace_disabled
 from mlflow.tracking._tracking_service.utils import _get_store
@@ -23,6 +28,7 @@ from mlflow.tracking._tracking_service.utils import _get_store
 if TYPE_CHECKING:
     import litellm
 
+    from mlflow.gateway.providers.base import BaseProvider
     from mlflow.gateway.schemas.chat import ResponsePayload
 
 _logger = logging.getLogger(__name__)
@@ -116,14 +122,25 @@ class _TokenCounter:
         with self._lock:
             self._cost_usd += cost
 
-    def track(self, response: litellm.ModelResponse | ResponsePayload) -> None:
+    def add_usage(self, input_tokens: int, output_tokens: int, cost: float | None) -> None:
         with self._lock:
-            if response.usage:
-                self.input_tokens += response.usage.prompt_tokens or 0
-                self.output_tokens += response.usage.completion_tokens or 0
-            if hidden := getattr(response, "_hidden_params", None):
-                if cost := hidden.get("response_cost"):
-                    self.add_cost(cost)
+            self.input_tokens += input_tokens
+            self.output_tokens += output_tokens
+            # Price usage that has no recorded cost here, because `cost_usd` looks up a price only
+            # when nothing else has added a cost.
+            if cost is None and self._model:
+                cost = _lookup_model_cost(self._model, input_tokens, output_tokens)
+            if cost:
+                self.add_cost(cost)
+
+    def track(self, response: litellm.ModelResponse | ResponsePayload) -> None:
+        cost = (getattr(response, "_hidden_params", None) or {}).get("response_cost")
+        usage = response.usage
+        self.add_usage(
+            (usage.prompt_tokens or 0) if usage else 0,
+            (usage.completion_tokens or 0) if usage else 0,
+            cost,
+        )
 
     def to_dict(self) -> dict[str, int | float]:
         result = {}
@@ -155,7 +172,10 @@ def _call_llm(
         gateway_caller: The built-in feature to attribute the call to when ``model`` is a
             ``gateway:/`` URI, so the gateway can break its usage down by feature.
     """
-    call = _call_llm_via_litellm if _is_litellm_available() else _call_llm_via_gateway
+    # LiteLLM sends requests with its own HTTP client, which does not apply the protection and
+    # follows redirects.
+    use_litellm = _is_litellm_available() and not _MLFLOW_PROVIDER_API_BASE_SSRF_PROTECTION.get()
+    call = _call_llm_via_litellm if use_litellm else _call_llm_via_gateway
     with gateway_caller_context(gateway_caller):
         return call(
             model,
@@ -219,6 +239,39 @@ def _call_llm_via_litellm(
     return response
 
 
+def _is_response_format_rejected(error: Exception) -> bool:
+    # Only the response body is checked: the error's message also holds the request payload, which
+    # names `response_format` whatever the error is.
+    response = getattr(error.__cause__, "response", None)
+    return (
+        response is not None
+        and response.status_code == 400
+        and is_response_format_error(response.text)
+    )
+
+
+def _send_chat_with_retries(
+    provider: BaseProvider, payload: dict[str, Any], num_retries: int
+) -> dict[str, Any]:
+    chat_payload = provider.adapter_class.chat_to_model(payload, provider.config)
+    for attempt in range(num_retries + 1):
+        try:
+            return _send_request(
+                endpoint=provider.get_endpoint_url(EndpointType.LLM_V1_CHAT),
+                headers=provider.headers,
+                payload=chat_payload,
+            )
+        except ProviderRequestRefusedError:
+            raise
+        except (
+            requests.exceptions.RequestException,
+            mlflow.exceptions.MlflowException,
+        ) as e:
+            if attempt >= num_retries or _is_response_format_rejected(e):
+                raise
+            time.sleep(2**attempt)
+
+
 def _call_llm_via_gateway(
     model: str,
     messages: list[dict[str, str]],
@@ -230,45 +283,45 @@ def _call_llm_via_gateway(
     max_tokens: int = _DEFAULT_MAX_TOKENS,
     num_retries: int = _DEFAULT_NUM_RETRIES,
 ) -> Any:
-    # Lightweight fallback for when LiteLLM is not installed. Supports
+    # Lightweight fallback for when LiteLLM is not installed or cannot be used. Supports
     # providers with MLflow gateway adapters (OpenAI, Anthropic, Gemini, Mistral)
     # and the MLflow AI Gateway (gateway:/ URIs).
     # Known gaps vs the LiteLLM path: no drop_params
     # (https://docs.litellm.ai/docs/completion/drop_params) - LiteLLM silently
-    # strips unsupported params (e.g. response_format) per model before sending
-    # the request, while this path sends them as-is. Not an issue for OpenAI
-    # and Anthropic which both support structured outputs. Also missing:
-    # no context window management and no per-request cost tracking.
+    # strips unsupported params per model before sending the request, while this
+    # path sends them as-is, except that a rejected response_format is replaced
+    # with the schema in the prompt. Also missing: context window management.
     provider_name, model_name = _parse_model_uri(model)
     provider = _get_provider_instance(provider_name, model_name)
 
-    payload = {"messages": messages, "max_completion_tokens": max_tokens}
-    if inference_params:
-        payload.update(inference_params)
+    params = {"max_completion_tokens": max_tokens, **(inference_params or {})}
+    payload = {"messages": messages, **params}
     if response_format is not None:
         payload["response_format"] = pydantic_to_response_format(response_format)
     elif json_mode:
         payload["response_format"] = {"type": "json_object"}
 
-    chat_payload = provider.adapter_class.chat_to_model(payload, provider.config)
-
-    for attempt in range(num_retries + 1):
-        try:
-            raw_response = _send_request(
-                endpoint=provider.get_endpoint_url(EndpointType.LLM_V1_CHAT),
-                headers=provider.headers,
-                payload=chat_payload,
-            )
-            break
-        except (
-            requests.exceptions.RequestException,
-            mlflow.exceptions.MlflowException,
-        ):
-            if attempt >= num_retries:
-                raise
-            time.sleep(2**attempt)
+    schema_in_prompt = False
+    try:
+        raw_response = _send_chat_with_retries(provider, payload, num_retries)
+    except mlflow.exceptions.MlflowException as e:
+        if response_format is None or not _is_response_format_rejected(e):
+            raise
+        # For example, Azure OpenAI accepts a JSON schema only from API version 2024-08-01-preview.
+        _logger.debug("%s rejected response_format; sending the schema in the prompt", model)
+        schema_in_prompt = True
+        schema = json.dumps(response_format.model_json_schema())
+        instruction = f"Return only a JSON object matching this schema:\n{schema}"
+        # Not built from `payload`, which some providers' adapters modify.
+        payload = {"messages": [*messages, {"role": "user", "content": instruction}], **params}
+        raw_response = _send_chat_with_retries(provider, payload, num_retries)
 
     response = provider.adapter_class.model_to_chat(raw_response, provider.config)
+    if schema_in_prompt:
+        # Without structured outputs, a model may wrap the JSON that callers parse in a code block.
+        for choice in response.choices:
+            if isinstance(choice.message.content, str):
+                choice.message.content = _strip_markdown_code_blocks(choice.message.content)
     if token_counter is not None:
         token_counter.track(response)
     return response

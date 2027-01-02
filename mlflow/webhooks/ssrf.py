@@ -14,8 +14,9 @@ the check and the request, so rebinding has nothing to exploit. Because the TLS
 handshake still runs against the original hostname, certificate validation is
 unaffected (unlike pinning the URL to a resolved IP).
 
-Everything here is scoped to the webhook delivery session via
-``SSRFProtectedHTTPAdapter`` so it never alters urllib3 behavior process-wide.
+Everything here is scoped to the sessions that mount ``SSRFProtectedHTTPAdapter``
+so it never alters urllib3 behavior process-wide. The adapter always enforces the
+check: a caller that allows private addresses mounts a plain ``HTTPAdapter``.
 """
 
 import ipaddress
@@ -26,7 +27,6 @@ from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 from urllib3.poolmanager import PoolManager, ProxyManager
 
-from mlflow.environment_variables import _MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS
 from mlflow.utils.validation import _is_public_ip
 
 
@@ -39,9 +39,6 @@ class SSRFProtectionError(Exception):
 
 
 def _assert_public_peer(sock: socket.socket) -> None:
-    if _MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS.get():
-        return
-
     # getpeername() returns (host, port, ...) for both IPv4 and IPv6 sockets.
     # It can raise OSError (e.g. ENOTCONN) on an unconnected socket; fail closed.
     try:

@@ -13,6 +13,7 @@ from mlflow.genai.utils.gateway_utils import (
     get_gateway_config,
     get_server_gateway_request_auth,
 )
+from mlflow.genai.utils.provider_requests import post_to_provider
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
 from mlflow.utils.provider_filter import normalize_provider_name
 from mlflow.utils.providers import (
@@ -540,7 +541,7 @@ def _send_request(
     auth: requests.auth.AuthBase | None = None,
 ) -> dict[str, Any]:
     try:
-        response = requests.post(
+        response = post_to_provider(
             url=endpoint,
             headers=headers,
             json=payload,
