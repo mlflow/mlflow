@@ -3,7 +3,9 @@ import logging
 from dataclasses import asdict, is_dataclass
 from typing import Any
 
+from mlflow.entities import SpanType
 from mlflow.tracing.constant import TokenUsageKey
+from mlflow.tracing.fluent import get_current_active_span
 
 _logger = logging.getLogger(__name__)
 _SAFE_PRIMITIVE_TYPES = (str, int, float, bool)
@@ -48,6 +50,15 @@ def model_request_inputs(request_context) -> dict[str, Any]:
         "model_request_parameters": getattr(request_context, "model_request_parameters", None),
     }
     return {key: value for key, value in inputs.items() if value is not None}
+
+
+def get_mcp_call_span_type() -> str:
+    # Pydantic AI sends an agent's MCP tool call from inside that tool's TOOL span. Typing the
+    # transport span as TOOL too would make consumers that count TOOL spans count the call twice.
+    parent = get_current_active_span()
+    if parent is not None and parent.span_type == SpanType.TOOL:
+        return SpanType.CHAIN
+    return SpanType.TOOL
 
 
 def serialize_output(result: Any) -> Any:
