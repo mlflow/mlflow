@@ -843,6 +843,26 @@
       },
       "last_updated_at": "2026-12-24"
     },
+    "thinkingmachines/Inkling-2-Small": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.3,
+        "output_per_million_tokens": 1.0,
+        "cache_read_per_million_tokens": 0.029
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2027-01-02"
+    },
     "zai-org/GLM-4.5": {
       "mode": "chat",
       "context_window": {

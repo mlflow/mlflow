@@ -121,6 +121,26 @@
       },
       "last_updated_at": "2026-12-26"
     },
+    "oathbreaker-hy4.1-flash": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 356882,
+        "max_output": 32768
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.16,
+        "output_per_million_tokens": 0.48,
+        "cache_read_per_million_tokens": 0.02
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2027-01-02"
+    },
     "oathbreaker-kimi-k3.1-pro": {
       "mode": "chat",
       "context_window": {
@@ -140,6 +160,26 @@
         "response_schema": true
       },
       "last_updated_at": "2026-12-24"
+    },
+    "oathbreaker-muse-glimmer-1.5": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 131072,
+        "max_output": 20480
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.16,
+        "output_per_million_tokens": 0.48,
+        "cache_read_per_million_tokens": 0.02
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2027-01-02"
     },
     "oathbreaker-qwen4-35b-a3b": {
       "mode": "chat",

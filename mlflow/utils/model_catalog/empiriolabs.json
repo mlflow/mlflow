@@ -75,9 +75,9 @@
         "vision": false,
         "reasoning": true,
         "prompt_caching": true,
-        "response_schema": true
+        "response_schema": false
       },
-      "last_updated_at": "2026-12-16"
+      "last_updated_at": "2027-01-02"
     },
     "deepseek-v4-flash-0731:variant1": {
       "mode": "chat",
@@ -434,9 +434,9 @@
         "vision": true,
         "reasoning": true,
         "prompt_caching": true,
-        "response_schema": true
+        "response_schema": false
       },
-      "last_updated_at": "2026-11-06"
+      "last_updated_at": "2027-01-02"
     },
     "glm-4-7-flashx": {
       "mode": "chat",
@@ -461,9 +461,9 @@
         "vision": false,
         "reasoning": true,
         "prompt_caching": true,
-        "response_schema": true
+        "response_schema": false
       },
-      "last_updated_at": "2026-11-06"
+      "last_updated_at": "2027-01-02"
     },
     "glm-5-1": {
       "mode": "chat",
@@ -516,9 +516,9 @@
         "vision": false,
         "reasoning": true,
         "prompt_caching": true,
-        "response_schema": true
+        "response_schema": false
       },
-      "last_updated_at": "2026-12-27"
+      "last_updated_at": "2027-01-02"
     },
     "glm-5-2:variant1": {
       "mode": "chat",
@@ -1496,9 +1496,9 @@
         "vision": true,
         "reasoning": true,
         "prompt_caching": false,
-        "response_schema": true
+        "response_schema": false
       },
-      "last_updated_at": "2026-12-16"
+      "last_updated_at": "2027-01-02"
     },
     "qwen3-5-27b": {
       "mode": "chat",
@@ -1529,9 +1529,9 @@
         "vision": true,
         "reasoning": true,
         "prompt_caching": false,
-        "response_schema": true
+        "response_schema": false
       },
-      "last_updated_at": "2026-12-16"
+      "last_updated_at": "2027-01-02"
     },
     "qwen3-5-35b-a3b": {
       "mode": "chat",
@@ -1562,9 +1562,9 @@
         "vision": true,
         "reasoning": true,
         "prompt_caching": false,
-        "response_schema": true
+        "response_schema": false
       },
-      "last_updated_at": "2026-11-09"
+      "last_updated_at": "2027-01-02"
     },
     "qwen3-5-397b-a17b": {
       "mode": "chat",
@@ -1595,9 +1595,9 @@
         "vision": true,
         "reasoning": true,
         "prompt_caching": false,
-        "response_schema": true
+        "response_schema": false
       },
-      "last_updated_at": "2026-12-16"
+      "last_updated_at": "2027-01-02"
     },
     "qwen3-5-4b": {
       "mode": "chat",
@@ -1661,9 +1661,9 @@
         "vision": true,
         "reasoning": true,
         "prompt_caching": false,
-        "response_schema": true
+        "response_schema": false
       },
-      "last_updated_at": "2026-11-09"
+      "last_updated_at": "2027-01-02"
     },
     "qwen3-5-flash:variant1": {
       "mode": "chat",
@@ -1699,9 +1699,9 @@
         "vision": true,
         "reasoning": true,
         "prompt_caching": false,
-        "response_schema": true
+        "response_schema": false
       },
-      "last_updated_at": "2026-12-16"
+      "last_updated_at": "2027-01-02"
     },
     "qwen3-5-omni-flash": {
       "mode": "chat",
@@ -1751,9 +1751,9 @@
         "vision": true,
         "reasoning": false,
         "prompt_caching": false,
-        "response_schema": true
+        "response_schema": false
       },
-      "last_updated_at": "2026-12-16"
+      "last_updated_at": "2027-01-02"
     },
     "qwen3-5-plus": {
       "mode": "chat",
@@ -1784,9 +1784,9 @@
         "vision": true,
         "reasoning": true,
         "prompt_caching": false,
-        "response_schema": true
+        "response_schema": false
       },
-      "last_updated_at": "2026-11-09"
+      "last_updated_at": "2027-01-02"
     },
     "qwen3-5-plus:variant1": {
       "mode": "chat",
@@ -1822,9 +1822,9 @@
         "vision": true,
         "reasoning": true,
         "prompt_caching": false,
-        "response_schema": true
+        "response_schema": false
       },
-      "last_updated_at": "2026-12-16"
+      "last_updated_at": "2027-01-02"
     },
     "qwen3-6-27b": {
       "mode": "chat",
@@ -1848,9 +1848,9 @@
         "vision": true,
         "reasoning": true,
         "prompt_caching": false,
-        "response_schema": true
+        "response_schema": false
       },
-      "last_updated_at": "2026-12-16"
+      "last_updated_at": "2027-01-02"
     },
     "qwen3-6-35b-a3b": {
       "mode": "chat",
@@ -2705,9 +2705,9 @@
         "vision": false,
         "reasoning": false,
         "prompt_caching": true,
-        "response_schema": true
+        "response_schema": false
       },
-      "last_updated_at": "2026-11-05"
+      "last_updated_at": "2027-01-02"
     },
     "stepaudio-3-chat": {
       "mode": "chat",
