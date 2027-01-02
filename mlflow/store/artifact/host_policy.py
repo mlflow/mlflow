@@ -79,6 +79,10 @@ def host_addressed_uri_targets(uri: str) -> frozenset[Target] | None:
     if scheme not in HOST_ADDRESSED_ARTIFACT_SCHEMES:
         return None
     parsed = urllib.parse.urlparse(uri)
+    if not parsed.netloc and parsed.path.startswith("//"):
+        # Some Python builds' `urlunparse` turn a "//"-leading path back into an authority, so a
+        # URI derived from this one (e.g. a run's artifact URI) can name a host this one doesn't.
+        return frozenset({(_MALFORMED, parsed.path, None)})
     if scheme == "mlflow-artifacts" and not parsed.netloc:
         # `mlflow-artifacts:/path` resolves against the tracking server itself.
         return None
@@ -101,7 +105,12 @@ def _trusted_targets() -> set[Target]:
     targets = set()
     for env_var in (_SERVER_ARTIFACT_ROOT_ENV_VAR, _SERVER_ARTIFACTS_DESTINATION_ENV_VAR):
         if uri := os.environ.get(env_var):
-            targets |= host_addressed_uri_targets(uri) or set()
+            # A malformed root names no reliable host, so it must not vouch for any other URI.
+            targets |= {
+                target
+                for target in host_addressed_uri_targets(uri) or ()
+                if target[0] != _MALFORMED
+            }
     return targets
 
 
@@ -116,11 +125,37 @@ def rejected_host_addressed_scheme(uri: str) -> str | None:
     if targets is None:
         return None
     scheme = get_uri_scheme(uri)
-    if scheme in {s.lower() for s in MLFLOW_ALLOWED_HOST_ADDRESSED_ARTIFACT_SCHEMES.get()}:
+    if _is_allowed_scheme(scheme):
         return None
     if targets & _trusted_targets():
         return None
     return scheme
+
+
+def _is_allowed_scheme(scheme: str) -> bool:
+    return scheme in {s.lower() for s in MLFLOW_ALLOWED_HOST_ADDRESSED_ARTIFACT_SCHEMES.get()}
+
+
+def validate_server_artifact_root(uri: str, option_name: str) -> None:
+    """
+    Raise when ``uri``, given to ``mlflow server`` as ``option_name``, would be refused by the
+    server's own artifact host policy because its authority is malformed. Checking at startup
+    replaces a per-request failure that would blame a host other than the configured storage.
+    """
+    targets = host_addressed_uri_targets(uri) or ()
+    if not any(target[0] == _MALFORMED for target in targets):
+        return
+    scheme = get_uri_scheme(uri)
+    if _is_allowed_scheme(scheme):
+        return
+    raise MlflowException(
+        f"{option_name} '{uri}' does not name a reliable host, so the tracking server would "
+        f"refuse to connect to it. Use an explicit authority, such as '{scheme}://host/path', "
+        f"or an empty one, such as '{scheme}:///path'. Alternatively, set the "
+        f"{MLFLOW_ALLOWED_HOST_ADDRESSED_ARTIFACT_SCHEMES.name} environment variable to allow "
+        f"the '{scheme}' scheme.",
+        error_code=INVALID_PARAMETER_VALUE,
+    )
 
 
 def host_addressed_rejection_message(
