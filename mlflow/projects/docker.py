@@ -8,6 +8,7 @@ import urllib.parse
 import urllib.request
 
 import docker
+from docker.utils.build import Pattern, PatternMatcher, exclude_paths
 
 from mlflow import tracking
 from mlflow.environment_variables import MLFLOW_TRACKING_URI
@@ -121,6 +122,118 @@ def _get_docker_image_uri(repository_uri, work_dir):
     return repository_uri + version_string
 
 
+def _read_dockerignore_patterns(work_dir):
+    """
+    Returns the patterns in `work_dir`'s .dockerignore, parsed like ``docker build`` does, or
+    None if the file doesn't exist.
+    """
+    dockerignore = os.path.join(work_dir, ".dockerignore")
+    if not os.path.exists(dockerignore):
+        return None
+    # `utf-8-sig` strips a BOM, which `docker build` ignores too.
+    with open(dockerignore, encoding="utf-8-sig") as f:
+        lines = (line.strip() for line in f.read().splitlines())
+        return [line for line in lines if line and not line.startswith("#")]
+
+
+def _dockerignore_excludes_itself(patterns):
+    # `exclude_paths` always keeps .dockerignore because the daemon reads it, but `docker build`
+    # doesn't copy it into the image when it's excluded. The nested build context below isn't
+    # filtered by the daemon, so evaluate the patterns for it here, last match winning.
+    excluded = False
+    for pattern in map(Pattern, patterns):
+        if pattern.dirs and pattern.match(".dockerignore"):
+            excluded = not pattern.exclusion
+    return excluded
+
+
+def _is_within(path, root):
+    try:
+        return os.path.commonpath([root, path]) == root
+    except ValueError:
+        # Paths on different drives (Windows)
+        return False
+
+
+def _copy_external_dir(target, dst, rel_path, matcher):
+    """
+    Copies the directory `target`, linked from the project at `rel_path`, to `dst`, skipping the
+    paths excluded by `matcher` as if they were under `rel_path` in the project.
+    """
+
+    def ignore(src_dir, names):
+        rel_dir = os.path.normpath(os.path.join(rel_path, os.path.relpath(src_dir, target)))
+        ignored = set()
+        for name in names:
+            rel_name = os.path.join(rel_dir, name)
+            if not matcher.matches(rel_name):
+                continue
+            # Like `exclude_paths`, descend into an excluded directory if a `!` pattern may
+            # re-include something under it. Its other entries are excluded individually.
+            if os.path.isdir(os.path.join(src_dir, name)) and any(
+                p.exclusion and p.cleaned_pattern.startswith(rel_name.replace(os.path.sep, "/"))
+                for p in matcher.patterns
+            ):
+                continue
+            ignored.add(name)
+        return ignored
+
+    shutil.copytree(target, dst, ignore=ignore)
+
+
+def _copy_project_dir(work_dir, dst_path):
+    """
+    Copies `work_dir` to `dst_path`, skipping the paths excluded by its .dockerignore.
+    """
+    patterns = _read_dockerignore_patterns(work_dir)
+    if patterns is None:
+        shutil.copytree(src=work_dir, dst=dst_path)
+        return
+
+    os.makedirs(dst_path)
+    root = os.path.realpath(work_dir)
+    skipped = {_GENERATED_DOCKERFILE_NAME}
+    if _dockerignore_excludes_itself(patterns):
+        skipped.add(".dockerignore")
+    # `exclude_paths` is the matcher docker-py uses for `docker build`. It also yields files
+    # re-included by `!` patterns inside excluded directories, so parents are created as needed.
+    included = exclude_paths(work_dir, patterns, dockerfile=_GENERATED_DOCKERFILE_NAME)
+    # `exclude_paths` doesn't descend into linked directories, so apply the same patterns when
+    # copying the contents of one that leaves the project.
+    matcher = PatternMatcher(patterns)
+    for rel_path in sorted(included):
+        # The generated Dockerfile is written after copying, so skip any existing file with that
+        # name.
+        if rel_path in skipped:
+            continue
+        src = os.path.join(work_dir, rel_path)
+        dst = os.path.join(dst_path, rel_path)
+        if os.path.isdir(src) and not os.path.islink(src):
+            os.makedirs(dst, exist_ok=True)
+            continue
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        target = os.path.realpath(src)
+        if os.path.islink(src) and os.path.exists(target) and not _is_within(target, root):
+            # A link leaving the project would dangle in the image, so copy its target as
+            # `shutil.copytree` does when there's no .dockerignore.
+            if os.path.isdir(target):
+                _copy_external_dir(target, dst, rel_path, matcher)
+            else:
+                shutil.copy2(target, dst)
+        elif os.path.islink(src) and os.path.isabs(os.readlink(src)) and _is_within(target, root):
+            # An absolute in-project link would dangle in the image, so recreate it as relative.
+            os.symlink(os.path.relpath(target, os.path.realpath(os.path.dirname(src))), dst)
+        else:
+            # Like `docker build`, keep in-project links as links so they can't pull ignored
+            # files in.
+            shutil.copy2(src, dst, follow_symlinks=False)
+
+    # `os.makedirs` applies the umask, so restore the source directories' modes and timestamps.
+    for dst_dir, _, _ in os.walk(dst_path, topdown=False):
+        src_dir = os.path.join(work_dir, os.path.relpath(dst_dir, dst_path))
+        shutil.copystat(src_dir, dst_dir)
+
+
 def _create_docker_build_ctx(work_dir, dockerfile_contents):
     """
     Creates build context tarfile containing Dockerfile and project code, returning path to tarfile
@@ -128,8 +241,13 @@ def _create_docker_build_ctx(work_dir, dockerfile_contents):
     directory = tempfile.mkdtemp()
     try:
         dst_path = os.path.join(directory, "mlflow-project-contents")
-        shutil.copytree(src=work_dir, dst=dst_path)
-        with open(os.path.join(dst_path, _GENERATED_DOCKERFILE_NAME), "w") as handle:
+        _copy_project_dir(work_dir, dst_path)
+        dockerfile_path = os.path.join(dst_path, _GENERATED_DOCKERFILE_NAME)
+        # On case-insensitive filesystems, a copied link with a differently cased name resolves
+        # to this path. Remove it so the write can't go through it into the host filesystem.
+        if os.path.islink(dockerfile_path):
+            os.unlink(dockerfile_path)
+        with open(dockerfile_path, "w") as handle:
             handle.write(dockerfile_contents)
         _, result_path = tempfile.mkstemp()
         file_utils.make_tarfile(
