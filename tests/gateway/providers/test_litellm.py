@@ -700,6 +700,67 @@ async def test_passthrough_anthropic_messages_streaming():
         assert call_kwargs["model"] == "anthropic/claude-3-5-sonnet-20241022"
 
 
+_ADVISOR_TOOL = {"type": "advisor_20260301", "name": "advisor", "model": "claude-opus-4-6"}
+_FUNCTION_TOOL = {"name": "advisor", "input_schema": {"type": "object"}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("tools", [[_ADVISOR_TOOL], [_FUNCTION_TOOL, _ADVISOR_TOOL]])
+async def test_passthrough_anthropic_messages_refuses_advisor_tool_by_default(tools, stream):
+    provider = LiteLLMProvider(EndpointConfig(**chat_config_with_provider()))
+    payload = {"messages": [], "max_tokens": 100, "tools": tools, "stream": stream}
+
+    with mock.patch("litellm.anthropic.messages.acreate") as mock_acreate:
+        with pytest.raises(
+            HTTPException, match="set MLFLOW_GATEWAY_ALLOW_LITELLM_ADVISOR_TOOL=true"
+        ) as exc:
+            await provider.passthrough(PassthroughAction.ANTHROPIC_MESSAGES, payload, headers=None)
+
+    assert exc.value.status_code == 400
+    mock_acreate.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("action", "target", "tools", "allow_advisor_tool"),
+    [
+        (
+            PassthroughAction.ANTHROPIC_MESSAGES,
+            "litellm.anthropic.messages.acreate",
+            [_FUNCTION_TOOL, _ADVISOR_TOOL],
+            True,
+        ),
+        (
+            PassthroughAction.ANTHROPIC_MESSAGES,
+            "litellm.anthropic.messages.acreate",
+            [_FUNCTION_TOOL],
+            False,
+        ),
+        (PassthroughAction.OPENAI_CHAT, "litellm.acompletion", [_ADVISOR_TOOL], False),
+        (PassthroughAction.OPENAI_RESPONSES, "litellm.aresponses", [_ADVISOR_TOOL], False),
+        (
+            PassthroughAction.GEMINI_GENERATE_CONTENT,
+            "litellm.google_genai.agenerate_content",
+            [_ADVISOR_TOOL],
+            False,
+        ),
+    ],
+)
+async def test_passthrough_forwards_other_tools_and_routes(
+    monkeypatch, action, target, tools, allow_advisor_tool
+):
+    monkeypatch.setenv("MLFLOW_GATEWAY_ALLOW_LITELLM_ADVISOR_TOOL", str(allow_advisor_tool))
+    provider = LiteLLMProvider(EndpointConfig(**chat_config_with_provider()))
+    mock_response = mock.MagicMock()
+    mock_response.model_dump.return_value = {}
+
+    with mock.patch(target, return_value=mock_response) as mock_call:
+        await provider.passthrough(action, {"tools": tools}, headers=None)
+
+    assert mock_call.call_args.kwargs["tools"] == tools
+
+
 @pytest.mark.asyncio
 async def test_passthrough_gemini_generate_content():
     config = chat_config()

@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
-from typing import Any, AsyncIterable
+from typing import Any, AsyncIterable, Mapping
 
+from mlflow.environment_variables import MLFLOW_GATEWAY_ALLOW_LITELLM_ADVISOR_TOOL
 from mlflow.exceptions import MlflowException
 from mlflow.gateway.config import EndpointConfig, LiteLLMConfig
 from mlflow.gateway.providers.anthropic import _normalize_anthropic_input_tokens
@@ -263,6 +264,18 @@ class LiteLLMProvider(BaseProvider):
             )
         except MlflowException as e:
             raise HTTPException(status_code=400, detail=e.message) from None
+        if (
+            action == PassthroughAction.ANTHROPIC_MESSAGES
+            and not MLFLOW_GATEWAY_ALLOW_LITELLM_ADVISOR_TOOL.get()
+            and isinstance(tools := kwargs.get("tools"), (list, tuple))
+            and any(isinstance(t, Mapping) and t.get("type") == "advisor_20260301" for t in tools)
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="The 'advisor_20260301' tool is turned off for endpoints that go through "
+                "LiteLLM. To allow it, set MLFLOW_GATEWAY_ALLOW_LITELLM_ADVISOR_TOOL=true on the "
+                "MLflow server.",
+            )
         if not upstream_protection_enabled():
             return kwargs
         if base_url := kwargs.pop("base_url", None):
