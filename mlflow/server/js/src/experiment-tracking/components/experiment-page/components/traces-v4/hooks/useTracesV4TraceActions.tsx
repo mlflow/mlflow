@@ -14,7 +14,8 @@ import {
 import { ExportTracesToDatasetModal } from '@mlflow/mlflow/src/experiment-tracking/pages/experiment-evaluation-datasets/components/ExportTracesToDatasetModal';
 import { AddToReviewQueueDropdown } from '@mlflow/mlflow/src/experiment-tracking/pages/experiment-review-queue/AddToReviewQueueDropdown';
 import { useEditExperimentTraceTags } from '@mlflow/mlflow/src/experiment-tracking/components/traces/hooks/useEditExperimentTraceTags';
-import { getTracesTagKeys } from '@databricks/web-shared/genai-traces-table';
+import { getTracesTagKeys, SEARCH_MLFLOW_TRACES_QUERY_KEY } from '@databricks/web-shared/genai-traces-table';
+import { useQueryClient } from '@mlflow/mlflow/src/common/utils/reactQueryHooks';
 import type { TracesV4NotifyApi } from './useTracesV4Notifications';
 
 /**
@@ -61,6 +62,7 @@ export const useTracesV4TraceActions = (
   notify: TracesV4NotifyApi,
 ): TracesV4TraceActions => {
   const getTrace: GetTraceFunction = getTraceV3;
+  const queryClient = useQueryClient();
 
   const runJudgeConfiguration = useRunScorerInTracesViewConfigurationForExperiment(experimentId);
   const { showRunJudgesModal, RunJudgesModal, JudgesStatusBanner } = useRunJudgesOnTracesConfigurationForExperiment(
@@ -73,9 +75,12 @@ export const useTracesV4TraceActions = (
     ? { showRunJudgesModal, RunJudgesModal, JudgesStatusBanner, runJudgeConfiguration }
     : undefined;
 
-  // OSS non-unified tag editor (v3's flag-off path); refetch on success so the row reflects new tags.
+  // Tag edits can change rows and membership in every cached filtered search.
   const { showEditTagsModalForTrace, EditTagsModal } = useEditExperimentTraceTags({
-    onSuccess: onTagsUpdated,
+    onSuccess: () => {
+      onTagsUpdated();
+      void queryClient.invalidateQueries({ queryKey: [SEARCH_MLFLOW_TRACES_QUERY_KEY] });
+    },
     existingTagKeys: getTracesTagKeys(pageTraces),
   });
 
