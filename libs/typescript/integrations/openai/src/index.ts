@@ -391,20 +391,36 @@ function extractTokenUsage(response: any): TokenUsage | undefined {
 
   // Try Responses API format first (input_tokens, output_tokens)
   if ('input_tokens' in usage) {
-    return {
+    const tokenUsage: TokenUsage = {
       input_tokens: usage.input_tokens,
       output_tokens: usage.output_tokens,
       total_tokens: usage.total_tokens || usage.input_tokens + usage.output_tokens,
     };
+    const cached = usage.input_tokens_details?.cached_tokens;
+    if (typeof cached === 'number') {
+      tokenUsage.cache_read_input_tokens = cached;
+    }
+    return tokenUsage;
   }
 
   // Fall back to ChatCompletion API format (prompt_tokens, completion_tokens)
   if ('prompt_tokens' in usage) {
-    return {
+    const tokenUsage: TokenUsage = {
       input_tokens: usage.prompt_tokens,
       output_tokens: usage.completion_tokens ?? 0,
       total_tokens: usage.total_tokens || usage.prompt_tokens + (usage.completion_tokens ?? 0),
     };
+    // OpenAI-compatible providers may report cache counts on `usage` itself.
+    const { cache_read_input_tokens: cacheRead, cache_creation_input_tokens: cacheCreation } =
+      usage as { cache_read_input_tokens?: unknown; cache_creation_input_tokens?: unknown };
+    const cached = usage.prompt_tokens_details?.cached_tokens ?? cacheRead;
+    if (typeof cached === 'number') {
+      tokenUsage.cache_read_input_tokens = cached;
+    }
+    if (typeof cacheCreation === 'number') {
+      tokenUsage.cache_creation_input_tokens = cacheCreation;
+    }
+    return tokenUsage;
   }
 
   return undefined;
@@ -420,14 +436,11 @@ function extractDecisionTokenUsage(response: unknown): TokenUsage | undefined {
     response as
       | {
           usage?: {
-            input_tokens_details?: { cached_tokens?: unknown; cache_write_tokens?: unknown };
+            input_tokens_details?: { cache_write_tokens?: unknown };
           };
         }
       | undefined
   )?.usage?.input_tokens_details;
-  if (typeof details?.cached_tokens === 'number') {
-    usage.cache_read_input_tokens = details.cached_tokens;
-  }
   if (typeof details?.cache_write_tokens === 'number') {
     usage.cache_creation_input_tokens = details.cache_write_tokens;
   }
