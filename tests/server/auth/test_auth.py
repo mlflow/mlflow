@@ -11195,6 +11195,80 @@ def test_delete_scorer_version_is_gated_on_the_version_tier(client, monkeypatch)
     assert vetoed.status_code == 403
 
 
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
+def test_delete_scorer_version_keeps_scorer_permissions(client, monkeypatch):
+    uri = client.tracking_uri
+    owner, owner_pw = create_user(uri)
+    reader, reader_pw = create_user(uri)
+    blocked, blocked_pw = create_user(uri)
+    with User(owner, owner_pw, monkeypatch):
+        experiment_id = client.create_experiment("scorer-version-delete-keeps-grants")
+    scorer = {"experiment_id": experiment_id, "name": "judge"}
+    pattern = auth_module.store._scorer_pattern(experiment_id, "judge")
+
+    def grant(username, resource_type, resource_id, permission):
+        requests.post(
+            f"{uri}/api/3.0/mlflow/users/permissions/grant",
+            json={
+                "username": username,
+                "resource_type": resource_type,
+                "resource_id": resource_id,
+                "permission": permission,
+            },
+            auth=(ADMIN_USERNAME, ADMIN_PASSWORD),
+        ).raise_for_status()
+
+    def register(auth):
+        return requests.post(
+            f"{uri}/api/3.0/mlflow/scorers/register",
+            json=scorer | {"serialized_scorer": '{"name": "judge", "type": "pyfunc"}'},
+            auth=auth,
+        ).status_code
+
+    def get(auth):
+        return requests.get(f"{uri}/api/3.0/mlflow/scorers/get", params=scorer, auth=auth)
+
+    def delete(**extra):
+        return requests.delete(
+            f"{uri}/api/3.0/mlflow/scorers/delete",
+            json=scorer | extra,
+            auth=(owner, owner_pw),
+        ).status_code
+
+    assert register((owner, owner_pw)) == 200
+    assert register((owner, owner_pw)) == 200
+    grant(reader, "scorer", pattern, "READ")
+    grant(blocked, "experiment", experiment_id, "EDIT")
+    grant(blocked, "scorer", pattern, "DENY")
+    assert register((blocked, blocked_pw)) == 403
+
+    # Deleting one version leaves the scorer, so every grant on it must survive.
+    assert delete(version=1) == 200
+    owner_view = get((owner, owner_pw))
+    assert owner_view.status_code == 200
+    assert owner_view.json()["scorer"]["scorer_version"] == 2
+    assert get((reader, reader_pw)).status_code == 200
+    assert register((blocked, blocked_pw)) == 403
+
+    # The scorer record outlives its last version too, and so does the DENY on it.
+    assert delete(version=2) == 200
+    assert register((blocked, blocked_pw)) == 403
+
+    assert register((owner, owner_pw)) == 200
+    assert get((reader, reader_pw)).status_code == 200
+
+    # Deleting the scorer itself clears its grants even when no versions are left, so the name can
+    # be registered anew.
+    assert delete(version=1) == 200
+    assert delete() == 200
+    assert register((blocked, blocked_pw)) == 200
+    assert get((reader, reader_pw)).status_code == 403
+
+
 def test_source_prompt_requirements_resolves_the_name_like_load_prompt(monkeypatch):
     """The gate must name the prompt `load_prompt` will actually load.
 

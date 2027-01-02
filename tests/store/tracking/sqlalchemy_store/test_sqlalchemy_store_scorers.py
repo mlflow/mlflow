@@ -526,6 +526,20 @@ def test_scorer_operations(store: SqlAlchemyStore):
         store.list_scorer_versions(experiment_id, "non_existent_scorer")
 
 
+def test_delete_scorer_with_no_versions_left(store: SqlAlchemyStore):
+    experiment_id = store.create_experiment("test_delete_scorer_with_no_versions_left")
+    scorer = store.register_scorer(experiment_id, "judge", "{}")
+    store.delete_scorer(experiment_id, "judge", version=1)
+    with pytest.raises(MlflowException, match="Scorer with name 'judge' and version 1 not found"):
+        store.delete_scorer(experiment_id, "judge", version=1)
+
+    store.delete_scorer(experiment_id, "judge")
+    with store.ManagedSessionMaker() as session:
+        assert not session.query(SqlScorer).filter_by(scorer_id=scorer.scorer_id).count()
+    with pytest.raises(MlflowException, match="Scorer with name 'judge' not found"):
+        store.delete_scorer(experiment_id, "judge")
+
+
 def test_list_scorers_across_experiments(store: SqlAlchemyStore, monkeypatch):
     """
     Batched listing returns the latest-version scorer for every

@@ -3629,18 +3629,14 @@ class SqlAlchemyStore(
 
             sql_scorer_versions = query.all()
 
-            if not sql_scorer_versions:
-                if version is not None:
-                    raise MlflowException(
-                        f"Scorer with name '{name}' and version {version} not found for"
-                        f" experiment {experiment_id}.",
-                        RESOURCE_DOES_NOT_EXIST,
-                    )
-                else:
-                    raise MlflowException(
-                        f"Scorer with name '{name}' not found for experiment {experiment_id}.",
-                        RESOURCE_DOES_NOT_EXIST,
-                    )
+            # Deleting the last version by number keeps the scorer record, so a whole-scorer delete
+            # must still be able to remove a scorer that has no versions.
+            if version is not None and not sql_scorer_versions:
+                raise MlflowException(
+                    f"Scorer with name '{name}' and version {version} not found for"
+                    f" experiment {experiment_id}.",
+                    RESOURCE_DOES_NOT_EXIST,
+                )
 
             # Delete the scorer versions
             for sql_scorer_version in sql_scorer_versions:
