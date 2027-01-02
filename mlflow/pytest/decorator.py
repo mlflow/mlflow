@@ -50,7 +50,6 @@ def _ensure_plugin_active() -> None:
         raise RuntimeError(_PLUGIN_NOT_ENABLED_MESSAGE)
 
 
-@experimental(version="3.14.0")
 def test(fn: Callable[_P, _R] | None = None) -> Callable[_P, _R]:
     """Mark a test function for the MLflow pytest plugin.
 

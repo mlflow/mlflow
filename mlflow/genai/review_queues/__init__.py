@@ -69,7 +69,6 @@ def _resolve_experiment_id(experiment_id: str | None) -> str:
     return _get_experiment_id()
 
 
-@experimental(version="3.14.0")
 @databricks_api_disabled("create_review_queue", _REVIEWS_UI_ALTERNATIVE)
 def create_review_queue(
     name: str,
@@ -111,7 +110,6 @@ def create_review_queue(
     )
 
 
-@experimental(version="3.14.0")
 @databricks_api_disabled("get_or_create_user_queue", _REVIEWS_UI_ALTERNATIVE)
 def get_or_create_user_queue(
     user: str,
@@ -136,7 +134,6 @@ def get_or_create_user_queue(
     )
 
 
-@experimental(version="3.14.0")
 @databricks_api_disabled("get_review_queue", _REVIEWS_UI_ALTERNATIVE)
 def get_review_queue(
     queue_id: str | None = None,
@@ -164,7 +161,6 @@ def get_review_queue(
     return client._get_review_queue_by_name(_resolve_experiment_id(experiment_id), name)
 
 
-@experimental(version="3.14.0")
 @databricks_api_disabled("list_review_queues", _REVIEWS_UI_ALTERNATIVE)
 def list_review_queues(
     *,
@@ -193,7 +189,6 @@ def list_review_queues(
     )
 
 
-@experimental(version="3.14.0")
 @databricks_api_disabled("update_review_queue", _REVIEWS_UI_ALTERNATIVE)
 def update_review_queue(
     queue_id: str,
@@ -220,7 +215,6 @@ def update_review_queue(
     )
 
 
-@experimental(version="3.14.0")
 @databricks_api_disabled("delete_review_queue", _REVIEWS_UI_ALTERNATIVE)
 def delete_review_queue(queue_id: str) -> None:
     """
@@ -231,7 +225,6 @@ def delete_review_queue(queue_id: str) -> None:
     TracingClient()._delete_review_queue(queue_id)
 
 
-@experimental(version="3.14.0")
 @databricks_api_disabled("add_items_to_review_queue", _REVIEWS_UI_ALTERNATIVE)
 def add_items_to_review_queue(queue_id: str, *, item_ids: list[str]) -> list[ReviewQueueItem]:
     """
@@ -248,14 +241,12 @@ def add_items_to_review_queue(queue_id: str, *, item_ids: list[str]) -> list[Rev
     return TracingClient()._add_items_to_review_queue(queue_id, item_ids=item_ids)
 
 
-@experimental(version="3.14.0")
 @databricks_api_disabled("remove_items_from_review_queue", _REVIEWS_UI_ALTERNATIVE)
 def remove_items_from_review_queue(queue_id: str, *, item_ids: list[str]) -> None:
     """Detach items from a queue. No-op for items not attached."""
     TracingClient()._remove_items_from_review_queue(queue_id, item_ids=item_ids)
 
 
-@experimental(version="3.14.0")
 @databricks_api_disabled("list_review_queue_items", _REVIEWS_UI_ALTERNATIVE)
 def list_review_queue_items(
     queue_id: str,
@@ -281,7 +272,6 @@ def list_review_queue_items(
     )
 
 
-@experimental(version="3.14.0")
 @databricks_api_disabled("set_review_queue_item_status", _REVIEWS_UI_ALTERNATIVE)
 def set_review_queue_item_status(
     queue_id: str,
